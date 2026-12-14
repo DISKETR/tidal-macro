@@ -1,6 +1,13 @@
+# tidal-macro mac-sync v1
 name: Refresh and publish Macro
-on:
+run-name: ${{ inputs.snapshot_sha && format('mac-{0}', inputs.snapshot_sha) || github.event_name }}
+'on':
   workflow_dispatch:
+    inputs:
+      snapshot_sha:
+        description: '留空时使用云端采集。自动同步时由 Mac 填写快照 SHA。'
+        required: false
+        type: string
   schedule:
     - cron: '7,22,37,52 * * * *'
 
@@ -16,6 +23,8 @@ jobs:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,7 +32,35 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.22.2'
+      - name: Check last published snapshot
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime,timezone
+          import os,time,json,urllib.request,pathlib
+          owner,repo=os.environ['REPO'].split('/')
+          url=f'https://{owner.lower()}.github.io/{repo}/store/version.json?ts={int(time.time())}'
+          publish=True
+          try:
+              with urllib.request.urlopen(url,timeout=8) as r:
+                  v=json.loads(r.read(4096))
+              pathlib.Path('.previous.json').write_text(json.dumps(v))
+              if os.environ['EVENT']=='schedule' and v.get('snapshot'):
+                  at=datetime.fromisoformat(v['freshAt'].replace('Z','+00:00'))
+                  age=(datetime.now(timezone.utc)-at).total_seconds()
+                  if 0 <= age < 1800:
+                      publish=False
+                      print('Recent Mac snapshot, no cloud refresh needed.')
+          except Exception as err:
+              print('::notice::Cannot check latest publication:',type(err).__name__)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              print('publish='+str(publish).lower(),file=f)
+          PY
       - uses: actions/cache@v4
+        if: steps.check.outputs.publish == 'true'
         with:
           path: |
             public/store
@@ -31,14 +68,81 @@ jobs:
           key: macro-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: macro-v1-
       - name: Refresh public data
+        if: steps.check.outputs.publish == 'true' && !inputs.snapshot_sha
         run: python3 feeds/refresh.py
+      - name: Import public data from Mac
+        if: inputs.snapshot_sha != ''
+        env:
+          SNAPSHOT_SHA: ${{ inputs.snapshot_sha }}
+        run: |
+          python3 - <<'PY'
+          import os,subprocess,re,json
+          from datetime import datetime,timezone
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git',*args])
+          sha=os.environ['SNAPSHOT_SHA']
+          if not re.fullmatch('[a-f0-9]{40}',sha):
+              raise SystemExit('Invalid snapshot id')
+          git('fetch','--no-tags','--depth=1','origin','refs/heads/mac-snapshots')
+          if git('rev-parse','FETCH_HEAD').decode().strip()!=sha:
+              raise SystemExit('Superseded snapshot')
+          files=['calendar.json','market.json','news.json']
+          if git('ls-tree','--name-only',sha).decode().splitlines()!=files:
+              raise SystemExit('Unexpected snapshot files')
+          def stamp(s):
+              return datetime.fromisoformat(s.replace('Z','+00:00'))
+          def current(s):
+              return -120 <= (datetime.now(timezone.utc)-stamp(s)).total_seconds() <= 3600
+          for name in files:
+              raw=git('show',sha+':'+name)
+              if len(raw)>16000000:
+                  raise SystemExit('Snapshot too large')
+              data=json.loads(raw)
+              path=Path('public/store')/name
+              if name=='market.json':
+                  if not current(data['asOf']) or not any(current(s['retrievedAt']) for s in data['series'].values() if not s.get('cached') and not s.get('derived') and s.get('retrievedAt')):
+                      raise SystemExit('No recent market data')
+              elif name=='news.json':
+                  if not current(data['checked']) or not any(s.get('ok') and current(s['at']) for s in data['sources'].values()):
+                      raise SystemExit('No recent RSS data')
+              elif stamp(data['checked']) < stamp(json.loads(path.read_bytes())['checked']):
+                  continue
+              path.write_bytes(raw)
+          PY
+          node --experimental-strip-types scripts/report.mjs --force
       - name: Validate snapshots and stamp version
-        run: node scripts/version.mjs
+        if: steps.check.outputs.publish == 'true'
+        env:
+          SNAPSHOT_SHA: ${{ inputs.snapshot_sha }}
+        run: |
+          cp public/store/version.json .cached.json
+          node scripts/version.mjs
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,os
+          from datetime import datetime
+          def read(name):
+              return json.loads(Path('public/store/'+name+'.json').read_bytes())
+          def stamp(s):
+              return datetime.fromisoformat(s.replace('Z','+00:00'))
+          v=read('version')
+          v.update(snapshot=os.environ['SNAPSHOT_SHA'],marketAt=read('market')['asOf'],newsAt=read('news')['checked'])
+          v['freshAt']=min((v['newsAt'],v['marketAt']),key=stamp)
+          for prev in (Path('.cached.json'),Path('.previous.json')):
+              before=json.loads(prev.read_bytes()) if prev.exists() else {}
+              for k in ('marketAt','newsAt'):
+                  if before.get(k) and stamp(v[k]) < stamp(before[k]):
+                      raise SystemExit('Refusing to overwrite newer published data: '+k)
+          Path('public/store/version.json').write_text(json.dumps(v))
+          PY
       - uses: actions/upload-pages-artifact@v4
+        if: steps.check.outputs.publish == 'true'
         with:
           path: public
   deploy:
     needs: build
+    if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

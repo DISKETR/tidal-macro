@@ -1,0 +1,413 @@
+#!/usr/bin/env python3
+"""Refresh public research series without credentials. Python 3.9+, standard library.
+
+Dates are provider observation days, not publication vintages. The latest revised
+history should never be used for a point-in-time backtest. A partial outage only
+marks failed feeds and preserves each series' last valid history and timestamp.
+"""
+import argparse, csv, datetime as dt, gzip, io, json, math, os, re, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+BASE = Path(__file__).resolve().parent
+OUT = BASE.parent / 'public' / 'store' / 'market.json'
+RAW = BASE / 'cache'
+UTC = dt.timezone.utc
+NOW = dt.datetime.now(UTC)
+DAY = NOW.date()
+START = dt.date(DAY.year - 5, 1, 1).isoformat()
+Y = {
+    "zqg27": ("ZQG27.CBT", "2027 年 2 月联邦基金期货", "报价"),
+    "btc": ("BTC-USD", "比特币", "USD"), "eth": ("ETH-USD", "以太坊", "USD"),
+    "nasdaq": ("^IXIC", "纳斯达克综合", "点"), "spx": ("^GSPC", "标普 500", "点"),
+    "dow": ("^DJI", "道琼斯工业", "点"), "vix": ("^VIX", "VIX", "点"),
+    "usd": ("DX-Y.NYB", "美元指数 DXY", "点"),
+    "usdjpy": ("JPY=X", "美元兑日元", "JPY"), "usdcny": ("CNY=X", "美元兑人民币", "CNY"),
+    "gold": ("GC=F", "黄金期货", "USD/盎司"), "silver": ("SI=F", "白银期货", "USD/盎司"),
+    "oil": ("CL=F", "WTI 原油期货", "USD/桶"), "brent": ("BZ=F", "布伦特期货", "USD/桶"),
+    "copper": ("HG=F", "铜期货", "USD/磅"), "qqq": ("QQQ", "纳指 100 ETF", "USD"),
+    "tech": ("XLK", "科技板块 ETF", "USD"), "nvda": ("NVDA", "英伟达", "USD"),
+    "mstr": ("MSTR", "Strategy", "USD"), "ibit": ("IBIT", "IBIT 份额价格", "USD")
+}
+BLS = {
+    "cpi": ("CUUR0000SA0", "CPI 同比"), "corecpi": ("CUUR0000SA0L1E", "核心 CPI 同比"),
+    "ppi": ("WPUFD4", "最终需求 PPI 同比"), "unemployment": ("LNS14000000", "美国失业率"),
+    "jobs": ("CES0000000001", "非农新增就业"), "jolts": ("JTS000000000000000JOL", "职位空缺")
+}
+FED = 'https://www.federalreserve.gov/'
+NY = 'https://markets.newyorkfed.org/api/'
+TREAS = 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/'
+OKX = 'https://www.okx.com/api/v5/'
+CM = 'https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?assets=btc&metrics='
+H41 = 'https://www.federalreserve.gov/releases/h41/current/'
+CMURL = 'https://docs.coinmetrics.io/asset-metrics'
+BN, MM = '十亿美元', '百万美元'
+
+
+def stamp(d):
+    return d.astimezone(UTC).isoformat(timespec='seconds').replace('+00:00', 'Z')
+
+
+def epoch(t):
+    t = int(t)
+    return dt.datetime.fromtimestamp(t / 1000 if t >= 100000000000 else t, UTC)
+
+
+def iso(t):
+    return epoch(t).date().isoformat()
+
+
+def atomic(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(data)
+    if path==OUT: os.chmod(f.name,0o644)
+    os.replace(f.name, path)
+
+
+def sources():
+    """Map cache keys to URL and minimum fetch interval, in minutes."""
+    start = f'{DAY.year-5}-01-01'
+    span = f'?startDate={start}&endDate={DAY}'
+    ddp = FED+'datadownload/Output.aspx?rel={}&series={}&lastobs=&from=&to=&filetype=csv&label=include&layout=seriescolumn&type=package'
+    end = int(NOW.timestamp()*1000)
+    dayms = 86400000
+    urls = {
+        'globalm2b': ('https://www.metricsmonster.com/data/global-m2-money-supply', 720),
+        'fwpage': ('https://www.flash-filling.com/fedwatch', 360),
+        'h41': (ddp.format('H41','ccfdc0c8cb86be87af324da79a6f8826'), 240),
+        'h6': (ddp.format('H6','798e2796917702a5f8423426ba7e6b42'), 720),
+        'fedrrp': (NY+'rp/reverserepo/propositions/search.json'+span, 120),
+        'fedrate': (NY+'rates/unsecured/effr/search.json'+span, 120),
+        'fear': ('https://api.alternative.me/fng/?limit=0', 360),
+        'stable': ('https://stablecoins.llama.fi/stablecoincharts/all', 240),
+        'etfnew': ('https://bitcoinalmanack.com/api/etf-flows', 60),
+        'ms2': ('https://bitbo.io/treasuries/microstrategy/', 720),
+        'dvol': ('https://www.deribit.com/api/v2/public/get_volatility_index_data?currency=BTC'
+                 f'&start_timestamp={end-999*dayms}&end_timestamp={end}&resolution=1D', 60),
+        'okxoi': (OKX+'rubik/stat/contracts/open-interest-volume?ccy=BTC&period=1D', 60),
+        'okxl': (OKX+'rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1D', 60),
+        'okxf': (OKX+'public/funding-rate-history?instId=BTC-USDT-SWAP&limit=100', 60),
+        'liq3': ('https://www.coinglass.com/currencies/BTC', 15),
+    }
+    for k,metrics in [('ddpcm','CapMVRVCur,AdrActCnt,SplyCur,SplyExNtv'),
+                      ('ddpcm2','FlowInExNtv,FlowOutExNtv,HashRate,IssTotNtv,TxCnt,FeeTotNtv')]:
+        urls[k] = (CM+metrics+f'&frequency=1d&start_time={start}&page_size=4000', 360)
+    for k,(code,_) in BLS.items():
+        urls[k] = ('https://api.bls.gov/publicAPI/v1/timeseries/data/'+code, 1440)
+    for k,(symbol,_,_) in Y.items():
+        urls['us' if k=='usd' else k] = ('https://query1.finance.yahoo.com/v8/finance/chart/'
+                                        +quote(symbol,safe='=')+'?interval=1d&range=5y', 15)
+    for y in range(DAY.year-5,DAY.year+1):
+        for prefix,extra in [('treas',''), ('real','real_')]:
+            name = 'daily_treasury_'+extra+'yield_curve'
+            urls[prefix+str(y)] = (TREAS+f'daily-treasury-rates.csv/{y}/all?type={name}'
+                                   f'&field_tdr_date_value={y}&page&_format=csv',120 if y==DAY.year else 43200)
+    return urls
+
+
+def series(key, title, unit, src, url, frequency, delay, pairs, asof=None):
+    clean = {}
+    for date,v in pairs:
+        if v is None or v=='' or date < START or date > DAY.isoformat():
+            continue
+        dt.date.fromisoformat(date)
+        v = float(v)
+        if math.isfinite(v):
+            clean[date] = round(v,8)
+    if not clean:
+        raise ValueError('没有有效观测 '+key)
+    return key, dict(name=title, unit=unit, source=src, url=url, frequency=frequency, delay=delay,
+                     points=sorted(clean.items()), asOf=asof or max(clean))
+
+
+def parse(key, raw):
+    """Parse a single response independently. Unexpected schemas fail closed."""
+    def obj():
+        return json.loads(raw)
+    sym = 'usd' if key=='us' else key
+    if sym in Y:
+        symbol,title,unit = Y[sym]
+        r = obj()['chart']['result'][0]
+        m = r['meta']
+        if m['symbol'].lower() != symbol.lower():
+            raise ValueError('行情代码不符')
+        close = r['indicators']['quote'][0]['close']
+        points = [(iso(t),v) for t,v in zip(r['timestamp'],close) if v is not None]
+        when = epoch(m['regularMarketTime'])
+        # Daily timestamps use the trading date. Avoid treating an overnight futures tick as a second day.
+        asof = stamp(when) if points[-1][0] == when.date().isoformat() else points[-1][0]
+        note = '最新日线可能未收盘，实际延迟由交易所决定'
+        if '=F' in symbol:
+            note = '近月连续期货，可能有换月跳空与延迟'
+        yield series(sym,title,unit,'Yahoo Finance · '+symbol,
+                     'https://finance.yahoo.com/quote/'+quote(symbol,safe='=')+'/',
+                     '日线', note, points, asof)
+    elif key.startswith(('real','treas')):
+        real = key.startswith('real')
+        rows = list(csv.DictReader(io.StringIO(raw)))
+        for mat in (['10'] if real else ['2','10']):
+            kind = 'daily_treasury_'+('real_' if real else '')+'yield_curve'
+            cells = [(dt.datetime.strptime(x['Date'],'%m/%d/%Y').date().isoformat(),
+                      x.get(mat+' YR') or x.get(mat+' Yr')) for x in rows]
+            title = '美国'+mat+'年期'+('实际收益率' if real else '国债收益率')
+            yield series('real' if real else 'us'+mat+'y',title,'%','美国财政部',
+                         TREAS+'TextView?type='+kind, '交易日','美国交易日结束后发布，非盘中报价', cells)
+    elif key in ('h41','h6'):
+        rows = list(csv.reader(io.StringIO(raw)))
+        codes = rows[5]
+        for code,out,title in ([('RESPPMA_N.WW','walcl','美联储总资产'),('RESPPLLDT_N.WW','tga','财政部一般账户 TGA')]
+                                if key=='h41' else [('M2.M','m2','美国 M2（季调）')]):
+            i = codes.index(code)
+            monthly = key=='h6'
+            pairs = [(x[0]+('-01' if monthly else ''),float(x[i])/(1 if monthly else 1000))
+                     for x in rows[6:] if x and x[i] not in ('ND','NA','','NC')]
+            yield series(out,title,BN,'美联储 H.6' if monthly else '美联储 H.4.1',
+                         FED+'releases/h6/current/' if monthly else H41,'月度' if monthly else '周度',
+                         '月初代表统计月份，次月发布，可能修订' if monthly else '周三时点余额，通常周四发布',pairs)
+    elif key=='fedrate':
+        rates = obj()['refRates']
+        for code,out,title in [('targetRateTo','fed','联邦基金利率目标上限'),
+                               ('targetRateFrom','fedlow','联邦基金利率目标下限'),
+                               ('percentRate','effr','有效联邦基金利率')]:
+            yield series(out,title,'%','纽约联储','https://www.newyorkfed.org/markets/reference-rates/effr',
+                         '交易日','按生效日记录，通常下一工作日公布',
+                         [(r['effectiveDate'],r[code]) for r in rates if r['type']=='EFFR'])
+    elif key=='fedrrp':
+        ops = obj()['repo']['operations']
+        yield series('rrp','隔夜逆回购 ON RRP',BN,'纽约联储',
+                     'https://www.newyorkfed.org/markets/desk-operations/reverse-repo',
+                     '交易日','当日获接受金额，剔除小额测试操作',
+                     [(r['operationDate'],r['totalAmtAccepted']/1e9) for r in ops
+                      if 'small value exercise' not in (r.get('note') or '').lower()])
+    elif key=='fear':
+        yield series('fear','恐惧与贪婪指数','分','Alternative.me',
+                     'https://alternative.me/crypto/fear-and-greed-index/', '日度',
+                     '每日更新，第三方综合评分',[(iso(x['timestamp']),x['value']) for x in obj()['data']])
+    elif key=='stable':
+        yield series('stable','美元稳定币流通量',BN,'DefiLlama',
+                     'https://defillama.com/stablecoins','日度','美元锚定币按面值统计，数据会修订',
+                     [(iso(x['date']),x['totalCirculating']['peggedUSD']/1e9)
+                      for x in obj() if 'peggedUSD' in x.get('totalCirculating',{})])
+    elif key=='dvol':
+        yield series('dvol','BTC 隐含波动率 DVOL','点','Deribit',
+                     'https://www.deribit.com/statistics/BTC/volatility-index','日度',
+                     '30 日隐含波动率，最新日线可能未结束',[(iso(x[0]),x[4]) for x in obj()['result']['data']])
+    elif key in ('okxoi','okxl','okxf'):
+        data = obj()['data']
+        name,title,unit = {'okxoi':('oi','BTC 合约持仓量',BN),
+                           'okxl':('lsr','BTC 多空账户比','倍'),
+                           'okxf':('funding','BTC 永续资金费率','%')}[key]
+        if key=='okxf':
+            xs = [(x['fundingTime'],float(x.get('realizedRate') or x['fundingRate'])*100) for x in data]
+        else:
+            xs = [(x[0],float(x[1])/(1e9 if key=='okxoi' else 1)) for x in data]
+        xs.sort(key=lambda x:int(x[0]))
+        yield series(name,title,unit,'OKX','https://www.okx.com/markets/trading-data',
+                     '按结算' if key=='okxf' else '日度',
+                     'BTC-USDT 永续，每个 UTC 日最后已结算一期' if key=='okxf' else 'OKX 单一交易所，按源端时间戳换算 UTC 日期',
+                     [(iso(t),v) for t,v in xs],stamp(epoch(xs[-1][0])))
+
+    elif key == 'etfnew':
+        for sym,label in [('etf','美国现货 BTC ETF 净流量'),('ibitFlow','IBIT 净流量'),('fbtcFlow','FBTC 净流量')]:
+            flows=[]
+            if sym=='etf':
+                # Finalized US session rows from the Farside all-data archive.
+                flows.extend(json.loads((BASE/'etf_history.json').read_text()))
+            for x in obj()['rows']:
+                if (x.get('state')=='FINAL' and not x.get('estimated') and
+                        x.get('validation',{}).get('status')=='ACCEPTED' and not x.get('coverage',{}).get('partial')):
+                    value = x['total'] if sym=='etf' else x['funds'][sym[:4].upper()]
+                    flows.append((x['date'],value))
+            yield series(sym,label,MM,'Farside · Bitcoin Almanack',
+                         'https://bitcoinalmanack.com/etfs/bitcoin-etf-flow-tracker/','美股交易日',
+                         '仅采纳完整日终净申购，收盘后汇总。空白非零，不能用于当日盘中回测',flows)
+    elif key == 'ms2':
+        points = []
+        for row in re.findall(r'<tr[^>]*>(.+?)</tr>',raw,re.S|re.I):
+            cells = [re.sub('<[^>]+>', '', a).strip() for a in re.findall(r'<td[^>]*>(.+?)</td>',row,re.S|re.I)]
+            if len(cells)!=5 or not re.fullmatch(r'\d{1,2}/\d{1,2}/\d{2,4}',cells[0]): continue
+            date = dt.datetime.strptime(cells[0],'%m/%d/%Y' if len(cells[0].split('/')[-1])==4 else '%m/%d/%y').date()
+            points.append((date.isoformat(),int(cells[3].replace(',',''))))
+        yield series('mstrbtc','Strategy 持币','BTC','Bitbo · Strategy 披露汇总',
+                     'https://bitbo.io/treasuries/microstrategy/','不定期','按持仓表披露日，非实时余额',points)
+    elif key in ('ddpcm','ddpcm2'):
+        rows = obj()['data']
+        for metric,name,title,unit in [
+            ('CapMVRVCur','mvrv','BTC MVRV','倍'), ('AdrActCnt','addresses','BTC 活跃地址','个'),
+            ('SplyCur','btcSupply','比特币供应量','BTC'), ('SplyExNtv','exchange','交易所 BTC 余额','BTC'),
+            ('IssTotNtv','issuance','新发行 BTC','BTC'), ('TxCnt','transactions','链上交易笔数','笔'),
+            ('FeeTotNtv','fees','链上手续费','BTC'), ('FlowInExNtv','inflow','交易所流入','BTC'),
+            ('FlowOutExNtv','outflow','交易所流出','BTC')]:
+            if not any(metric in x for x in rows): continue
+            yield series(name,title,unit,'Coin Metrics · '+metric,CMURL,'日度',
+                         '按 UTC 统计日，存在地址归属误差及历史修订，标签变化也会影响余额',
+                         [(x['time'][:10],x.get(metric)) for x in rows])
+    elif key=='liq3':
+        # Only the public BTC summary displayed on the asset page. No account data.
+        m=re.search(r'<script id="__NEXT_DATA__"[^>]*>(.+?)</script>',raw,re.S)
+        if not m: raise ValueError('资产页暂缺摘要')
+        snap=json.loads(m[1])['props']['pageProps']['snap']
+        if snap['symbol']!='BTC': raise ValueError('标的错误')
+        liq=snap['liquidation24h']
+        for name,title,value in [
+            ('liquidations','BTC 24h 爆仓',liq['long']+liq['short']),
+            ('longliq','BTC 多头爆仓',liq['long']),('shortliq','BTC 空头爆仓',liq['short']),
+            ('spotvol','BTC 24h 现货成交额',snap['spotVolUsd']),('futurevol','BTC 24h 合约成交额',snap['futuresVolUsd']),
+            ('totaloi','BTC 跨所持仓量',snap['openInterest'])]:
+            yield series(name,title,MM,'CoinGlass', 'https://www.coinglass.com/currencies/BTC',
+                         '最新快照' if name=='totaloi' else '滚动 24h',
+                         '覆盖部分交易所，UTC 每日保留最新一次快照，非完整自然日',
+                         [(iso(snap['updateTime']),value/1e6)],stamp(epoch(snap['updateTime'])))
+    elif key=='globalm2b':
+        # Visible two-year aggregate chart on the provider's public data page.
+        pairs = re.findall(r'\{"date":"(\d{4}-\d\d-\d\d)","valueUsd":(\d+(?:\.\d+)?)\}',raw.replace('\\"','"'))
+        if ('Global M2 Chart' not in raw or len(pairs)<100 or
+                len(dict(pairs))!=len(pairs) or not all(20000<float(v)<500000 for _,v in pairs)):
+            raise ValueError('M2 页面口径待复核')
+        yield series('globalm2','全球 M2 估算',BN,'MetricsMonster · 主要经济体',
+                     'https://www.metricsmonster.com/data/global-m2-money-supply','每日换算',
+                     '以最新已公布 M2 按当日汇率折美元。非全球官方统一口径，日变动受汇率影响', pairs)
+    elif key=='fwpage':
+        # The published distribution uses the lower edge in basis points. Compare
+        # it with the policy band on that exact trade date, not today's target.
+        fw=json.JSONDecoder().raw_decode(raw.split('const FW = ',1)[1])[0]
+        trade=fw['latest_trade_date']
+        baseline=next((r for r in fw['target_rate']['history'] if r[0]==trade),None)
+        if not baseline or abs((baseline[1]-baseline[2])-0.25)>1e-8 or trade>DAY.isoformat():
+            raise ValueError('缺当日目标区间')
+        base=round(baseline[2]*100)
+        choices=[]
+        for m in sorted(fw['meetings'],key=lambda item:item['date']):
+            dt.date.fromisoformat(m['date'])
+            if m['date']<=trade: continue
+            session=next((item for item in m['series'] if item['d']==trade),None)
+            if not session: break
+            dist=sorted([[int(x),round(float(p)*100,4)] for x,p in session['dist']])
+            if (abs(sum(p for x,p in dist)-100)>0.1 or len(dict(dist))!=len(dist) or
+                    any(not 0<=p<=100 or (x-base)%25 for x,p in dist)):
+                raise ValueError('分布无效')
+            choices.append(dict(meeting=m['date'],dist=dist,cut=round(sum(p for x,p in dist if x<base),2),
+                                hold=round(dict(dist).get(base,0),2),hike=round(sum(p for x,p in dist if x>base),2)))
+        if not choices: raise ValueError('无未来会议')
+        yield 'fedwatch',dict(date=trade,**choices[0],base=base,meetings=choices,
+                              source='CME FedWatch 经 Flash-Filling 同步',
+                              url='https://www.flash-filling.com/fedwatch',asOf=fw['generated_at'],
+                              frequency='交易日',delay='第三方约每 12 小时同步。各场均相对交易日利率，期货定价并非政策承诺')
+    elif key in BLS:
+        data=obj()['Results']['series'][0]
+        code,title=BLS[key]
+        if data['seriesID']!=code: raise ValueError('统计代码不符')
+        x={int(r['year'])*12+int(r['period'][1:])-1: float(r['value']) for r in data['data']
+           if re.fullmatch(r'M(0[1-9]|1[0-2])',r['period']) and r['value']!='-'}
+        pairs=[]
+        for i,v in x.items():
+            if key=='jobs':
+                if i-1 not in x: continue
+                v-=x[i-1]
+            if key in ('cpi','corecpi','ppi'):
+                if i-12 not in x: continue
+                v=round((v/x[i-12]-1)*100,1)
+            pairs.append((f'{i//12:04d}-{1+i%12:02d}-01',v))
+        yield series(key,title,'千人' if key in ('jobs','jolts') else '%','BLS · '+code,
+                     'https://data.bls.gov/timeseries/'+code,'月度','按统计月份，滞后披露，含修订值',pairs)
+
+
+def fetch(key,source,offline,force):
+    url,ttl=source
+    input_path=RAW/key
+    error=''
+    if not offline and (force or not input_path.exists() or time.time()-input_path.stat().st_mtime>ttl*60):
+        try:
+            req=Request(url,headers={'Accept-Encoding':'gzip','User-Agent':'Mozilla/5.0 (compatible, MacroLab/1.0 personal research)'})
+            with urlopen(req,timeout=12) as res:
+                payload=res.read(8_000_001)
+            if payload.startswith(b'\x1f\x8b'):
+                with gzip.GzipFile(fileobj=io.BytesIO(payload)) as gz:
+                    payload=gz.read(8_000_001)
+            if len(payload)>8_000_000: raise ValueError('响应过大')
+            new=list(parse(key,payload.decode('utf-8-sig')))
+            if not new: raise ValueError('缺少数据')
+            atomic(input_path,payload)
+            return key,new,'',stamp(NOW)
+        except Exception as exc:
+            error=f'刷新失败 {type(exc).__name__}，沿用上次可用观测'
+    if input_path.exists():
+        try:
+            return key,list(parse(key,input_path.read_text(encoding='utf-8-sig'))),error,stamp(epoch(int(input_path.stat().st_mtime)))
+        except Exception as exc:
+            error=f'数据格式有变 {type(exc).__name__}，保留上次可用观测'
+    return key,[],error or '原始缓存不足',''
+
+
+def assemble(runs,previous):
+    result={}
+    watch=previous.get('fedwatch')
+    errors={}
+    for key,parsed,err,at in runs:
+        if err:errors[key]=err
+        for code,new in parsed:
+            if code=='fedwatch':
+                if not watch or new['date']>=watch['date']:watch=dict(new,retrievedAt=at)
+                continue
+            if code in result:
+                new['points']=sorted(dict(result[code]['points']+new['points']).items())
+                new['asOf']=max(result[code]['asOf'],new['asOf'])
+            new['retrievedAt']=at
+            result[code]=new
+    for k,old in previous.get('series',{}).items():
+        if k not in result or result[k]['asOf']<old['asOf']:
+            result[k]={**old,'cached':True}
+            continue
+        # Store the most recent published version, never forward-fill missing days.
+        p=dict(old['points'])
+        p.update(result[k]['points'])
+        result[k]['points']=[(day,p[day]) for day in sorted(p) if day>=START]
+    def common(*labels):
+        maps=[dict(result[x]['points']) for x in labels]
+        for day in sorted(set(maps[0]).intersection(*maps[1:])):
+            yield day,[m[day] for m in maps]
+    def derived(*args):
+        key,item=series(*args)
+        result[key]=dict(item,retrievedAt=stamp(NOW),derived=True)
+    if {'us10y','us2y'}<=result.keys():
+        derived('curve','美债 10Y − 2Y 利差','bp','美国财政部 · 计算',TREAS+'TextView?type=daily_treasury_yield_curve',
+                '交易日','同一交易日两期限收益率之差，单位为基点',[(d,(a-b)*100) for d,(a,b) in common('us10y','us2y')])
+    if {'walcl','tga','rrp'}<=result.keys():
+        derived('liquidity','美联储净流动性估算',BN,'美联储 H.4.1 与纽约联储 · 计算',H41,'周度',
+                '周三总资产 − 同日 TGA − ON RRP。非官方指标，非全球流动性，不补缺失日',
+                [(d,a-b-c) for d,(a,b,c) in common('walcl','tga','rrp')])
+    if {'inflow','outflow'}<=result.keys():
+        derived('netflow','交易所净流入','BTC','Coin Metrics · 计算',CMURL,'日度',
+                '流入减流出。含地址重标，转账不能直接视为买卖',[(d,a-b) for d,(a,b) in common('inflow','outflow')])
+    output=dict(asOf=stamp(NOW),series=result,errors=errors)
+    if watch and watch['meeting']>=DAY.isoformat():output['fedwatch']=watch
+    return output
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--cache-only',action='store_true',help='离线重新解析缓存')
+    p.add_argument('--force',action='store_true',help='忽略来源最低刷新间隔')
+    p.add_argument('--list',action='store_true',help='打印公开数据 URL')
+    args=p.parse_args()
+    urls=sources()
+    if args.list:
+        print(json.dumps({k:v[0] for k,v in urls.items()}))
+        return
+    previous=json.loads(OUT.read_text()) if OUT.exists() else {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results=pool.map(lambda k:fetch(k,urls[k],args.cache_only,args.force),urls)
+        body=assemble(results,previous)
+    if not body['series']:raise SystemExit('未获得可用数据')
+    if body['errors'] and all(k in body['errors'] for k in urls) and previous:
+        print('全部刷新失败，使用原有快照',file=sys.stderr)
+        return
+    atomic(OUT,json.dumps(body,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode())
+    print(len(body['series']),'条序列',len(body['errors']),'个数据源未更新',body['errors'])
+
+
+if __name__=='__main__':
+    main()

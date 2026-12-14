@@ -1,0 +1,1 @@
+{"name":"tidal-macro","private":true,"type":"module","scripts":{"check":"node scripts/version.mjs","refresh":"python3 feeds/refresh.py"}}

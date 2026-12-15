@@ -1,6 +1,7 @@
 import {evidenceHref,snapshotRecord,sourceUrl} from './evidence.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
+import {ranges} from './state.js'
 import {bj} from '../lib/events.ts'
 import {fmt, last, signed, change, names} from '../lib/research.ts'
 import {createDashboard} from './dashboardView.jsx'
@@ -15,16 +16,54 @@ const keyName = key => labels[key] || names[key] || key
 const evidenceKeys = ['nasdaq','vix','real','etf','us10y','btc','eth','usd','gold','spx',
   'oi','longliq','fear','liquidity','m2','cpi']
 
-export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
+export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, CalendarIcon, LiveSpot,
+  Comparison, Calendar, News, FedWatch, FlowIcon, Chart, DerivativesIcon, Stats, Scenario}) {
   const GoldPair=createGoldView(React)
   const Conditions=createConditions(React)
   const Dashboard=createDashboard({React,Sparkline,BitcoinIcon})
+
+  // Only a fresh document opened on a comparison URL can request initial
+  // focus. The app also keeps this same query on Back, range changes and
+  // many internal routes; a query by itself is NOT a scroll command.
+  let landing=globalThis.location?.hash
+  const start=new URLSearchParams(landing?.split('?')[1])
+  const navigation=globalThis.performance?.getEntriesByType?.('navigation')[0]
+  if (!landing?.startsWith('#home?') || !ranges.has(+start.get('days')) ||
+      !start.get('assets') || (navigation ? navigation.type!=='navigate' : performance.navigation?.type!==0)) {
+    landing=null
+  }
+  function useChartLanding(ready,selection) {
+    const root=React.useRef(null)
+    React.useLayoutEffect(()=>{
+      if (!landing || ready) return
+      const cancel=()=>{landing=null}
+      const events=['pointerdown','touchstart','wheel','keydown','focusin','hashchange','popstate','pagehide']
+      events.forEach(type=>window.addEventListener(type,cancel,true))
+      return ()=>events.forEach(type=>window.removeEventListener(type,cancel,true))
+    },[ready])
+    React.useLayoutEffect(()=>()=>{landing=null},[])
+    React.useLayoutEffect(()=>{
+      if (!ready || !landing) return
+      const hash=landing
+      landing=null
+      if (hash!==location.hash || history.state?.evidenceLink || window.scrollY || document.hidden ||
+          document.activeElement!==document.body || !start.get('assets').split(',').some(id=>selection.assets.includes(id))) return
+      const plot=root.current?.querySelector('.compare')
+      if (plot) {
+        plot.focus({preventScroll:true})
+        plot.scrollIntoView({block:'start',behavior:'instant'})
+      }
+    },[ready])
+    return root
+  }
 
   function Provenance({m,now}) {
     return <details className="provenance">
       <summary>查看数据来源、观测期与采集时间</summary>
       <p className="desc">时刻均为北京时间。没有时刻的日期只标记观测期。周度和月度数据按统计期列示，
         ETF 按交易日列示，日终披露无法确认时标为待核实。重新采集不代表有新数据。来源刷新失败或快照标明沿用旧值时，相关观测标记为缓存并跳过判断。</p>
+      <p className="desc">首页的纳指、VIX 和实际利率均与上次日线观测比较。ETF 为已披露的日终净额，不能推断盘中流向。
+        纳指和 VIX 若没有已核实的收盘读数，顶部标为「—」，不计涨跌，不参与研判。缺测不代表零。</p>
       <div className="sourceLedger">
         {evidenceKeys.map(key=>{
           const s=m[key]
@@ -62,60 +101,130 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
     </section>
   }
 
-  function Brief({m, now, calendar, go, selection}) {
-    useReturnFocus(React,true)
-    const next=nextEvent([...events,...calendar],now)
-    const keys=['nasdaq','vix','real','etf']
-    const pins=new Map(keys.map(key=>[key,snapshotRecord(key,m[key],now)]))
-    const verified=keys.filter(key=>pins.get(key))
-    const {summary,check}=riskContext(Object.fromEntries(verified.map(key=>[key,m[key]])),now)
-    const dates=new Set(verified.map(key=>pins.get(key).observed))
-    const fact=key=>{
-      const s=m[key]
-      const status=freshness(key,s,now)
-      const value=key==='etf' ? signed(last(s),1,' 百万美元') : change(s)
-      if(!s?.points.length) return <small>{keyName(key)} · 缺测</small>
-      const record=pins.get(key)
-      const body=<><span>{keyName(key)}　<b>{record ? value : '待核实'}</b>{record && ' ↗'}</span>
-        <small>{status.period} · {status.label}</small></>
-      if (!record) return <div className="observation" data-series={key}>{body}<small>缺少可回溯依据</small></div>
-      return <a className="observation" data-series={key} id={'brief-'+key} data-evidence=""
-        href={evidenceHref('asset',key,selection,record)} onClick={e=>rememberLink(e)}>{body}</a>
+  function Fact({id,s,record,selection,now}) {
+    const status=freshness(id,s,now)
+    const flow=id==='etf'
+    const value=last(s)
+    const missing=!Number.isFinite(value)
+    const amount=flow ? signed(value,1,'') : fmt(value)+(id==='real'?'%':'')
+    const delta=flow ? '' : status.usable ? change(s) : '—'
+    const tone=number=>number.startsWith('-')?'neg':number.startsWith('+')?'pos':''
+    const body=<>
+      <span className="readingName">{keyName(id)}{record && <span aria-hidden="true">↗</span>}</span>
+      <span className="readout">
+        <strong className={flow && record?tone(amount):''}>
+          {record ? amount : '—'}
+          {flow && record && <span> 百万美元</span>}
+        </strong>
+        {record ? <span className={flow?'flowUnit':tone(delta)}>{flow?'日终净额':delta}</span> :
+          <span className="attention">{missing?'缺测':'待核实'}</span>}
+      </span>
+      {!missing && <small className="factDate">
+        <span>{status.date && status.period.endsWith(status.date) ?
+          <>{status.period.slice(0,-status.date.length)}<time dateTime={status.date}>{status.date}</time></> : status.period}</span>
+        <span className={!record || status.label.includes('缓存') || (!flow && !status.usable) ? 'attention':''}>{status.label}</span>
+      </small>}
+    </>
+    if (!record) return <div className="observation" data-series={id}>{body}</div>
+    return <a className="observation" data-series={id} id={'brief-'+id} data-evidence=""
+      href={evidenceHref('asset',id,selection,record)} onClick={e=>rememberLink(e)}>{body}</a>
+  }
+
+  function Event({now,calendar,go}) {
+    const scheduled=[...events,...calendar]
+    const next=nextEvent(scheduled,now)
+    const later=[]
+    // Reuse the same importance threshold and chronology as the lead event.
+    // Exclude duplicate feeds while retaining distinct simultaneous releases.
+    if (next) {
+      const seen=new Set([next.iso+next.title])
+      while (later.length<2) {
+        const item=nextEvent(scheduled.filter(e=>!seen.has(e.iso+e.title)),now)
+        if (!item) break
+        seen.add(item.iso+item.title)
+        later.push(item)
+      }
     }
-    return <section className="panel brief" onFocus={e=>revealFocus(e.target)}>
-      <div className="head row">
-        <h2><LogicIcon/>今日市场研判</h2>
-        <small>{bj(now).slice(0,10)} 北京时间{dates.size>1 && ' · 跨日参考'}</small>
+    const when=next && bj(next.iso)
+    const today=when && when.slice(0,10)===bj(now).slice(0,10)
+    return <section className="panel nextEvent">
+      <div className="row head">
+        <h2><CalendarIcon/>{today?'今日重要日程':'下一项重要日程'}</h2>
+        {next && sourceUrl(next.url) && <a href={next.url} className="textlink" target="_blank" rel="noreferrer">{next.source} 排期 ↗</a>}
       </div>
-      <div className="briefGrid">
-        <div>
-          <h3>{summary}</h3>
-          {fact('nasdaq')}{fact('vix')}
-        </div>
-        <div>
-          <h3>资金成本与现货申赎</h3>
-          {fact('real')}{fact('etf')}
-        </div>
-        <div className="nextEvent">
-          <h3>{next && bj(next.iso).slice(0,10)===bj(now).slice(0,10) ? '今日重要日程' : '下一项重要日程'}</h3>
-          <button className="observation" onClick={()=>go('calendar')}>
-            {next ? <><b>{next.title} ↗</b><small>{bj(next.iso)} 北京时间</small></> : '暂无已收录日程 · 查看日历 ↗'}
-          </button>
-          {next?.before && <small>{next.before}</small>}
-          {next && <a href={next.url} className="textlink" target="_blank" rel="noreferrer">{next.source} 排期 ↗</a>}
-        </div>
-      </div>
-      <p className="assessment"><b>核验重点</b>　{check} ETF 申赎仅作日终参考，不能推断盘中流向。</p>
-      <div className="briefSources">
-        <small>以上为当前快照自动整理，点选指标可核对观测与来源。</small>
-        <a className="textlink" id="brief-archive" data-evidence="" onClick={e=>rememberLink(e)} href={evidenceHref('report','',selection)}>另查日报存档 ↗</a>
-      </div>
-      <Provenance m={m} now={now}/>
+      {next ? <>
+        <button className="eventLink" onClick={()=>go('calendar')}>
+          <time dateTime={next.iso}>{when.slice(11)}</time>
+          <b>{next.title} ↗</b>
+          <small>{when.slice(0,10)} 北京时间 · 未公布</small>
+        </button>
+        {next.before && <p>{next.before}</p>}
+        {later.length>0 && <div className="following">
+          <small>后续重要日程 · 北京时间</small>
+          {later.map(e=><button key={e.iso+e.title} onClick={()=>go('calendar')}>
+            <time dateTime={e.iso}>{bj(e.iso).slice(5)}</time><span>{e.title}</span>
+          </button>)}
+        </div>}
+      </> : <button className="textlink" onClick={()=>go('calendar')}>暂无已收录日程 · 查看日历 ↗</button>}
     </section>
   }
 
-  function Cards({m,go,now}) {
-    return <><Dashboard m={m} go={go} now={now}/><Conditions m={m} now={now}/></>
+  function Brief(props) {
+    const {m,now,calendar,go,selection,loading}=props
+    useReturnFocus(React,!loading)
+    const root=useChartLanding(!loading,selection)
+    const backToBrief=()=>{
+      root.current.focus({preventScroll:true})
+      window.scrollTo({top:0,behavior:'instant'})
+    }
+    const keys=['nasdaq','vix','real','etf']
+    // Use the same verified snapshot for the headline, link and assessment.
+    const pins=new Map(loading ? [] : keys.map(key=>[key,snapshotRecord(key,m[key],now)]))
+    const asOf=bjTime(Object.values(m).find(s=>s?.snapshotAt)?.snapshotAt)
+    const verified=keys.filter(key=>pins.get(key))
+    const {summary,check}=riskContext(Object.fromEntries(verified.map(key=>[key,m[key]])),now)
+    const dates=new Set(verified.map(key=>pins.get(key).observed))
+    const stockCheck=['nasdaq','vix'].map(key=>freshness(key,m[key],now))
+    const reason=stockCheck.some(status=>!status.date) ? '纳指或 VIX 缺测，暂不合并解读。'
+      : stockCheck.every(status=>status.label==='当日参考 · 暂不比较')
+        ? '纳指与 VIX 尚无可比的收盘读数。' : check
+    const rate=pins.get('real') && freshness('real',m.real,now).usable
+    const rateChange=rate && change(m.real)
+    return <div className={loading?'deskPending':'brief'} onFocus={e=>revealFocus(e.target)}
+      ref={root} tabIndex={-1} role="region" aria-label="行情与今日研判">
+      {loading ? <HomeLoading/> : <small className="deskStamp">快照采集 · {asOf} 北京时间</small>}
+      <div className="marketStrip">
+        <div className="spotGroup"><LiveSpot/></div>
+        {!loading && <div className="facts" role="group" aria-label="日线观测与日终净额">
+          {keys.map(id=><Fact key={id} id={id} s={m[id]} record={pins.get(id)} selection={selection} now={now}/>)}
+        </div>}
+      </div>
+      {!loading && <>
+        <div className="deskLead">
+          <div className="deskAside">
+            <section className="panel assessment">
+              <div className="head row">
+                <h2><LogicIcon/>今日市场研判</h2>
+                <small>{bj(now).slice(0,10)} 北京时间{dates.size>1 && ' · 跨日参考'}</small>
+              </div>
+              <h3>{summary}</h3>
+              <p>{reason}</p>
+              <small>{rate && rateChange!=='—' ?
+                '10Y 实际利率较前次观测 '+rateChange+'。' : '日线变化以上次观测为基准。'}
+                ETF 为日终净额，不代表盘中流向。</small>
+            </section>
+            <Event now={now} calendar={calendar} go={go}/>
+          </div>
+          <Comparison {...props} backToBrief={backToBrief}/>
+        </div>
+        <div className="briefSources">
+          <Provenance m={m} now={now}/>
+          <small>标有 ↗ 的观测可追溯到对应快照。</small>
+          <a className="textlink" id="brief-archive" data-evidence="" onClick={e=>rememberLink(e)}
+            href={evidenceHref('report','',selection)}>另查日报存档 ↗</a>
+        </div>
+      </>}
+    </div>
   }
 
   function Signals({m,go,now,goldWindow:pair}) {
@@ -168,5 +277,59 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
     </section>
   }
 
-  return {HomeLoading,Brief,Cards,Factors}
+  function Flow({m,now,go}) {
+    const s=m.etf
+    const points=s?.points?.slice(-30) || []
+    const value=last(s)
+    const status=freshness('etf',s,now)
+    const recent=points.slice(-5)
+    const complete=recent.length===5 && recent.every(row=>Number.isFinite(row[1]))
+    return <section className="panel etfPanel">
+      <div className="row head">
+        <h2><FlowIcon/>现货 ETF 资金流</h2>
+        {s && <button className="textlink" onClick={()=>go('asset','etf')}>明细 ↗</button>}
+      </div>
+      {!Number.isFinite(value) ? <p>— 暂无日终净额，缺测不代表零。</p> : <>
+        <div className="row">
+          <strong className={'big '+(value>0?'pos':value<0?'neg':'')}>{signed(value,1,' M')}</strong>
+          <small>{status.period} · {status.label} · 百万美元</small>
+        </div>
+        <Chart dates={points.map(row=>row[0])} values={[points.map(row=>row[1])]}
+          labels={['ETF 日净流量']} bar h={152}/>
+        <small>{complete ? '近 5 个观测日合计　'+signed(recent.reduce((sum,row)=>sum+row[1],0),1,' 百万美元')
+          : '近 5 个观测日数据不足'}</small>
+      </>}
+    </section>
+  }
+
+  return function Home(props) {
+    const {loading,m,now,go,watch}=props
+    return <>
+      <Brief {...props}/>
+      {!loading && <>
+        <Dashboard m={m} go={go} now={now}/>
+        <Conditions m={m} now={now}/>
+        <div className="dash">
+          <News {...props} compact/>
+          <div className="stackCol">
+            <Calendar calendar={props.calendar} now={now} go={go} compact/>
+            <section className="panel"><FedWatch watch={watch}/></section>
+          </div>
+          <div className="stackCol">
+            <Flow m={m} go={go} now={now}/>
+            <section className="panel">
+              <div className="head row">
+                <h2><DerivativesIcon/>合约与清算</h2>
+                <button className="textlink" onClick={()=>go('btc')}>更多 ↗</button>
+              </div>
+              <Stats m={m} go={go} ids={['oi','funding','longliq','shortliq']}/>
+              <p className="desc">清算额为 24 小时快照，不能用来推断未来清算价格。</p>
+            </section>
+          </div>
+          <Factors {...props}/>
+        </div>
+        <Scenario m={m} go={go} compact/>
+      </>}
+    </>
+  }
 }

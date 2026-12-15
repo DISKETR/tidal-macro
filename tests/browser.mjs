@@ -28,11 +28,52 @@ const server=http.createServer((req,res)=>{
   res.setHeader('Content-Type',file==='index.html'?'text/html; charset=utf-8':'application/json')
   res.end(readFileSync(join(root,'public',file)))
 })
+// The fallback must be safe on the very first commit, even before effects
+// run or the HTTP refresh completes. Record both DOM changes and paint frames.
+async function checkFirstRender(browser,base) {
+  const page=await browser.newPage({viewport:{width:320,height:900},isMobile:true,hasTouch:true})
+  try {
+    const client=await page.context().newCDPSession(page)
+    await client.send('Emulation.setCPUThrottlingRate',{rate:5})
+    await page.clock.setFixedTime(new Date('2026-12-18T13:00:00Z'))
+    await page.route('**/*',route=>route.request().isNavigationRequest() ? route.continue() : route.abort())
+    await page.addInitScript(()=>{
+      const samples=window.homeSamples={updates:[],frames:[]}
+      function record(list) {
+        const labor=document.querySelector('[data-condition=labor] summary')
+        if (labor) list.push(labor.textContent)
+      }
+      new MutationObserver(()=>record(samples.updates)).observe(document,{childList:true,subtree:true,characterData:true})
+      function frame() {
+        record(samples.frames)
+        requestAnimationFrame(frame)
+      }
+      requestAnimationFrame(frame)
+    })
+    await page.goto(base+'#home')
+    await page.waitForFunction(()=>window.homeSamples.frames.length>=3 &&
+      window.homeSamples.frames.at(-1).includes('采集已过期'))
+    const samples=await page.evaluate(()=>window.homeSamples)
+    for (const [phase,readings] of Object.entries(samples)) {
+      assert(readings.length>0)
+      for (const text of new Set(readings)) {
+        assert.match(text,/采集已过期/,phase+' showed '+text)
+        assert.doesNotMatch(text,/分歧|相对高位|相对低位/)
+      }
+    }
+    assert.equal(new URL(page.url()).hash,'#home')
+    console.log('320px OK · embedded snapshot expired from first render, offline, 5× CPU slowdown')
+  } finally {
+    await page.close()
+  }
+}
+
 let browser
 try {
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
   const base='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
+  if (!snapshot) await checkFirstRender(browser,base)
   for(const width of [1440,390,768,320]) {
     const page=await browser.newPage({viewport:{width,height:900},isMobile:width<768,hasTouch:width<1024})
     const errors=[]

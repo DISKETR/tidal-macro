@@ -1,4 +1,3 @@
-import {pct} from '../lib/research.ts'
 import {day, freshness, newYork, previousWeekday, researchDate, utcDate, validDay, weekday} from './freshness.js'
 import {cachedAt} from './market.js'
 import {stamp} from './closed.js'
@@ -105,6 +104,14 @@ function level(history,value,minimum) {
   return {n,band,percentile}
 }
 
+// Quotes are already normalized to hundredths of an index point. Compute
+// the absolute return in basis points so ±0.995% rounds to ±1.00% equally.
+function indexReturn(prior,value) {
+  const start=Math.round(prior*100)
+  const change=Math.round(value*100)-start
+  return Math.sign(change)*Math.round(Math.abs(change)*10000/start)/100
+}
+
 // Require the exact comparison period and all intervening observations.
 // A holiday can suppress a comparison. Never substitute the prior available row.
 function movement(group,row,s,points) {
@@ -118,10 +125,9 @@ function movement(group,row,s,points) {
     if (cachedAt(s,d)) return {...baseline,gap:display(d,row)+' 缓存'}
     if (!points.has(d)) return {...baseline,gap:display(d,row)+' 缺测'}
   }
-  const delta=key==='nasdaq' ? pct(baseline.prior,value) : (value-baseline.prior)*(changeUnit==='基点'?100:1)
-  if (!Number.isFinite(delta)) return {...baseline,gap:'变化量待核实'}
-  // Classify Nasdaq on the displayed return. Remove binary noise from rate differences.
-  const change=Number(delta.toFixed(key==='nasdaq' ? 2 : 8))
+  const change=key==='nasdaq' ? indexReturn(baseline.prior,value)
+    : Number(((value-baseline.prior)*(changeUnit==='基点'?100:1)).toFixed(8))
+  if (!Number.isFinite(change)) return {...baseline,gap:'变化量待核实'}
   return {...baseline,change,direction:Math.abs(change)>=step ? Math.sign(change) : 0}
 }
 

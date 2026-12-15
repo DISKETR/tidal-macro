@@ -74,6 +74,18 @@ test('equity uses index returns and VIX points, with inclusive boundaries and ex
   assert.equal(group('equity',{nasdaq,vix}).status,'分歧 · 同降')
 })
 
+test('Nasdaq rounds exact half steps away from zero before the inclusive 1% cutoff',()=>{
+  const movement=end=>observe('nasdaq',sample('nasdaq',monday,[20000,20000,20000,20000,20000,end]))
+  for (const sign of [1,-1]) {
+    const boundary=movement(20000+sign*199) // ±0.995%
+    assert.equal(boundary.change,sign)
+    assert.equal(boundary.direction,sign)
+    const smaller=movement(20000+sign*198.99)
+    assert.equal(smaller.change,sign*0.99)
+    assert.equal(smaller.direction,0)
+  }
+})
+
 test('basis points, percentage points, payroll increments and balances have separate thresholds',()=>{
   const us10y=sample('us10y',monday,[4,4,4,4,4,4.05])
   const real=sample('real',monday,[-0.5,-0.5,-0.5,-0.5,-0.5,-0.55])

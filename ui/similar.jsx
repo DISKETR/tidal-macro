@@ -2,17 +2,18 @@ import {fmt,signed} from '../lib/research.ts'
 import {analogs,factors,horizons} from './analogs.js'
 import {day,utcDate,validDay,previousWeekday,bjTime} from './freshness.js'
 
-const reading=(value,i)=>factors[i].points ? fmt(value)+' 点' : i===2 ? fmt(value)+'%' : signed(value)
+const reading=(value,i)=>factors[i].points ? fmt(value)+' 点' : i===2 ? fmt(value)+'%'
+  : signed(value,2,factors[i].spread?' 个百分点':'%')
 const difference=g=>signed(g.delta,2,factors[g.i].points?' 点':' 个百分点')
 const tint=x=>x===0 ? '' : x>0 ? 'pos' : 'neg'
 
 export function createSimilar({React}) {
-  function Method({result,btcOnly}) {
+  function Method({result,btcOnly,relative}) {
     const {target,inputs}=result
     return <details className="matchMethod">
       <summary>查看来源、覆盖范围和匹配规则</summary>
-      <p>行情采用 Yahoo Finance 的日线 Close。观测日期按 BTC 的 UTC 日和美股当地交易日记录，两者收盘时刻不同。
-        仅用已结束的 UTC 日。纳指与 VIX 的末次报价须分别达到纽约时间 16:00、16:15，或只取更早的交易日。
+      <p>行情采用 Yahoo Finance 的日线 Close。观测日期按 {relative?'BTC、ETH':'BTC'} 的 UTC 日和美股当地交易日记录，两者收盘时刻不同。
+        仅用已结束的 UTC 日。{relative?'纳指、标普 500':'纳指'}与 VIX 的末次报价须分别达到纽约时间 16:00、16:15，或只取更早的交易日。
         以下时刻为这份快照的来源及采集时间（北京），旧快照无法逐日证明收盘。若来源缺行，可能沿用上次盘中尾值，供应商也可能更正历史价格。</p>
       <ul className="matchSources">
         {inputs.map(s=>{
@@ -28,14 +29,38 @@ export function createSimilar({React}) {
       <ol>
         <li>BTC/USD 要求连续 8 个正数日收盘价，1 日和 7 日涨跌均为简单收益率。波动为 7 个单日收益的总体标准差，未年化。
           {!btcOnly && 'VIX 使用当日点位，纳指使用相对前一工作日的涨跌（周一对周五）。缺少当日或前一工作日所需点位则跳过，不跨节假日补值。'}</li>
+        {relative && <li>“相对强弱”保留前五项，另加两项：一是 ETH/USD 除以 BTC/USD 所得比价的 7 日涨跌，
+          要求两者在同一段连续 8 个 UTC 日均有收盘价，不是交易所 ETH/BTC 报价。二是纳指单期涨跌幅减去标普 500
+          同期涨跌幅，单位为百分点。两指数起止日期必须一致，任一项缺失就排除该日。</li>}
         <li>每个候选日只用其前 365 个自然日内的完整观测，至少 {btcOnly?300:180} 组，任一项恒定则跳过。
           将候选值和查询值分别放入这同一组数据求百分位，等值计半。两者的百分位差按绝对值计算。</li>
         <li>为区分极端值，每项差距取百分位差与“40 × 原值绝对差 ÷ 上限”中的较大值。
-          上限为{factors.slice(0,btcOnly?3:5).map(f=>f.name+' '+f.cap+(f.points?' 点':' 个百分点')).join('、')}。
+          上限为{factors.slice(0,btcOnly?3:relative?7:5).map(f=>f.name+' '+f.cap+(f.points?' 点':' 个百分点')).join('、')}。
           各项等权，相似度为 100 减平均差距。BTC 单日方向须相同，每项差距不超过 40，相似度至少 80 分。阈值只用于描述性筛选。</li>
         <li>按相似度从高到低保留，平分取较早日期。案例之间及与查询日相隔至少 38 个自然日，
           使前 7 天到后 30 天区间互不重叠。归一化历史可能共享，样本并非相互独立。最多保留 10 个案例。</li>
       </ol>
+    </details>
+  }
+
+  function Sensitivity({result,update}) {
+    const {comparison,target,rows}=result
+    const {original,paired,shared,added,removed}=comparison
+    const dates=values=>values.join('、') || '无'
+    const counts=group=>group.first+' 至 '+target.date+' · 可用 '+group.available+' 日，间隔足够 '+group.eligible+
+      ' 日，可比 '+group.compared+' 日，达标 '+group.qualified+' 日，展示 '+group.dates.length+' 例'
+    return <details className="matchMethod matchSensitivity">
+      <summary>同日对照 · 原 5 项 {original.dates.length} 例 → 相对强弱 7 项 {rows.length} 例，重合 {shared.length} 例</summary>
+      <p>以 {target.date} 为共同查询日。先看额外数据要求怎样改变样本，再在同一批完整日期上比较两套条件。
+        筛选按各自的分位、等权得分和去重顺序独立完成，结果不一定是原列表的子集。</p>
+      <ol>
+        <li>原 5 项（BTC 与美股）　{counts(original)}</li>
+        <li>共同日期，仅计 5 项　{counts(paired)}。入选：{dates(paired.dates)}。</li>
+        <li>共同日期，计 7 项　{counts({...result,dates:rows})}</li>
+      </ol>
+      <p>与原 5 项相比，重合：{dates(shared)}。新增：{dates(added)}。不再入选：{dates(removed)}。</p>
+      <button className="textlink" onClick={()=>update({relative:false,matchDate:target.date})}>
+        在同一日查看原 5 项 →</button>
     </details>
   }
 
@@ -68,10 +93,11 @@ export function createSimilar({React}) {
     </section>
   }
 
-  function CaseRow({row,target,rank,go,btcOnly}) {
+  function CaseRow({row,target,rank,go,btcOnly,relative}) {
     const ordered=[...row.gaps].sort((a,b)=>a.gap-b.gap)
     const close=ordered[0],far=ordered.at(-1)
     const assets=btcOnly ? ['btc'] : ['btc','nasdaq','vix']
+    if (relative) assets.push('eth','spx')
     return <details className="matchRow" data-date={row.date}>
       <summary>
         <span className="matchStamp"><small>{String(rank).padStart(2,'0')}</small> <b>{row.date}</b>
@@ -90,6 +116,8 @@ export function createSimilar({React}) {
       <div className="matchDetail">
         <p>BTC/USD 收盘 {fmt(row.price)}。候选参考期 {utcDate(row.t-365*day)} 至 {utcDate(row.t-day)}，有效 {row.n} 组。
           {!btcOnly && <>纳指比较日 {previousWeekday(row.date)}。</>}原值差按候选减查询计算。</p>
+        {relative && <p>同一候选日和参照样本，仅计前 5 项的相似度为 {fmt(100-row.gaps.slice(0,5).reduce((sum,g)=>sum+g.gap,0)/5,1)} 分。
+          这不是原模式独立筛选后的名次。</p>}
         <ul className="gapList">
           {row.gaps.map(g=><li key={g.i}>
             <b>{factors[g.i].name}</b>
@@ -111,8 +139,8 @@ export function createSimilar({React}) {
   }
 
   return function Similar({m,now,selection,go,update}) {
-    const {btcOnly=false,matchDate}=selection
-    const result=React.useMemo(()=>analogs(m,now,{btcOnly,matchDate}),[m,now,btcOnly,matchDate])
+    const {btcOnly=false,relative=false,matchDate}=selection
+    const result=React.useMemo(()=>analogs(m,now,{btcOnly,relative,matchDate}),[m,now,btcOnly,relative,matchDate])
     const {first,available,target,issue,rows,distributions,eligible,compared,qualified}=result
     const date=matchDate ?? target?.date
     return <div className="matches">
@@ -123,8 +151,9 @@ export function createSimilar({React}) {
         </div>
         <div className="wrap matchFilters">
           <div className="seg">
-            <button aria-pressed={!btcOnly} onClick={()=>update({btcOnly:false})}>BTC 与美股</button>
-            <button aria-pressed={btcOnly} onClick={()=>update({btcOnly:true})}>仅 BTC</button>
+            <button aria-pressed={!btcOnly && !relative} onClick={()=>update({btcOnly:false,relative:false})}>BTC 与美股</button>
+            <button aria-pressed={btcOnly} onClick={()=>update({btcOnly:true,relative:false})}>仅 BTC</button>
+            <button aria-pressed={relative} onClick={()=>update({btcOnly:false,relative:true})}>相对强弱</button>
           </div>
           <form key={date} onSubmit={e=>{
             e.preventDefault()
@@ -139,8 +168,9 @@ export function createSimilar({React}) {
             }}>最近完整日</button>
           </form>
         </div>
+        {relative && <p>在“BTC 与美股”基础上，加入 ETH 相对 BTC 的 7 日表现和纳指跑赢或跑输标普 500 的幅度。</p>}
         {issue ? <p role="status" className="matchWarning">{issue}。请检查来源或选择其他已收盘日期。
-          {!btcOnly && '若美股休市或资料不足，可手动切换到仅 BTC。'}</p> : <>
+          {relative ? '此模式需要 BTC、ETH、纳指、标普 500 和 VIX 全部可用，不自动删减因子。' : !btcOnly && '若美股休市或资料不足，可手动切换到仅 BTC。'}</p> : <>
           <div className="matchAnchor">
             <span>{target.date} · BTC/USD 收盘 <b>{fmt(target.price)}</b></span>
             <small>{matchDate?'指定日期':'最近完整日'} · 截至 {utcDate(target.t+day)} 08:00 北京时间
@@ -153,13 +183,14 @@ export function createSimilar({React}) {
           <p className="matchCounts">从 {first} 至 {target.date} 共 {available} 个可用日。间隔足够的 {eligible} 日中，
             {compared} 日有可比分位，{qualified} 日满足条件，去重后展示 <b>{rows.length} 例</b>。</p>
         </>}
-        <Method result={result} btcOnly={btcOnly}/>
+        {result.comparison && <Sensitivity result={result} update={update}/>}
+        <Method result={result} btcOnly={btcOnly} relative={relative}/>
       </section>
       {target && (rows.length ? <>
         <Distribution distributions={distributions}/>
-        <section className="panel matchCases" key={target.date+btcOnly}>
+        <section className="panel matchCases" key={target.date+btcOnly+relative}>
           <div className="row head"><h2>相似案例 · {rows.length}</h2><small>按相似度排列 · 展开核对差异和回撤</small></div>
-          {rows.map((row,i)=><CaseRow key={row.date} row={row} target={target} rank={i+1} go={go} btcOnly={btcOnly}/>)}
+          {rows.map((row,i)=><CaseRow key={row.date} row={row} target={target} rank={i+1} go={go} btcOnly={btcOnly} relative={relative}/>)}
         </section>
       </> : <section className="panel">
         <h2>{compared?'没有达到门槛的相似案例':'历史样本不足'}</h2>

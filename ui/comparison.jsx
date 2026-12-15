@@ -1,4 +1,6 @@
 import {createSectors} from './sectorView.jsx'
+import {detailAxes} from './chartWindow.js'
+import {revealFocus} from './focus.js'
 import {common, pct, fmt, signed, names, palette} from '../lib/research.ts'
 import {ranges, windows, visibleAssets, paired, rangeSuggestion, metricMode, removeAsset, throughDate} from './state.js'
 
@@ -55,7 +57,32 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     </section>
   }
 
-  function Regular({m:market, full, go, selection:state, update}) {
+  // The cursor reads the same plotted rows, not a second calendar join or
+  // a recalculation from the chosen day. Re-anchor to a date on refresh.
+  function DailyReader({data,mixed}) {
+    const {dates,values,labels,colors}=data
+    const [chosen,setChosen]=React.useState(null)
+    const selected=chosen===null ? -1 : dates.indexOf(chosen)
+    const index=selected<0 ? dates.length-1 : selected
+    const date=dates[index]
+    return <details className="dailyReader">
+      <summary>逐日读数</summary>
+      <div className="readerLine">
+        <time dateTime={date}>{date}</time>
+        <input type="range" min="0" max={dates.length-1} value={index} aria-label="选择图表观测日"
+          aria-valuetext={date} onChange={e=>setChosen(dates[+e.target.value])}/>
+      </div>
+      <div className="readerData" aria-live="polite" aria-atomic="true">
+        {labels.map((label,i)=><div key={i}>
+          <span><i style={{background:colors[i]}}/>{label}</span>
+          <b>{signed(values[i][index],mixed?3:4,mixed?'σ':'%')}</b>
+        </div>)}
+      </div>
+      <small>{mixed?'标准分按整个区间计算。':'累计涨跌以 '+dates[0]+' 为基准。'}拖动或用方向键逐日查看，不改变图表区间。</small>
+    </details>
+  }
+
+  function Regular({m:market, full, go, selection:state, update, backToBrief, query}) {
     const [marks, setMarks] = React.useState(!!full)
     const [detail,setDetail]=React.useState(null)
     const activePeriod=React.useRef(null)
@@ -87,18 +114,22 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
       })
     }
     return <>
-      <section className="panel compare">
+      <section className="panel compare" tabIndex={-1} aria-label="多资产联动图表" onFocus={e=>revealFocus(e.target)}>
         <div className="row head">
           <h2><CompareIcon/>多资产联动</h2>
-          <button className="textlink" onClick={()=>go('cross','sectors')}>美股行业对照 ↗</button>
+          {backToBrief && query && <button className="textlink backToBrief" onClick={backToBrief}>回到研判 ↑</button>}
           {dates.length>=2 && <button className="expandChart" aria-haspopup="dialog" onClick={e=>{
             e.currentTarget.focus({preventScroll:true})
-            setDetail({...plotted,mixed,marks})
+            setDetail({...plotted,mixed,marks,raw:values})
           }}>放大图表</button>}
           <div className="seg">
             {[...ranges].map(([n,label]) => (full || n <= 365 || days === n) &&
               <button key={n} ref={days===n ? activePeriod : null} aria-pressed={days===n} onClick={()=>update({days:n})}>{label}</button>)}
           </div>
+        </div>
+        <div className="chartBasis">
+          <span>{mixed ? '区间标准分（σ）' : '区间累计涨跌幅'} · {dates.length} 个共同观测日</span>
+          {dates.length>1 && <span>{dates[0]} 至 {dates.at(-1)} · {mixed?'全段标准化':'首日为基准'}</span>}
         </div>
         {through && <div className="wrap cutoff">
           <small>比较截止日 {through} · 只使用当日及以前的观测</small>
@@ -134,14 +165,16 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
             </select>
           </label>}
         </div>
-        <Chart {...plotted} unit={mixed ? '' : '%'} h={full ? 320 : 247} marks={marks}/>
+        <Chart {...plotted} unit={mixed ? 'σ' : '%'} h={full ? 320 : 'clamp(208px,21vw,312px)'} marks={marks}
+          axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={v=>signed(v,mixed?3:4,mixed?'σ':'%')}/>
         {detail && <ChartDialog data={detail} close={()=>setDetail(null)}/>}
         <div className="row foot matchLinks">
           <button className="textlink" onClick={()=>go('replay','similar',{matchDate:through})}>历史相似行情 ↗</button>
-          <small>{mixed ? '区间标准分（σ）' : '区间累计涨跌幅'} · {dates.length} 个共同观测日</small>
+          <button className="textlink" onClick={()=>go('cross','sectors')}>美股行业对照 ↗</button>
           {full ? <label><input type="checkbox" checked={marks} onChange={()=>setMarks(!marks)}/> 事件标记</label>
             : <button className="textlink" onClick={()=>go('cross')}>相关性分析 ↗</button>}
         </div>
+        {dates.length>1 && <DailyReader data={plotted} mixed={mixed}/>}
         {full && <details><summary>数据来源与频率</summary>{through && <small>下列时间为数据源最近更新，图表按上方截止日截取。</small>}{visible.map(key=><Source key={key} m={market} id={key}/>)}</details>}
       </section>
       {full && (pair.length===2 ? <Correlation pair={pair} series={series} name={name} state={state} update={update}/>

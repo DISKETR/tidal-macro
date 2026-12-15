@@ -80,7 +80,9 @@ export async function checkHeadlines(browser,base,news,clock) {
     await page.waitForURL(detailUrl)
     await summary.waitFor()
     // Keep the same dateline, URL and stale cached translation, replace raw only.
-    await page.route('**/store/news.json',r=>r.fulfill({json:{...news,items:[{...item,raw:revised}]}}))
+    const enforcement={...item,source:'SEC',topic:'sec',score:1,
+      url:'https://example.org/sec/charges',raw:"SEC Charges Co-Founders, Former CFO, and Tennessee-Based Whiskey Company Uncle Nearest for Fraudulently Inflating Millions of Dollars of Revenue to Attract Private Investors"}
+    await page.route('**/store/news.json',r=>r.fulfill({json:{...news,items:[{...item,raw:revised},enforcement]}}))
     await page.reload()
     await story.getByText(revised,{exact:true}).waitFor()
     assert.equal(await source.getAttribute('href'),item.url)
@@ -90,6 +92,18 @@ export async function checkHeadlines(browser,base,news,clock) {
     await query.fill('did not collect')
     await page.locator('.newsline').filter({hasText:revised}).waitFor()
     assert.equal(await row.count(),0)
+    await fits()
+    for (const term of ['虚增数百万美元','Former CFO','首席财务官']) {
+      await query.fill(term)
+      await page.locator('.newsline').filter({hasText:'Uncle Nearest'}).waitFor()
+    }
+    await page.locator('.newsline').filter({hasText:'Uncle Nearest'}).tap()
+    await summary.waitFor()
+    assert.match(await story.locator('h1').innerText(),/美国证监会指控.*前首席财务官.*虚增数百万美元/)
+    assert.match(await story.innerText(),/全文待核验/)
+    assert.equal(await source.getAttribute('href'),enforcement.url)
+    await summary.tap()
+    assert.equal(await story.locator('p[lang=en]').innerText(),enforcement.raw)
     await fits()
     assert.deepEqual(errors,[])
     console.log(browser.browserType().name()+' 320×280 OK · title, original, terms, keyboard, source, dateline and same-URL correction')

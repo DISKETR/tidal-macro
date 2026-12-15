@@ -5,12 +5,14 @@ import {join} from 'node:path'
 import {chromium,webkit} from 'playwright'
 import {checkTouch} from './touch.browser.mjs'
 import {checkStudy} from './study.browser.mjs'
+import {checkRelative} from './relative.browser.mjs'
 import {checkStartup} from './loading.browser.mjs'
 import {checkGoldDollar} from './goldDollar.browser.mjs'
 import {checkHeadlines} from './headlines.browser.mjs'
 import {checkEvidence} from './evidence.browser.mjs'
 import {checkReplayControls} from './replay.browser.mjs'
 import {site} from './site.mjs'
+import {checkDesk} from './desk.browser.mjs'
 import {checkDashboard,checkBoardFallbacks} from './dashboard.browser.mjs'
 import {observations, riskContext} from '../ui/insights.js'
 import {readMarketSeries} from '../ui/market.js'
@@ -86,12 +88,14 @@ try {
     : await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
   const base='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
   await checkStudy(browser,base)
+  await checkRelative(browser,base)
   await checkStartup(browser,base,root,market,snapshot)
   await checkHeadlines(browser,base,read('news'),clock)
   await checkTouch(browser,base,market,reports,clock)
   await checkReplayControls(browser,base,clock)
   await checkEvidence(browser,base,market,reports,clock)
   await checkGoldDollar(browser,base,market)
+  await checkDesk(browser,base,market)
   if (!snapshot && !touchOnly) {
     await checkFirstRender(browser,base)
     await checkBoardFallbacks(browser,base,market,clock)

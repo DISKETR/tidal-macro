@@ -6,6 +6,7 @@ import {revealFocus} from './focus.js'
 import {bj} from '../lib/events.ts'
 import {readMarketSeries} from './market.js'
 import {createHome} from './home.jsx'
+import {createNavigation} from './navigation.jsx'
 import {createStudy} from './study.jsx'
 import {observeGoldDollar,currentGoldDollar,interruptGoldDollar} from './goldDollar.js'
 import {createRouter, replayAxis} from './state.js'
@@ -19,7 +20,6 @@ export {events} from '../lib/events.ts'
 // chart renderer, source links and the exact calendar / replay catalog.
 export function createViews(api) {
   const {React, pages} = api
-  const {HomeLoading,Brief,Cards,Factors} = createHome(api)
   const offline=()=>location.protocol==='file:' || navigator.onLine===false
   function useMarketSeries(snapshot) {
     const [view,save]=React.useState(null)
@@ -113,6 +113,8 @@ export function createViews(api) {
   const {Search,ChartDialog,Modal} = createDialogs(api)
   const Comparison = createComparison({...api,ChartDialog})
   const Calendar = createCalendar(api)
+  const Home=createHome({...api,Comparison,Calendar})
+  const Navigation=createNavigation({...api,Modal})
   const evidence=createEvidence(api)
   const Report=createReport(api,evidence)
 
@@ -147,6 +149,6 @@ export function createViews(api) {
     </section>
   }
 
-  return {Search, HomeLoading, useMarketSeries, useRoute, Comparison, Calendar, Headline, Brief, Cards, Factors,
+  return {Search, Navigation, Home, useMarketSeries, useRoute, Comparison, Calendar, Headline,
     ...createStudy(React),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

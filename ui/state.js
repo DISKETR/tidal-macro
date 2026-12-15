@@ -19,6 +19,7 @@ export function comparisonState(page, focus, query, series) {
   const valid = key => Object.hasOwn(series, key) && series[key]?.points?.length > 0
   const q = new URLSearchParams(query)
   const through = q.get('through')
+  const span = Number(q.get('span'))
   const days = Number(q.get('days'))
   const window = Number(q.get('window'))
   const lag = Number(q.get('lag'))
@@ -29,6 +30,8 @@ export function comparisonState(page, focus, query, series) {
   const assets = selected.length ? selected : defaults.filter(valid)
   const hidden = unique((q.get('hidden') || '').split(',').filter(key => assets.includes(key)))
   return {
+    ...([5,60,240,1440,10080].includes(span) ? {span} : {}),
+    ...(q.get('hypothesis')==='lower' ? {lower:true} : {}),
     ...(validDay(through) ? {through} : {}),
     days: ranges.has(days) ? days : page === 'cross' ? 365 : 90,
     assets,
@@ -47,6 +50,10 @@ export function routeHash(page, focus, state) {
     if (state.hidden.length) q.set('hidden', state.hidden.join(','))
     if (state.window !== 20) q.set('window', state.window)
     if (state.lag) q.set('lag', state.lag)
+    if (['graph','replay','calendar'].includes(page)) {
+      if (state.span) q.set('span',state.span)
+      if (state.lower) q.set('hypothesis','lower')
+    }
   }
   return '#' + page + (focus ? '/' + encodeURIComponent(focus) : '') + (q.size ? '?' + q : '')
 }

@@ -42,8 +42,6 @@
 .agenda .row .wide { min-width:125px }
 .agenda .stars { white-space:normal }
 .agenda .num { margin-left:auto }
-.audit { padding:16px 0; border-top:1px solid var(--line) }
-.audit li { display:grid; grid-template-columns:1fr 80px 2fr; gap:8px; padding:10px 0; border-bottom:1px solid var(--line) }
 @media (max-width:920px){
   .briefGrid { grid-template-columns:1fr 1fr }
   .briefGrid>div:last-child { grid-column:1/-1; border:0; padding:0 }
@@ -56,8 +54,6 @@
   .marketCards .tile, .marketCards .tile:nth-child(-n+2) { grid-column:span 1 }
   .briefGrid { grid-template-columns:1fr }
   .briefGrid>div+div { padding:8px 0 0; border-left:0; border-top:1px solid var(--line) }
-  .audit li { grid-template-columns:1fr auto }
-  .audit small { grid-column:1/-1 }
   .newsline { grid-template-columns:46px minmax(0,1fr) auto }
   .panel select { max-width:100% }
   .panel .row .wide { min-width:116px }
@@ -99,3 +95,58 @@
   .observation, .brief summary, .signals summary { min-height:36px }
   .observation { padding:4px 0 }
 }
+
+.agenda article[aria-current=true] { border-left:2px solid var(--teal); padding-left:12px }
+.casePage { display:grid; gap:16px; min-width:0 }
+.casePage>.panel { min-width:0; overflow-wrap:anywhere }
+.casePage .row, .casePage .head, .casePage .seg { flex-wrap:wrap; gap:8px }
+.casePage .head select, .historical select { max-width:100%; min-height:36px }
+.casePage .prior { display:grid; grid-template-columns:1.6fr 1fr; gap:16px; padding:16px; margin:16px 0; border-radius:9px; background:#142632 }
+.casePage .prior p { margin:4px 0 }
+.casePage .prior strong { display:block; font-size:23px; color:var(--teal) }
+.casePage .prior b { color:#e9f2fa }
+.casePage .interval, .casePage .actions { margin:14px 0 }
+.casePage .actions button { min-height:38px; margin:0 }
+.casePage .hypothesis { margin:16px 0 }
+.hypothesis fieldset { margin:0; border:0; padding:0 }
+.hypothesis legend { color:#c8d5e2; font-size:14px; padding:0 }
+.hypothesis label { display:inline-flex; align-items:center; padding-right:16px; min-height:36px; gap:4px }
+.hypothesis input { accent-color:var(--teal) }
+.hypothesis .memo { margin:6px 0; width:100%; min-height:70px }
+.hypPath { list-style:none; display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); margin:14px 0; padding:0; gap:6px }
+.hypPath li { background:#10252c; border:1px solid #26434a; border-radius:7px; padding:12px 9px }
+.hypPath b,.hypPath button { display:block; font-size:14px; margin-top:5px }
+.casePage .pending { color:#efc87e }
+.casePage .results [aria-current=true] { box-shadow:inset 0 0 0 1px var(--teal); border-radius:7px }
+.casePage .audit { padding:20px; margin:0 }
+.audit ol { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; padding:0; list-style:none }
+.casePage .audit li { display:flex; flex-direction:column; align-items:stretch; gap:5px; padding:14px; border:1px solid var(--line); border-radius:10px; min-width:0 }
+.audit li .row { justify-content:space-between; font-size:15px }
+.audit dd,.audit dt,.audit dl,.audit li p { margin:0 }
+.audit dl { display:grid; grid-template-columns:6em 1fr; gap:5px; margin:6px 0; background:#122430; padding:10px; font-size:14px; font-variant-numeric:tabular-nums }
+.audit dt { color:var(--mt) }
+.audit .sources { margin-top:auto; padding-top:5px }
+.audit .control { border-left:2px solid var(--teal); background:#122430; padding:12px }
+.audit .control p { margin:6px 0 }
+.casePage .sources { gap:6px 16px }
+.casePage .textlink { white-space:normal; text-align:left }
+@media(max-width:1100px) {
+  .hypPath { grid-template-columns:repeat(3,minmax(0,1fr)) }
+}
+@media(max-width:800px) {
+  .audit ol { grid-template-columns:1fr }
+  .casePage .audit { padding:14px }
+}
+@media(max-width:620px) {
+  .casePage .prior { grid-template-columns:1fr; gap:10px; padding:12px }
+  .casePage .prior>div+div { border-top:1px solid var(--line); padding-top:8px }
+  .hypPath { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .casePage .audit li { padding:10px }
+  .audit dl { grid-template-columns:1fr; padding:8px }
+  .casePage .interval .seg { gap:2px }
+  .casePage .results { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+
+.hypPath button { min-height:32px; text-decoration:underline; text-underline-offset:3px }
+.casePage .picked { color:var(--teal) }
+.casePage .audit li:focus { outline:2px solid var(--teal); outline-offset:2px }

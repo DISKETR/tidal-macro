@@ -35,6 +35,7 @@ export function comparisonState(page, focus, query, series) {
     ...(page==='cross' && focus==='sectors' ? sectorOptions(q) : {}),
     ...(page==='replay' && focus==='similar' && q.has('date') ? {matchDate:q.get('date')} : {}),
     ...(page==='replay' && focus==='similar' && q.get('mode')==='btc' ? {btcOnly:true} : {}),
+    ...(page==='replay' && focus==='similar' && q.get('mode')==='relative' ? {relative:true} : {}),
     ...([5,60,240,1440,10080].includes(span) ? {span} : {}),
     ...(q.get('hypothesis')==='lower' ? {lower:true} : {}),
     ...(validDay(through) ? {through} : {}),
@@ -62,6 +63,7 @@ export function routeHash(page, focus, state) {
     } else if (page==='replay' && focus==='similar') {
       if (state.matchDate!=null) q.set('date',state.matchDate)
       if (state.btcOnly) q.set('mode','btc')
+      else if (state.relative) q.set('mode','relative')
     } else if (['graph','replay','calendar'].includes(page)) {
       if (state.span) q.set('span',state.span)
       if (state.lower) q.set('hypothesis','lower')

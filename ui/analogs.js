@@ -12,6 +12,8 @@ export const factors = [
   {name:'7 日波动', cap:2},
   {name:'VIX', cap:8, points:true},
   {name:'纳指单期', cap:2},
+  {name:'ETH/BTC 7 日', cap:6},
+  {name:'纳指超额', cap:1.5, spread:true},
 ]
 const mean = xs => xs.reduce((sum,x)=>sum+x,0)/xs.length
 
@@ -32,6 +34,19 @@ export function featureAt({btc,vix,nasdaq},t,btcOnly) {
     values.push(vix.get(t),move(nasdaq.get(previous),nasdaq.get(t)))
   }
   return values.every(Number.isFinite) ? {t,date,values,price:btc.get(t)} : null
+}
+
+// Cross-rates use matching UTC closes, never an intraday ETH/BTC trade.
+// The two price indices use the exact same New York sessions. A missing
+// input removes this day from the joint pool, not a dimension of its score.
+export function addRelative(row,{btc,eth,spx}) {
+  const {t,date,values}=row
+  const start=t-lookback*day
+  for (let d=start;d<=t;d+=day) if (!eth.has(d)) return null
+  const ratio=move(eth.get(start)/btc.get(start),eth.get(t)/btc.get(t))
+  const spread=values[4]-move(spx.get(Date.parse(previousWeekday(date))),spx.get(t))
+  if (!Number.isFinite(ratio) || !Number.isFinite(spread)) return null
+  return {...row,values:[...values,ratio,spread]}
 }
 
 // Map BOTH raw vectors onto the same empirical distribution strictly
@@ -101,28 +116,56 @@ export function distribution(rows,days) {
     worst:Math.max(...observations.map(o=>o.drawdown))}
 }
 
-export function analogs(series,now,{matchDate,btcOnly=false}={}) {
+function select(history,target) {
+  const eligible=history.filter(row=>row.t+separation*day<=target.t)
+  const compared=eligible.map(row=>compareDay(row,target,eligible)).filter(Boolean)
+  return {rows:nonOverlapping(compared),eligible:eligible.length,compared:compared.length,
+    qualified:compared.filter(row=>row.qualifies).length}
+}
+
+// Recompute the five-factor baseline at the *same* anchor rather than
+// comparing with the potentially newer latest day of another model. A
+// second control changes only the joint pool, including its past ranks.
+function sensitivity(standard,joint,target,selected) {
+  const days=new Set(joint.map(row=>row.t))
+  const all=standard.filter(row=>row.t<=target.t)
+  const anchor=all.at(-1)
+  function baseline(history) {
+    const {rows,...counts}=select(history,anchor)
+    return {...counts,first:history[0].date,available:history.length,
+      dates:rows.map(row=>row.date)}
+  }
+  const original=baseline(all)
+  const paired=all.length===days.size ? original : baseline(all.filter(row=>days.has(row.t)))
+  const dates=selected.map(row=>row.date)
+  return {original,paired,shared:dates.filter(date=>original.dates.includes(date)),
+    added:dates.filter(date=>!original.dates.includes(date)),
+    removed:original.dates.filter(date=>!dates.includes(date))}
+}
+
+export function analogs(series,now,{matchDate,btcOnly=false,relative=false}={}) {
   const invalid=matchDate!=null && !validDay(matchDate)
   const end=invalid ? NaN : Math.min(now,matchDate ? Date.parse(matchDate)+day : now)
+  if (btcOnly && relative) return {inputs:[],rows:[],issue:'匹配模式冲突，请重新选择'}
   const keys=btcOnly ? ['btc'] : ['btc','vix','nasdaq']
+  if (relative) keys.push('eth','spx')
   const inputs=keys.map(key=>dailyPrices(key,series[key],end))
   const prices=Object.fromEntries(inputs.map(s=>[s.key,s.prices]))
-  const history=[...prices.btc.keys()].sort((a,b)=>a-b)
+  const standard=[...prices.btc.keys()].sort((a,b)=>a-b)
     .map(t=>featureAt(prices,t,btcOnly)).filter(Boolean)
+  const history=relative ? standard.map(row=>addRelative(row,prices)).filter(Boolean) : standard
   const target=matchDate!=null ? history.find(r=>r.date===matchDate) : history.at(-1)
   const base={inputs,first:history[0]?.date,available:history.length,target,rows:[]}
   if (invalid) return {...base,issue:'查询日格式无效'}
   const problems=inputs.filter(s=>s.issue).map(s=>s.symbol+' · '+s.issue)
   if (problems.length) return {...base,issue:'数据源或时间未通过核验（'+problems.join('，')+'）'}
   if (!target) return {...base,issue:'查询日尚未收盘、缺测或不满足连续观测要求'}
-  const eligible=history.filter(row=>row.t+separation*day<=target.t)
-  const compared=eligible.map(row=>compareDay(row,target,eligible)).filter(Boolean)
-  const selected=nonOverlapping(compared)
+  const {rows:selected,...counts}=select(history,target)
+  const comparison=relative ? sensitivity(standard,history,target,selected) : null
   // Only read forward returns once the ranking and exclusions are final.
   // Incomplete outcomes keep their slots, but not their window denominators.
   const rows=selected.map(row=>({...row,outcomes:Object.fromEntries(horizons.map(days=>
     [days,outcome(prices.btc,row.t,days,target.t)]))}))
-  return {...base,rows,eligible:eligible.length,compared:compared.length,
-    qualified:compared.filter(row=>row.qualifies).length,
+  return {...base,rows,...counts,...(comparison ? {comparison} : {}),
     distributions:horizons.map(days=>distribution(rows,days))}
 }

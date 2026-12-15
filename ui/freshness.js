@@ -36,6 +36,30 @@ const sessionKeys = ['nasdaq','spx','vix','us10y','us2y','real']
 // New York regular-session thresholds. VIX dissemination runs 15 minutes longer.
 export const closeMinutes = {nasdaq:16*60, spx:16*60, vix:16*60+15}
 
+// Only the final-flow evidence path uses this bounded NYSE closure list.
+// See README for the official calendars and the 2025 day of mourning.
+// Retain the conservative 17:00 ET cutoff even on early-close days.
+const closures={
+  2024:'01-01 01-15 02-19 03-29 05-27 06-19 07-04 09-02 11-28 12-25',
+  2025:'01-01 01-09 01-20 02-17 04-18 05-26 06-19 07-04 09-01 11-27 12-25',
+  2026:'01-01 01-19 02-16 04-03 05-25 06-19 07-03 09-07 11-26 12-25',
+  2027:'01-01 01-18 02-15 03-26 05-31 06-18 07-05 09-06 11-25 12-24',
+  2028:'01-17 02-21 04-14 05-29 06-19 07-04 09-04 11-23 12-25',
+}
+
+export function flowIssue(s,now) {
+  const date=s?.points?.at(-1)?.[0]
+  if (!validDay(date) || date<'2024-01-11' || !weekday(date)) return '交易日待核实'
+  const holidays=closures[date.slice(0,4)]
+  if (!holidays || holidays.includes(date.slice(5))) return '交易日待核实'
+  const collected=timed(s.retrievedAt) ? Date.parse(s.retrievedAt) : NaN
+  const batch=s.snapshotAt===undefined ? now : timed(s.snapshotAt) ? Date.parse(s.snapshotAt) : NaN
+  // Waiting or reusing a cache cannot turn a morning reading into a final.
+  if (!(collected<=batch && batch<=now) || date>researchDate(collected) ||
+      (s.asOf!==undefined && s.asOf!==date)) return '披露时间待核实'
+  return ''
+}
+
 // Keep the period, source quote and retrieval timestamps independent. A
 // successful fetch must never promote an older observation to today's value.
 export function freshness(key, s, now) {
@@ -44,11 +68,13 @@ export function freshness(key, s, now) {
   const fallback = cachedAt(s,date) ? '缓存 · ' : cachedAt(s,s?.points?.at(-2)?.[0]) ? '前值缓存 · ' : ''
   const monthly = frequency==='月度'
   const isFlow = key==='etf' || key.endsWith('Flow')
+  const pendingFlow = isFlow && flowIssue(s,now)
   const period = !validDay(date) ? '日期未收录' : monthly ? '统计月 '+date.slice(0,7)
-    : isFlow ? '已披露交易日 '+date : frequency==='周度' ? '周度观测 '+date : date
+    : isFlow ? (pendingFlow?'待核实日期 ':'已披露交易日 ')+date : frequency==='周度' ? '周度观测 '+date : date
   const status = (label,usable=false) => ({date,period,usable:usable && !fallback,
     label:fallback+label})
   if (!Number.isFinite(value) || !validDay(date)) return status('缺测')
+  if (pendingFlow) return status(pendingFlow)
   const sourceTime = timed(asOf) ? Date.parse(asOf) : null
   const collected = timed(retrievedAt) ? Date.parse(retrievedAt) : null
   if (Date.parse(date)>now || sourceTime>now || collected>now ||
@@ -62,8 +88,6 @@ export function freshness(key, s, now) {
   if (frequency==='周度') return status(ageDays>14 ? '超过两周' : '周度数据')
   if (isFlow) {
     const cutoff=researchDate(now)
-    if (!weekday(date) || date>newYork(now).date) return status('交易日待核实')
-    if (date>cutoff) return status('披露时间待核实')
     if (date===cutoff) return status('日终披露')
     return status(date<previousWeekday(previousWeekday(cutoff)) ? '披露滞后 · 待核实' : '跨日披露')
   }

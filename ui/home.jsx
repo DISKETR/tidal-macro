@@ -1,3 +1,6 @@
+import {evidenceHref,snapshotRecord,sourceUrl} from './evidence.js'
+import {rememberLink,useReturnFocus} from './evidenceView.jsx'
+import {revealFocus} from './focus.js'
 import {bj} from '../lib/events.ts'
 import {fmt, last, signed, change, names} from '../lib/research.ts'
 import {createDashboard} from './dashboardView.jsx'
@@ -19,7 +22,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
     return <details className="provenance">
       <summary>查看数据来源、观测期与采集时间</summary>
       <p className="desc">时刻均为北京时间。没有时刻的日期只标记观测期。周度和月度数据按统计期列示，
-        ETF 标记已披露的交易日。重新采集不代表有新数据。来源刷新失败或快照标明沿用旧值时，相关观测标记为缓存并跳过判断。</p>
+        ETF 按交易日列示，日终披露无法确认时标为待核实。重新采集不代表有新数据。来源刷新失败或快照标明沿用旧值时，相关观测标记为缓存并跳过判断。</p>
       <div className="sourceLedger">
         {evidenceKeys.map(key=>{
           const s=m[key]
@@ -28,7 +31,9 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
           return <div key={key} data-series={key}>
             <div>
               <b>{s.name}</b>
-              <a className="textlink" href={s.url} rel="noreferrer" target="_blank">{s.source} ↗</a>
+              {s.source && sourceUrl(s.url)
+                ? <a className="textlink" href={s.url} rel="noreferrer" target="_blank">{s.source} ↗</a>
+                : <small>{s.source || '来源未收录'} · 暂无可靠链接</small>}
             </div>
             <div>
               <span>{status.period} · {status.label}</span>
@@ -41,27 +46,33 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
           </div>
         })}
       </div>
-      <p className="desc">美股和美债按纽约工作日 17 时切换比较日。纳指和标普报价须达到纽约时间 16:00，VIX 须达到 16:15。未接入节假日日历。
+      <p className="desc">美股和美债按纽约工作日 17 时切换比较日。纳指和标普报价须达到纽约时间 16:00，VIX 须达到 16:15。ETF 日终依据另排除 2024–2028 年已核实的整日休市，采集须达到交易日纽约 17:00。其他市场未接入完整假日日历。
         周度超过 14 天、月度超过两个统计月会提示复核。BTC 和 ETH 日线快照超过 45 分钟标记延迟，
         满 24 小时标记过期。上述阈值用于筛查，具体发布时间以各来源为准。</p>
     </details>
   }
 
-  function Brief({m, now, calendar, go}) {
+  function Brief({m, now, calendar, go, selection}) {
+    useReturnFocus(React,true)
     const next=nextEvent([...events,...calendar],now)
-    const {summary,check}=riskContext(m,now)
-    const dates=new Set(['nasdaq','vix','real','etf'].map(key=>m[key]?.points.at(-1)?.[0]).filter(Boolean))
+    const keys=['nasdaq','vix','real','etf']
+    const pins=new Map(keys.map(key=>[key,snapshotRecord(key,m[key],now)]))
+    const verified=keys.filter(key=>pins.get(key))
+    const {summary,check}=riskContext(Object.fromEntries(verified.map(key=>[key,m[key]])),now)
+    const dates=new Set(verified.map(key=>pins.get(key).observed))
     const fact=key=>{
       const s=m[key]
       const status=freshness(key,s,now)
       const value=key==='etf' ? signed(last(s),1,' 百万美元') : change(s)
       if(!s?.points.length) return <small>{keyName(key)} · 缺测</small>
-      return <button className="observation" data-series={key} onClick={()=>go('asset',key)}>
-        <span>{keyName(key)}　<b>{value}</b> ↗</span>
-        <small>{status.period} · {status.label}</small>
-      </button>
+      const record=pins.get(key)
+      const body=<><span>{keyName(key)}　<b>{record ? value : '待核实'}</b>{record && ' ↗'}</span>
+        <small>{status.period} · {status.label}</small></>
+      if (!record) return <div className="observation" data-series={key}>{body}<small>缺少可回溯依据</small></div>
+      return <a className="observation" data-series={key} id={'brief-'+key} data-evidence=""
+        href={evidenceHref('asset',key,selection,record)} onClick={e=>rememberLink(e)}>{body}</a>
     }
-    return <section className="panel brief">
+    return <section className="panel brief" onFocus={e=>revealFocus(e.target)}>
       <div className="head row">
         <h2><LogicIcon/>今日市场研判</h2>
         <small>{bj(now).slice(0,10)} 北京时间{dates.size>1 && ' · 跨日参考'}</small>
@@ -85,6 +96,10 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
         </div>
       </div>
       <p className="assessment"><b>核验重点</b>　{check} ETF 申赎仅作日终参考，不能推断盘中流向。</p>
+      <div className="briefSources">
+        <small>以上为当前快照自动整理，点选指标可核对观测与来源。</small>
+        <a className="textlink" id="brief-archive" data-evidence="" onClick={e=>rememberLink(e)} href={evidenceHref('report','',selection)}>另查日报存档 ↗</a>
+      </div>
       <Provenance m={m} now={now}/>
     </section>
   }

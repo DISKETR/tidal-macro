@@ -5,6 +5,7 @@ import {join} from 'node:path'
 import {chromium,webkit} from 'playwright'
 import {checkTouch} from './touch.browser.mjs'
 import {checkGoldDollar} from './goldDollar.browser.mjs'
+import {checkHeadlines} from './headlines.browser.mjs'
 import {checkEvidence} from './evidence.browser.mjs'
 import {checkReplayControls} from './replay.browser.mjs'
 import {site} from './site.mjs'
@@ -82,6 +83,7 @@ try {
   browser=useWebKit ? await webkit.launch({executablePath:process.env.WEBKIT_PATH || undefined})
     : await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
   const base='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
+  await checkHeadlines(browser,base,read('news'),clock)
   await checkTouch(browser,base,market,reports,clock)
   await checkReplayControls(browser,base,clock)
   await checkEvidence(browser,base,market,reports,clock)
@@ -379,7 +381,11 @@ try {
     const md=readFileSync(await (await download).path(),'utf8')
     assert(md.includes(report.day))
     assert(md.includes('来源页可能已更新') && md.includes(report.metrics[0].value))
-    if(!snapshot) assert(md.includes('公司清盘') && md.includes('合约强平'))
+    if(!snapshot) {
+      assert(md.includes('公司清盘') && md.includes('合约强平'))
+      const translated=cases.find(item=>item.title!==item.raw)
+      assert(md.includes('英文原题　'+translated.raw) && md.includes(translated.url))
+    }
     await page.locator('#quote-0').click()
     const stored=page.locator('.daily-report .evidence')
     assert((await stored.innerText()).includes(report.metrics[0].value))

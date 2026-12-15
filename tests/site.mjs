@@ -13,7 +13,7 @@ export const stories = samples.slice(0,5).map(([title], i) => ({
 
 // Exercise the Pages import/report/validation entry points entirely in a
 // temporary project. Never overwrite tracked snapshots or use model credentials.
-export function site(snapshot) {
+export function site(snapshot,feed=stories) {
   const root = mkdtempSync(join(tmpdir(),'tidal-review-'))
   const path = name => join(root,'public/store',name+'.json')
   const read = name => JSON.parse(readFileSync(path(name)))
@@ -28,7 +28,7 @@ export function site(snapshot) {
         writeFileSync(path(name),execFileSync('git',['show',snapshot+':'+name+'.json'],{maxBuffer:16000000}))
       }
     } else {
-      writeFileSync(path('news'), JSON.stringify({...read('news'),items:stories,checked:new Date(now).toISOString()}))
+      writeFileSync(path('news'), JSON.stringify({...read('news'),items:feed,checked:new Date(now).toISOString()}))
     }
     const clock = snapshot ? Math.max(Date.parse(read('market').asOf),Date.parse(read('news').checked)) + 1000 : now
     const run = script => {

@@ -64,9 +64,14 @@ const stories=take.map(n=>{
  if(n.actual){
    if(n.forecast)details.push('市场预期 '+n.forecast)
    details.push('实际 '+n.result)
- }else details.push(headlineStatus(n))
+ }else{
+   details.push(headlineStatus(n))
+   // Keep this issue self-contained even if a rolling story later changes at the same URL.
+   if(n.raw && n.title!==n.raw)details.push('英文原题　'+clean(n.raw,256))
+ }
  const check=n.actual?'事件解读 · '+clean(n.actual):n.check?'核验要点 · '+n.check:''
- return row(clean(n.title),'报道',details.join(' · '),check,
+ const title=n.title.length>512?'标题过长，请查看消息原文':clean(n.title,512)
+ return row(title,'报道',details.join(' · '),check,
    [link('消息原文',n.url),n.forecastUrl&&link('预期来源',n.forecastUrl)])
 })
 const macro=obs('usd')!==obs('real')?'美元与实际利率的最新观测日不同，不能仅凭两者的最后读数判断资金成本。':diff(S.usd)>0&&value('real')>last(S.real,1)?'美元和实际利率同时走高，融资和持有无息资产的机会成本可能上升。':

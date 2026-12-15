@@ -9,7 +9,10 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
     React.useLayoutEffect(()=>{
       const dialog=ref.current
       dialog.showModal()
-      const dismiss=()=>dialog.close()
+      // A route renders before its queued hashchange. Opening search from
+      // that new page must not let the previous navigation close it again.
+      const openedAt=location.hash
+      const dismiss=()=>{if (location.hash!==openedAt) dialog.close()}
       window.addEventListener('hashchange',dismiss)
       return ()=>{
         window.removeEventListener('hashchange',dismiss)

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {observeGoldDollar,currentGoldDollar} from '../ui/goldDollar.js'
+import {observeGoldDollar,currentGoldDollar,interruptGoldDollar} from '../ui/goldDollar.js'
 import {readMarketSeries} from '../ui/market.js'
 import sample from '../public/store/market.json' with {type:'json'}
 
@@ -153,4 +153,62 @@ test('New York midnight, 13:00 cutoff, daylight saving, weekends and known closu
   for (const date of ['2026-12-13','2026-12-25','2025-01-09','2026-07-03','2029-01-10']) {
     assert(!receive(null,snapshot(Date.parse(date+'T12:00:00Z'))).end)
   }
+})
+
+test('interruption discards either a sole baseline or a hit and rejects an old quote in a newer batch',()=>{
+  for (const before of [base,receive(base,good())]) {
+    const old=before.hit ? good() : snapshot()
+    const wall=Date.parse(old.asOf)
+    const stopped=interruptGoldDollar(before,readMarketSeries(old),wall)
+    assert.deepEqual(Object.keys(stopped).sort(),['fence','reason'])
+    assert.match(stopped.reason,/中断/)
+    for (const key of ['gold','usd'])
+      assert.deepEqual(Object.keys(stopped.fence[key]).sort(),['retrieved','time'])
+    const revised=structuredClone(old)
+    revised.asOf=iso(wall+minute)
+    for (const s of Object.values(revised.series)) s.asOf=iso(Date.parse(s.asOf)+1000)
+    assert(!receive(stopped,revised).end)
+    let state=receive(stopped,old)
+    assert(!state.end && !state.matches)
+    // Later fetch/batch timestamps, revised prices and just one advancing
+    // source are not a new pair.
+    old.asOf=iso(wall+minute)
+    old.series.usd.retrievedAt=old.series.gold.retrievedAt=old.asOf
+    old.series.gold.points[0][1]=2110
+    old.series.usd.asOf=iso(Date.parse(old.series.usd.asOf)+1000)
+    state=receive(state,old)
+    assert(!state.end && !state.hit)
+    const first=next([2050,101],50*minute)
+    state=receive(state,first)
+    assert(state.end && !state.hit && !state.start && !state.valid)
+    const again=receive(state,first)
+    assert(!again.hit && !again.valid)
+    const hit=receive(again,next([2070,103],70*minute))
+    assert.deepEqual([hit.hit,hit.valid,hit.matches,hit.streak],[true,1,1,1])
+    assert.equal(hit.start.gold.value,2050)
+  }
+})
+
+test('wall time and elapsed time can each end a window, and neither rollback nor a repeat reopens it',()=>{
+  const data=readMarketSeries(good())
+  const received=t+40*minute, tick=5000
+  const hit=observeGoldDollar(base,data,received,tick)
+  assert(hit.hit)
+  assert.equal(hit.deadline,tick+20*minute)
+  const again=observeGoldDollar(hit,data,received+minute,tick+18*minute)
+  assert.equal(again.deadline,hit.deadline)
+  assert(currentGoldDollar(again,received+minute,hit.deadline-1).hit)
+  for (const expired of [currentGoldDollar(hit,hit.until,tick+1),
+                         currentGoldDollar(hit,received+minute,hit.deadline)]) {
+    assert(!expired.end && !expired.hit && !expired.moves)
+    const back=currentGoldDollar(expired,hit.until-minute,tick+2)
+    assert(!back.hit && !back.end)
+    const repeated=observeGoldDollar(back,data,hit.until-minute,tick+3)
+    assert(!repeated.end && !repeated.hit && !repeated.deadline)
+    const blocked=interruptGoldDollar(expired,data,hit.until)
+    const recovered=receive(blocked,next([2050,102],55*minute))
+    assert(recovered.end && !recovered.hit && !recovered.start)
+  }
+  const behind=currentGoldDollar(hit,received-1,tick+1)
+  assert(!observeGoldDollar(behind,data,received+1,tick+2).end)
 })

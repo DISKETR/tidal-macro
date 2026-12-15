@@ -121,7 +121,97 @@ export async function checkGoldDollar(browser,base,market) {
     await page.reload()
     await status.filter({hasText:'等待下一组'}).waitFor()
     assert.equal(await panel.locator('.pairMove').count(),0)
+    assert.match(await panel.innerText(),/阈值未经历史校准，不是交易信号/)
+    const inactive=async reason=>{
+      await status.filter({hasText:reason}).waitFor()
+      assert.equal(await panel.getAttribute('data-hit'),'false')
+      assert.equal(await panel.locator('.pairMove').count(),0)
+      const others=await page.locator('.signals .divergence').count()
+      assert.equal(await page.locator('.signals>h3').innerText(),'背离观察 · '+others+' 项触发')
+    }
+    const frame=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+    const changeWall=async ms=>{
+      await page.clock.setSystemTime(new Date(ms))
+      await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+      await frame()
+    }
+    const fail=async()=>{
+      await page.route('**/store/market.json',route=>route.abort(),{times:1})
+      await page.getByRole('button',{name:'同步缓存'}).tap()
+      await page.locator('.toast').filter({hasText:'服务暂不可用'}).waitFor()
+      assert.match(await page.locator('.top').innerText(),/本地快照/)
+      await inactive('同步中断')
+      assert.equal(await panel.locator('.pairPoint').count(),0)
+      await page.clock.fastForward(3500)
+    }
+
+    await page.goto('about:blank')
+    current=packet(0,2300,106)
+    await page.clock.setSystemTime(new Date(clock+delay+1000))
+    await page.goto(home)
+    await inactive('等待下一组')
+    // Interrupt a single baseline with an older request still pending. Even
+    // if the pending request finishes later, it cannot seed a new window.
+    let release,started
+    const pending=new Promise(resolve=>{started=resolve})
+    const ready=new Promise(resolve=>{release=resolve})
+    await page.route('**/store/market.json',async route=>{
+      started()
+      await ready
+      await route.fulfill({json:packet(15,2350,107)})
+    },{times:1})
+    await page.clock.setSystemTime(new Date(clock+26*60000))
+    await page.getByRole('button',{name:'同步缓存'}).tap()
+    await pending
+    await fail()
+    const received=page.waitForResponse('**/store/market.json')
+    release()
+    await (await received).finished()
+    await frame()
+    await inactive('同步中断')
+    assert.match(await page.locator('.top').innerText(),/本地快照/)
+    await sync(packet(30,2410,108))
+    await inactive('等待下一组')
+    await sync(packet(50,2460,109))
+    await status.filter({hasText:'已触发'}).waitFor()
+    await fail()
+    await sync(current)
+    await inactive('等待两项新报价')
+    const reused={...current,asOf:new Date(Date.parse(current.asOf)+60000).toISOString()}
+    await sync(reused)
+    await inactive('等待两项新报价')
+    await sync(packet(65,2500,110))
+    await inactive('等待下一组')
+    await sync(packet(85,2600,111))
+    await status.filter({hasText:'已触发'}).waitFor()
+    assert.match(await panel.innerText(),/本轮 1 个区间，触发 1 次/)
+
+    // A wall-clock jump on another route must still latch the expiry.
+    const limit=clock+115*60000
+    await page.getByRole('button',{name:'相关性分析 ↗'}).tap()
+    await page.locator('.correlation').waitFor()
+    await changeWall(limit)
+    await changeWall(limit-60000)
+    await page.goBack()
+    await inactive('已过期')
+    await sync(current)
+    await inactive('已过期')
+    await sync(packet(100,2660,112))
+    await status.filter({hasText:'已触发'}).waitFor()
+    await page.evaluate(()=>window.dispatchEvent(new Event('offline')))
+    await inactive('同步中断')
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')))
+    await sync(current)
+    await inactive('等待两项新报价')
+    await sync(packet(115,2700,113))
+    await inactive('等待下一组')
+    await sync(packet(135,2750,114))
+    await status.filter({hasText:'已触发'}).waitFor()
+    await changeWall(clock+165*60000)
+    await inactive('已过期')
+    await changeWall(clock+164*60000)
+    await inactive('已过期')
     assert.deepEqual(errors,[])
-    console.log(browser.browserType().name()+' 320×280 and 1440px OK · intraday alignment, cutoffs, touch, focus, refresh, Back and reload')
+    console.log(browser.browserType().name()+' 320×280 and 1440px OK · intraday alignment, touch, focus, Back, reload, sync failure, stale responses and clock rollback')
   } finally { await page.close() }
 }

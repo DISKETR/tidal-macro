@@ -2,7 +2,7 @@ import {bj} from '../lib/events.ts'
 import {signed} from '../lib/research.ts'
 import {instrumentSource} from './evidence.js'
 import {revealFocus} from './focus.js'
-import {currentGoldDollar,goldRule as rule} from './goldDollar.js'
+import {goldRule as rule} from './goldDollar.js'
 
 const markets=[['gold','黄金期货'],['usd','美元指数']].map(([key,label])=>({
   key,label,...instrumentSource(key)
@@ -10,22 +10,6 @@ const markets=[['gold','黄金期货'],['usd','美元指数']].map(([key,label])
 const threshold=k=>(rule[k]/100).toFixed(2)+'%'
 
 export function createGoldView(React) {
-  function useCurrentPair(reading) {
-    const [,refresh]=React.useReducer(x=>x+1,0)
-    React.useEffect(()=>{
-      const left=reading?.until-Date.now()
-      if (!reading?.until) return
-      if (left<=0) { refresh(); return }
-      const timer=setTimeout(refresh,left)
-      document.addEventListener('visibilitychange',refresh)
-      return ()=>{
-        clearTimeout(timer)
-        document.removeEventListener('visibilitychange',refresh)
-      }
-    },[reading])
-    return currentGoldDollar(reading,Date.now())
-  }
-
   function Endpoint({point,label}) {
     return <div className="pairPoint">
       <span>{label}　{point.value} {point.unit}</span>
@@ -46,6 +30,7 @@ export function createGoldView(React) {
     return <section ref={box} className="goldPair" data-hit={!!hit}>
       <h4>黄金期货与美元指数 · 盘中同涨筛查</h4>
       <span role="status">{reason || (hit ? '已触发 · 连续 '+streak+' 个区间' : '未达到条件')}</span>
+      <small>阈值未经历史校准，不是交易信号。</small>
       {moves && <>
         <p>{from} → {from.slice(0,10)===to.slice(0,10) ? to.slice(11) : to} 北京时间</p>
         {markets.map(({key,label},i)=><div key={key} className="pairMove">
@@ -71,5 +56,5 @@ export function createGoldView(React) {
       </details>
     </section>
   }
-  return {GoldPair,useCurrentPair}
+  return GoldPair
 }

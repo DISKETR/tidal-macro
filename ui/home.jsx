@@ -16,7 +16,7 @@ const evidenceKeys = ['nasdaq','vix','real','etf','us10y','btc','eth','usd','gol
   'oi','longliq','fear','liquidity','m2','cpi']
 
 export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
-  const {GoldPair,useCurrentPair}=createGoldView(React)
+  const GoldPair=createGoldView(React)
   const Conditions=createConditions(React)
   const Dashboard=createDashboard({React,Sparkline,BitcoinIcon})
 
@@ -110,8 +110,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
     return <><Dashboard m={m} go={go} now={now}/><Conditions m={m} now={now}/></>
   }
 
-  function Signals({m,go,now,goldWindow}) {
-    const pair=useCurrentPair(goldWindow)
+  function Signals({m,go,now,goldWindow:pair}) {
     const checks=React.useMemo(()=>observations(m,now),[m,now])
     const alerts=checks.filter(rule=>rule.hit)
     return <div className="signals" onFocus={e=>revealFocus(e.target)}>

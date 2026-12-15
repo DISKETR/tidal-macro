@@ -5,7 +5,7 @@ import {site, now, stories} from './site.mjs'
 import {reviewStory, reviewArchive} from '../lib/news.js'
 import {common, association} from '../lib/research.ts'
 import {comparisonState, readRoute, routeHash, calendarValues, dailyQuote, replayAxis, paired, rangeSuggestion} from '../ui/state.js'
-import {riskContext, observations, cpiSteps} from '../ui/insights.js'
+import {riskContext, observations} from '../ui/insights.js'
 
 test('cached topics are hints only, regardless of the old score',()=>{
   for (const [raw,topic,score] of samples) {
@@ -117,12 +117,8 @@ test('only compare aligned, uncached, recent market intervals',()=>{
   }
   assert(!observations(market,now+86400000*6)[0].hit)
 })
-test('CPI audit requires comparable surprise data and refuses to substitute daily closes',()=>{
+test('an event with no verified CPI provenance cannot be scored',async()=>{
+  const {cpiAudit}=await import('../ui/cpi.js')
   const event={topic:'cpi',forecast:'8.1%',result:'8.3%'}
-  assert.deepEqual(cpiSteps({...event,forecast:undefined},{}),[])
-  assert.deepEqual(cpiSteps({...event,result:'8.1%'},{}),[])
-  const steps=cpiSteps(event,{base:100,to:101})
-  assert.equal(steps.filter(([,status])=>status==='数据不足').length,4)
-  assert.equal(steps.at(-1)[1],'背离')
-  assert.equal(cpiSteps(event,{base:100,to:null}).at(-1)[1],'数据不足')
+  assert.equal(cpiAudit(event,{base:100,to:101},5,now),null)
 })

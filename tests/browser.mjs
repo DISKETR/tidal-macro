@@ -10,6 +10,7 @@ import {bjTime} from '../ui/freshness.js'
 import {dailyQuote, paired} from '../ui/state.js'
 import {reviewStory} from '../lib/news.js'
 import {bj} from '../lib/events.ts'
+import evidence from '../content/cpi-evidence.json' with {type:'json'}
 
 const snapshot=process.env.TIDAL_SNAPSHOT
 const {root,read,clock,cleanup}=site(snapshot)
@@ -55,7 +56,7 @@ try {
       const bad=await page.evaluate(()=>{
         const over=[]
         if(document.documentElement.scrollWidth>innerWidth+1) over.push('document '+document.documentElement.scrollWidth)
-        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li,.sourceLedger>div,.signals,.observation,.nextEvent')) {
+        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.signals,.observation,.nextEvent')) {
           if(el.clientWidth && el.scrollWidth>el.clientWidth+2) over.push(el.className+': '+el.scrollWidth+'/'+el.clientWidth)
         }
         return over
@@ -217,6 +218,50 @@ try {
     assert.match(await agenda.innerText(),/不适用/)
     for(const date of await agenda.locator('time').allTextContents()) assert.match(date,/^\d{4}-\d\d-\d\d/)
     await layout('calendar')
+    // Enter the 2022 history from the calendar and keep the graph blind.
+    const usRow=agenda.locator('article').filter({hasText:'2022-09-13'})
+    assert.doesNotMatch(await usRow.innerText(),/8\.3%|0\.2 个百分点/)
+    await button('揭晓公布值',usRow).click()
+    assert.match(await usRow.innerText(),/8\.3%/)
+    await button('隐藏公布值',usRow).click()
+    await button(/传导图/,usRow).click()
+    const graphCase=page.getByLabel('核验 CPI 事件')
+    const currentCase=page.locator('.casePage')
+    const memo=page.getByLabel('预判和失效条件')
+    const blind=async ()=>{
+      await currentCase.waitFor()
+      assert.equal(await currentCase.locator('.outcome,.audit').count(),0)
+      assert.doesNotMatch(await currentCase.innerText(),/8\.3%|0\.2 个百分点|21,913\.52|-3\.52%|20:34|窗口收益/)
+      assert.equal(await currentCase.locator('a[href*="09132022"], a[href*="binance.vision"]').count(),0)
+    }
+    await blind()
+    assert.equal(await graphCase.inputValue(),'us22')
+    assert.match(await currentCase.innerText(),/2022-09-13 20:30/)
+    assert.match(await currentCase.innerText(),/8\.1%/)
+    assert.equal(await currentCase.locator('.hypPath li').count(),6)
+    await currentCase.getByLabel('美元指数',{exact:true}).check()
+    await currentCase.getByLabel('BTC/USDT',{exact:true}).check()
+    await memo.fill('若利率预期不升，重新检查判断')
+    await button('1 小时',currentCase).click()
+    await button('低于预期',currentCase).click()
+    await layout('blind graph')
+    await button(/在历史 K 线上验证/,currentCase).click()
+    await page.getByLabel('选择历史事件').waitFor()
+    await blind()
+    assert.equal(await button('1 小时',currentCase).getAttribute('aria-pressed'),'true')
+    assert.equal(await button('低于预期',currentCase).getAttribute('aria-pressed'),'true')
+    assert.match(await memo.inputValue(),/重新检查/)
+    assert.equal(await currentCase.locator('input:checked').count(),2)
+    await button(/揭晓实际/).click()
+    assert.match(await page.locator('.audit .assessment').innerText(),/背离出现在整体 CPI/)
+    await button('隐藏后续行情').click()
+    await blind()
+    await button('高于预期',currentCase).click()
+    await button(/返回日历/).click()
+    await usRow.waitFor()
+    assert.equal(await usRow.getAttribute('aria-current'),'true')
+    assert.doesNotMatch(await usRow.innerText(),/8\.3%/)
+
     await button(/行情复盘/,agenda.locator('article').filter({hasText:'2026-11-10'})).click()
     const chart=page.getByRole('img',{name:/分钟聚合/})
     for(const revealed of [false,true]) {
@@ -241,7 +286,18 @@ try {
     assert.equal(await page.locator('.audit').count(),0)
     await button('5 分钟').click()
     await button(/揭晓实际/).click()
-    await page.locator('.audit').getByText(/8.1% → 8.3%/).waitFor()
+    const releaseCard=page.locator('.audit [data-node="0"]')
+    const btcCard=page.locator('.audit [data-node="5"]')
+    assert.deepEqual(await releaseCard.locator('dd').allTextContents(),['8.1%','8.3%'])
+    assert.match(await releaseCard.innerText(),/较前值 -0\.2 个百分点，较预期 \+0\.2 个百分点/)
+    assert.match(await releaseCard.locator('a').last().getAttribute('href'),/bls\.gov.*09132022/)
+    assert.match(await btcCard.innerText(),/22,713\.69.*20:29/)
+    assert.match(await btcCard.innerText(),/21,913\.52.*20:34/)
+    assert.match(await btcCard.innerText(),/-3\.52%/)
+    assert.match(await btcCard.locator('a').getAttribute('href'),/BTCUSDT-1m-2022-09\.zip$/)
+    assert.match(await page.locator('.audit .control').innerText(),/ETH\/USDT/)
+    assert.equal(await page.locator('.audit .picked').count(),2)
+    await layout('replay evidence cards')
     assert.equal(await page.locator('.audit li').filter({hasText:'数据不足'}).count(),4)
     await button(/核对失效条件/).click()
     await page.locator('.graph').waitFor()
@@ -250,9 +306,50 @@ try {
     await button('揭晓历史数据并逐项核验').click()
     await button('1 小时',page.locator('.historical')).click()
     await page.locator('.historical .audit').getByText(/公布后 1 小时/).waitFor()
+    await button('查看BTC/USDT证据',currentCase).click()
+    assert.equal(await btcCard.evaluate(el=>el===document.activeElement),true)
     await layout('graph history')
+    await graphCase.selectOption('nov26')
+    assert.equal(await currentCase.locator('.audit').count(),0)
+    await button('7 天',currentCase).click()
+    await button('揭晓历史数据并逐项核验').click()
+    assert.match(await releaseCard.innerText(),/待确认/)
+    assert.match(await btcCard.innerText(),/数据不足/)
+    await graphCase.selectOption('us22')
+    await blind()
+    await button('5 分钟',currentCase).click()
+    await button('揭晓历史数据并逐项核验').click()
+    await page.reload()
+    await blind()
     await button(/在历史 K 线上验证/).click()
     assert.equal(await page.getByLabel('选择历史事件').inputValue(),'us22')
+    await blind()
+
+    // Verify the production reader fails closed when the proof is missing.
+    if (width===1440 || width===320) {
+      const archive=evidence.archives['BTCUSDT-1m-2022-09']
+      const html=readFileSync(join(root,'public','index.html'),'utf8')
+      assert(html.includes(archive))
+      await page.route(base,route=>route.fulfill({body:html.replace(archive,''),contentType:'text/html; charset=utf-8'}))
+      await page.reload()
+      await blind()
+      await button(/揭晓实际/).click()
+      assert.match(await btcCard.innerText(),/数据不足/)
+      assert.doesNotMatch(await btcCard.innerText(),/-3\.52%/)
+      await page.unroute(base)
+    }
+    // The five non-CPI cases retain their chart, reveal state and note keys.
+    if (width===1440) {
+      for (const id of ['etp24','cut24','tariff','hike26','dec26']) {
+        await page.getByLabel('选择历史事件').selectOption(id)
+        await chart.locator('svg text').first().waitFor()
+        assert.equal(await page.locator('.outcome,.audit').count(),0)
+        await button(/揭晓实际/).click()
+        assert.equal(await page.locator('.outcome .results>div').count(),5)
+        assert.equal(await page.locator('.audit').count(),0)
+      }
+    }
+
     // Replay both review failures through the real market.json reader. The
     // embedded fallback and HTTP can contain the same fixture, so advance
     // only the envelope timestamp to exercise the incoming snapshot.
@@ -283,7 +380,7 @@ try {
       await layout('source fallback '+key)
     }
     await page.close()
-    console.log(width+'px OK · home, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, graph')
+    console.log(width+'px OK · home, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, CPI graph/notes/hidden results')
   }
 } finally {
   await browser?.close()

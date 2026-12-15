@@ -1,4 +1,4 @@
-import {diff, pct, signed, fmt} from '../lib/research.ts'
+import {diff, pct} from '../lib/research.ts'
 import {cachedAt} from './market.js'
 import {freshness, day, previousWeekday, validDay, weekday, utcDate} from './freshness.js'
 
@@ -95,19 +95,3 @@ function observe(rule, series, now) {
 }
 
 export const observations = (series,now) => rules.map(rule=>observe(rule,series,now))
-
-export function cpiSteps(event, mark) {
-  const percent = s => /^[+−-]?\d+(\.\d+)?%$/.test(s) ? Number.parseFloat(s.replace('−','-')) : NaN
-  const surprise = percent(event.result) - percent(event.forecast)
-  if (event.topic!=='cpi' || !(surprise > 0)) return []
-  const move = pct(mark.base,mark.to)
-  return [
-    ['CPI 高于预期','符合',event.forecast+' → '+event.result+'（'+signed(surprise,1,' 个百分点')+'）'],
-    ['降息预期下降','数据不足','缺少同期利率期货快照'],
-    ['两年期美债收益率上行','数据不足','只有日线，无法定位公布前后'],
-    ['美元走强','数据不足','缺少对齐的盘中美元报价'],
-    ['纳指承压','数据不足','缺少同窗盘中行情，需先确认交易时段'],
-    ['BTC 承压',!Number.isFinite(move) ? '数据不足' : move<0 ? '符合' : move>0 ? '背离' : '待确认',
-     Number.isFinite(move) ? fmt(mark.base)+' → '+fmt(mark.to)+' USDT（'+signed(move)+'）' : '缺少完整窗口']
-  ]
-}

@@ -58,12 +58,19 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
   function Regular({m:market, full, go, selection:state, update}) {
     const [marks, setMarks] = React.useState(!!full)
     const [detail,setDetail]=React.useState(null)
+    const activePeriod=React.useRef(null)
+    const wasOpen=React.useRef(false)
     const {assets, hidden, days, through} = state
     const series=React.useMemo(()=>throughDate(market,assets,through),[market,assets.join(),through])
     const visible = visibleAssets(state)
     const {dates, values} = React.useMemo(() => common(visible.map(k=>series[k]), days), [series, days, visible.join()])
     const mixed = visible.some(key => metricMode(key,series[key]) !== 'ret')
     const chart = values.map(row => mixed ? standardize(row) : row.map(v => +pct(row[0],v).toFixed(4)))
+    // A background refresh may have removed the original dialog trigger.
+    React.useLayoutEffect(()=>{
+      if (wasOpen.current && !detail && dates.length<2) activePeriod.current?.focus()
+      wasOpen.current=!!detail
+    },[detail,dates.length])
     const name = key => names[key] || series[key].name
     const choose = keys => update({assets:keys, hidden:[], through:null})
     const pair = visible.slice(0,2)
@@ -90,7 +97,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           }}>放大图表</button>}
           <div className="seg">
             {[...ranges].map(([n,label]) => (full || n <= 365 || days === n) &&
-              <button key={n} aria-pressed={days===n} onClick={()=>update({days:n})}>{label}</button>)}
+              <button key={n} ref={days===n ? activePeriod : null} aria-pressed={days===n} onClick={()=>update({days:n})}>{label}</button>)}
           </div>
         </div>
         {through && <div className="wrap cutoff">

@@ -1,16 +1,22 @@
 import {createSimilar} from './similar.jsx'
 import {bj} from '../lib/events.ts'
-import {fmt,pct,signed} from '../lib/research.ts'
-import {replayAxis} from './state.js'
-import {chartRows,cpiAudit,isCpiCase,marketWindow,pathFor,priorFacts,quoteText,releaseFacts,windows} from './cpi.js'
+import {pct,signed} from '../lib/research.ts'
+import {createReplayChart} from './replayChart.jsx'
+import {cpiAudit,isCpiCase,marketWindow,pathFor,priorFacts,quoteText,releaseFacts,windows} from './cpi.js'
 
 const eventTime = event => Number.isFinite(Date.parse(event.iso)) ? bj(event.iso) : '公布时间未核实'
+// Keep dates in the narrow picker, and the full title outside it. The tariff
+// case has a post-event interpretation in its catalog title.
+const pickerTitle=e=>e.id==='etp24' ? 'BTC ETP 首日' : e.id==='tariff' ? '关税消息'
+  : e.topic==='fed' ? '美联储议息' : e.topic==='cpi' ? '美国 CPI' : e.title
 const resultClass = status => status==='符合' ? 'pos' : status==='背离' ? 'neg' : 'pending'
 const readNote = key => {
   try { return localStorage.getItem(key) || '' } catch { return '' }
 }
 
-export function createReplay({React,events,replay,Kline,xAxis,yAxis,Scenario}) {
+export function createReplay(api) {
+  const {React,events,replay,Scenario}=api
+  const Candles=createReplayChart(api)
   const catalog=events.filter(e=>Object.hasOwn(replay,e.id)).reverse()
   const cases=catalog.filter(isCpiCase).reverse()
 
@@ -18,7 +24,7 @@ export function createReplay({React,events,replay,Kline,xAxis,yAxis,Scenario}) {
     return <select aria-label={graph?'核验 CPI 事件':'选择历史事件'} value={event.id}
       onChange={e=>change(e.target.value)}>
       {(graph ? cases : catalog).map(e=><option key={e.id} value={e.id}>
-        {eventTime(e).slice(0,10)}　{e.title}</option>)}
+        {eventTime(e).slice(0,10)}　{graph ? e.title : pickerTitle(e)}</option>)}
     </select>
   }
 
@@ -88,26 +94,6 @@ export function createReplay({React,events,replay,Kline,xAxis,yAxis,Scenario}) {
     </section>
   }
 
-  function Candles({event,record,minutes,now,revealed,data}) {
-    const rows=chartRows(event,record,minutes,now,revealed)
-    const index=rows.findIndex(row=>row[0]===0)
-    const labels=rows.map(([offset])=>bj(Date.parse(event.iso)+offset*60000).slice(minutes<1440 ? 11 : 5))
-    if (!data.base || rows.length<2) return <p className="notice">缺少可核验的价格基准或分钟线。</p>
-    return <>
-      <div className="row"><b>BTC/USDT　{fmt(data.base.value)}</b><small>事件前最后完整分钟收盘 · Binance 现货</small></div>
-      <Kline key={event.id+'-'+minutes+'-'+revealed} h={300} label="事件锚点前后 BTC 分钟聚合 K 线"
-        option={{
-          grid:{top:34,right:16,bottom:30,left:12,containLabel:true},
-          xAxis:{...xAxis(labels),boundaryGap:true},yAxis:replayAxis(yAxis(),rows),
-          series:[{type:'candlestick',name:'BTC',data:rows.map(row=>row.slice(1)),
-            itemStyle:{color:'#32ceab',borderColor:'#32ceab',color0:'#fa7087',borderColor0:'#fa7087'},
-            markLine:revealed && index>=0 ? {symbol:'none',data:[{xAxis:index}],
-              label:{formatter:'事件',position:'end',distance:7,fontSize:12},lineStyle:{color:'#f3c668'}} : undefined}]
-        }}/>
-      <small>每根 {rows[1][0]-rows[0][0]} 分钟 · 揭晓后最多显示到所选窗口末端，收益按独立分钟端点计算。</small>
-    </>
-  }
-
   function Results({event,record,now,minutes}) {
     const cpi=isCpiCase(event)
     const release=cpi ? releaseFacts(event,now) : event
@@ -159,7 +145,7 @@ export function createReplay({React,events,replay,Kline,xAxis,yAxis,Scenario}) {
     </div>
   }
 
-  function Case({event,graph,now,selection,update,go}) {
+  function Case({event,graph,now,selection,update,go,calendar}) {
     const [revealed,setRevealed]=React.useState(false)
     const [signals,setSignals]=React.useState(()=>readNote('signals:'+event.id).split(',').filter(Boolean))
     const cpi=isCpiCase(event)
@@ -167,7 +153,6 @@ export function createReplay({React,events,replay,Kline,xAxis,yAxis,Scenario}) {
     const minutes=selection.span || (cpi ? 5 : 240)
     const lower=!!selection.lower
     const opened=revealed && Date.parse(event.iso)<=now
-    const data=marketWindow(event,record,minutes,now,opened)
     const audit=opened && cpi && cpiAudit(event,record,minutes,now,lower)
     const topic=event.id==='tariff'?'oi':['hike26','dec26'].includes(event.id)?'hike':event.topic
     const graphId=id=>'cpi:'+id
@@ -176,7 +161,7 @@ export function createReplay({React,events,replay,Kline,xAxis,yAxis,Scenario}) {
     return <div className={'casePage'+(graph?' historical graph':'')}>
       <section className="panel caseHeader">
         <div className="row head">
-          <h2>{graph?'历史事件传导图':'事件回放'}</h2>
+          <h2>{graph ? '历史事件传导图' : '事件回放 · '+(event.id==='tariff' && !opened ? '关税消息与美股盘后观察' : event.title)}</h2>
           <CaseSelect graph={graph} event={event} change={change}/>
           {!graph && <button className="textlink" onClick={()=>go('replay','similar')}>历史相似行情 ↗</button>}
         </div>
@@ -207,7 +192,7 @@ export function createReplay({React,events,replay,Kline,xAxis,yAxis,Scenario}) {
           <div className="seg">{Object.entries(windows).map(([n,label])=>
             <button key={n} aria-pressed={+n===minutes} onClick={()=>update({span:+n})}>{label}</button>)}</div>
         </div>
-        {!graph && <Candles {...{event,record,minutes,now,revealed:opened,data}}/>}
+        {!graph && <Candles {...{event,record,minutes,now,revealed:opened,schedule:calendar}}/>}
         <Notes {...{event,graph,opened,signals,setSignals}}/>
         <div className="wrap actions">
           <button className="primary" disabled={!(Date.parse(event.iso)<=now)} aria-expanded={opened}

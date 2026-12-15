@@ -51,14 +51,14 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .searchDialog .searchBox>button small { flex-shrink:0 }
 .searchBox>button:is(:hover,:focus-visible) { background:#162735 }
 .searchBox p { padding:12px 0 }
-.expandChart,.chartDialog button { padding:6px 12px; border:1px solid #345065; border-radius:8px; background:#132737; color:var(--teal); min-height:44px; font-size:14px }
+.expandChart,.chartDialog button,.chartControls button { padding:6px 12px; border:1px solid #345065; border-radius:8px; background:#132737; color:var(--teal); min-height:44px; font-size:14px }
 .chartDialog { width:100vw; height:100dvh; max-height:none; max-width:none; margin:0 }
 .chartSheet { width:min(100%,1600px); margin:auto; padding:0 max(16px,3vw) max(20px,env(safe-area-inset-bottom)); font-variant-numeric:tabular-nums }
 .chartHeading,.chartControls,.chartBounds,.chartBounds label { display:flex; gap:8px; align-items:center }
 .chartHeading { justify-content:space-between; padding:8px 0; padding-top:max(8px,env(safe-area-inset-top)); position:sticky; top:0; background:var(--panel); z-index:2 }
 .chartHeading h2 { font-size:18px }
 .chartControls { margin:12px 0 }
-.chartControls button { min-width:60px; scroll-margin-block:70px 10px }
+.chartControls button { white-space:nowrap; min-width:60px; scroll-margin-block:70px 10px }
 .chartControls button[aria-disabled=true] { color:#96a9ba; background:#10202c; cursor:default }
 .chartDialog .chartOrigin { color:#b5c8db; line-height:1.6; margin:6px 0; font-size:14px }
 .chartDialog .chartPeriod { color:#d6e7f5; margin:8px 0; font-size:14px }
@@ -366,6 +366,33 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 }
 
 .hypPath button { min-height:32px; text-decoration:underline; text-underline-offset:3px }
+/* Archived BTC candles: keep measurements and sources outside the plot. */
+.caseHeader .head select,.caseHeader button,.caseHeader .actions button,.caseHeader .hypothesis label,
+.candleEvents :is(summary,a) { min-height:44px }
+.caseHeader button,.caseHeader input,.caseHeader select,.candleEvents :is(summary,a) { scroll-margin-block:76px 10px }
+.caseHeader .seg button { min-width:44px }
+.caseHeader .head h2 { text-wrap:balance }
+.replayChart { min-width:0; font-variant-numeric:tabular-nums }
+.candleInfo { display:flex; align-items:baseline; gap:4px 16px; flex-wrap:wrap; justify-content:space-between }
+.candleReadout { border:1px solid #2a4254; border-radius:9px; margin:10px 0; padding:12px; background:#0c1721 }
+.candleReadout .row strong { font-size:18px }
+.candleEnd { display:grid; grid-template-columns:auto 1fr auto; gap:4px 12px; align-items:baseline; padding:8px 0; border-top:1px solid #253547 }
+.candleReadout .row { padding-bottom:8px }
+.candleEnd span,.candleEvents time { color:#c4d5e4 }
+.candleEnd strong { text-align:right }
+.candleEvents details { border-bottom:1px solid #2a4254 }
+.candleEvents summary { cursor:pointer; color:var(--teal); padding:12px 0 }
+.candleEvents summary:focus-visible { outline:2px solid var(--teal); outline-offset:2px }
+.candleEvents ol { padding:0; list-style:none }
+.candleEvents li { display:flex; flex-direction:column; gap:2px; padding:10px 8px 0; border-top:1px solid #233546 }
+@media(max-width:660px) {
+  .candleEnd { grid-template-columns:auto 1fr }
+  .candleEnd span { grid-column:1/-1; grid-row:2; font-size:13px }
+  .caseHeader .interval .seg { display:grid; width:100%; grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .caseHeader .interval .seg button { padding-inline:2px }
+  .caseHeader .head select { font-size:16px; width:100% }
+}
+
 .casePage .picked { color:var(--teal) }
 .casePage .audit li:focus { outline:2px solid var(--teal); outline-offset:2px }
 

@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict'
+import {events} from '../lib/events.ts'
+
+export async function checkReplayControls(browser,base,clock) {
+  const page=await browser.newPage({viewport:{width:320,height:480},isMobile:true,hasTouch:true,
+    timezoneId:browser.browserType().name()==='webkit'?'Asia/Tokyo':'America/New_York'})
+  const errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  page.setDefaultTimeout(8500)
+  try {
+    await page.clock.install({time:new Date(clock)})
+    await page.route('https://**/*',r=>r.abort())
+    // Watch DOM commits, including conceal and reload, not just the final paint.
+    await page.addInitScript(()=>{
+      window.blindSamples={checked:0,violations:[]}
+      new MutationObserver(()=>{
+        const header=document.querySelector('.caseHeader')
+        if (header?.querySelector('select')?.value!=='us22' ||
+            !header.querySelector('.actions [aria-expanded=false]')) return
+        const chart=header.querySelector('.replayChart')
+        if (!chart) return
+        window.blindSamples.checked++
+        const text=chart.textContent+Array.from(chart.querySelectorAll('[aria-valuetext]'),n=>n.getAttribute('aria-valuetext')).join(' ')
+        if (/20:3[1-9]|21,?913\.52|-3\.52%/.test(text) || chart.querySelector('.candleEvents,a,details') ||
+            header.querySelector('a[href*="09132022"],a[href*="binance.vision"]') ||
+            document.querySelector('.audit,.outcome') || /8\.3%/.test(header.textContent)) {
+          window.blindSamples.violations.push(text)
+        }
+      }).observe(document,{subtree:true,childList:true,characterData:true,attributes:true})
+    })
+    const chart=page.getByRole('region',{name:'BTC/USDT 复盘 K 线'})
+    const button=(name,scope=page)=>scope.getByRole('button',{name,exact:true})
+    const tap=name=>button(name,chart).tap()
+    const reveal=button('揭晓实际结果与行情')
+    const hide=button('隐藏后续行情')
+    const start=chart.getByRole('slider',{name:'起点'})
+    const end=chart.getByRole('slider',{name:'终点'})
+    const plotted=chart.getByRole('img',{name:/分钟聚合/})
+    const move=chart.getByRole('status').locator('strong')
+    const check=async (from,to,total)=>{
+      await plotted.locator('svg text').first().waitFor()
+      assert.equal(await plotted.count(),1)
+      assert.equal(await chart.locator('svg').count(),1)
+      assert.equal(await start.inputValue(),String(from))
+      assert.equal(await end.inputValue(),String(to))
+      assert.equal(await end.getAttribute('max'),String(total-1))
+      const ticks=(await plotted.locator('svg text').allTextContents()).filter(t=>/^\d+,\d{3}/.test(t))
+      assert(ticks.length>=2)
+      assert.equal(new Set(ticks).size,ticks.length)
+      const bad=await chart.evaluate(el=>[el,...el.querySelectorAll('button,input,summary,.candleEnd,.candleEvents,.candleReadout')]
+        .filter(n=>n.clientWidth && (n.scrollWidth>n.clientWidth+1 ||
+          (n.matches('button,input,summary') && (n.offsetWidth<44 || n.offsetHeight<44))))
+        .map(n=>n.className || n.tagName))
+      assert.deepEqual(bad,[])
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+    }
+    const blind=async()=>{
+      await check(0,19,20)
+      assert.equal(await start.getAttribute('aria-valuetext'),'2022-09-13 20:10 至 20:11')
+      assert.equal(await end.getAttribute('aria-valuetext'),'2022-09-13 20:29 至 20:30')
+      assert.equal(await move.textContent(),'+0.47%')
+      const {checked,violations}=await page.evaluate(()=>window.blindSamples)
+      assert(checked>0)
+      assert.deepEqual(violations,[])
+    }
+
+    const url=base+'#replay/us22?span=5&hypothesis=lower'
+    await page.goto(url)
+    await blind()
+    await tap('放大')
+    await check(10,19,20)
+    await button('前移',chart).press('Space')
+    await check(5,14,20)
+    await tap('后移')
+    await check(10,19,20)
+    await start.tap({position:{x:48,y:22}})
+    assert(Number(await start.inputValue())<10)
+    await start.press('End')
+    await check(18,19,20)
+    await tap('复位')
+    await blind()
+    await reveal.tap()
+    await check(0,24,25)
+    await tap('放大')
+    await tap('放大')
+    await check(18,24,25)
+    assert.equal(await move.textContent(),'-3.54%')
+    await start.press('ArrowRight')
+    await check(19,24,25)
+    assert.equal(await move.textContent(),'-3.52%')
+    assert.deepEqual(await chart.locator('.candleEnd strong').allTextContents(),['22,713.69 USDT','21,913.52 USDT'])
+    assert.equal(await end.getAttribute('aria-valuetext'),'2022-09-13 20:34 至 20:35')
+    await chart.locator('summary').press('Enter')
+    const links=chart.locator('.candleEvents a')
+    assert.equal(await links.getAttribute('href'),events.find(e=>e.id==='us22').url)
+    await tap('前移')
+    await tap('前移')
+    await check(13,18,25)
+    assert.equal(await chart.locator('summary').count(),0)
+    assert.equal(await plotted.getByText('事件',{exact:true}).count(),0)
+    await tap('复位')
+    await chart.locator('summary').tap()
+    await links.waitFor()
+    assert.equal(page.url(),url)
+    await hide.tap()
+    await blind()
+    await reveal.press('Enter')
+    await tap('放大')
+    await page.reload()
+    await blind()
+
+    await page.getByLabel('选择历史事件').selectOption('nov26')
+    await button('7 天').tap()
+    await check(0,19,20)
+    assert.equal(await chart.locator('details').count(),0)
+    await reveal.tap()
+    await check(0,23,24)
+    assert.match(await chart.locator('.pending').textContent(),/2026-12-12 07:06/)
+    assert.equal(await page.locator('.results [aria-current] strong').textContent(),'数据不足')
+    assert.equal(await plotted.getByText('事件',{exact:true}).count(),1)
+    await chart.locator('summary').tap()
+    assert.deepEqual(await chart.locator('.candleEvents time').allTextContents(),['2026-12-10 03:00','2026-12-10 21:30'])
+    assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(n=>n.href)),
+      ['dec26','nov26'].map(id=>events.find(e=>e.id===id).url))
+    await check(0,23,24)
+    await tap('放大')
+    await button('1 小时').tap()
+    await check(0,31,32)
+    await hide.tap()
+    await check(0,19,20)
+    assert.equal(await chart.locator('details').count(),0)
+    assert.deepEqual(errors,[])
+    console.log(browser.browserType().name()+' 320×480 OK · replay zoom, pan, exact closes, conceal/reload, grouped events and partial window')
+  } finally {
+    await page.close()
+  }
+}

@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {chromium,webkit} from 'playwright'
 import {checkTouch} from './touch.browser.mjs'
+import {checkReplayControls} from './replay.browser.mjs'
 import {site} from './site.mjs'
 import {checkDashboard,checkBoardFallbacks} from './dashboard.browser.mjs'
 import {observations, riskContext} from '../ui/insights.js'
@@ -80,6 +81,7 @@ try {
     : await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
   const base='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
   await checkTouch(browser,base,market,reports,clock)
+  await checkReplayControls(browser,base,clock)
   if (!snapshot && !touchOnly) {
     await checkFirstRender(browser,base)
     await checkBoardFallbacks(browser,base,market,clock)
@@ -502,7 +504,9 @@ try {
       await page.route(base,route=>route.fulfill({body:html.replace(archive,''),contentType:'text/html; charset=utf-8'}))
       await page.reload()
       await blind()
+      assert.equal(await page.locator('.replayChart').count(),0)
       await button(/揭晓实际/).click()
+      assert.equal(await page.locator('.candleReadout').count(),0)
       assert.match(await btcCard.innerText(),/数据不足/)
       assert.doesNotMatch(await btcCard.innerText(),/-3\.52%/)
       await page.unroute(base)
@@ -513,6 +517,7 @@ try {
         await page.getByLabel('选择历史事件').selectOption(id)
         await chart.locator('svg text').first().waitFor()
         assert.equal(await page.locator('.outcome,.audit').count(),0)
+        if (id==='tariff') assert.doesNotMatch(await currentCase.textContent(),/去杠杆|清算放大|100%/)
         await button(/揭晓实际/).click()
         assert.equal(await page.locator('.outcome .results>div').count(),5)
         assert.equal(await page.locator('.audit').count(),0)

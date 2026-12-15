@@ -5,6 +5,7 @@ import {join} from 'node:path'
 import {chromium} from 'playwright'
 import {site} from './site.mjs'
 import {observations, riskContext} from '../ui/insights.js'
+import {readMarketSeries} from '../ui/market.js'
 import {bjTime} from '../ui/freshness.js'
 import {dailyQuote, paired} from '../ui/state.js'
 import {reviewStory} from '../lib/news.js'
@@ -12,7 +13,8 @@ import {bj} from '../lib/events.ts'
 
 const snapshot=process.env.TIDAL_SNAPSHOT
 const {root,read,clock,cleanup}=site(snapshot)
-const series=read('market').series
+const market=read('market')
+const series=readMarketSeries(market)
 const report=read('report').reports[0]
 const cases=read('news').items.filter(s=>!snapshot || /BitMart/.test(s.raw)).map(reviewStory)
 const server=http.createServer((req,res)=>{
@@ -251,8 +253,37 @@ try {
     await layout('graph history')
     await button(/在历史 K 线上验证/).click()
     assert.equal(await page.getByLabel('选择历史事件').inputValue(),'us22')
+    // Replay both review failures through the real market.json reader. The
+    // embedded fallback and HTTP can contain the same fixture, so advance
+    // only the envelope timestamp to exercise the incoming snapshot.
+    await page.goto(base+'#home')
+    const checkTime=Date.parse(market.asOf)+2000
+    await page.clock.setSystemTime(new Date(checkTime))
+    let response
+    await page.route('**/store/market.json*',r=>r.fulfill({json:response}))
+    const ratesAlert=page.locator('.divergence').filter({hasText:'10 年期美债收益率与纳指同跌'})
+    for (const key of ['vix','nasdaq']) {
+      response=structuredClone(market)
+      response.asOf=new Date(checkTime-1000).toISOString()
+      delete response.series[key].cached
+      if (key==='vix') {
+        // Both December Mac snapshots report VIX at 21:15:01Z (16:15 ET).
+        const s=response.series.vix
+        s.asOf=s.asOf.replace(/:\d\d:\d\dZ$/,':08:00Z')
+      } else {
+        response.errors={...response.errors,nasdaq:'刷新失败 URLError，沿用上次可用观测'}
+      }
+      await page.reload()
+      const observation=brief.locator('.observation[data-series='+key+']')
+      await observation.filter({hasText:key==='vix'?'盘中读数':'缓存'}).waitFor()
+      assert.equal(await brief.locator('h3').first().innerText(),'风险偏好待确认')
+      // A VIX issue alone cannot invalidate a Treasury/Nasdaq comparison.
+      const expected=key==='vix' && observations(series,checkTime)[0].hit ? 1 : 0
+      assert.equal(await ratesAlert.count(),expected)
+      await layout('source fallback '+key)
+    }
     await page.close()
-    console.log(width+'px OK · home, navigation, correlation, news, story, report/export, calendar, replay ×10, graph')
+    console.log(width+'px OK · home, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, graph')
   }
 } finally {
   await browser?.close()

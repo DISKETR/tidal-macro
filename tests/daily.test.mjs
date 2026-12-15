@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import {readMarketSeries} from '../ui/market.js'
 import {freshness, researchDate, day, bjTime} from '../ui/freshness.js'
 import {riskContext, observations, nextEvent} from '../ui/insights.js'
 import {removeAsset, comparisonState, throughDate, readRoute, routeHash, paired} from '../ui/state.js'
@@ -28,6 +29,86 @@ test('research clock respects New York daylight saving, weekends and conservativ
   assert.equal(researchDate(Date.parse('2026-12-14T21:59:59Z')),'2026-12-11')
   assert.equal(researchDate(Date.parse('2026-12-14T22:00:00Z')),'2026-12-14')
   assert.equal(researchDate(Date.parse('2026-12-13T20:00:00Z')),'2026-12-11')
+})
+
+test('New York index cutoffs distinguish VIX from stocks in winter and summer',()=>{
+  for (const [start,end,hour] of [['2026-12-11','2026-12-14',21],['2026-06-12','2026-06-15',20]]) {
+    const clock=Date.parse(end+'T23:00:00Z')+6*3600000
+    const at=(time,values)=>({points:[[start,values[0]],[end,values[1]]],asOf:end+'T'+time+'Z'})
+    const stocks=at(hour+':00:00',[100,90])
+    for (const key of ['nasdaq','spx']) {
+      assert.equal(freshness(key,at((hour-1)+':59:59',[100,90]),clock).usable,false)
+      assert.equal(freshness(key,stocks,clock).usable,true)
+    }
+    for (const time of [':00:00',':08:00',':14:59',':15:00',':15:01']) {
+      const vix=at(hour+time,[10,11])
+      const ready=time>=':15:00'
+      assert.equal(freshness('vix',vix,clock).label,ready?'最近交易日':'盘中读数')
+      assert.equal(riskContext({vix,nasdaq:stocks},clock).summary,ready?'股指回落，波动率走高':'风险偏好待确认')
+    }
+  }
+})
+
+const failed='刷新失败 URLError，沿用上次可用观测'
+test('raw cache fallback and explicit saved series both suppress dependent signals without mutating the snapshot',()=>{
+  const series={...market,nasdaq:{...market.nasdaq,retrievedAt:last+'T22:00:00Z'}}
+  for (const errors of [undefined,{}, {nasdaq:'',spx:failed,us:failed,treas2025:failed}]) {
+    const ttl=readMarketSeries({series,errors})
+    assert.equal(freshness('nasdaq',ttl.nasdaq,now).usable,true)
+    assert.equal(observations(ttl,now)[0].hit,true)
+    assert.match(riskContext(ttl,now).summary,/股指回落/)
+  }
+  for (const snapshot of [{series,errors:{nasdaq:failed}},
+      {series:{...series,nasdaq:{...series.nasdaq,cached:true}}}]) {
+    const cached=readMarketSeries(snapshot)
+    assert.match(freshness('nasdaq',cached.nasdaq,now).label,/缓存/)
+    assert.equal(riskContext(cached,now).summary,'风险偏好待确认')
+    assert(!observations(cached,now)[0].hit)
+    assert.equal(observations(cached,now)[1].hit,true)
+  }
+  assert.equal(series.nasdaq.cached,undefined)
+})
+
+test('feed aliases and derived series inherit only relevant errors',()=>{
+  const series={...market,etf:market.btc,ibitFlow:market.btc,liquidity:market.btc,walcl:market.btc,
+    m2:market.btc,longliq:market.btc,usdjpy:market.btc}
+  for (const [feed,keys] of Object.entries({us:['usd'],okxoi:['oi'],etfnew:['etf','ibitFlow'],
+      h41:['walcl','liquidity'],h6:['m2'],liq3:['longliq']})) {
+    const view=readMarketSeries({series,errors:{[feed]:failed}})
+    for (const [key,s] of Object.entries(view)) {
+      assert.equal(freshness(key,s,now).label.includes('缓存'),keys.includes(key),feed+' / '+key)
+    }
+    if (feed==='us') assert(!observations(view,now)[1].hit)
+    if (feed==='okxoi') {
+      const btc=observationsAt([90,100,110,80],market.btc.asOf)
+      assert.match(observations({...view,btc},now)[2].reason,/缓存/)
+    }
+  }
+  const legacy=readMarketSeries({series:{...series,walcl:{...series.walcl,cached:true}}})
+  assert.equal(legacy.liquidity.cached,true)
+})
+
+test('nominal and real Treasury errors are scoped to the observation years and both interval endpoints',()=>{
+  const series={...market,us2y:market.us10y}
+  const nominal=readMarketSeries({series,errors:{treas2026:failed}})
+  assert(!observations(nominal,now)[0].hit)
+  assert(!freshness('us2y',nominal.us2y,now).usable)
+  assert.match(riskContext(nominal,now).check,/同期回落/)
+  const real=readMarketSeries({series,errors:{real2026:failed}})
+  assert.equal(observations(real,now)[0].hit,true)
+  assert.match(riskContext(real,now).check,/缺少同期/)
+  const dates=['2025-12-30','2025-12-31','2026-01-02','2026-01-05','2026-01-06']
+  const points=dates.map((d,i)=>[d,5-i])
+  const early={us10y:{points,unit:'%',asOf:dates.at(-1)},nasdaq:{points,asOf:'2026-01-06T21:00:00Z'}}
+  const clock=Date.parse('2026-01-07T04:00:00Z')
+  assert.equal(observations(early,clock)[0].valid,3)
+  const view=readMarketSeries({series:early,errors:{treas2025:failed}})
+  const rates=observations(view,clock)[0]
+  assert.deepEqual([rates.hit,rates.valid,rates.matches],[true,2,2])
+  const jan2={...view.us10y,points:points.slice(0,3),asOf:dates[2]}
+  const status=freshness('us10y',jan2,Date.parse('2026-01-03T04:00:00Z'))
+  assert.match(status.label,/前值缓存/)
+  assert(!status.usable)
 })
 
 test('source age, observation period and retrieval time remain independent',()=>{
@@ -117,6 +198,30 @@ test('removing visible or hidden assets preserves all other hidden choices excep
   assert.deepEqual(removeAsset(state,'nasdaq'),{assets:['btc','usd','vix'],hidden:['usd','vix']})
   assert.deepEqual(removeAsset(state,'usd'),{assets:['btc','nasdaq','vix'],hidden:['vix']})
   assert.deepEqual(removeAsset(removeAsset(state,'nasdaq'),'btc'),{assets:['usd','vix'],hidden:['vix']})
+})
+
+test('all 620 asset removal cases preserve hidden choices through a link reload',()=>{
+  const keys=['btc','nasdaq','usd','vix','gold','oi']
+  const series={...market,gold:market.usd}
+  let count=0
+  for (let size=2;size<=keys.length;size++) {
+    const assets=keys.slice(0,size)
+    for (let mask=0;mask<(1<<size)-1;mask++) {
+      const hidden=assets.filter((_,i)=>mask & (1<<i))
+      for (const key of assets) {
+        const next=removeAsset({assets,hidden},key)
+        const remaining=assets.filter(id=>id!==key)
+        const visible=remaining.filter(id=>!hidden.includes(id))
+        const expected=visible.length ? visible : remaining.slice(0,1)
+        const route=routeHash('cross','',{...next,days:30,window:20,lag:0})
+        const restored=comparisonState(...readRoute(route),series)
+        assert.deepEqual(restored.assets,remaining)
+        assert.deepEqual(restored.assets.filter(id=>!restored.hidden.includes(id)),expected)
+        count++
+      }
+    }
+  }
+  assert.equal(count,620)
 })
 
 test('translations preserve full publisher titles, periods and amounts, and fail closed on a different subject',()=>{

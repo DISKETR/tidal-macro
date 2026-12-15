@@ -1,9 +1,10 @@
 import {bj} from '../lib/events.ts'
+import {cachedAt} from './market.js'
 
 export const day = 86400000
 const minute = 60000
 const ny = new Intl.DateTimeFormat('en-US',{
-  timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23',
+  timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23',
 })
 export const utcDate = time => new Date(time).toISOString().slice(0,10)
 export const validDay = date => /^\d{4}-\d\d-\d\d$/.test(date) &&
@@ -17,14 +18,14 @@ export function previousWeekday(date) {
 
 function newYork(time) {
   const parts = Object.fromEntries(ny.formatToParts(time).map(p=>[p.type,p.value]))
-  return {date: [parts.year,parts.month,parts.day].join('-'), hour:+parts.hour}
+  return {date: [parts.year,parts.month,parts.day].join('-'), minutes:Number(parts.hour)*60 + Number(parts.minute)}
 }
 
 // Conservative comparison cutoff, not an exchange calendar. On a holiday or
 // early close we can miss an alert. We never infer a close or fill a price.
 export function researchDate(now) {
-  const {date,hour} = newYork(now)
-  return weekday(date) && hour>=17 ? date : previousWeekday(date)
+  const {date,minutes} = newYork(now)
+  return weekday(date) && minutes>=17*60 ? date : previousWeekday(date)
 }
 
 const timed = stamp => typeof stamp==='string' && /T.*(?:Z|[+-]\d\d:\d\d)$/.test(stamp) &&
@@ -32,19 +33,21 @@ const timed = stamp => typeof stamp==='string' && /T.*(?:Z|[+-]\d\d:\d\d)$/.test
 export const bjTime = stamp => timed(stamp) ? bj(stamp,true) : '时刻未收录'
 
 const sessionKeys = ['nasdaq','spx','vix','us10y','us2y','real']
-const indexKeys = ['nasdaq','spx','vix']
+// New York regular-session thresholds. VIX dissemination runs 15 minutes longer.
+const closeMinutes = {nasdaq:16*60, spx:16*60, vix:16*60+15}
 
 // Keep the period, source quote and retrieval timestamps independent. A
 // successful fetch must never promote an older observation to today's value.
 export function freshness(key, s, now) {
   const [date,value] = s?.points?.at(-1) ?? []
-  const {frequency,asOf,retrievedAt,cached} = s || {}
+  const {frequency,asOf,retrievedAt} = s || {}
+  const fallback = cachedAt(s,date) ? '缓存 · ' : cachedAt(s,s?.points?.at(-2)?.[0]) ? '前值缓存 · ' : ''
   const monthly = frequency==='月度'
   const isFlow = key==='etf' || key.endsWith('Flow')
   const period = !validDay(date) ? '日期未收录' : monthly ? '统计月 '+date.slice(0,7)
     : isFlow ? '已披露交易日 '+date : frequency==='周度' ? '周度观测 '+date : date
-  const status = (label,usable=false) => ({date,period,usable:usable && !cached,
-    label:(cached ? '缓存 · ' : '')+label})
+  const status = (label,usable=false) => ({date,period,usable:usable && !fallback,
+    label:fallback+label})
   if (!Number.isFinite(value) || !validDay(date)) return status('缺测')
   const sourceTime = timed(asOf) ? Date.parse(asOf) : null
   const collected = timed(retrievedAt) ? Date.parse(retrievedAt) : null
@@ -69,10 +72,10 @@ export function freshness(key, s, now) {
     if (!weekday(date)) return status('交易日待核实')
     if (date>cutoff) return status('当日参考 · 暂不比较')
     if (date<cutoff) return status('较早交易日')
-    if (indexKeys.includes(key)) {
+    if (Object.hasOwn(closeMinutes,key)) {
       if (sourceTime===null) return status('收盘时点待核实')
       const quote=newYork(sourceTime)
-      if (quote.date!==date || quote.hour<16) return status('盘中读数')
+      if (quote.date!==date || quote.minutes<closeMinutes[key]) return status('盘中读数')
     }
     return status('最近交易日',true)
   }

@@ -1,5 +1,6 @@
 import {reviewStory, reviewArchive} from '../lib/news.js'
 import {bj} from '../lib/events.ts'
+import {readMarketSeries} from './market.js'
 import {createHome} from './home.jsx'
 import {createRouter, replayAxis} from './state.js'
 import {createComparison} from './comparison.jsx'
@@ -11,6 +12,7 @@ import {cpiSteps} from './insights.js'
 export function createViews(api) {
   const {React, pages, events} = api
   const {Brief,Cards,Factors} = createHome(api)
+  const useMarketSeries = snapshot => React.useMemo(()=>readMarketSeries(snapshot),[snapshot])
   const useRoute = createRouter(React, pages)
   const Comparison = createComparison(api)
   const Calendar = createCalendar(api)
@@ -85,6 +87,6 @@ export function createViews(api) {
     </section>
   }
 
-  return {useRoute, Comparison, Calendar, Headline, Brief, Cards, Factors, CpiAudit, GraphAudit,
+  return {useMarketSeries, useRoute, Comparison, Calendar, Headline, Brief, Cards, Factors, CpiAudit, GraphAudit,
     reviewStory, reviewArchive, replayAxis}
 }

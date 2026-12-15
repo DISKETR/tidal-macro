@@ -15,7 +15,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
     return <details className="provenance">
       <summary>查看数据来源、观测期与采集时间</summary>
       <p className="desc">时刻均为北京时间。没有时刻的日期只标记观测期。周度和月度数据按统计期列示，
-        ETF 标记已披露的交易日。重新采集不代表有新数据。</p>
+        ETF 标记已披露的交易日。重新采集不代表有新数据。来源刷新失败或快照标明沿用旧值时，相关观测标记为缓存并跳过判断。</p>
       <div className="sourceLedger">
         {evidenceKeys.map(key=>{
           const s=m[key]
@@ -37,7 +37,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
           </div>
         })}
       </div>
-      <p className="desc">美股和美债按纽约工作日 17 时切换比较日，未接入节假日日历。
+      <p className="desc">美股和美债按纽约工作日 17 时切换比较日。纳指和标普报价须达到纽约时间 16:00，VIX 须达到 16:15。未接入节假日日历。
         周度超过 14 天、月度超过两个统计月会提示复核。BTC 和 ETH 日线快照超过 45 分钟标记延迟，
         满 24 小时标记过期。上述阈值用于筛查，具体发布时间以各来源为准。</p>
     </details>

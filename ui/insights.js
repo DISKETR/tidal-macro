@@ -1,4 +1,5 @@
 import {diff, pct, signed, fmt} from '../lib/research.ts'
+import {cachedAt} from './market.js'
 import {freshness, day, previousWeekday, validDay, weekday, utcDate} from './freshness.js'
 
 function consecutive(start,end,session) {
@@ -77,6 +78,7 @@ function observe(rule, series, now) {
     const [date,x]=left[i], [start,priorX]=left[i-1], j=positions.get(date)
     if (!j || right[j-1][0]!==start || !consecutive(start,date,session) ||
         (keys[1]==='usd' && !(weekday(start) && weekday(date))) ||
+        [a,b].some(s=>cachedAt(s,start) || cachedAt(s,date)) ||
         ![x,priorX,right[j][1],right[j-1][1]].every(Number.isFinite)) {
       streak=0
       continue

@@ -1,6 +1,6 @@
 import {change,fmt,last,signed} from '../lib/research.ts'
 import {bjTime,freshness,validDay} from './freshness.js'
-import {evidenceHref,matchesRecord,snapshotRecord} from './evidence.js'
+import {evidenceHref,hasPin,matchesRecord,snapshotRecord} from './evidence.js'
 import {revealFocus} from './focus.js'
 
 export function openAtTop(event) {
@@ -80,7 +80,7 @@ export function createEvidence({React,OriginalAsset}) {
     const {m,focus:key,now,query,selection}=props
     const params=new URLSearchParams(query)
     const item=Object.hasOwn(m,key) && m[key]
-    if (item && !['snapshot','observed','metric','issued'].some(name=>params.has(name))) {
+    if (item && !hasPin(query)) {
       return <OriginalAsset {...props}/>
     }
     const back=evidenceHref('home','',selection)
@@ -88,7 +88,7 @@ export function createEvidence({React,OriginalAsset}) {
     if (!matchesRecord(query,record)) {
       const date=params.get('observed')
       return <Evidence title="这条快照依据不可用" back={back} label="返回首页研判">
-        <p role="status">{validDay(date) && '请求的观测日为 '+date+'。'}当前没有匹配的标的、时点和来源。快照可能正在加载或已更换，请回首页核对。</p>
+        <p role="status">{validDay(date) && '请求的观测日为 '+date+'。'}未找到匹配的观测内容。快照仍在加载、缺少版本标识或原始读数已修订时，请回首页核对。</p>
       </Evidence>
     }
     const status=freshness(key,item,now)

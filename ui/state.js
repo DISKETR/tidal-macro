@@ -7,7 +7,8 @@ export const ranges = new Map([[7,'7日'],[30,'1月'],[90,'3月'],[365,'1年'],[
 export const windows = [5,10,20,30,60,90]
 const unique = items => [...new Set(items)]
 export function readRoute(hash) {
-  const [path, query = ''] = hash.slice(1).split('?')
+  const [path,...rest] = hash.slice(1).split('?')
+  const query=rest.join('?')
   const [page, encoded] = path.split('/')
   try {
     return [page || 'home', decodeURIComponent(encoded || ''), query]

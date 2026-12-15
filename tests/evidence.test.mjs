@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import {createHash} from 'node:crypto'
+import {sha256,version} from '../ui/version.js'
+import {freshness} from '../ui/freshness.js'
 import {events} from '../lib/events.ts'
 import {comparisonState,readRoute} from '../ui/state.js'
 import {readMarketSeries} from '../ui/market.js'
-import {evidenceHref,linkedMetric,linkedRelease,matchesRecord,reportRecord,selectArchive,
+import {evidenceHref,hasPin,issueRecord,reportLinks,linkedMetric,linkedRelease,matchesRecord,reportRecord,selectArchive,
   snapshotRecord,sourceUrl,validIssue} from '../ui/evidence.js'
 import archive from '../public/store/report.json' with {type:'json'}
 import market from '../public/store/market.json' with {type:'json'}
@@ -21,21 +24,22 @@ test('edition, observation and comparison selection round trip without current p
   assert.equal(issue.metrics.length,8)
   for (const metric of issue.metrics) {
     const pin=reportRecord(issue,metric)
-    assert.deepEqual(pin,{issued:issue.created,observed:metric.date,metric:metric.key})
+    assert.match(pin.hash,/^[0-9a-f]{64}$/)
+    assert.deepEqual(pin,{issued:issue.created,observed:metric.date,metric:metric.key,hash:pin.hash})
     const href=evidenceHref('report',issue.day,selection,pin)
     const [page,date,params]=readRoute(href)
     assert.deepEqual(comparisonState(page,date,params,series),selection)
     assert.deepEqual(selectArchive([issue],date,params),{report:issue,metric})
   }
   assert.deepEqual(selectArchive([issue],issue.day,''),{report:issue})
-  assert.deepEqual(selectArchive([issue],issue.day,query({issued:issue.created})),{report:issue})
+  assert.deepEqual(selectArchive([issue],issue.day,query(issueRecord(issue))),{report:issue})
 })
 
 test('do not substitute the latest report, a same-day rewrite, or an ambiguous price',()=>{
   const pin=reportRecord(issue,find('btc'))
   const replacement={...issue,created:'2026-12-12T18:00:00Z'}
   assert.deepEqual(selectArchive([replacement],issue.day,query(pin)),{})
-  assert.deepEqual(selectArchive([replacement],issue.day,query({issued:pin.issued})),{})
+  assert.deepEqual(selectArchive([replacement],issue.day,query(issueRecord(issue))),{})
   assert.deepEqual(selectArchive([replacement],issue.day,''),{report:replacement})
   assert.deepEqual(selectArchive([issue,replacement],issue.day,''),{})
   assert.deepEqual(selectArchive([issue],'2026-12-14',''),{})
@@ -96,7 +100,8 @@ test('a home link is scoped to the exact snapshot, observation and series metada
   for (const key of ['nasdaq','vix','real','etf']) {
     const s=series[key], obs=s.points.at(-1)
     const pin=snapshotRecord(key,s,now)
-    assert.deepEqual(pin,{observed:obs[0],snapshot:market.asOf})
+    assert.match(pin.hash,/^[0-9a-f]{64}$/)
+    assert.deepEqual(pin,{observed:obs[0],snapshot:market.asOf,hash:pin.hash})
     const [,name,params]=readRoute(evidenceHref('asset',key,selection,pin))
     assert.equal(name,key)
     assert(matchesRecord(params,pin))
@@ -114,4 +119,138 @@ test('a home link is scoped to the exact snapshot, observation and series metada
   assert.equal(snapshotRecord('nasdaq',series.vix,now),undefined)
   assert.equal(snapshotRecord('real',series.us10y,now),undefined)
   assert(!matchesRecord('',''))
+})
+
+// Compare the synchronous first-render digest with the platform implementation.
+test('version bytes are stable across object order, UTF-8, padding and delimiter boundaries',()=>{
+  for (const text of ['', 'abc','一条🙂 · é',...[55,56,63,64,119,120,1000000].map(n=>'a'.repeat(n)),JSON.stringify(issue)]) {
+    assert.equal(sha256(text),createHash('sha256').update(text).digest('hex'))
+  }
+  const ordered=item=>item && typeof item==='object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([a],[b])=>a<b?-1:a>b?1:0)) : item
+  const bytes=JSON.stringify(['tidal-v1','report',issue],(_,value)=>ordered(value))
+  assert.equal(issueRecord(issue).hash,createHash('sha256').update(bytes).digest('hex'))
+  assert.equal(version('a',{b:1,a:{m:1,n:2}}),version('a',{a:{n:2,m:1},b:1}))
+  for(const [a,b] of [[['a|b','c'],['a','b|c']],[[1,2],[2,1]],[-0,0],[0,'0'],[null,''],['A','a']]) {
+    assert.notEqual(version('a',a),version('a',b))
+  }
+  assert.notEqual(version('asset',issue),version('report',issue))
+})
+
+test('same timestamps do not identify changed observations, previous values, or a corrected report',()=>{
+  const home=s=>snapshotRecord('nasdaq',s,now)
+  const s=structuredClone(series.nasdaq)
+  const pin=home(s)
+  for (const index of [-1,-2]) {
+    const row=s.points.at(index), old=row[1]
+    row[1]+=0.000001 // even when both readings round to the same displayed number
+    assert(home(s))
+    assert(!matchesRecord(query(pin),home(s)))
+    row[1]=old
+  }
+  s.points[0][1]+=1
+  assert.deepEqual(home(s),pin)
+  assert(!matchesRecord(query(pin),home({...s,cached:true})))
+  const read=r=>reportRecord(r,find('nasdaq',r))
+  const entry=query(read(issue)),permalink=query(issueRecord(issue))
+  for (const edit of [
+    r=>find('nasdaq',r).value='25,000.00',
+    r=>find('nasdaq',r).move='+2.00%',
+    r=>r.chart[0][1]+=1,
+    r=>r.sections[0].rows[0].links[0].url+='#updated',
+    r=>r.lead+='。',
+  ]) {
+    const r=structuredClone(issue)
+    edit(r)
+    assert.deepEqual(selectArchive([r],issue.day,entry),{})
+    assert.deepEqual(selectArchive([r],issue.day,permalink),{})
+    assert.equal(selectArchive([r],issue.day,'').report,r)
+    assert.equal(selectArchive([r],issue.day,query(read(r))).metric,find('nasdaq',r))
+  }
+  const links=reportLinks(issue)
+  assert.deepEqual(links.issue,issueRecord(issue))
+  for(const m of issue.metrics) assert.deepEqual(links.quotes.get(m.key),reportRecord(issue,m))
+  assert.notEqual(links.issue.hash,links.quotes.get('nasdaq').hash)
+  assert.deepEqual(selectArchive([issue],issue.day,query({...read(issue),metric:'spx'})),{})
+})
+
+test('legacy timestamps, mixed case, duplicates, partial pins and invalid digests fail closed',()=>{
+  const s=snapshotRecord('nasdaq',series.nasdaq,now)
+  for(const record of [s,issueRecord(issue),reportRecord(issue,find('nasdaq'))]) {
+    const {hash,...legacy}=record
+    const pins=[query(legacy),query({hash}),query(record)+'&hash='+hash,query(record)+'&HASH='+hash,
+      query(record).replace('hash=','Hash='),...['',hash.toUpperCase(),hash.slice(0,63),hash+'0',
+        ' '+hash,hash+'\n',hash.slice(0,63)+'g','0'.repeat(64)].map(hash=>query({...record,hash}))]
+    for (const bad of pins) {
+      assert(hasPin(bad))
+      assert(!matchesRecord(bad,record),bad)
+      assert.deepEqual(selectArchive([issue],issue.day,bad),{})
+    }
+    assert(!matchesRecord(query(legacy),legacy))
+  }
+  for(const key of ['hash','Observed','ISSUED','Snapshot','Metric']) {
+    assert(hasPin(key+'='))
+    assert.deepEqual(selectArchive([issue],issue.day,key+'='),{})
+  }
+  assert(!hasPin('days=30&assets=nasdaq,btc'))
+})
+
+test('shared Treasury URLs do not authorize other maturities, units, names or timestamps',()=>{
+  const m=find('us10y')
+  assert.equal(series.us2y.url,m.url)
+  assert(reportRecord(issue,m))
+  assert(snapshotRecord('real',series.real,now))
+  for (const patch of [{name:series.us2y.name,value:'4.74%'},{name:series.real.name},{unit:'bp'},
+    {name:m.name+' '},{name:'美国10年期国债收益率 / 2Y'},{asOf:m.date+'T17:00:00Z'}]) {
+    const item={...m,...patch}
+    const r={...issue,metrics:[item]}
+    assert.equal(reportRecord(r,item),undefined)
+    assert.equal(reportLinks(r).quotes.size,0)
+    const forged={...reportRecord(issue,m),hash:version('metric',[issueRecord(r).hash,m.key])}
+    assert.deepEqual(selectArchive([r],r.day,query(forged)),{})
+  }
+  for (const patch of [{name:'美国5年期实际收益率'},{name:series.us10y.name},{unit:'点'},
+    {asOf:'2026-12-11T22:00:00Z'},{retrievedAt:'2026-12-11T21:59:59Z'}]) {
+    assert.equal(snapshotRecord('real',{...series.real,...patch},now),undefined)
+  }
+  assert.equal(snapshotRecord('vix',{...series.vix,asOf:'2026-12-11T21:14:59Z'},now),undefined)
+  assert.equal(snapshotRecord('nasdaq',{...series.nasdaq,asOf:'2026-12-11T20:59:59Z'},now),undefined)
+  assert.equal(snapshotRecord('nasdaq',{...series.nasdaq,name:'VIX'},now),undefined)
+})
+
+test('ETF finality follows the original New York collection, not the time of viewing',()=>{
+  const viewed=Date.parse('2031-06-03T08:00:00Z')
+  function flow(date,retrievedAt,patch={}) {
+    return {...series.etf,asOf:date,points:[[date,0]],retrievedAt,snapshotAt:retrievedAt,...patch}
+  }
+  for (const s of [
+    flow('2026-12-15','2026-12-15T06:39:00Z'),
+    flow('2026-12-15','2026-12-16T00:00:00+03:00'),
+    flow('2026-12-15','2026-12-15T21:59:59Z'),
+    flow('2026-07-06','2026-07-06T20:59:59Z'),
+    flow('2026-12-15','2026-12-15T06:39:00Z',{snapshotAt:'2026-12-16T06:39:00Z',cached:true}),
+    flow('2026-12-15','2026-12-15T23:00:00Z',{snapshotAt:'2026-12-15T11:00:00Z'}),
+    ...['2026-12-12','2026-12-13','2026-12-25','2026-07-03','2026-04-03','2025-01-09',
+      '2026-11-26','2027-06-18','2028-12-25','2024-01-10','2029-07-06'].map(d=>flow(d,'2031-06-02T08:00:00Z')),
+  ]) {
+    assert.equal(snapshotRecord('etf',s,viewed),undefined,s.asOf)
+    assert.doesNotMatch(freshness('etf',s,viewed).period,/已披露/)
+    assert.match(freshness('etf',s,viewed).label,/待核实/)
+  }
+  for (const s of [
+    flow('2026-12-15','2026-12-15T22:00:00Z'),
+    flow('2026-07-06','2026-07-06T21:00:00Z'),
+    flow('2026-07-06','2026-07-06T17:00:00-04:00'),
+    flow('2026-12-14','2026-12-15T06:39:00Z'),
+    flow('2026-12-11','2026-12-13T03:00:00Z',{cached:true}),
+    flow('2026-11-27','2026-11-28T01:00:00Z'),
+    flow('2026-03-09','2026-03-09T21:00:00Z'),
+    flow('2026-11-02','2026-11-02T22:00:00Z'),
+  ]) {
+    const pin=snapshotRecord('etf',s,viewed)
+    assert.equal(pin.observed,s.asOf)
+    const status=freshness('etf',s,Date.parse(s.snapshotAt))
+    assert.match(status.period,/已披露交易日/)
+    if (s.cached) assert.match(status.label,/缓存/)
+  }
 })

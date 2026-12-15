@@ -3,7 +3,7 @@ import {bj} from '../lib/events.ts'
 import {fmt} from '../lib/research.ts'
 import {bjTime,validDay} from './freshness.js'
 import {stamp} from './closed.js'
-import {evidenceHref,linkedMetric,linkedRelease,reportRecord,selectArchive,sourceUrl,validIssue} from './evidence.js'
+import {evidenceHref,linkedMetric,linkedRelease,reportLinks,selectArchive,sourceUrl,validMetric} from './evidence.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 
@@ -15,20 +15,26 @@ const list=value=>Array.isArray(value)?value.filter(x=>x && typeof x==='object')
 // market feed. Use only their own headlines for legacy read/export corrections.
 function readReports(archive) {
   return list(archive).filter(r=>validDay(r.day) && r.sections?.length===7 && Array.isArray(r.sections))
-    .map(r=>reviewArchive({...r,theme:text(r.theme),lead:text(r.lead),
-      metrics:list(r.metrics).map(m=>({...m,name:text(m.name),unit:text(m.unit),value:text(m.value),
-        move:text(m.move),url:sourceUrl(m.url)})),
-      sections:r.sections.map(s=>({...s,rows:list(s?.rows).map(row=>({...row,
-        title:text(row.title),body:text(row.body),check:text(row.check),
-        links:list(row.links).filter(link=>text(link.name) && sourceUrl(link.url))
-      }))}))
-    },[])).sort((a,b)=>b.day.localeCompare(a.day))
+    .sort((a,b)=>b.day.localeCompare(a.day))
+}
+
+// Validate pins against the complete stored issue before read-time
+// headline corrections or removal of unsupported source links.
+function readIssue(r) {
+  return reviewArchive({...r,theme:text(r.theme),lead:text(r.lead),
+    metrics:list(r.metrics).map(m=>({...m,name:text(m.name),unit:text(m.unit),value:text(m.value),
+      move:text(m.move),url:sourceUrl(m.url)})),
+    sections:r.sections.map(s=>({...s,rows:list(s?.rows).map(row=>({...row,
+      title:text(row.title),body:text(row.body),check:text(row.check),
+      links:list(row.links).filter(link=>text(link.name) && sourceUrl(link.url))
+    }))}))
+  },[])
 }
 
 function chartAvailable(report) {
   const chart=report.chart
   const btc=report.metrics.find(m=>m.key==='btc')
-  return reportRecord(report,btc) && Array.isArray(chart) && chart.length>=2 &&
+  return validMetric(report,btc) && Array.isArray(chart) && chart.length>=2 &&
     chart.every((p,i)=>Array.isArray(p) && validDay(p[0]) && Number.isFinite(p[1]) && p[1]>0 &&
       (!i || p[0]>chart[i-1][0])) && chart.at(-1)[0]===btc.date && fmt(chart.at(-1)[1])===btc.value
 }
@@ -68,10 +74,10 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
     return state
   }
 
-  function Quotes({report,linkProps}) {
+  function Quotes({report,quotes,linkProps}) {
     return <div className="rp-quotes">
       {report.metrics.map((m,i)=>{
-        const linked=!!reportRecord(report,m)
+        const linked=quotes.has(m.key)
         const Tag=linked ? 'a':'div'
         return <Tag key={i} {...(linked ? linkProps(m,'quote-'+i) : {})}>
           <span>{m.name || '名称未收录'}{linked && ' ↗'}</span>
@@ -104,10 +110,10 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
     </div>
   }
 
-  function Contents({report,selection,now,origin}) {
+  function Contents({report,selection,now,origin,issue,quotes}) {
     const [current,setCurrent]=React.useState(0)
     const linkProps=(metric,id)=>({
-      href:evidenceHref('report',report.day,selection,reportRecord(report,metric)),
+      href:evidenceHref('report',report.day,selection,quotes.get(metric.key)),
       id,'data-evidence':'',onClick:event=>rememberLink(event,origin),
     })
     function jump(index) {
@@ -125,7 +131,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
         </div>
         {chartAvailable(report) && <ReportChart r={report}/>}
         <div className="rp-asof">行情批次 {bjTime(report.asOf)}　消息截至 {bjTime(report.newsAsOf)}　{report.note}
-          {validIssue(report) && <a className="textlink" href={origin}>本期链接 · {report.day} ↗</a>}
+          {issue && <a className="textlink" href={origin}>本期链接 · {report.day} ↗</a>}
         </div>
       </header>
       <div className="rp-layout">
@@ -139,7 +145,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
             {i===0 && <>
               <p className="rp-guide">点选行情核对本期存档。外部来源页可能已更新，未存档的读数无法回溯。
                 分析和情景是待验证的假设，行情同向不代表因果。</p>
-              {report.metrics.length ? <Quotes report={report} linkProps={linkProps}/> :
+              {report.metrics.length ? <Quotes {...{report,quotes,linkProps}}/> :
                 <p>本期未保存逐项行情。</p>}
             </>}
             {section.rows.map((row,j)=><article key={j} className="rp-entry">
@@ -155,8 +161,12 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
 
   return function Report({selection,query,focus:day,go,now}) {
     const {loading,reports,notice}=useReports()
-    const {report,metric}=selectArchive(reports,day,query)
-    const origin=report && evidenceHref('report',report.day,selection,validIssue(report)?{issued:report.created}:{})
+    const selected=React.useMemo(()=>selectArchive(reports,day,query),[reports,day,query])
+    const raw=selected.report
+    const report=React.useMemo(()=>raw && readIssue(raw),[raw])
+    const {issue,quotes}=React.useMemo(()=>reportLinks(raw),[raw])
+    const metric=selected.metric && report.metrics.find(m=>m.key===selected.metric.key)
+    const origin=report && evidenceHref('report',report.day,selection,issue)
     useReturnFocus(React,!metric && origin)
     if (loading) return <p role="status">正在读取日报存档…</p>
     const canExport=report && !metric && [report.created,report.asOf,report.newsAsOf].every(t=>Number.isFinite(stamp(t)))
@@ -177,9 +187,9 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
       </div>
       {notice && <p className="rp-notice" role="status">{notice}</p>}
       {!report ? <Evidence title="这条日报存档不可用" back={evidenceHref('report','',selection)} label="查看现有日报">
-        <p role="status">{validDay(day) && day+' 期'}没有匹配的日期、生成版本或行情依据。每个日期只保留一期，同日重新生成后旧链接可能失效。</p>
+        <p role="status">{validDay(day) && day+' 期'}未找到匹配的存档内容。版本标识缺失、原记录已修订或日期不符时，固定链接不可用。可重新选择日期查看现存版本。</p>
       </Evidence> : metric ? <ArchiveEvidence report={report} metric={metric} back={origin}/> :
-        <Contents key={report.day} {...{report,selection,now,origin}}/>}
+        <Contents key={report.day} {...{report,selection,now,origin,issue,quotes}}/>}
     </div>
   }
 }

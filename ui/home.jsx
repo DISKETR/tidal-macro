@@ -54,6 +54,14 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
     </details>
   }
 
+  function HomeLoading() {
+    return <section className="panel conditions" aria-labelledby="conditionHeading">
+      <div className="head row"><h2 id="conditionHeading">宏观与市场观察</h2></div>
+      <p role="status"><strong>正在加载最新数据</strong></p>
+      <p className="desc">正在核对快照。若读取失败或超时，将显示本地快照并标明数据时效。</p>
+    </section>
+  }
+
   function Brief({m, now, calendar, go, selection}) {
     useReturnFocus(React,true)
     const next=nextEvent([...events,...calendar],now)
@@ -160,5 +168,5 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
     </section>
   }
 
-  return {Brief,Cards,Factors}
+  return {HomeLoading,Brief,Cards,Factors}
 }

@@ -1,4 +1,4 @@
-import {fmt} from '../lib/research.ts'
+import {fmt,pct,signed} from '../lib/research.ts'
 import {createChartRange} from './chartRange.jsx'
 import {detailAxes} from './chartWindow.js'
 
@@ -51,7 +51,7 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
   }
 
   function ChartDialog({data,close}) {
-    const {dates,values,labels,colors,mixed,marks}=data
+    const {dates,values,raw,labels,colors,mixed,marks}=data
     const range=useRange(dates.length)
     const {start,end}=range
     const reading=value=>Number.isFinite(value) ? fmt(value,mixed?3:4)+(mixed?'σ':'%') : '缺测'
@@ -65,9 +65,17 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
           {marks && ' · 大图省略事件线'}</p>
         <RangeButtons {...range}/>
         <p className="chartPeriod" role="status">{dates[start]} 至 {dates[end]} · {end-start+1} 个观测日</p>
+        <div className="windowKey">
+          <span>{mixed?'终点标准分':'所选区间涨跌'}</span>
+          {labels.map((label,i)=><span key={i}>
+            <i style={{background:colors[i]}}/>{label}
+            <b style={{color:colors[i]}}>{mixed ? reading(values[i][end])
+              : signed(pct(raw[i][start],raw[i][end]),2)}</b>
+          </span>)}
+        </div>
         <Chart values={values.map(row=>row.slice(start,end+1))} dates={dates.slice(start,end+1)}
           colors={colors} labels={labels} axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={reading}
-          h="clamp(220px,100dvh - 232px,740px)"/>
+          h="clamp(220px,100dvh - 290px,740px)"/>
         <RangeInputs {...range} labels={dates}/>
         <table>
           <thead><tr><th scope="col">图上读数</th><th scope="col">起点<time>{dates[start]}</time></th>
@@ -78,6 +86,7 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
           </tr>)}</tbody>
         </table>
         <p className="chartOrigin">显示打开大图时的共同观测日。拖动滑块或用方向键调整起止点，至少保留两期。
+          {!mixed && '图例的区间涨跌按所选起止日的原始读数计算。'}
           仅改变显示范围，原图基准和相关性样本保持不变。</p>
       </section>
     </Modal>

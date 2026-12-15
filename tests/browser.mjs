@@ -11,6 +11,7 @@ import {checkHeadlines} from './headlines.browser.mjs'
 import {checkEvidence} from './evidence.browser.mjs'
 import {checkReplayControls} from './replay.browser.mjs'
 import {site} from './site.mjs'
+import {checkDesk} from './desk.browser.mjs'
 import {checkDashboard,checkBoardFallbacks} from './dashboard.browser.mjs'
 import {observations, riskContext} from '../ui/insights.js'
 import {readMarketSeries} from '../ui/market.js'
@@ -92,6 +93,7 @@ try {
   await checkReplayControls(browser,base,clock)
   await checkEvidence(browser,base,market,reports,clock)
   await checkGoldDollar(browser,base,market)
+  await checkDesk(browser,base,market)
   if (!snapshot && !touchOnly) {
     await checkFirstRender(browser,base)
     await checkBoardFallbacks(browser,base,market,clock)

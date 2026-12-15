@@ -7,7 +7,7 @@ import {events} from '../lib/events.ts'
 import {comparisonState,readRoute} from '../ui/state.js'
 import {readMarketSeries} from '../ui/market.js'
 import {evidenceHref,hasPin,issueRecord,reportLinks,linkedMetric,linkedRelease,matchesRecord,reportRecord,selectArchive,
-  snapshotRecord,sourceUrl,validIssue} from '../ui/evidence.js'
+  provisionalQuote,snapshotRecord,sourceUrl,validIssue} from '../ui/evidence.js'
 import archive from '../public/store/report.json' with {type:'json'}
 import market from '../public/store/market.json' with {type:'json'}
 
@@ -252,5 +252,27 @@ test('ETF finality follows the original New York collection, not the time of vie
     const status=freshness('etf',s,Date.parse(s.snapshotAt))
     assert.match(status.period,/已披露交易日/)
     if (s.cached) assert.match(status.label,/缓存/)
+  }
+})
+
+
+test('a provisional US quote has no comparison, return or evidence pin',()=>{
+  const asOf='2026-12-15T14:31:00Z', collected='2026-12-15T14:32:00Z'
+  const clock=Date.parse(collected)
+  for (const key of ['nasdaq','vix']) {
+    const s={...series[key],retrievedAt:collected,snapshotAt:collected,asOf,
+      cached:false,failedYears:[],points:[['2026-12-14',105],['2026-12-15',100]]}
+    assert.deepEqual(provisionalQuote(key,s,clock),{value:100,asOf})
+    assert.equal(snapshotRecord(key,s,clock),undefined)
+    for (const patch of [{source:'other'},{unit:'%'},{asOf:'2026-12-15'},{points:[]},
+      {cached:true},{failedYears:['2026']},{snapshotAt:asOf},{retrievedAt:'2026-12-15T14:30:00Z'},
+      {asOf:'2026-12-15T00:30:00Z'},{points:[['2026-12-15',NaN]]}]) {
+      assert.equal(provisionalQuote(key,{...s,...patch},clock),undefined)
+    }
+    assert.equal(provisionalQuote(key,s,clock-1),undefined)
+    assert.equal(provisionalQuote('real',s,clock),undefined)
+    const cutoff=Date.parse(key==='vix'?'2026-12-15T21:15:00Z':'2026-12-15T21:00:00Z')
+    assert.equal(provisionalQuote(key,s,cutoff),undefined)
+    assert.equal(provisionalQuote(key,s,cutoff+86400000),undefined)
   }
 })

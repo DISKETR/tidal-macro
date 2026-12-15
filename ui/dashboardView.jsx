@@ -1,6 +1,7 @@
 import {change,fmt,last,tickers} from '../lib/research.ts'
 import {ranges,dailyQuote} from './state.js'
 import {stocks} from './market.js'
+import {bjTime} from './freshness.js'
 import {available,boardStatus,boardStore,canMove,cardIds,cardName,defaultCards,defaults,editBoard} from './dashboard.js'
 
 const symbols={eth:'♦',nasdaq:'N',spx:'S',gold:'Au',usd:'$',us10y:'10',us2y:'2',vix:'V',real:'R'}
@@ -112,35 +113,46 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
     const name=coin ? tickers[id]+'/USD' : cardName(id)
     const label=<span className="tileName">
       <i aria-hidden="true" className={'coin c'+index}>{id==='btc' ? <BitcoinIcon size={15}/> : symbols[id] || '股'}</i>
-      {name}{pinned && <small>置顶</small>}
+      {name}{coin && <small>日线</small>}{pinned && <small>置顶</small>}
     </span>
     if (!available(s)) return <div className="tile" data-asset={id}>{label}
+      <strong>—</strong><span className="move" aria-hidden="true"/>
       <small className="delayed">快照暂缺 · 保留位置</small>
     </div>
     const status=boardStatus(id,s,now)
     if (status.unverified) return <div className="tile" data-asset={id}>{label}
+      <strong>—</strong><span className="move" aria-hidden="true"/>
       <small>{status.period}</small><small className="delayed">{status.label}</small>
     </div>
     const quote=coin && dailyQuote(s)
-    const color=last(s)>=last(s,1) ? '#35d4a7' : '#f16f82'
+    const color=last(s)>last(s,1) ? '#46dbad' : last(s)<last(s,1) ? '#ff8292' : '#b1c2d3'
     const unit=s.unit==='%' ? '%' : Object.hasOwn(stocks,id) ? ' USD' : ''
-    return <button className="tile" data-asset={id} onClick={()=>go('asset',id)}
-      title={[s.source, s.asOf, s.delay].join(' · ')}>
-      {label}
-      <strong>{fmt(last(s))}{unit}</strong>
-      {status.usable && s.points.length>1 && <>
-        <span className="num" style={{color}}>{change(s)}</span>
-        <Sparkline color={color} values={s.points.slice(-32).map(p=>p[1])}/>
-      </>}
-      <small>{status.period}{coin && ' UTC'}</small>
-      <small className={status.usable ? '' : 'delayed'}>{status.label}</small>
-      {coin && <span className="quoteMeta">
-        <small>{s.source?.split(' · ')[0] || '来源待核实'} · 日线快照</small>
-        <small>{quote.time}</small>
-        <small>{quote.status}</small>
-        <small>{quote.prior ? '较 '+quote.prior+' 日线' : '无前次观测'}</small>
-      </span>}
-    </button>
+    const prior=s.points.at(-2)?.[0]
+    const delta=status.usable && s.points.length>1
+    const title=[s.source, s.asOf, s.delay].filter(Boolean).join(' · ')
+    return <div className="tile">
+      <button className="tileOpen" data-asset={id} onClick={()=>go('asset',id)} title={title}>
+        {label}
+        <strong>{fmt(last(s))}{unit}</strong>
+        <span className="move">
+          <span className="num" style={{color:delta ? color : undefined}}>{delta ? change(s) : '—'}</span>
+          {delta && <Sparkline color={color} values={s.points.slice(-32).map(p=>p[1])}/>}
+        </span>
+        <small className="observed">{status.period}{coin && ' UTC'}</small>
+        <small className={status.usable ? '' : 'delayed'}>{status.label}{coin && ' · '+quote.status}</small>
+      </button>
+      <details className="quoteMeta">
+        <summary aria-label={name+' 来源与比较基准'}>
+          {coin ? <span>{quote.time}</span> : '来源与比较基准'}
+        </summary>
+        <small>{s.source || '来源待核实'} · {coin?'日线快照':s.frequency}</small>
+        <small>采集 {bjTime(s.retrievedAt)} 北京时间</small>
+        {!coin && s.asOf?.includes('T') && <small>报价 {bjTime(s.asOf)} 北京时间</small>}
+        <small>{!delta ? '暂无可比较的涨跌数据' : '较 '+prior+' 日线'}</small>
+        {!delta && prior && <small>上次观测 {prior}</small>}
+        {s.delay && <small>{s.delay}</small>}
+      </details>
+    </div>
   }
 
   return function Dashboard({m,go,now}) {
@@ -178,7 +190,7 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
       {editing ? <Editor initial={prefs.layout} m={m} onCancel={()=>close()} onSave={close}/> :
         !cards.length ? <p className="boardEmpty">看板已隐藏全部指标。选择“自定义看板”可添加指标或恢复默认。</p> : <>
           <div className="boardHint">
-            <span>较上次日线观测 · 各市场时段不同 · 点卡片查来源</span>
+            <span>较上次日线观测 · 各市场时段不同 · 展开查看来源与基准</span>
             {first.length>1 && (missing.length
               ? <span>快捷联动待补齐 · {missing.map(cardName).join('、')}</span>
               : <button className="textlink" onClick={()=>go('cross','',{days,assets:first,hidden:[],through:null,window:20,lag:0})}>

@@ -7,7 +7,7 @@ export function stockDay(time) {
   return minutes>=16*60 && weekday(date) ? date : previousWeekday(date)
 }
 
-const stamp = value => typeof value==='string' && validDay(value.slice(0,10)) &&
+export const stamp = value => typeof value==='string' && validDay(value.slice(0,10)) &&
   /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(value) ? Date.parse(value) : NaN
 
 // The last row can still be live. An old intraday quote does not become a

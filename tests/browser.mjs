@@ -57,7 +57,7 @@ try {
       const bad=await page.evaluate(()=>{
         const over=[]
         if(document.documentElement.scrollWidth>innerWidth+1) over.push('document '+document.documentElement.scrollWidth)
-        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.sectors,.sectorGroups button,.sectorRows article,.sectorSources li,.sectorChoices,.sectorCursor,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent')) {
+        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.sectors,.sectorGroups button,.sectorRows article,.sectorSources li,.sectorChoices,.sectorCursor,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent,.conditions,.conditions *')) {
           if(el.clientWidth && el.scrollWidth>el.clientWidth+2) over.push(el.className+': '+el.scrollWidth+'/'+el.clientWidth)
         }
         return over
@@ -78,6 +78,47 @@ try {
     assert((await live.textContent()).includes(bj(clock-5000,true)))
     assert.equal(await page.locator('.factor small').first().evaluate(el=>getComputedStyle(el).fontSize),'14px')
     await layout('home')
+    const conditions=page.getByRole('region',{name:'宏观与市场观察'})
+    const group=id=>conditions.locator('[data-condition='+id+']')
+    await conditions.getByText('快照 '+bjTime(market.asOf)+' 北京时间',{exact:true}).waitFor()
+    assert.equal(await conditions.locator('.condition').count(),6)
+    const jobSummary=group('labor').locator('summary')
+    await jobSummary.focus()
+    await page.keyboard.press('Enter')
+    await group('labor').locator('.conditionBody').waitFor()
+    const jobs=group('labor').locator('.conditionEvidence[data-metric=jobs]')
+    assert.equal(await jobs.locator('a').getAttribute('href'),series.jobs.url)
+    assert((await jobs.innerText()).includes(bjTime(series.jobs.retrievedAt)))
+    if (snapshot) {
+      assert.match(await jobSummary.innerText(),/统计月 2026-11/)
+      assert.match(await jobSummary.innerText(),/分歧 · 同降/)
+      assert.match(await jobs.innerText(),/2026-08 基准 186千人。变化 -192千人/)
+      assert.match(await jobs.innerText(),/历史分位 29.17%/)
+      assert.match(await group('funds').innerText(),/生效日 2026-12-11/)
+      assert.match(await group('balance').innerText(),/2026-12-09/)
+      assert.match(await group('equity').innerText(),series.vix.cached ? /沿用缓存/ : /纳指降、VIX升/)
+    } else {
+      // The fixture's clock is more than 48 hours ahead of its retrievals.
+      assert.match(await jobSummary.innerText(),/采集已过期/)
+      assert.doesNotMatch(await conditions.innerText(),/相对高位|相对低位|分歧 ·/)
+    }
+    await layout('keyboard-open labor data')
+    await page.keyboard.press('Space')
+    await group('labor').locator('.conditionBody').waitFor({state:'hidden'})
+    const activate=async loc=>width<768 ? loc.tap() : loc.click()
+    const prices=group('prices')
+    await activate(prices.locator('summary'))
+    await prices.locator('.conditionBody').waitFor()
+    if (snapshot) {
+      assert.match(await prices.innerText(),/2026-10 缺测，暂停比较/)
+      assert.match(await prices.innerText(),/方向待确认/)
+      assert.match(await prices.innerText(),/有效 20 期/)
+    }
+    await activate(conditions.locator('.conditionMethod summary'))
+    await conditions.getByText(/历史分位 =/).waitFor()
+    await layout('observation methods and gaps')
+    await activate(conditions.locator('.conditionMethod summary'))
+    await activate(prices.locator('summary'))
     const brief=page.locator('.brief')
     assert((await brief.innerText()).includes(riskContext(series,clock).summary))
     assert((await brief.locator('[data-series=etf].observation').innerText()).includes('已披露交易日 '+series.etf.points.at(-1)[0]))
@@ -148,7 +189,6 @@ try {
 
     // Enter from the user's home chart. Sector settings are separate from
     // the normal comparison, including when a ticker is absent on an old Mac.
-    const activate=async loc=>width<768 ? loc.tap() : loc.click()
     const sectors=page.locator('.sectors')
     const selectSector=async label=>activate(button(label,sectors))
     const period=sectors.locator('.sectorPeriod')
@@ -527,6 +567,10 @@ try {
       const observation=brief.locator('.observation[data-series='+key+']')
       await observation.filter({hasText:key==='vix'?'盘中读数':'缓存'}).waitFor()
       assert.equal(await brief.locator('h3').first().innerText(),'风险偏好待确认')
+      const equity=group('equity').locator('summary')
+      assert.match(await equity.innerText(),/方向待确认/)
+      assert.match(await equity.innerText(),key==='vix'?/盘中读数/:/沿用缓存/)
+      assert.match(await group('labor').locator('summary').innerText(),/分歧 · 同降/)
       // A VIX issue alone cannot invalidate a Treasury/Nasdaq comparison.
       const expected=key==='vix' && observations(series,checkTime)[0].hit ? 1 : 0
       assert.equal(await ratesAlert.count(),expected)
@@ -545,7 +589,7 @@ try {
       await page.goto(base+'#home')
     }
     await page.close()
-    console.log(width+'px OK · home, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, CPI graph/notes/hidden results, historical analogs/sparse dates/gaps, sectors/splits/cursor')
+    console.log(width+'px OK · home, conditions/keyboard/gaps, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, CPI graph/notes/hidden results, historical analogs/sparse dates/gaps, sectors/splits/cursor')
   }
 } finally {
   await browser?.close()

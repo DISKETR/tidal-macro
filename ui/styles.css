@@ -66,6 +66,43 @@
 .legend .inline { flex-wrap:wrap; max-width:100% }
 .selectAdd:focus-within { outline:2px solid var(--teal) }
 
+/* Current observations, with level and change kept separate */
+.conditions { scroll-margin-top:84px; min-width:0; margin:16px 0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+.conditions .head { gap:4px 16px }
+.conditions .desc { margin:6px 0 14px }
+.conditionGrid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; align-items:start }
+.conditions .condition { margin:0; scroll-margin-top:84px; border:1px solid #2b414f; background:#101e2a; border-radius:10px; color:#c2d2e1 }
+.conditions summary { cursor:pointer; line-height:1.55; color:var(--teal) }
+.conditions summary:focus-visible,.conditions a:focus-visible { outline:2px solid var(--teal); outline-offset:2px; border-radius:6px }
+.condition summary { display:block; list-style:none; padding:13px 16px 9px; color:#c2d2e1 }
+.condition summary::-webkit-details-marker { display:none }
+.conditions .condition:is(:hover,[open]) { border-color:#39857c }
+.conditionHeader,.conditionLine { display:flex; justify-content:space-between; flex-wrap:wrap; align-items:baseline; gap:2px 8px }
+.conditionHeader b { color:#eef5ff; font-size:16px }
+.conditionState { display:block; color:var(--teal); margin:6px 0 10px; font-weight:600 }
+.conditionLine { display:grid; grid-template-columns:auto auto; padding:7px 0; border-top:1px solid #293c4c }
+.conditionLine>*:nth-child(even) { text-align:right }
+.conditionLine b { color:#eef5ff }
+.conditions .caution { color:#f4c683 }
+.conditionToggle { display:block; color:var(--teal); text-align:right }
+.conditionToggle>span { display:inline-block }
+.condition[open] .conditionToggle>span { transform:rotate(180deg) }
+.conditionBody { padding:0 16px 10px; line-height:1.65 }
+.conditionBody p,.conditionMethod p { margin:5px 0; line-height:1.65; color:#c2d2e1 }
+.conditionEvidence { border-top:1px solid var(--line); margin-top:12px; padding-top:10px }
+.conditionEvidence b { color:#eef5ff }
+.conditionEvidence span,.conditionEvidence .textlink { display:block; white-space:normal }
+.conditionEvidence .textlink { padding:10px 0; line-height:1.55 }
+.conditionMethod summary { padding:12px 0 4px; min-height:42px }
+@media (max-width:1140px) {
+  .conditionGrid { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media (max-width:690px) {
+  .conditionGrid { grid-template-columns:1fr; gap:8px }
+  .condition summary { padding:11px 12px 7px }
+  .conditionBody { padding:0 12px 8px }
+}
+
 .brief { border-top:2px solid #38d5b3; background:linear-gradient(110deg,#11262b,var(--panel) 60%) }
 .briefGrid { display:grid; grid-template-columns:1fr 1.15fr 1fr; margin:12px 0; gap:12px 20px }
 .briefGrid>div+div { padding-left:20px; border-left:1px solid #29404b }

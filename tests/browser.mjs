@@ -4,13 +4,17 @@ import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {chromium} from 'playwright'
 import {site} from './site.mjs'
+import {observations, riskContext} from '../ui/insights.js'
+import {readMarketSeries} from '../ui/market.js'
+import {bjTime} from '../ui/freshness.js'
 import {dailyQuote, paired} from '../ui/state.js'
 import {reviewStory} from '../lib/news.js'
 import {bj} from '../lib/events.ts'
 
 const snapshot=process.env.TIDAL_SNAPSHOT
 const {root,read,clock,cleanup}=site(snapshot)
-const series=read('market').series
+const market=read('market')
+const series=readMarketSeries(market)
 const report=read('report').reports[0]
 const cases=read('news').items.filter(s=>!snapshot || /BitMart/.test(s.raw)).map(reviewStory)
 const server=http.createServer((req,res)=>{
@@ -32,7 +36,9 @@ try {
     const errors=[]
     page.setDefaultTimeout(6500)
     page.on('pageerror',error=>errors.push(error.message))
-    await page.clock.setFixedTime(new Date(clock))
+    // Anchor the date to this snapshot but let Date.now() advance so async
+    // ticker responses can trigger React renders between refreshes.
+    await page.clock.install({time:new Date(clock)})
     // Deterministic ticker contract test only. Synthetic values never reach public/store.
     await page.route('https://www.okx.com/**',route=>{
       const instId=new URL(route.request().url()).searchParams.get('instId')
@@ -49,7 +55,7 @@ try {
       const bad=await page.evaluate(()=>{
         const over=[]
         if(document.documentElement.scrollWidth>innerWidth+1) over.push('document '+document.documentElement.scrollWidth)
-        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li')) {
+        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li,.sourceLedger>div,.signals,.observation,.nextEvent')) {
           if(el.clientWidth && el.scrollWidth>el.clientWidth+2) over.push(el.className+': '+el.scrollWidth+'/'+el.clientWidth)
         }
         return over
@@ -70,6 +76,44 @@ try {
     assert((await live.textContent()).includes(bj(clock-5000,true)))
     assert.equal(await page.locator('.factor small').first().evaluate(el=>getComputedStyle(el).fontSize),'14px')
     await layout('home')
+    const brief=page.locator('.brief')
+    assert((await brief.innerText()).includes(riskContext(series,clock).summary))
+    assert((await brief.locator('[data-series=etf].observation').innerText()).includes('已披露交易日 '+series.etf.points.at(-1)[0]))
+    await brief.locator('.provenance summary').click()
+    const ledger=page.locator('.sourceLedger')
+    assert((await ledger.locator('[data-series=m2]').innerText()).includes('统计月 '+series.m2.points.at(-1)[0].slice(0,7)))
+    const etf=ledger.locator('[data-series=etf]')
+    assert.equal(await etf.locator('a').getAttribute('href'),series.etf.url)
+    assert((await etf.innerText()).includes(bjTime(series.etf.retrievedAt)))
+    assert.doesNotMatch(await etf.innerText(),/源端时刻/)
+    await layout('sources and ages')
+    await brief.locator('.provenance summary').click()
+    await brief.locator('.observation[data-series=nasdaq]').click()
+    await page.waitForURL(/#asset\/nasdaq/)
+    await page.goBack()
+    await brief.waitFor()
+    const matches=observations(series,clock).filter(r=>r.hit)
+    await page.locator('.signals summary').click()
+    assert.equal(await page.locator('.signalState').count(),3)
+    assert.equal(await page.locator('.divergence').count(),matches.length)
+    await layout('alert coverage')
+    if (matches.length) {
+      const first=matches[0]
+      const alert=page.locator('.divergence').first()
+      const observation=await alert.innerText()
+      assert(observation.includes(first.start+' → '+first.end))
+      assert(observation.includes('触发 '+first.matches+' 次'))
+      await button(/查看同期比较图/,alert).click()
+      await page.locator('.cutoff').waitFor()
+      await page.reload()
+      assert((await page.locator('.cutoff').innerText()).includes(first.end))
+      assert(page.url().includes('assets='+encodeURIComponent(first.keys.join(','))))
+      await page.locator('.correlation .desc').filter({hasText:first.end}).waitFor()
+      await button('恢复最新').click()
+      assert(!page.url().includes('through='))
+      await page.goto(base+'#home')
+      await brief.waitFor()
+    }
 
     const compare=page.locator('.compare')
     await button('1月',compare).click()
@@ -80,6 +124,9 @@ try {
     await selected('1月')
     assert.match(page.url(),/#cross\/nasdaq\?days=30&assets=btc%2Cnasdaq%2Cgold%2Cusd&hidden=gold/)
     await page.getByLabel('添加联动指标').selectOption('vix')
+    await button('移除美元指数').click()
+    assert(page.url().includes('hidden=gold'))
+    assert(!page.url().includes('%2Cusd'))
     await page.getByLabel('滚动窗口').selectOption('10')
     await page.reload()
     await selected('1月')
@@ -113,6 +160,16 @@ try {
 
     await nav('财经新闻')
     assert(cases.length,'No BitMart fixture in snapshot')
+    if(snapshot) {
+      const original="Twenty-four U.S. states sue CFTC over prediction markets 'public interest' rule"
+      const query=page.getByPlaceholder('搜索中文主题、标题、英文原文')
+      await query.fill(original)
+      const row=page.locator('.newsline').filter({hasText:'美国 24 州'})
+      await row.click()
+      await page.locator('.story summary').click()
+      assert((await page.locator('.story').innerText()).includes(original))
+      await button(/新闻中心/,page.locator('.story')).click()
+    }
     for(const item of cases) {
       const row=page.locator('.newsline').filter({hasText:item.title})
       await row.waitFor()
@@ -196,8 +253,37 @@ try {
     await layout('graph history')
     await button(/在历史 K 线上验证/).click()
     assert.equal(await page.getByLabel('选择历史事件').inputValue(),'us22')
+    // Replay both review failures through the real market.json reader. The
+    // embedded fallback and HTTP can contain the same fixture, so advance
+    // only the envelope timestamp to exercise the incoming snapshot.
+    await page.goto(base+'#home')
+    const checkTime=Date.parse(market.asOf)+2000
+    await page.clock.setSystemTime(new Date(checkTime))
+    let response
+    await page.route('**/store/market.json*',r=>r.fulfill({json:response}))
+    const ratesAlert=page.locator('.divergence').filter({hasText:'10 年期美债收益率与纳指同跌'})
+    for (const key of ['vix','nasdaq']) {
+      response=structuredClone(market)
+      response.asOf=new Date(checkTime-1000).toISOString()
+      delete response.series[key].cached
+      if (key==='vix') {
+        // Both December Mac snapshots report VIX at 21:15:01Z (16:15 ET).
+        const s=response.series.vix
+        s.asOf=s.asOf.replace(/:\d\d:\d\dZ$/,':08:00Z')
+      } else {
+        response.errors={...response.errors,nasdaq:'刷新失败 URLError，沿用上次可用观测'}
+      }
+      await page.reload()
+      const observation=brief.locator('.observation[data-series='+key+']')
+      await observation.filter({hasText:key==='vix'?'盘中读数':'缓存'}).waitFor()
+      assert.equal(await brief.locator('h3').first().innerText(),'风险偏好待确认')
+      // A VIX issue alone cannot invalidate a Treasury/Nasdaq comparison.
+      const expected=key==='vix' && observations(series,checkTime)[0].hit ? 1 : 0
+      assert.equal(await ratesAlert.count(),expected)
+      await layout('source fallback '+key)
+    }
     await page.close()
-    console.log(width+'px OK · home, navigation, correlation, news, story, report/export, calendar, replay ×10, graph')
+    console.log(width+'px OK · home, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, graph')
   }
 } finally {
   await browser?.close()

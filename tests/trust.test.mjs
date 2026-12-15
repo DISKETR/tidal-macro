@@ -5,7 +5,7 @@ import {site, now, stories} from './site.mjs'
 import {reviewStory, reviewArchive} from '../lib/news.js'
 import {common, association} from '../lib/research.ts'
 import {comparisonState, readRoute, routeHash, calendarValues, dailyQuote, replayAxis, paired, rangeSuggestion} from '../ui/state.js'
-import {riskContext, divergence, cpiSteps} from '../ui/insights.js'
+import {riskContext, observations, cpiSteps} from '../ui/insights.js'
 
 test('cached topics are hints only, regardless of the old score',()=>{
   for (const [raw,topic,score] of samples) {
@@ -67,9 +67,9 @@ const points=(days,price)=>Array.from({length:days},(_,i)=>[new Date(Date.UTC(20
 const trading=([date])=>![0,6].includes(new Date(date).getUTCDay())
 const market={
   btc:{points:points(90,i=>100+i*i)},
-  nasdaq:{points:points(90,i=>200-i).filter(trading)},
+  nasdaq:{asOf:'2026-12-14T21:30:00Z',points:points(90,i=>200-i).filter(trading)},
   us10y:{unit:'%',points:points(90,i=>5-i*.01).filter(trading)},
-  vix:{points:points(90,i=>10+i).filter(trading)},
+  vix:{asOf:'2026-12-14T21:20:00Z',points:points(90,i=>10+i).filter(trading)},
   m2:{points:[['2026-11-01',3]]}
 }
 test('range, hidden series, order, window and lag round-trip safely with encoded story URLs',()=>{
@@ -109,13 +109,13 @@ test('calendar distinguishes missing data, pending results, non-comparable event
 })
 
 test('only compare aligned, uncached, recent market intervals',()=>{
-  assert.match(riskContext(market),/股指回落/)
-  const signal=divergence(market,now)
+  assert.match(riskContext(market,now).summary,/股指回落/)
+  const signal=observations(market,now)[0]
   assert(signal.matches>0 && signal.valid===signal.streak && signal.matches===signal.valid)
   for(const other of [{...market.us10y,cached:true},{points:market.us10y.points.slice(0,-1)}]){
-    assert.equal(divergence({...market,us10y:other},now),undefined)
+    assert(!observations({...market,us10y:other},now)[0].hit)
   }
-  assert.equal(divergence(market,now+86400000*6),undefined)
+  assert(!observations(market,now+86400000*6)[0].hit)
 })
 test('CPI audit requires comparable surprise data and refuses to substitute daily closes',()=>{
   const event={topic:'cpi',forecast:'8.1%',result:'8.3%'}

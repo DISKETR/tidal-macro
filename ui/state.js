@@ -1,3 +1,4 @@
+import {validDay} from './freshness.js'
 import {bj} from '../lib/events.ts'
 import {common, association} from '../lib/research.ts'
 
@@ -17,6 +18,7 @@ export function readRoute(hash) {
 export function comparisonState(page, focus, query, series) {
   const valid = key => Object.hasOwn(series, key) && series[key]?.points?.length > 0
   const q = new URLSearchParams(query)
+  const through = q.get('through')
   const days = Number(q.get('days'))
   const window = Number(q.get('window'))
   const lag = Number(q.get('lag'))
@@ -27,6 +29,7 @@ export function comparisonState(page, focus, query, series) {
   const assets = selected.length ? selected : defaults.filter(valid)
   const hidden = unique((q.get('hidden') || '').split(',').filter(key => assets.includes(key)))
   return {
+    ...(validDay(through) ? {through} : {}),
     days: ranges.has(days) ? days : page === 'cross' ? 365 : 90,
     assets,
     hidden: hidden.length < assets.length ? hidden : [],
@@ -39,6 +42,7 @@ export function routeHash(page, focus, state) {
   const q = new URLSearchParams()
   if (state) {
     q.set('days', state.days)
+    if (state.through) q.set('through',state.through)
     q.set('assets', state.assets.join(','))
     if (state.hidden.length) q.set('hidden', state.hidden.join(','))
     if (state.window !== 20) q.set('window', state.window)
@@ -48,6 +52,23 @@ export function routeHash(page, focus, state) {
 }
 
 export const visibleAssets = state => state.assets.filter(key => !state.hidden.includes(key))
+
+export function removeAsset({assets,hidden},key) {
+  const remaining=assets.filter(k=>k!==key)
+  // If the last visible item is removed, show only the first survivor.
+  const reveal=remaining.every(k=>hidden.includes(k)) ? remaining[0] : null
+  return {assets:remaining,hidden:hidden.filter(k=>k!==key && k!==reveal)}
+}
+
+export function throughDate(series,keys,date) {
+  if (!date) return series
+  const selected={...series}
+  for (const key of keys) {
+    const s=series[key]
+    selected[key]={...s,points:s.points.filter(([stamp])=>stamp<=date)}
+  }
+  return selected
+}
 
 // Keep the comparison in the URL, including on intervening routes. Range changes
 // replace the current entry. Page changes keep native Back/Forward semantics.
@@ -71,7 +92,7 @@ export function createRouter(React, pages) {
     function navigate(target, id = '', patch) {
       let next = query || page === 'cross' || target === 'cross' ? selection : null
       if (target === 'cross' && id && !patch) {
-        next = {...selection, assets: ['btc', id === 'btc' ? 'nasdaq' : id], hidden: []}
+        next = {...selection, assets: ['btc', id === 'btc' ? 'nasdaq' : id], hidden: [], through: null}
       }
       if (patch) next = {...selection, ...patch}
       if (target === 'cross') id = visibleAssets(next)[1] || ''

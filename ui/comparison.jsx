@@ -1,5 +1,5 @@
 import {common, pct, fmt, signed, names, palette} from '../lib/research.ts'
-import {ranges, windows, visibleAssets, paired, rangeSuggestion, metricMode} from './state.js'
+import {ranges, windows, visibleAssets, paired, rangeSuggestion, metricMode, removeAsset, throughDate} from './state.js'
 
 const modes = {level:'当期净流量', diff:'一阶差分', ret:'收益率'}
 const standardize = (values) => {
@@ -54,15 +54,16 @@ export function createComparison({React, Chart, Source, CompareIcon}) {
     </section>
   }
 
-  return function Comparison({m:series, full, go, selection:state, update}) {
+  return function Comparison({m:market, full, go, selection:state, update}) {
     const [marks, setMarks] = React.useState(!!full)
-    const {assets, hidden, days} = state
+    const {assets, hidden, days, through} = state
+    const series=React.useMemo(()=>throughDate(market,assets,through),[market,assets.join(),through])
     const visible = visibleAssets(state)
     const {dates, values} = React.useMemo(() => common(visible.map(k=>series[k]), days), [series, days, visible.join()])
     const mixed = visible.some(key => metricMode(key,series[key]) !== 'ret')
     const chart = values.map(row => mixed ? standardize(row) : row.map(v => +pct(row[0],v).toFixed(4)))
     const name = key => names[key] || series[key].name
-    const choose = keys => update({assets:keys, hidden:[]})
+    const choose = keys => update({assets:keys, hidden:[], through:null})
     const pair = visible.slice(0,2)
     return <>
       <section className="panel compare">
@@ -73,6 +74,10 @@ export function createComparison({React, Chart, Source, CompareIcon}) {
               <button key={n} aria-pressed={days===n} onClick={()=>update({days:n})}>{label}</button>)}
           </div>
         </div>
+        {through && <div className="wrap cutoff">
+          <small>比较截止日 {through} · 只使用当日及以前的观测</small>
+          <button className="textlink" onClick={()=>update({through:null})}>恢复最新</button>
+        </div>}
         {full && <div className="wrap pills">
           {['nasdaq','gold','usd','real','globalm2','etf','liquidity'].filter(key=>series[key]?.points.length).map(key=>
             <button key={key} onClick={()=>choose(['btc',key])} aria-pressed={visible.join() === 'btc,'+key}>
@@ -92,7 +97,7 @@ export function createComparison({React, Chart, Source, CompareIcon}) {
                   {signed(chart[visible.indexOf(key)].at(-1),1)}</em>}
               </button>
               {full && assets.length > 1 && <button aria-label={'移除'+name(key)}
-                onClick={()=>choose(assets.filter(k=>k!==key))}>×</button>}
+                onClick={()=>update(removeAsset(state,key))}>×</button>}
             </span>
           })}
           {full && assets.length < 6 && <label className="selectAdd">＋ 添加指标
@@ -110,7 +115,7 @@ export function createComparison({React, Chart, Source, CompareIcon}) {
           {full ? <label><input type="checkbox" checked={marks} onChange={()=>setMarks(!marks)}/> 事件标记</label>
             : <button className="textlink" onClick={()=>go('cross')}>相关性分析 ↗</button>}
         </div>
-        {full && <details><summary>数据来源与频率</summary>{visible.map(key=><Source key={key} m={series} id={key}/>)}</details>}
+        {full && <details><summary>数据来源与频率</summary>{through && <small>下列时间为数据源最近更新，图表按上方截止日截取。</small>}{visible.map(key=><Source key={key} m={market} id={key}/>)}</details>}
       </section>
       {full && (pair.length===2 ? <Correlation pair={pair} series={series} name={name} state={state} update={update}/>
         : <p className="notice">至少显示两个指标才能计算相关性。</p>)}

@@ -1,0 +1,206 @@
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {chromium} from 'playwright'
+import {site} from './site.mjs'
+import {dailyQuote, paired} from '../ui/state.js'
+import {reviewStory} from '../lib/news.js'
+import {bj} from '../lib/events.ts'
+
+const snapshot=process.env.TIDAL_SNAPSHOT
+const {root,read,clock,cleanup}=site(snapshot)
+const series=read('market').series
+const report=read('report').reports[0]
+const cases=read('news').items.filter(s=>!snapshot || /BitMart/.test(s.raw)).map(reviewStory)
+const server=http.createServer((req,res)=>{
+  const file=req.url.slice('/tidal-macro/'.length) || 'index.html'
+  if (!req.url.startsWith('/tidal-macro/') || !/^(index\.html|store\/(market|news|calendar|version|report)\.json)$/.test(file)) {
+    res.writeHead(404).end()
+    return
+  }
+  res.setHeader('Content-Type',file==='index.html'?'text/html; charset=utf-8':'application/json')
+  res.end(readFileSync(join(root,'public',file)))
+})
+let browser
+try {
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
+  const base='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
+  for(const width of [1440,390,768,320]) {
+    const page=await browser.newPage({viewport:{width,height:900},isMobile:width<768,hasTouch:width<1024})
+    const errors=[]
+    page.setDefaultTimeout(6500)
+    page.on('pageerror',error=>errors.push(error.message))
+    await page.clock.setFixedTime(new Date(clock))
+    // Deterministic ticker contract test only. Synthetic values never reach public/store.
+    await page.route('https://www.okx.com/**',route=>{
+      const instId=new URL(route.request().url()).searchParams.get('instId')
+      const ts=clock-(instId==='BTC-USDT'?5000:95000)
+      return route.fulfill({json:{code:'0',data:[{instType:'SPOT',instId,ts,last:'123.45'}]}})
+    })
+    const button=(name,scope=page)=>scope.getByRole('button',{name,exact:typeof name==='string'})
+    const nav=async name=>{
+      if(await button('打开菜单').isVisible()) await button('打开菜单').click()
+      await button(name,page.locator('.side')).click()
+    }
+    const layout=async name=>{
+      await page.evaluate(()=>document.fonts.ready)
+      const bad=await page.evaluate(()=>{
+        const over=[]
+        if(document.documentElement.scrollWidth>innerWidth+1) over.push('document '+document.documentElement.scrollWidth)
+        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li')) {
+          if(el.clientWidth && el.scrollWidth>el.clientWidth+2) over.push(el.className+': '+el.scrollWidth+'/'+el.clientWidth)
+        }
+        return over
+      })
+      assert.deepEqual(bad,[],name+' at '+width+'px '+bad.join(', '))
+      assert.deepEqual(errors,[],name)
+    }
+    await page.goto(base+'#home')
+    const card=page.locator('.marketCards .tile').first()
+    const quote=dailyQuote(series.btc)
+    await card.getByText(quote.time,{exact:true}).waitFor()
+    const body=await card.textContent()
+    for(const token of ['BTC/USD','Yahoo Finance','日线快照',quote.status,quote.prior]) assert(body.includes(token),token)
+    const live=page.locator('.liveSpot')
+    await live.getByText('已过期').waitFor()
+    assert.match(await live.innerText(),/OKX 现货最新成交价/)
+    assert.match(await live.innerText(),/BTC\/USDT/)
+    assert((await live.textContent()).includes(bj(clock-5000,true)))
+    assert.equal(await page.locator('.factor small').first().evaluate(el=>getComputedStyle(el).fontSize),'14px')
+    await layout('home')
+
+    const compare=page.locator('.compare')
+    await button('1月',compare).click()
+    await compare.locator('.legend button').filter({hasText:'黄金'}).click()
+    await button(/相关性分析/).click()
+    await page.locator('.correlation').waitFor()
+    const selected=async label=>assert.equal(await button(label,compare).getAttribute('aria-pressed'),'true')
+    await selected('1月')
+    assert.match(page.url(),/#cross\/nasdaq\?days=30&assets=btc%2Cnasdaq%2Cgold%2Cusd&hidden=gold/)
+    await page.getByLabel('添加联动指标').selectOption('vix')
+    await page.getByLabel('滚动窗口').selectOption('10')
+    await page.reload()
+    await selected('1月')
+    assert.equal(await page.getByLabel('滚动窗口').inputValue(),'10')
+    assert.equal(await compare.locator('.legend button').filter({hasText:'黄金'}).first().getAttribute('aria-pressed'),'false')
+    await page.goBack()
+    await page.locator('.brief').waitFor()
+    await selected('1月')
+    await page.goForward()
+    await page.locator('.correlation').waitFor()
+    await button('移除恐慌指数').waitFor()
+    await nav('市场总览')
+    await page.locator('.brief').waitFor()
+    await page.reload()
+    await selected('1月')
+    assert.match(await compare.locator('.legend').innerText(),/恐慌指数/)
+
+    await page.goto(base+'#cross/nasdaq')
+    await button('7日',compare).click()
+    const pair=paired(series,['btc','nasdaq'],{days:7,window:20,lag:0})
+    const coefficient=page.locator('.coefficient.limited')
+    await coefficient.getByText(/小样本/).waitFor()
+    const text=await coefficient.innerText()
+    assert(text.includes('有效配对 '+pair.count+' 组') && text.includes(pair.value.toFixed(3)),text)
+    assert.match(await page.locator('.rollNotice').innerText(),/需要 20 组/)
+    await layout('cross')
+    await button(/扩至/).click()
+    await page.locator('.correlation svg').waitFor()
+    await button(/QQQ \/ NVDA/).click()
+    assert.match(await page.locator('.correlation h2').innerText(),/纳指 100 ETF \/ 英伟达/)
+
+    await nav('财经新闻')
+    assert(cases.length,'No BitMart fixture in snapshot')
+    for(const item of cases) {
+      const row=page.locator('.newsline').filter({hasText:item.title})
+      await row.waitFor()
+      assert((await row.innerText()).includes(item.label))
+      assert.equal(await row.locator('.stars').textContent(),'★'.repeat(item.score))
+      await layout('news')
+      await row.click()
+      const story=page.locator('.story')
+      await story.getByText(item.label,{exact:true}).waitFor()
+      assert.equal(await story.locator('a').getAttribute('href'),item.url)
+      if(item.raw!==item.title) {
+        await story.locator('summary').click()
+        assert((await story.innerText()).includes(item.raw))
+      }
+      if(item.check) assert((await story.innerText()).includes(item.check))
+      else assert.doesNotMatch(await story.innerText(),/条件推演|核验要点|合约持仓|强平|保证金|OI|传导图/)
+      await layout('story')
+      await button(/新闻中心/,story).click()
+    }
+
+    await nav('每日研报')
+    await page.locator('.rp-tools option').filter({hasText:report.day}).waitFor({state:'attached'})
+    const entries=page.locator('#rp-block-1 article')
+    for(const item of cases) {
+      const entry=entries.filter({hasText:item.title})
+      if(snapshot && !await entry.count()) continue // rank can exclude lower priority stories
+      assert((await entry.innerText()).includes(item.label))
+      assert.equal(await entry.locator('.rp-check').count(),item.check?1:0)
+    }
+    await layout('report')
+    const download=page.waitForEvent('download')
+    await button('导出 Markdown').click()
+    const md=readFileSync(await (await download).path(),'utf8')
+    assert(md.includes(report.day))
+    if(!snapshot) assert(md.includes('公司清盘') && md.includes('合约强平'))
+
+    await nav('经济日历')
+    const agenda=page.locator('.agenda')
+    await agenda.getByText(/实际\s+未公布/).first().waitFor()
+    await button('历史回放').click()
+    await agenda.getByText('2022 年').waitFor()
+    const years=await agenda.locator('.year').allTextContents()
+    assert.deepEqual(years,[...new Set(years)].sort().reverse())
+    assert.match(await agenda.innerText(),/未收录/)
+    assert.match(await agenda.innerText(),/不适用/)
+    for(const date of await agenda.locator('time').allTextContents()) assert.match(date,/^\d{4}-\d\d-\d\d/)
+    await layout('calendar')
+    await button(/行情复盘/,agenda.locator('article').filter({hasText:'2026-11-10'})).click()
+    const chart=page.getByRole('img',{name:/分钟聚合/})
+    for(const revealed of [false,true]) {
+      if(revealed) await button(/揭晓实际/).click()
+      for (const interval of ['5 分钟','1 小时','4 小时','24 小时','7 天']) {
+        await button(interval).click()
+        await chart.locator('svg text').first().waitFor()
+        const ticks=await chart.locator('svg text').evaluateAll(nodes=>nodes.map(el=>{
+          const rect=el.getBoundingClientRect()
+          return {text:el.textContent,left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom}
+        }))
+        const labels=ticks.filter(el=>/^\d+,\d{3}(\.\d+)?$/.test(el.text))
+        assert(labels.length>=2 && new Set(labels.map(x=>x.text)).size===labels.length,JSON.stringify(ticks))
+        const event=ticks.find(el=>el.text==='事件')
+        assert.equal(!!event,revealed)
+        if(event) assert(labels.every(t=>t.right<event.left||t.bottom<event.top||t.top>event.bottom))
+        assert(labels.every(t=>t.left>=0 && t.right<=width))
+      }
+    }
+    await layout('replay')
+    await page.getByLabel('选择历史事件').selectOption('us22')
+    assert.equal(await page.locator('.audit').count(),0)
+    await button('5 分钟').click()
+    await button(/揭晓实际/).click()
+    await page.locator('.audit').getByText(/8.1% → 8.3%/).waitFor()
+    assert.equal(await page.locator('.audit li').filter({hasText:'数据不足'}).count(),4)
+    await button(/核对失效条件/).click()
+    await page.locator('.graph').waitFor()
+    await layout('graph')
+    assert.equal(await page.getByLabel('核验 CPI 事件').inputValue(),'us22')
+    await button('揭晓历史数据并逐项核验').click()
+    await button('1 小时',page.locator('.historical')).click()
+    await page.locator('.historical .audit').getByText(/公布后 1 小时/).waitFor()
+    await layout('graph history')
+    await button(/在历史 K 线上验证/).click()
+    assert.equal(await page.getByLabel('选择历史事件').inputValue(),'us22')
+    await page.close()
+    console.log(width+'px OK · home, navigation, correlation, news, story, report/export, calendar, replay ×10, graph')
+  }
+} finally {
+  await browser?.close()
+  server.close()
+  cleanup()
+}

@@ -13,10 +13,10 @@ export function diff(s:Series){return pct(last(s,1),last(s))}
 export function change(s:Series){let d=last(s)-last(s,1);return s?.unit==='%'?signed(d*100,2,' bp'):signed(diff(s))}
 export function common(series:Series[],days:number) {
  if(!series.length||series.some(s=>!s?.points.length))return {dates:[] as string[],values:[] as number[][]}
- const maps=series.map(s=>new Map(s.points))
+ const maps=series.map(s=>new Map(s.points.filter(([,value])=>Number.isFinite(value))))
  const end=series.map(s=>s.points.at(-1)![0]).sort()[0]
  const min=Date.parse(end)-days*86400000
- const dates=series[0].points.map(p=>p[0]).filter(d=>Date.parse(d)>=min&&maps.every(m=>m.has(d)))
+ const dates=[...maps[0].keys()].filter(d=>Date.parse(d)>=min&&maps.every(m=>m.has(d)))
  return {dates,values:maps.map(m=>dates.map(d=>m.get(d)!))}
 }
 export function corr(a:number[],b:number[]){
@@ -25,12 +25,13 @@ export function corr(a:number[],b:number[]){
  a.forEach((v,i)=>{x+=(v-ax)**2;y+=(b[i]-bx)**2;z+=(v-ax)*(b[i]-bx)})
  return x*y>0?z/Math.sqrt(x*y):NaN
 }
-export function association(a:number[],b:number[],window:number,lag:number,mode='ret'){
- const x=a.slice(1).map((v,i)=>pct(a[i],v))
- const y=b.slice(1).map((v,i)=>mode==='level'?v:mode==='diff'?v-b[i]:pct(b[i],v))
+export function association(a:number[],b:number[],window:number,lag:number,mode='ret',firstMode='ret'){
+ const transform=(row:number[],kind:string)=>row.slice(1).map((v,i)=>
+  kind==='level'?v:kind==='diff'?v-row[i]:pct(row[i],v))
+ const x=transform(a,firstMode),y=transform(b,mode)
  const u:number[]=[],v:number[]=[],rolling:(number|null)[]=a.map(()=>null)
  for(let i=0;i<x.length;i++){
-  const j=i-lag;if(j<0||j>=y.length)continue
+  const j=i-lag;if(j<0||j>=y.length||!Number.isFinite(x[i])||!Number.isFinite(y[j]))continue
   u.push(x[i]);v.push(y[j])
   if(u.length>=window){const r=corr(u.slice(-window),v.slice(-window));if(Number.isFinite(r))rolling[Math.max(i,j)+1]=r}
  }

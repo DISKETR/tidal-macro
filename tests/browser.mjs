@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {chromium} from 'playwright'
 import {site} from './site.mjs'
+import {checkDashboard,checkBoardFallbacks} from './dashboard.browser.mjs'
 import {observations, riskContext} from '../ui/insights.js'
 import {readMarketSeries} from '../ui/market.js'
 import {analogs} from '../ui/analogs.js'
@@ -73,7 +74,10 @@ try {
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
   const base='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
-  if (!snapshot) await checkFirstRender(browser,base)
+  if (!snapshot) {
+    await checkFirstRender(browser,base)
+    await checkBoardFallbacks(browser,base,market,clock)
+  }
   for(const width of [1440,390,768,320]) {
     const page=await browser.newPage({viewport:{width,height:900},isMobile:width<768,hasTouch:width<1024})
     const errors=[]
@@ -98,7 +102,7 @@ try {
       const bad=await page.evaluate(()=>{
         const over=[]
         if(document.documentElement.scrollWidth>innerWidth+1) over.push('document '+document.documentElement.scrollWidth)
-        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.sectors,.sectorGroups button,.sectorRows article,.sectorSources li,.sectorChoices,.sectorCursor,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent,.conditions,.conditions *')) {
+        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.sectors,.sectorGroups button,.sectorRows article,.sectorSources li,.sectorChoices,.sectorCursor,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent,.conditions,.conditions *,.dashboard,.dashboard *')) {
           if(el.clientWidth && el.scrollWidth>el.clientWidth+2) over.push(el.className+': '+el.scrollWidth+'/'+el.clientWidth)
         }
         return over
@@ -160,6 +164,7 @@ try {
     await layout('observation methods and gaps')
     await activate(conditions.locator('.conditionMethod summary'))
     await activate(prices.locator('summary'))
+    await checkDashboard(page,base,width,market,layout)
     const brief=page.locator('.brief')
     assert((await brief.innerText()).includes(riskContext(series,clock).summary))
     assert((await brief.locator('[data-series=etf].observation').innerText()).includes('已披露交易日 '+series.etf.points.at(-1)[0]))
@@ -630,7 +635,7 @@ try {
       await page.goto(base+'#home')
     }
     await page.close()
-    console.log(width+'px OK · home, conditions/keyboard/gaps, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, CPI graph/notes/hidden results, historical analogs/sparse dates/gaps, sectors/splits/cursor')
+    console.log(width+'px OK · home, dashboard/order/pins/preferences, conditions/keyboard/gaps, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, CPI graph/notes/hidden results, historical analogs/sparse dates/gaps, sectors/splits/cursor')
   }
 } finally {
   await browser?.close()

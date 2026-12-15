@@ -230,7 +230,8 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 .app .tile .quoteMeta small { display:block; line-height:1.6; word-break:normal }
 .app .tile .quoteMeta small:last-child { padding-bottom:8px }
 .app .tile .delayed { color:var(--attention) }
-.app .tile .num { font-family:var(--number-font); font-size:14px }
+.app .tile :is(.num,.movePlaceholder) { font-family:var(--number-font); font-size:14px }
+.app .tile .movePlaceholder { font-weight:560 }
 .app .boardEditor,.app .conditionGrid .condition { border-color:var(--line); background:var(--panel) }
 .app .conditionGrid { gap:0; border-block:1px solid var(--line) }
 .app .conditionGrid .condition { border:0; border-radius:0 }

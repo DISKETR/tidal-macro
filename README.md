@@ -30,6 +30,18 @@ npm run test:browser
 - `npm run test:browser -- --touch` 单独运行 Chromium 短屏触控与键盘检查，默认全套也包含它。已安装 Playwright WebKit 时，运行 `npm run test:browser -- --webkit-touch` 复测同一专项，可按需用 `WEBKIT_PATH` 指定兼容的浏览器。无头引擎测试无法覆盖真机的虚拟键盘、系统手势和浏览器工具栏。
 - `Ctrl/⌘ + K` 打开搜索，回车进入首条匹配。搜索和大图均可用关闭按钮或 Esc 退出。手机上可以直接点按搜索、移除联动指标和选择历史日报。
 
+### 熬鹰公开案例
+
+从“交易学习”的“熬鹰案例”进入，也可直达 `#learn/cases`。三则练习来自[币安广场 Allincrypto 主页](https://www.binance.com/zh-CN/square/profile/Square-Creator-4e7146870)列出的原帖。名称沿用主页自称，未核实账号背后的身份。本人公开自述，不是已独立核验的成交。
+
+- [WLD](https://www.binance.com/zh-CN/square/post/1073744) 把止损动作与对入场依据的评价分开。
+- [DYM](https://www.binance.com/zh-CN/square/post/3826226637378) 区分正文中提到的现货买入与合约交易，不能从前者推断后者的方向。
+- [BTC](https://www.binance.com/zh-CN/square/post/999495) 区分挂单、价格提醒与订单成交。
+
+原帖摘要、本站练习与参考解析分开显示。点链接才打开外站，案例没有嵌入媒体或交易记录。阅读与展开解析不写入学习进度。原有课程、观察清单和研究笔记继续使用当前浏览器的本地存储。
+
+`content/study-cases.json` 只接受逐条复核过的摘要和练习。更改前须从作者主页打开正文，复核署名回链与叙述边界。用两空格缩进、末尾换行的标准 JSON，禁止添加自定义字段。经复核后才更新 `scripts/study-cases.mjs` 的标的、帖子编号和单条记录 SHA-256（对 `JSON.stringify(row)` 的 UTF-8 字节计算）。摘要值只用于检测文案变动。构建先校验字段、完整网址、文字和摘要值，再将同一份数据内联。原始帖子全文、媒体、账户资料和个人学习记录不作为构建输入。
+
 ### 日报存档与首页依据
 
 - `#report` 读取可用的最新一期。历史日报选择器切到 `#report/2026-12-13` 这样的日期地址。报告头部的「本期链接」用 `issued` 固定生成时刻，行情卡还带有标的 `metric` 和观测日 `observed`。同日可以重新生成，旧版被覆盖或缺期时，这类链接提示不可用，可手动选择现有版本。离线使用内嵌存档，在线读取失败会注明回退状态。

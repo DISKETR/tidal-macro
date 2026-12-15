@@ -1,0 +1,35 @@
+{
+  "profile": "https://www.binance.com/zh-CN/square/profile/Square-Creator-4e7146870",
+  "cases": [
+    {
+      "asset": "WLD",
+      "source": "https://www.binance.com/zh-CN/square/post/1073744",
+      "title": "止损能说明什么",
+      "summary": "作者说自己做多 WLD，随后止损离场。",
+      "exercise": {
+        "question": "单凭一次止损，能判断最初的看法是否合理吗？",
+        "answer": "止损描述了退出动作。要评估最初的判断，还需区分入场时已知的依据、事先设定的失效条件和事后看到的走势。"
+      }
+    },
+    {
+      "asset": "DYM",
+      "source": "https://www.binance.com/zh-CN/square/post/3826226637378",
+      "title": "现货与合约分开看",
+      "summary": "作者在正文中说，自己在 DYM 合约上线前买入现货。",
+      "exercise": {
+        "question": "能把这次现货买入记成一笔合约多单吗？",
+        "answer": "不能。现货买入只说明现货交易的方向。合约是否成交、方向如何，都需要单独的证据。"
+      }
+    },
+    {
+      "asset": "BTC",
+      "source": "https://www.binance.com/zh-CN/square/post/999495",
+      "title": "价格提醒与订单状态",
+      "summary": "作者在回顾 BTC 下跌时提到，自己事先挂了单，后来收到了价格提醒。",
+      "exercise": {
+        "question": "收到价格提醒，能证明挂单全部成交吗？",
+        "answer": "提醒反映价格触发了条件。要区分挂单、部分成交和全部成交，还要核对同一订单的状态与成交明细。"
+      }
+    }
+  ]
+}

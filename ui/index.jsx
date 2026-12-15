@@ -18,21 +18,31 @@ export {events} from '../lib/events.ts'
 // chart renderer, source links and the exact calendar / replay catalog.
 export function createViews(api) {
   const {React, pages} = api
-  const {Brief,Cards,Factors} = createHome(api)
+  const {HomeLoading,Brief,Cards,Factors} = createHome(api)
   const offline=()=>location.protocol==='file:' || navigator.onLine===false
   function useMarketSeries(snapshot) {
     const [view,save]=React.useState(null)
+    const [nowAtSync,setClock]=useBrowserTime()
+    const [loading,setLoading]=React.useState(()=>!offline())
+    const initial=React.useRef(null)
     const generation=React.useRef(0)
     // Responses from a request begun before an interruption may arrive
     // after a successful retry. Discard them before committing any data.
     function beginSync() {
       const id=generation.current
-      return ()=>id===generation.current
+      const signal=initial.current?.signal
+      return {signal,active:()=>id===generation.current && !signal?.aborted}
     }
     const setLocal=React.useCallback(failed=>{
+      // One initial deadline, even if a manual sync overlaps startup. Only
+      // the first completion can commit. Subsequent refreshes keep the UI.
+      initial.current?.abort()
+      initial.current=null
+      setLoading(false)
       const local=failed || offline()
       if (local) generation.current++
       const now=Date.now()
+      setClock(now)
       save(old=>{
         if (local) return {...old,local,goldWindow:interruptGoldDollar(old.goldWindow,old.series,now)}
         if (!old.local) return old
@@ -58,6 +68,21 @@ export function createViews(api) {
       return ()=>window.removeEventListener('offline',lost)
     },[setLocal])
 
+    // Arm before the app's first sync effect. Bound version lookup, body
+    // reads and validation together, even if a fetch never resolves.
+    React.useEffect(()=>{
+      if (!loading) return
+      const controller=new AbortController()
+      initial.current=controller
+      const timer=setTimeout(()=>{
+        if (initial.current===controller) setLocal(true)
+      },8000)
+      return ()=>{
+        clearTimeout(timer)
+        controller.abort()
+      }
+    },[loading,setLocal])
+
     const {until,deadline}=goldWindow
     React.useEffect(()=>{
       if (!until) return
@@ -81,7 +106,7 @@ export function createViews(api) {
         window.removeEventListener('pageshow',check)
       }
     },[until,deadline])
-    return {series,goldWindow,local,setLocal,beginSync}
+    return {series,goldWindow,now:nowAtSync,loading:loading && !local,local,setLocal,beginSync}
   }
   const useRoute = createRouter(React, pages)
   const {Search,ChartDialog,Modal} = createDialogs(api)
@@ -98,7 +123,7 @@ export function createViews(api) {
       const timer=setInterval(()=>setNow(Date.now()),30000)
       return ()=>clearInterval(timer)
     },[])
-    return now
+    return [now,setNow]
   }
 
   function Headline({story, go, label}) {
@@ -121,6 +146,6 @@ export function createViews(api) {
     </section>
   }
 
-  return {Search, useBrowserTime, useMarketSeries, useRoute, Comparison, Calendar, Headline, Brief, Cards, Factors,
+  return {Search, HomeLoading, useMarketSeries, useRoute, Comparison, Calendar, Headline, Brief, Cards, Factors,
     ...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

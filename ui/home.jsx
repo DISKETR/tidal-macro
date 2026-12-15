@@ -1,6 +1,6 @@
 import {bj} from '../lib/events.ts'
-import {fmt, last, signed, change, names, tickers} from '../lib/research.ts'
-import {dailyQuote} from './state.js'
+import {fmt, last, signed, change, names} from '../lib/research.ts'
+import {createDashboard} from './dashboardView.jsx'
 import {freshness,bjTime} from './freshness.js'
 import {createConditions} from './conditionCards.jsx'
 import {observations, riskContext, nextEvent} from './insights.js'
@@ -13,6 +13,7 @@ const evidenceKeys = ['nasdaq','vix','real','etf','us10y','btc','eth','usd','gol
 
 export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
   const Conditions=createConditions(React)
+  const Dashboard=createDashboard({React,Sparkline,BitcoinIcon})
 
   function Provenance({m,now}) {
     return <details className="provenance">
@@ -89,35 +90,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
   }
 
   function Cards({m,go,now}) {
-    return <><div className="marketCards">
-      {Object.entries(tickers).map(([key,symbol],index)=>{
-        const s=m[key]
-        if (!s?.points.length) return <div className="tile" key={key}>{names[key]}　暂无</div>
-        const coin=['btc','eth'].includes(key)
-        const quote=coin && dailyQuote(s)
-        const status=freshness(key,s,now)
-        const color=last(s)>=last(s,1) ? '#35d4a7' : '#f16f82'
-        return <button className="tile" key={key} onClick={()=>go('asset',key)}
-          title={[s.source, s.asOf, s.delay].join(' · ')}>
-          <span className="tileName">
-            <i className={'coin c'+index}>{key==='btc' ? <BitcoinIcon size={15}/> : ['','♦','N','S','Au','$','10','V'][index]}</i>
-            {coin ? symbol+'/'+s.unit : names[key]}
-          </span>
-          <strong>{fmt(last(s))}{key==='us10y' && '%'}</strong>
-          <span className="num" style={{color}}>{change(s)}</span>
-          <Sparkline color={color} values={s.points.slice(-32).map(p=>p[1])}/>
-          <small>{status.period}{coin && ' UTC'}</small>
-          <small className={status.usable ? '' : 'delayed'}>{status.label}</small>
-          {coin && <span className="quoteMeta">
-            <small>{s.source.split(' · ')[0]} · 日线快照</small>
-            <small>{quote.time}</small>
-            <small>{quote.status}</small>
-            <small>{quote.prior ? '较 '+quote.prior+' 日线' : '无前次观测'}</small>
-          </span>}
-        </button>
-      })}
-    </div>
-    <Conditions m={m} now={now}/></>
+    return <><Dashboard m={m} go={go} now={now}/><Conditions m={m} now={now}/></>
   }
 
   function Signals({m,go,now}) {

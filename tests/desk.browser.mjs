@@ -142,6 +142,30 @@ export async function checkDesk(browser,base,market) {
     assert.match(await legend.innerText(),/终点标准分/)
     assert.doesNotMatch(await legend.innerText(),/%/)
     await noOverflow()
+    // Same-day Yahoo metadata alone must not turn an overnight quote
+    // into a confirmed level. Keep source details, not a number or link.
+    await page.goto('about:blank')
+    const overnight=structuredClone(market)
+    overnight.asOf='2026-12-15T07:00:00Z'
+    overnight.errors={}
+    const indices=['nasdaq','vix']
+    for (const id of indices) Object.assign(overnight.series[id],{
+      asOf:'2026-12-15T06:00:00Z',retrievedAt:overnight.asOf,cached:false,failedYears:[],
+      points:[['2026-12-14',105],['2026-12-15',100]]
+    })
+    await page.clock.setFixedTime(new Date(overnight.asOf))
+    await page.route('**/store/market.json',r=>r.fulfill({json:overnight}),{times:1})
+    await page.goto(base+'#home')
+    await brief.waitFor()
+    await page.locator('.provenance summary').tap()
+    for (const id of indices) {
+      const observation=page.locator('.facts [data-series='+id+']')
+      assert.equal(await observation.locator('strong').innerText(),'—')
+      assert.equal(await observation.getAttribute('href'),null)
+      assert.match(await observation.innerText(),/待核实/)
+      assert.match(await page.locator('.sourceLedger [data-series='+id+']').innerText(),/Yahoo Finance[\s\S]*14:00/)
+    }
+    await noOverflow()
     assert.deepEqual(errors,[])
     console.log(engine+' 320–1363px OK · evidence desk, explicit share, Back/reload, drawer, daily reader, zoom and mixed legends')
   } finally {await page.close()}

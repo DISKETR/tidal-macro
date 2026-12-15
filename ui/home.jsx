@@ -1,4 +1,4 @@
-import {evidenceHref,provisionalQuote,snapshotRecord,sourceUrl} from './evidence.js'
+import {evidenceHref,snapshotRecord,sourceUrl} from './evidence.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {ranges} from './state.js'
@@ -63,7 +63,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       <p className="desc">时刻均为北京时间。没有时刻的日期只标记观测期。周度和月度数据按统计期列示，
         ETF 按交易日列示，日终披露无法确认时标为待核实。重新采集不代表有新数据。来源刷新失败或快照标明沿用旧值时，相关观测标记为缓存并跳过判断。</p>
       <p className="desc">首页的纳指、VIX 和实际利率均与上次日线观测比较。ETF 为已披露的日终净额，不能推断盘中流向。
-        未收盘的纳指和 VIX 只显示来源和时间已核对的参考点位，不计涨跌，不参与研判。缺测不代表零。</p>
+        纳指和 VIX 若没有已核实的收盘读数，顶部标为「—」，不计涨跌，不参与研判。缺测不代表零。</p>
       <div className="sourceLedger">
         {evidenceKeys.map(key=>{
           const s=m[key]
@@ -105,18 +105,6 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const status=freshness(id,s,now)
     const flow=id==='etf'
     const value=last(s)
-    const reference=!record && provisionalQuote(id,s,now)
-    if (reference) return <div className="observation reference" data-series={id} title={s.source}>
-      <span className="readingName">{keyName(id)}</span>
-      <span className="readout">
-        <strong>{fmt(reference.value)}</strong>
-        <span className="attention">未收盘 · 暂不比较</span>
-      </span>
-      <small className="factDate">
-        <time dateTime={reference.asOf}>{bjTime(reference.asOf)}</time>
-        <span>Yahoo<span className="providerSuffix"> Finance</span> · 北京时间</span>
-      </small>
-    </div>
     const missing=!Number.isFinite(value)
     const amount=flow ? signed(value,1,'') : fmt(value)+(id==='real'?'%':'')
     const delta=flow ? '' : status.usable ? change(s) : '—'
@@ -190,8 +178,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       window.scrollTo({top:0,behavior:'instant'})
     }
     const keys=['nasdaq','vix','real','etf']
-    // Provisional quotes are for display only; the assessment still
-    // receives the original time- and source-checked daily evidence.
+    // Use the same verified snapshot for the headline, link and assessment.
     const pins=new Map(loading ? [] : keys.map(key=>[key,snapshotRecord(key,m[key],now)]))
     const asOf=bjTime(Object.values(m).find(s=>s?.snapshotAt)?.snapshotAt)
     const verified=keys.filter(key=>pins.get(key))

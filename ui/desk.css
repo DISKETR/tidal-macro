@@ -126,7 +126,6 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 .facts .observation .readout { display:flex; flex-direction:column; gap:2px; font-size:14px; font-weight:550; line-height:20px }
 .facts .factDate { display:flex; flex-direction:column; gap:2px }
 .facts .factDate time { white-space:nowrap }
-.facts .reference time { white-space:normal; word-break:keep-all }
 .facts .observation .flowUnit { color:var(--mt) }
 .spotGroup .liveSpot a small,.facts .observation small { line-height:1.45; font-size:12px; color:var(--mt) }
 .spotGroup .liveSpot a small { font-size:13px }
@@ -332,8 +331,6 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   .facts .observation .readout { flex-direction:row; align-items:baseline; gap:0 6px; flex-wrap:wrap; font-size:13px }
   .facts .factDate { flex-direction:row; flex-wrap:wrap; gap:0 7px }
   .facts .observation .flowUnit { display:none }
-  .facts .reference .attention { flex-basis:100% }
-  .facts .reference .factDate { flex-direction:column }
   .facts .observation:nth-child(odd) { border-left:0 }
   .facts .observation:nth-child(n+3) { border-top:1px solid var(--line) }
   .facts .observation small { font-size:12px }
@@ -378,7 +375,6 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 @media(max-width:400px) {
   .app .viewport { padding-inline:9px }
   .app .top { padding-inline:5px }
-  .facts .providerSuffix { display:none }
   .app .top .status { font-size:11px }
   .app .top h1 { font-size:16px }
   .app .panel.compare { padding:12px }

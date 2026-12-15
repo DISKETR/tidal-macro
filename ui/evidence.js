@@ -1,7 +1,6 @@
 import {bj} from '../lib/events.ts'
 import {stamp} from './closed.js'
-import {cachedAt} from './market.js'
-import {closeMinutes,flowIssue,knownSession,newYork,researchDate,validDay,utcDate,weekday} from './freshness.js'
+import {closeMinutes,flowIssue,newYork,researchDate,validDay,utcDate,weekday} from './freshness.js'
 import {routeHash} from './state.js'
 import {version} from './version.js'
 
@@ -57,20 +56,6 @@ export function evidenceHref(page,id,selection,params={}) {
   const hash=routeHash(page,id,selection)
   const extra=new URLSearchParams(params).toString()
   return extra ? hash+(hash.includes('?')?'&':'?')+extra : hash
-}
-
-// A provisional level is NOT a pinned comparison. Only show the raw
-// index observation while that same session has yet to reach its cutoff.
-// There is deliberately no return, predecessor, evidence hash or signal.
-export function provisionalQuote(key,s,now) {
-  if (!['nasdaq','vix'].includes(key)) return
-  const [date,value]=s?.points?.at(-1) || []
-  if (!Number.isFinite(value) || !knownSession(date) || cachedAt(s,date)) return
-  const quoted=stamp(s.asOf), retrieved=stamp(s.retrievedAt), snapshot=stamp(s.snapshotAt)
-  if (!(quoted<=retrieved && retrieved<=snapshot && snapshot<=now) || !traceable(key,s,date,retrieved)) return
-  const session=newYork(now)
-  if (session.date!==date || session.minutes>=closeMinutes[key]) return
-  return {value,asOf:s.asOf}
 }
 
 export function snapshotRecord(key,s,now) {

@@ -84,7 +84,7 @@ export function createViews(api) {
     return {series,goldWindow,local,setLocal,beginSync}
   }
   const useRoute = createRouter(React, pages)
-  const {Search,ChartDialog} = createDialogs(api)
+  const {Search,ChartDialog,Modal} = createDialogs(api)
   const Comparison = createComparison({...api,ChartDialog})
   const Calendar = createCalendar(api)
   const evidence=createEvidence(api)
@@ -122,5 +122,5 @@ export function createViews(api) {
   }
 
   return {Search, useBrowserTime, useMarketSeries, useRoute, Comparison, Calendar, Headline, Brief, Cards, Factors,
-    ...createReplay(api),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
+    ...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

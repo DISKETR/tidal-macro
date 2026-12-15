@@ -82,5 +82,5 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
       </section>
     </Modal>
   }
-  return {Search,ChartDialog}
+  return {Search,ChartDialog,Modal}
 }

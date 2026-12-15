@@ -198,7 +198,7 @@ export function createReplay(api) {
           <div className="seg">{Object.entries(windows).map(([n,label])=>
             <button key={n} aria-pressed={+n===minutes} onClick={()=>update({span:+n})}>{label}</button>)}</div>
         </div>
-        {!graph && <Candles {...{event,record,minutes,now,revealed:opened,schedule:calendar}}/>}
+        {!graph && <Candles caseName={pickerTitle(event)} {...{event,record,minutes,now,revealed:opened,schedule:calendar}}/>}
         <Notes {...{event,graph,opened,signals,setSignals}}/>
         <div className="wrap actions">
           <button ref={disclosure} className="primary" disabled={!(Date.parse(event.iso)<=now)} aria-expanded={opened}

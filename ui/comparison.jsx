@@ -9,7 +9,7 @@ const standardize = (values) => {
   return values.map(v => sd ? +((v-mean)/sd).toFixed(3) : 0)
 }
 
-export function createComparison({React, Chart, Source, CompareIcon}) {
+export function createComparison({React, Chart, ChartDialog, Source, CompareIcon}) {
   function Correlation({series, pair, name, state, update}) {
     const {window, lag} = state
     const result = React.useMemo(() => paired(series, pair, state), [series, pair.join(), state.days, window, lag])
@@ -57,6 +57,7 @@ export function createComparison({React, Chart, Source, CompareIcon}) {
 
   function Regular({m:market, full, go, selection:state, update}) {
     const [marks, setMarks] = React.useState(!!full)
+    const [detail,setDetail]=React.useState(null)
     const {assets, hidden, days, through} = state
     const series=React.useMemo(()=>throughDate(market,assets,through),[market,assets.join(),through])
     const visible = visibleAssets(state)
@@ -66,11 +67,27 @@ export function createComparison({React, Chart, Source, CompareIcon}) {
     const name = key => names[key] || series[key].name
     const choose = keys => update({assets:keys, hidden:[], through:null})
     const pair = visible.slice(0,2)
+    const plotted={values:chart,dates,labels:visible.map(name),colors:visible.map(k=>palette[assets.indexOf(k)])}
+    function remove(key,index) {
+      const next=removeAsset(state,key)
+      update(next)
+      // Removing the paired asset can remount this route. Focus the next
+      // removal control, or the picker when only one asset remains.
+      requestAnimationFrame(()=>{
+        const buttons=document.querySelectorAll('.compare .removeSeries')
+        const target=buttons[Math.min(index,buttons.length-1)] || document.querySelector('.compare .selectAdd select')
+        target?.focus()
+      })
+    }
     return <>
       <section className="panel compare">
         <div className="row head">
           <h2><CompareIcon/>多资产联动</h2>
           <button className="textlink" onClick={()=>go('cross','sectors')}>美股行业对照 ↗</button>
+          {dates.length>=2 && <button className="expandChart" aria-haspopup="dialog" onClick={e=>{
+            e.currentTarget.focus({preventScroll:true})
+            setDetail({...plotted,mixed,marks})
+          }}>放大图表</button>}
           <div className="seg">
             {[...ranges].map(([n,label]) => (full || n <= 365 || days === n) &&
               <button key={n} aria-pressed={days===n} onClick={()=>update({days:n})}>{label}</button>)}
@@ -98,8 +115,8 @@ export function createComparison({React, Chart, Source, CompareIcon}) {
                 {!mixed && active && dates.length>1 && <em style={{color:palette[index]}}>
                   {signed(chart[visible.indexOf(key)].at(-1),1)}</em>}
               </button>
-              {full && assets.length > 1 && <button aria-label={'移除'+name(key)}
-                onClick={()=>update(removeAsset(state,key))}>×</button>}
+              {full && assets.length > 1 && <button className="removeSeries" aria-label={'移除'+name(key)}
+                onClick={()=>remove(key,index)}>×</button>}
             </span>
           })}
           {full && assets.length < 6 && <label className="selectAdd">＋ 添加指标
@@ -110,8 +127,8 @@ export function createComparison({React, Chart, Source, CompareIcon}) {
             </select>
           </label>}
         </div>
-        <Chart values={chart} dates={dates} labels={visible.map(name)} colors={visible.map(k=>palette[assets.indexOf(k)])}
-          unit={mixed ? '' : '%'} h={full ? 320 : 247} marks={marks}/>
+        <Chart {...plotted} unit={mixed ? '' : '%'} h={full ? 320 : 247} marks={marks}/>
+        {detail && <ChartDialog data={detail} close={()=>setDetail(null)}/>}
         <div className="row foot matchLinks">
           <button className="textlink" onClick={()=>go('replay','similar',{matchDate:through})}>历史相似行情 ↗</button>
           <small>{mixed ? '区间标准分（σ）' : '区间累计涨跌幅'} · {dates.length} 个共同观测日</small>

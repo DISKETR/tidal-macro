@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
-import {chromium} from 'playwright'
+import {chromium,webkit} from 'playwright'
+import {checkTouch} from './touch.browser.mjs'
 import {site} from './site.mjs'
 import {checkDashboard,checkBoardFallbacks} from './dashboard.browser.mjs'
 import {observations, riskContext} from '../ui/insights.js'
@@ -18,7 +19,8 @@ const snapshot=process.env.TIDAL_SNAPSHOT
 const {root,read,clock,cleanup}=site(snapshot)
 const market=read('market')
 const series=readMarketSeries(market)
-const report=read('report').reports[0]
+const reports=read('report').reports
+const report=reports[0]
 const cases=read('news').items.filter(s=>!snapshot || /BitMart/.test(s.raw)).map(reviewStory)
 const server=http.createServer((req,res)=>{
   const file=req.url.slice('/tidal-macro/'.length) || 'index.html'
@@ -72,13 +74,17 @@ async function checkFirstRender(browser,base) {
 let browser
 try {
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
-  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
+  const useWebKit=process.argv.includes('--webkit-touch')
+  const touchOnly=useWebKit || process.argv.includes('--touch')
+  browser=useWebKit ? await webkit.launch({executablePath:process.env.WEBKIT_PATH || undefined})
+    : await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
   const base='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
-  if (!snapshot) {
+  await checkTouch(browser,base,market,reports,clock)
+  if (!snapshot && !touchOnly) {
     await checkFirstRender(browser,base)
     await checkBoardFallbacks(browser,base,market,clock)
   }
-  for(const width of [1440,390,768,320]) {
+  for(const width of touchOnly ? [] : [1440,390,768,320]) {
     const page=await browser.newPage({viewport:{width,height:900},isMobile:width<768,hasTouch:width<1024})
     const errors=[]
     page.setDefaultTimeout(6500)

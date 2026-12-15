@@ -1,5 +1,83 @@
 :root { --mt:#adbed1 }
 
+/* Touch targets shared by the shell, comparison and report. */
+.top :is(.icon,.searchBtn,.status),.side nav button,.daily-report .rp-tools button,
+.daily-report .rp-layout nav button,
+.compare :is(.textlink,.pills button,.seg button,.legend button,.foot label),
+.rollControls select,.rollControls input,.rollNotice button { min-height:44px }
+.top .icon,.compare .seg button,.compare .legend button { min-width:44px }
+.top .icon { flex-shrink:0 }
+.top .status,.top .searchBtn { justify-content:center }
+.daily-report .rp-tools label { padding:0; gap:0; min-width:178px }
+.daily-report .rp-tools label svg { position:absolute; pointer-events:none }
+.daily-report .rp-tools label svg:first-child { left:10px }
+.daily-report .rp-tools select { padding:0 30px 0 34px; min-height:44px; border-radius:8px; font-size:15px; width:100% }
+.compare .legend .inline { flex-wrap:nowrap; min-width:0; gap:2px }
+.compare .legend button:first-child { text-align:left; flex-wrap:wrap; overflow-wrap:anywhere }
+.compare .legend .removeSeries { flex:0 0 44px; justify-content:center; color:#b3cde0; font-size:20px; border-radius:8px }
+.compare .legend .removeSeries:is(:hover,:focus-visible) { background:#1c3346; color:#fff }
+.compare .selectAdd select { height:100% }
+.compare .selectAdd { min-width:92px; min-height:46px }
+.compare .foot label { display:inline-flex; align-items:center; gap:5px }
+.compare details summary { min-height:44px; line-height:44px }
+.compare :is(button,select),.daily-report .rp-tools :is(button,select) { scroll-margin-top:84px }
+@media(max-width:920px) {
+  .top .searchBtn { min-width:44px }
+  .top .tools { gap:5px }
+}
+@media(max-width:440px) {
+  .top { padding-inline:5px; gap:2px }
+  .top .tools { gap:1px }
+  .top h1 { font-size:min(5vw,17px); white-space:normal; line-height:1.2 }
+  .top .status { gap:5px; white-space:nowrap }
+  .compare .head .seg { width:100% }
+  .compare .head .seg button { flex:1 }
+  .compare .head .seg:has(button:nth-child(5)) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .compare .legend { gap:4px 14px }
+  .daily-report .rp-tools label,.daily-report .rp-tools button { flex:1 1 140px; justify-content:center }
+  .daily-report .rp-tools select { font-size:16px; text-align:center }
+}
+
+body:has(dialog[open]) { overflow:hidden }
+dialog:is(.searchDialog,.chartDialog) { padding:0; color:var(--text); border:none; background:var(--panel); overscroll-behavior:contain }
+dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop-filter:blur(4px) }
+.searchDialog { width:min(560px,94vw); max-width:none; max-height:84dvh; margin:6dvh auto auto; border-radius:12px }
+.searchDialog .searchBox { width:100%; margin:0; padding:0 12px 10px; max-height:none; overflow:visible; box-shadow:none }
+.searchBox .row { position:sticky; top:0; background:var(--panel); padding:8px 0; border-bottom:1px solid #2b4152 }
+.searchBox .row svg { flex-shrink:0 }
+.searchBox .row input { min-width:0; min-height:44px; font-size:16px }
+.searchBox .icon { width:44px; height:44px; flex-shrink:0 }
+.searchBox>button { min-height:44px; align-items:center; overflow-wrap:anywhere; white-space:normal; scroll-margin-block:68px 8px }
+.searchDialog .searchBox>button small { flex-shrink:0 }
+.searchBox>button:is(:hover,:focus-visible) { background:#162735 }
+.searchBox p { padding:12px 0 }
+.expandChart,.chartDialog button { padding:6px 12px; border:1px solid #345065; border-radius:8px; background:#132737; color:var(--teal); min-height:44px; font-size:14px }
+.chartDialog { width:100vw; height:100dvh; max-height:none; max-width:none; margin:0 }
+.chartSheet { width:min(100%,1600px); margin:auto; padding:0 max(16px,3vw) max(20px,env(safe-area-inset-bottom)); font-variant-numeric:tabular-nums }
+.chartHeading,.chartControls,.chartBounds,.chartBounds label { display:flex; gap:8px; align-items:center }
+.chartHeading { justify-content:space-between; padding:8px 0; padding-top:max(8px,env(safe-area-inset-top)); position:sticky; top:0; background:var(--panel); z-index:2 }
+.chartHeading h2 { font-size:18px }
+.chartControls { margin:12px 0 }
+.chartControls button { min-width:60px; scroll-margin-block:70px 10px }
+.chartControls button[aria-disabled=true] { color:#96a9ba; background:#10202c; cursor:default }
+.chartDialog .chartOrigin { color:#b5c8db; line-height:1.6; margin:6px 0; font-size:14px }
+.chartDialog .chartPeriod { color:#d6e7f5; margin:8px 0; font-size:14px }
+.chartBounds { gap:4px 24px; flex-wrap:wrap }
+.chartBounds label { flex:1 1 320px; color:#c7d9e8 }
+.chartBounds input { min-width:0; flex:1; min-height:44px; accent-color:var(--teal); scroll-margin-block:72px 10px }
+.chartSheet table { width:100%; table-layout:fixed; font-size:14px; margin:8px 0 14px; overflow-wrap:anywhere }
+.chartSheet :is(td,th) { text-align:right; padding:8px 2px; border-bottom:1px solid #2b4152; font-weight:400 }
+.chartSheet thead th { color:#b5c8db }
+.chartSheet time { display:block; font-size:13px }
+.chartSheet th:first-child { text-align:left }
+.chartSheet th i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px }
+@media(max-width:560px) {
+  .chartSheet { padding-inline:12px }
+  .chartControls { gap:5px }
+  .chartControls button { min-width:44px; padding:6px 0; flex:1 }
+  .chartSheet table { font-size:13px }
+}
+
 /* US sector comparisons */
 .sectors { min-width:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
 .sectors .row, .sectorChoices { flex-wrap:wrap; gap:8px }
@@ -61,7 +139,6 @@
 .panel .head, .compare .foot, .brief .head { flex-wrap:wrap }
 .panel .seg { flex-wrap:wrap; overflow:visible }
 .seg button { min-height:32px }
-.panel .legend button { min-height:32px }
 .panel .legend button[aria-pressed=false] { opacity:.58; text-decoration:line-through }
 .legend .inline { flex-wrap:wrap; max-width:100% }
 .selectAdd:focus-within { outline:2px solid var(--teal) }

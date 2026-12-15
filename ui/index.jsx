@@ -3,6 +3,7 @@ import {bj} from '../lib/events.ts'
 import {readMarketSeries} from './market.js'
 import {createHome} from './home.jsx'
 import {createRouter, replayAxis} from './state.js'
+import {createDialogs} from './dialogs.jsx'
 import {createComparison} from './comparison.jsx'
 import {createCalendar} from './calendar.jsx'
 import {createReplay} from './replay.jsx'
@@ -15,7 +16,8 @@ export function createViews(api) {
   const {Brief,Cards,Factors} = createHome(api)
   const useMarketSeries = snapshot => React.useMemo(()=>readMarketSeries(snapshot),[snapshot])
   const useRoute = createRouter(React, pages)
-  const Comparison = createComparison(api)
+  const {Search,ChartDialog} = createDialogs(api)
+  const Comparison = createComparison({...api,ChartDialog})
   const Calendar = createCalendar(api)
 
   // The embedded snapshot may be days old. Check its age on the first
@@ -47,6 +49,6 @@ export function createViews(api) {
     </section>
   }
 
-  return {useBrowserTime, useMarketSeries, useRoute, Comparison, Calendar, Headline, Brief, Cards, Factors,
+  return {Search, useBrowserTime, useMarketSeries, useRoute, Comparison, Calendar, Headline, Brief, Cards, Factors,
     ...createReplay(api),reviewStory, reviewArchive}
 }

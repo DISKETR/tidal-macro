@@ -18,7 +18,7 @@ function markerLines(groups,length) {
   }
 }
 
-export function createReplayChart({React,events,Kline,xAxis,yAxis}) {
+export function createReplayChart({React,events,Kline,xAxis,yAxis,Modal}) {
   const {useRange,RangeButtons,RangeInputs}=createChartRange(React)
 
   function Markers({groups}) {
@@ -38,7 +38,11 @@ export function createReplayChart({React,events,Kline,xAxis,yAxis}) {
     </div>
   }
 
-  function Timeline({bars,minutes,id,schedule,revealed,partial}) {
+  function Timeline({bars,base,caseName,source,minutes,id,schedule,revealed,partial}) {
+    // Both layouts share one range and one chart. The keyed timeline owns
+    // the dialog, so conceal or a new window also discards its plot and tooltip.
+    const [expanded,setExpanded]=React.useState(false)
+    const close=()=>setExpanded(false)
     const range=useRange(bars.length)
     const {start,end}=range
     const visible=bars.slice(start,end+1)
@@ -49,13 +53,16 @@ export function createReplayChart({React,events,Kline,xAxis,yAxis}) {
     const labels=visible.map(({start})=>bj(start).slice(5))
     const sameDay=labels[0].slice(0,5)===labels.at(-1).slice(0,5)
     const axis=xAxis(labels)
-    return <section className="replayChart" aria-label="BTC/USDT 复盘 K 线">
+    const chart=<section className="replayChart" aria-label="BTC/USDT 复盘 K 线">
+      {expanded && <p className="chartOrigin">{caseName} · {bj(base.end)} 北京时间 · 观测窗口 {windows[minutes]}
+        <br/>{source} · 事件前收盘 {fmt(base.close)} USDT</p>}
       <RangeButtons {...range}/>
       <div className="candleInfo">
         <b>每根 {width} 分钟 · 显示 {visible.length} / {bars.length} 根</b>
         <small>北京时间 · 横轴为开盘时刻</small>
       </div>
-      <Kline key={'plot-'+start+'-'+end} h={280} label="事件锚点前后 BTC 分钟聚合 K 线"
+      <Kline key={'plot-'+start+'-'+end} h={expanded?'var(--candle-height)':280}
+        label={revealed?'事件锚点前后 BTC 分钟聚合 K 线':'仅事件前 BTC 分钟聚合 K 线'}
         option={{
           grid:{top:34,right:16,bottom:10,left:6,containLabel:true},
           xAxis:{...axis,boundaryGap:true,axisLabel:{...axis.axisLabel,color:'#adbed1',fontSize:11,
@@ -74,25 +81,44 @@ export function createReplayChart({React,events,Kline,xAxis,yAxis}) {
           <b>{i?'终点':'起点'}</b><span>{intervalText(bar)}</span><strong>{fmt(bar.close)} USDT</strong>
         </div>)}
         <small>拖动滑块或用方向键调整。起止均取可见完整 K 线的收盘价，时段含开盘、不含结束时刻。
-          {revealed ? '下方事件收益另按固定分钟端点计算。' : '仅显示事件前已结束的 K 线。'}</small>
+          {revealed ? '事件收益另按固定分钟端点计算。' : '仅显示事件前已结束的 K 线。'}</small>
         {partial && <p className="pending">{windows[minutes]}后端点不可用。可用 K 线截至 {bj(bars.at(-1).end)}，不能据此计算完整事件收益。</p>}
       </div>
       {revealed && <Markers key={'events-'+start+'-'+end} groups={groups}/>}
     </section>
+    return <>
+      <div className="row candleHeader">
+        <div><b>BTC/USDT　{fmt(base.close)}</b>
+          <small>事件前最后完整分钟收盘 · {source}</small></div>
+        <button className="expandChart" aria-haspopup="dialog" onClick={e=>{
+          e.currentTarget.focus({preventScroll:true})
+          setExpanded(true)
+        }}>放大图表</button>
+      </div>
+      {expanded ? <Modal kind="chartDialog candleDialog" name="复盘 K 线大图" close={close}>
+        <section className="chartSheet">
+          <div className="chartHeading">
+            <div>
+              <h2>BTC/USDT · {revealed?'已揭晓':'仅事前'}</h2>
+              <small>{windows[minutes]}窗口 · 每根 {width} 分钟 · 北京时间</small>
+            </div>
+            <button onClick={close} aria-label="关闭大图">关闭</button>
+          </div>
+          {chart}
+        </section>
+      </Modal> : chart}
+    </>
   }
 
-  return function Candles({event,record,minutes,now,revealed,schedule=[]}) {
+  return function Candles({event,caseName,record,minutes,now,revealed,schedule=[]}) {
     const bars=candleSeries(event,record,minutes,now,revealed)
     if (bars.length<2) return <p className="notice">价格基准或 K 线缺失、不连续或无法核对，暂停图表与区间收益。</p>
     const base=bars.find(bar=>bar.end===Date.parse(event.iso))
     const partial=revealed && bars.at(-1).end<Date.parse(event.iso)+minutes*60000
     // Reset the complete subtree, including the chart renderer and tooltip,
     // synchronously on conceal, release, case or observation-window changes.
-    return <>
-      <div className="row"><b>BTC/USDT　{fmt(base.close)}</b>
-        <small>事件前最后完整分钟收盘 · Binance 现货{!isCpiCase(event) && ' · 内嵌档案，未逐根复核'}</small></div>
-      <Timeline key={[event.id,minutes,revealed,bars.length].join('-')} id={event.id}
-        {...{bars,minutes,schedule,revealed,partial}}/>
-    </>
+    const source='Binance 现货'+(isCpiCase(event)?'':' · 内嵌档案，未逐根复核')
+    return <Timeline key={[event.id,minutes,revealed,bars.length].join('-')} id={event.id}
+      {...{bars,base,caseName,source,minutes,schedule,revealed,partial}}/>
   }
 }

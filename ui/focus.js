@@ -5,7 +5,9 @@ export function revealFocus(target,track) {
   function reveal() {
     if (document.activeElement!==target) return
     const box=target.getBoundingClientRect()
-    const header=target.closest('main')?.querySelector('header.top')?.getBoundingClientRect().bottom ?? 0
+    const dialog=target.closest('dialog')
+    const bar=dialog ? dialog.querySelector('.chartHeading') : target.closest('main')?.querySelector('header.top')
+    const header=bar && !bar.contains(target) ? bar.getBoundingClientRect().bottom : 0
     const viewport=window.visualViewport
     const top=viewport?.offsetTop ?? 0
     const bottom=top+(viewport?.height ?? window.innerHeight)

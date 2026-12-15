@@ -4,6 +4,7 @@ import {reviewStory} from '../lib/news.js'
 import {bj} from '../lib/events.ts'
 import {readMarketSeries} from './market.js'
 import {createHome} from './home.jsx'
+import {observeGoldDollar} from './goldDollar.js'
 import {createRouter, replayAxis} from './state.js'
 import {createDialogs} from './dialogs.jsx'
 import {createComparison} from './comparison.jsx'
@@ -16,7 +17,18 @@ export {events} from '../lib/events.ts'
 export function createViews(api) {
   const {React, pages} = api
   const {Brief,Cards,Factors} = createHome(api)
-  const useMarketSeries = snapshot => React.useMemo(()=>readMarketSeries(snapshot),[snapshot])
+  function useMarketSeries(snapshot) {
+    // Keep the last pair across route changes, never across page reloads.
+    // Derive the next view during the same render as the new snapshot so
+    // an old alert can't flash alongside corrected or missing prices.
+    const [view,setView]=React.useState(null)
+    if (view?.snapshot===snapshot) return view
+    const series=readMarketSeries(snapshot)
+    const goldWindow=observeGoldDollar(view?.goldWindow,series,Date.now())
+    const next={snapshot,series,goldWindow}
+    setView(next)
+    return next
+  }
   const useRoute = createRouter(React, pages)
   const {Search,ChartDialog} = createDialogs(api)
   const Comparison = createComparison({...api,ChartDialog})

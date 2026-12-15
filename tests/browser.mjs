@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {chromium,webkit} from 'playwright'
 import {checkTouch} from './touch.browser.mjs'
+import {checkGoldDollar} from './goldDollar.browser.mjs'
 import {checkEvidence} from './evidence.browser.mjs'
 import {checkReplayControls} from './replay.browser.mjs'
 import {site} from './site.mjs'
@@ -84,6 +85,7 @@ try {
   await checkTouch(browser,base,market,reports,clock)
   await checkReplayControls(browser,base,clock)
   await checkEvidence(browser,base,market,reports,clock)
+  await checkGoldDollar(browser,base,market)
   if (!snapshot && !touchOnly) {
     await checkFirstRender(browser,base)
     await checkBoardFallbacks(browser,base,market,clock)
@@ -194,7 +196,7 @@ try {
     await page.goBack()
     await brief.waitFor()
     const matches=observations(series,clock).filter(r=>r.hit)
-    await page.locator('.signals summary').click()
+    await page.getByText('查看日线筛选规则与未触发原因',{exact:true}).click()
     assert.equal(await page.locator('.signalState').count(),3)
     assert.equal(await page.locator('.divergence').count(),matches.length)
     await layout('alert coverage')

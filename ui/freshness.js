@@ -36,7 +36,7 @@ const sessionKeys = ['nasdaq','spx','vix','us10y','us2y','real']
 // New York regular-session thresholds. VIX dissemination runs 15 minutes longer.
 export const closeMinutes = {nasdaq:16*60, spx:16*60, vix:16*60+15}
 
-// Only the final-flow evidence path uses this bounded NYSE closure list.
+// Conservative closure exclusions for ETF flows and the intraday screen.
 // See README for the official calendars and the 2025 day of mourning.
 // Retain the conservative 17:00 ET cutoff even on early-close days.
 const closures={
@@ -47,11 +47,15 @@ const closures={
   2028:'01-17 02-21 04-14 05-29 06-19 07-04 09-04 11-23 12-25',
 }
 
+export function knownSession(date) {
+  if (!validDay(date) || !weekday(date)) return false
+  const holidays=closures[date.slice(0,4)]
+  return !!holidays && !holidays.includes(date.slice(5))
+}
+
 export function flowIssue(s,now) {
   const date=s?.points?.at(-1)?.[0]
-  if (!validDay(date) || date<'2024-01-11' || !weekday(date)) return '交易日待核实'
-  const holidays=closures[date.slice(0,4)]
-  if (!holidays || holidays.includes(date.slice(5))) return '交易日待核实'
+  if (!knownSession(date) || date<'2024-01-11') return '交易日待核实'
   const collected=timed(s.retrievedAt) ? Date.parse(s.retrievedAt) : NaN
   const batch=s.snapshotAt===undefined ? now : timed(s.snapshotAt) ? Date.parse(s.snapshotAt) : NaN
   // Waiting or reusing a cache cannot turn a morning reading into a final.

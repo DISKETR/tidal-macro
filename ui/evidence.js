@@ -28,11 +28,21 @@ export function sourceUrl(url) {
   } catch { return '' }
 }
 
-function traceable(key,data,date,cutoff) {
-  if (!Object.hasOwn(contracts,key) || !validDay(date) || !(Date.parse(date)<=cutoff)) return false
+// Canonical source pages can still be checked while quotes are unavailable.
+export function instrumentSource(key) {
+  const [,source,url]=contracts[key]
+  return {source,url}
+}
+
+export function matchesInstrument(key,data) {
+  if (!data || !Object.hasOwn(contracts,key)) return false
   const [name,source,url,unit,frequency]=contracts[key]
-  if (data.name!==name || data.source!==source || data.url!==url ||
-      data.unit!==unit || data.frequency!==frequency) return false
+  return data.name===name && data.source===source && data.url===url &&
+    data.unit===unit && data.frequency===frequency
+}
+
+function traceable(key,data,date,cutoff) {
+  if (!matchesInstrument(key,data) || !validDay(date) || !(Date.parse(date)<=cutoff)) return false
   if (key==='real' || key==='us10y') {
     return data.asOf===date && weekday(date) && date<=researchDate(cutoff)
   }

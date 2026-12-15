@@ -4,6 +4,7 @@ import {revealFocus} from './focus.js'
 import {bj} from '../lib/events.ts'
 import {fmt, last, signed, change, names} from '../lib/research.ts'
 import {createDashboard} from './dashboardView.jsx'
+import {createGoldView} from './goldView.jsx'
 import {freshness,bjTime} from './freshness.js'
 import {createConditions} from './conditionCards.jsx'
 import {observations, riskContext, nextEvent} from './insights.js'
@@ -15,6 +16,7 @@ const evidenceKeys = ['nasdaq','vix','real','etf','us10y','btc','eth','usd','gol
   'oi','longliq','fear','liquidity','m2','cpi']
 
 export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
+  const {GoldPair,useCurrentPair}=createGoldView(React)
   const Conditions=createConditions(React)
   const Dashboard=createDashboard({React,Sparkline,BitcoinIcon})
 
@@ -108,11 +110,12 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
     return <><Dashboard m={m} go={go} now={now}/><Conditions m={m} now={now}/></>
   }
 
-  function Signals({m,go,now}) {
+  function Signals({m,go,now,goldWindow}) {
+    const pair=useCurrentPair(goldWindow)
     const checks=React.useMemo(()=>observations(m,now),[m,now])
     const alerts=checks.filter(rule=>rule.hit)
-    return <div className="signals">
-      <h3>背离观察 · {alerts.length} 项触发</h3>
+    return <div className="signals" onFocus={e=>revealFocus(e.target)}>
+      <h3>背离观察 · {alerts.length+(pair.hit?1:0)} 项触发</h3>
       {alerts.map(({keys,start,end,title,detail,matches,valid,streak,moves,session})=>
         <div className="divergence" key={title}>
           <h3>{title}</h3>
@@ -124,7 +127,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
             查看同期比较图 ↗</button>
         </div>)}
       <details>
-        <summary>查看筛选规则与未触发原因</summary>
+        <summary>查看日线筛选规则与未触发原因</summary>
         {checks.map(rule=><div className="signalState" key={rule.title}>
           <span>{rule.title}</span>
           <small>{rule.reason || (rule.end+' · '+(rule.hit?'已触发':'未达到条件'))}</small>
@@ -132,10 +135,11 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
         <p className="desc">仅统计起止日都相同的相邻观测。美债和纳指要求连续工作日，跨市场含 BTC 的比较要求连续自然日，
           并排除当前 UTC 日。美元指数和 OKX 持仓额均须有下一日观测。OKX 最新一期数值仍可能变化，取前一期与 BTC 对齐。不同市场的日线边界可能不同。</p>
       </details>
+      <GoldPair pair={pair}/>
     </div>
   }
 
-  function Factors({m,go,now}) {
+  function Factors({m,go,now,goldWindow}) {
     const rows=[
       ['宏观利率','10Y 美债',change(m.us10y),'us10y'],
       ['风险偏好','VIX',fmt(last(m.vix)),'vix'],
@@ -152,7 +156,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
           <small>{status.period} · {status.label}</small>
         </button>
       })}
-      <Signals m={m} go={go} now={now}/>
+      <Signals m={m} go={go} now={now} goldWindow={goldWindow}/>
       <button className="textlink" aria-label="比特币详细分析" onClick={()=>go('btc')}>查看五维归因与反证 ↗</button>
     </section>
   }

@@ -28,11 +28,52 @@ const server=http.createServer((req,res)=>{
   res.setHeader('Content-Type',file==='index.html'?'text/html; charset=utf-8':'application/json')
   res.end(readFileSync(join(root,'public',file)))
 })
+// The fallback must be safe on the very first commit, even before effects
+// run or the HTTP refresh completes. Record both DOM changes and paint frames.
+async function checkFirstRender(browser,base) {
+  const page=await browser.newPage({viewport:{width:320,height:900},isMobile:true,hasTouch:true})
+  try {
+    const client=await page.context().newCDPSession(page)
+    await client.send('Emulation.setCPUThrottlingRate',{rate:5})
+    await page.clock.setFixedTime(new Date('2026-12-18T13:00:00Z'))
+    await page.route('**/*',route=>route.request().isNavigationRequest() ? route.continue() : route.abort())
+    await page.addInitScript(()=>{
+      const samples=window.homeSamples={updates:[],frames:[]}
+      function record(list) {
+        const labor=document.querySelector('[data-condition=labor] summary')
+        if (labor) list.push(labor.textContent)
+      }
+      new MutationObserver(()=>record(samples.updates)).observe(document,{childList:true,subtree:true,characterData:true})
+      function frame() {
+        record(samples.frames)
+        requestAnimationFrame(frame)
+      }
+      requestAnimationFrame(frame)
+    })
+    await page.goto(base+'#home')
+    await page.waitForFunction(()=>window.homeSamples.frames.length>=3 &&
+      window.homeSamples.frames.at(-1).includes('采集已过期'))
+    const samples=await page.evaluate(()=>window.homeSamples)
+    for (const [phase,readings] of Object.entries(samples)) {
+      assert(readings.length>0)
+      for (const text of new Set(readings)) {
+        assert.match(text,/采集已过期/,phase+' showed '+text)
+        assert.doesNotMatch(text,/分歧|相对高位|相对低位/)
+      }
+    }
+    assert.equal(new URL(page.url()).hash,'#home')
+    console.log('320px OK · embedded snapshot expired from first render, offline, 5× CPU slowdown')
+  } finally {
+    await page.close()
+  }
+}
+
 let browser
 try {
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
   const base='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
+  if (!snapshot) await checkFirstRender(browser,base)
   for(const width of [1440,390,768,320]) {
     const page=await browser.newPage({viewport:{width,height:900},isMobile:width<768,hasTouch:width<1024})
     const errors=[]
@@ -57,7 +98,7 @@ try {
       const bad=await page.evaluate(()=>{
         const over=[]
         if(document.documentElement.scrollWidth>innerWidth+1) over.push('document '+document.documentElement.scrollWidth)
-        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.sectors,.sectorGroups button,.sectorRows article,.sectorSources li,.sectorChoices,.sectorCursor,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent')) {
+        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.sectors,.sectorGroups button,.sectorRows article,.sectorSources li,.sectorChoices,.sectorCursor,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent,.conditions,.conditions *')) {
           if(el.clientWidth && el.scrollWidth>el.clientWidth+2) over.push(el.className+': '+el.scrollWidth+'/'+el.clientWidth)
         }
         return over
@@ -78,6 +119,47 @@ try {
     assert((await live.textContent()).includes(bj(clock-5000,true)))
     assert.equal(await page.locator('.factor small').first().evaluate(el=>getComputedStyle(el).fontSize),'14px')
     await layout('home')
+    const conditions=page.getByRole('region',{name:'宏观与市场观察'})
+    const group=id=>conditions.locator('[data-condition='+id+']')
+    await conditions.getByText('快照 '+bjTime(market.asOf)+' 北京时间',{exact:true}).waitFor()
+    assert.equal(await conditions.locator('.condition').count(),6)
+    const jobSummary=group('labor').locator('summary')
+    await jobSummary.focus()
+    await page.keyboard.press('Enter')
+    await group('labor').locator('.conditionBody').waitFor()
+    const jobs=group('labor').locator('.conditionEvidence[data-metric=jobs]')
+    assert.equal(await jobs.locator('a').getAttribute('href'),series.jobs.url)
+    assert((await jobs.innerText()).includes(bjTime(series.jobs.retrievedAt)))
+    if (snapshot) {
+      assert.match(await jobSummary.innerText(),/统计月 2026-11/)
+      assert.match(await jobSummary.innerText(),/分歧 · 同降/)
+      assert.match(await jobs.innerText(),/2026-08 基准 186千人。变化 -192千人/)
+      assert.match(await jobs.innerText(),/历史分位 29.17%/)
+      assert.match(await group('funds').innerText(),/生效日 2026-12-11/)
+      assert.match(await group('balance').innerText(),/2026-12-09/)
+      assert.match(await group('equity').innerText(),series.vix.cached ? /沿用缓存/ : /纳指降、VIX升/)
+    } else {
+      // The fixture's clock is more than 48 hours ahead of its retrievals.
+      assert.match(await jobSummary.innerText(),/采集已过期/)
+      assert.doesNotMatch(await conditions.innerText(),/相对高位|相对低位|分歧 ·/)
+    }
+    await layout('keyboard-open labor data')
+    await page.keyboard.press('Space')
+    await group('labor').locator('.conditionBody').waitFor({state:'hidden'})
+    const activate=async loc=>width<768 ? loc.tap() : loc.click()
+    const prices=group('prices')
+    await activate(prices.locator('summary'))
+    await prices.locator('.conditionBody').waitFor()
+    if (snapshot) {
+      assert.match(await prices.innerText(),/2026-10 缺测，暂停比较/)
+      assert.match(await prices.innerText(),/方向待确认/)
+      assert.match(await prices.innerText(),/有效 20 期/)
+    }
+    await activate(conditions.locator('.conditionMethod summary'))
+    await conditions.getByText(/历史分位 =/).waitFor()
+    await layout('observation methods and gaps')
+    await activate(conditions.locator('.conditionMethod summary'))
+    await activate(prices.locator('summary'))
     const brief=page.locator('.brief')
     assert((await brief.innerText()).includes(riskContext(series,clock).summary))
     assert((await brief.locator('[data-series=etf].observation').innerText()).includes('已披露交易日 '+series.etf.points.at(-1)[0]))
@@ -148,7 +230,6 @@ try {
 
     // Enter from the user's home chart. Sector settings are separate from
     // the normal comparison, including when a ticker is absent on an old Mac.
-    const activate=async loc=>width<768 ? loc.tap() : loc.click()
     const sectors=page.locator('.sectors')
     const selectSector=async label=>activate(button(label,sectors))
     const period=sectors.locator('.sectorPeriod')
@@ -527,6 +608,10 @@ try {
       const observation=brief.locator('.observation[data-series='+key+']')
       await observation.filter({hasText:key==='vix'?'盘中读数':'缓存'}).waitFor()
       assert.equal(await brief.locator('h3').first().innerText(),'风险偏好待确认')
+      const equity=group('equity').locator('summary')
+      assert.match(await equity.innerText(),/方向待确认/)
+      assert.match(await equity.innerText(),key==='vix'?/盘中读数/:/沿用缓存/)
+      assert.match(await group('labor').locator('summary').innerText(),/分歧 · 同降/)
       // A VIX issue alone cannot invalidate a Treasury/Nasdaq comparison.
       const expected=key==='vix' && observations(series,checkTime)[0].hit ? 1 : 0
       assert.equal(await ratesAlert.count(),expected)
@@ -545,7 +630,7 @@ try {
       await page.goto(base+'#home')
     }
     await page.close()
-    console.log(width+'px OK · home, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, CPI graph/notes/hidden results, historical analogs/sparse dates/gaps, sectors/splits/cursor')
+    console.log(width+'px OK · home, conditions/keyboard/gaps, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, CPI graph/notes/hidden results, historical analogs/sparse dates/gaps, sectors/splits/cursor')
   }
 } finally {
   await browser?.close()

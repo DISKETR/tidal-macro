@@ -18,6 +18,17 @@ export function createViews(api) {
   const Comparison = createComparison(api)
   const Calendar = createCalendar(api)
 
+  // The embedded snapshot may be days old. Check its age on the first
+  // render, including when offline, before effects or a refresh can run.
+  function useBrowserTime() {
+    const [now,setNow]=React.useState(Date.now)
+    React.useEffect(()=>{
+      const timer=setInterval(()=>setNow(Date.now()),30000)
+      return ()=>clearInterval(timer)
+    },[])
+    return now
+  }
+
   function Headline({story, go, label}) {
     return <section className="panel story">
       <div className="head row">
@@ -36,6 +47,6 @@ export function createViews(api) {
     </section>
   }
 
-  return {useMarketSeries, useRoute, Comparison, Calendar, Headline, Brief, Cards, Factors,
+  return {useBrowserTime, useMarketSeries, useRoute, Comparison, Calendar, Headline, Brief, Cards, Factors,
     ...createReplay(api),reviewStory, reviewArchive}
 }

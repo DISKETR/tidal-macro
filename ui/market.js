@@ -36,8 +36,8 @@ export function readMarketSeries({series,errors,asOf}) {
       result[key]={...result[key],cached:true}
     }
   }
-  // Bound historical queries by the container timestamp as well as each feed.
-  for (const key of ['btc','vix','nasdaq',...Object.keys(stocks)]) {
+  // Bound each feed by the timestamp of its containing snapshot.
+  for (const key of Object.keys(result)) {
     if (result[key]) result[key]={...result[key],snapshotAt:asOf}
   }
   return result

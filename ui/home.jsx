@@ -2,6 +2,7 @@ import {bj} from '../lib/events.ts'
 import {fmt, last, signed, change, names, tickers} from '../lib/research.ts'
 import {dailyQuote} from './state.js'
 import {freshness,bjTime} from './freshness.js'
+import {createConditions} from './conditionCards.jsx'
 import {observations, riskContext, nextEvent} from './insights.js'
 
 const labels={nasdaq:'纳指',vix:'VIX',us10y:'10Y 美债',real:'10Y 实际利率',
@@ -11,6 +12,8 @@ const evidenceKeys = ['nasdaq','vix','real','etf','us10y','btc','eth','usd','gol
   'oi','longliq','fear','liquidity','m2','cpi']
 
 export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
+  const Conditions=createConditions(React)
+
   function Provenance({m,now}) {
     return <details className="provenance">
       <summary>查看数据来源、观测期与采集时间</summary>
@@ -86,7 +89,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
   }
 
   function Cards({m,go,now}) {
-    return <div className="marketCards">
+    return <><div className="marketCards">
       {Object.entries(tickers).map(([key,symbol],index)=>{
         const s=m[key]
         if (!s?.points.length) return <div className="tile" key={key}>{names[key]}　暂无</div>
@@ -114,6 +117,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
         </button>
       })}
     </div>
+    <Conditions m={m} now={now}/></>
   }
 
   function Signals({m,go,now}) {

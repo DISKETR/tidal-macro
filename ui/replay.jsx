@@ -1,3 +1,4 @@
+import {createSimilar} from './similar.jsx'
 import {bj} from '../lib/events.ts'
 import {fmt,pct,signed} from '../lib/research.ts'
 import {replayAxis} from './state.js'
@@ -177,6 +178,7 @@ export function createReplay({React,events,replay,Kline,xAxis,yAxis,Scenario}) {
         <div className="row head">
           <h2>{graph?'历史事件传导图':'事件回放'}</h2>
           <CaseSelect graph={graph} event={event} change={change}/>
+          {!graph && <button className="textlink" onClick={()=>go('replay','similar')}>历史相似行情 ↗</button>}
         </div>
         <div className="row">
           <span className="tag">{opened?'已揭晓':'当时已知'}</span>
@@ -220,7 +222,9 @@ export function createReplay({React,events,replay,Kline,xAxis,yAxis,Scenario}) {
     </div>
   }
 
+  const Similar=createSimilar({React})
   function Replay(props) {
+    if (props.focus==='similar') return <Similar {...props}/>
     const event=catalog.find(e=>e.id===props.focus) || catalog.find(e=>e.id==='cpi26')
     return <Case {...props} key={event.id} event={event} graph={false}/>
   }

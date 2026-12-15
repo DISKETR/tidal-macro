@@ -110,7 +110,8 @@ export function createComparison({React, Chart, Source, CompareIcon}) {
         </div>
         <Chart values={chart} dates={dates} labels={visible.map(name)} colors={visible.map(k=>palette[assets.indexOf(k)])}
           unit={mixed ? '' : '%'} h={full ? 320 : 247} marks={marks}/>
-        <div className="row foot">
+        <div className="row foot matchLinks">
+          <button className="textlink" onClick={()=>go('replay','similar',{matchDate:through})}>历史相似行情 ↗</button>
           <small>{mixed ? '区间标准分（σ）' : '区间累计涨跌幅'} · {dates.length} 个共同观测日</small>
           {full ? <label><input type="checkbox" checked={marks} onChange={()=>setMarks(!marks)}/> 事件标记</label>
             : <button className="textlink" onClick={()=>go('cross')}>相关性分析 ↗</button>}

@@ -1,0 +1,172 @@
+import {fmt,signed} from '../lib/research.ts'
+import {analogs,factors,horizons} from './analogs.js'
+import {day,utcDate,validDay,previousWeekday,bjTime} from './freshness.js'
+
+const reading=(value,i)=>factors[i].points ? fmt(value)+' 点' : i===2 ? fmt(value)+'%' : signed(value)
+const difference=g=>signed(g.delta,2,factors[g.i].points?' 点':' 个百分点')
+const tint=x=>x===0 ? '' : x>0 ? 'pos' : 'neg'
+
+export function createSimilar({React}) {
+  function Method({result,btcOnly}) {
+    const {target,inputs}=result
+    return <details className="matchMethod">
+      <summary>查看来源、覆盖范围和匹配规则</summary>
+      <p>行情采用 Yahoo Finance 的日线 Close。观测日期按 BTC 的 UTC 日和美股当地交易日记录，两者收盘时刻不同。
+        仅用已结束的 UTC 日。纳指与 VIX 的末次报价须分别达到纽约时间 16:00、16:15，或只取更早的交易日。
+        以下时刻为这份快照的来源及采集时间（北京），没有逐日首次抓取档案，供应商仍可能更正历史价格。</p>
+      <ul className="matchSources">
+        {inputs.map(s=>{
+          const dates=[...s.prices.keys()].filter(t=>!target || t<=target.t).sort((a,b)=>a-b)
+          return <li key={s.key}><a href={s.url+'history/'} className="textlink" target="_blank" rel="noreferrer">
+            Yahoo Finance · {s.symbol} ↗</a>
+            <span>{s.issue || (dates.length ? utcDate(dates[0])+' 至 '+utcDate(dates.at(-1))+' · '+dates.length+' 日' : '无完整记录')}</span>
+            {!s.issue && <small>源端 {bjTime(s.asOf)} · 采集 {bjTime(s.retrieved)}</small>}</li>
+        })}
+      </ul>
+      <p>不使用盘中价、实时 BTC/USDT 或复权收益。美债利率、ETF 申赎和宏观指标缺逐日披露时刻或当时版本，
+        美元指数缺可核实的日界，资金费率缺完整历史，均排除。</p>
+      <ol>
+        <li>BTC/USD 要求连续 8 个正数日收盘价，1 日和 7 日涨跌均为简单收益率。波动为 7 个单日收益的总体标准差，未年化。
+          {!btcOnly && 'VIX 使用当日点位，纳指使用相对前一工作日的涨跌（周一对周五）。缺少当日或前一工作日所需点位则跳过，不跨节假日补值。'}</li>
+        <li>每个候选日只用其前 365 个自然日内的完整观测，至少 {btcOnly?300:180} 组，任一项恒定则跳过。
+          将候选值和查询值分别放入这同一组数据求百分位，等值计半。两者的百分位差按绝对值计算。</li>
+        <li>为区分极端值，每项差距取百分位差与“40 × 原值绝对差 ÷ 上限”中的较大值。
+          上限为{factors.slice(0,btcOnly?3:5).map(f=>f.name+' '+f.cap+(f.points?' 点':' 个百分点')).join('、')}。
+          各项等权，相似度为 100 减平均差距。BTC 单日方向须相同，每项差距不超过 40，相似度至少 80 分。阈值只用于描述性筛选。</li>
+        <li>按相似度从高到低保留，平分取较早日期。案例之间及与查询日相隔至少 38 个自然日，
+          使前 7 天到后 30 天区间互不重叠。归一化历史可能共享，样本并非相互独立。最多保留 10 个案例。</li>
+      </ol>
+    </details>
+  }
+
+  function Distribution({distributions}) {
+    const scale=Math.max(.01,...distributions.flatMap(d=>d.returns.map(Math.abs)))
+    return <section className="panel matchDistribution">
+      <div className="row head"><h2>随后 BTC/USD 的表现</h2><small>小样本 · 历史上涨比例不能当作未来概率</small></div>
+      <div className="returnGrid">
+        {distributions.map(({days,n,median,returns,min,max,up,share,worst})=>
+          <div key={days} data-days={days}>
+            <div className="row"><b>{days} 天后</b><small>有效 {n} 例</small></div>
+            {!n ? <p>没有完整结果窗</p> : <>
+              <div className="matchMedian"><strong className={tint(median)}>{signed(median)}</strong> 中位数</div>
+              <div className="returnPlot" role="img" aria-label={'各例收益 '+returns.map(x=>signed(x)).join('、')}>
+                {returns.map((v,i)=><div key={i} title={signed(v)}><i style={{
+                  background:v>0?'var(--teal)':v<0?'#f16f82':'#adbed1',
+                  left:(50+Math.min(0,v)/scale*49)+'%',width:Math.abs(v)/scale*49+'%',
+                }}/></div>)}
+              </div>
+              <dl>
+                <dt>收益区间</dt><dd>{signed(min)} 至 {signed(max)}</dd>
+                <dt>上涨</dt><dd>{up}/{n} · {fmt(share,1)}%</dd>
+                <dt>最大回撤</dt><dd>{fmt(worst)}%</dd>
+              </dl>
+            </>}
+          </div>)}
+      </div>
+      <small>每条横线对应一个案例，按收益升序排列。中线为零，左右同尺度（±{fmt(scale)}%）。以候选日收盘为起点，按自然日计算。
+        最大回撤取各例日收盘路径中最大的峰谷跌幅，含起点，不含盘中波动。任一天缺价则该例不计入该窗口，不补选其他案例。</small>
+    </section>
+  }
+
+  function CaseRow({row,target,rank,go,btcOnly}) {
+    const ordered=[...row.gaps].sort((a,b)=>a.gap-b.gap)
+    const close=ordered[0],far=ordered.at(-1)
+    const assets=btcOnly ? ['btc'] : ['btc','nasdaq','vix']
+    return <details className="matchRow" data-date={row.date}>
+      <summary>
+        <span className="matchStamp"><small>{String(rank).padStart(2,'0')}</small> <b>{row.date}</b>
+          <em>相似度 {fmt(row.score,1)} 分</em></span>
+        <span className="matchReason">
+          <span>最接近　{factors[close.i].name} {reading(row.values[close.i],close.i)}</span>
+          <span>差距最大　{factors[far.i].name} {difference(far)}</span>
+        </span>
+        <span className="matchMoves">{horizons.map(n=>{
+          const result=row.outcomes[n]
+          return <span key={n}><small>{n} 天后</small>
+            {result ? <b className={tint(result.change)}>{signed(result.change)}</b> : <small>路径缺测</small>}</span>
+        })}</span>
+        <span className="textlink">核对</span>
+      </summary>
+      <div className="matchDetail">
+        <p>BTC/USD 收盘 {fmt(row.price)}。候选参考期 {utcDate(row.t-365*day)} 至 {utcDate(row.t-day)}，有效 {row.n} 组。
+          {!btcOnly && <>纳指比较日 {previousWeekday(row.date)}。</>}原值差按候选减查询计算。</p>
+        <ul className="gapList">
+          {row.gaps.map(g=><li key={g.i}>
+            <b>{factors[g.i].name}</b>
+            <span>候选 {reading(row.values[g.i],g.i)} · 查询 {reading(target.values[g.i],g.i)}</span>
+            <span>相差 {difference(g)}</span>
+            <small>百分位 {fmt(g.rank,1)} / {fmt(g.targetRank,1)} · 差距 {fmt(g.gap,1)}</small>
+          </li>)}
+        </ul>
+        {horizons.map(n=>{
+          const v=row.outcomes[n]
+          return <p key={n}><b>{n} 天后</b>　{v ?
+            <>{v.date} 收盘 {fmt(v.price)} · 收益 {signed(v.change)} · 最大回撤 {fmt(v.drawdown)}%</>
+            : '缺少完整的每日收盘路径，本窗不计入统计。'}</p>
+        })}
+        <button className="textlink" onClick={()=>go('cross','',{assets,through:row.date,days:30,hidden:[],lag:0})}>
+          查看截至当日的 30 天{btcOnly?'行情':'联动'} ↗</button>
+      </div>
+    </details>
+  }
+
+  return function Similar({m,now,selection,go,update}) {
+    const {btcOnly=false,matchDate}=selection
+    const result=React.useMemo(()=>analogs(m,now,{btcOnly,matchDate}),[m,now,btcOnly,matchDate])
+    const {first,available,target,issue,rows,distributions,eligible,compared,qualified}=result
+    const date=matchDate ?? target?.date
+    return <div className="matches">
+      <section className="panel matchQuery">
+        <div className="row head">
+          <h2>历史相似行情</h2>
+          <button className="textlink" onClick={()=>go('replay')}>返回事件回放 ↗</button>
+        </div>
+        <div className="wrap matchFilters">
+          <div className="seg">
+            <button aria-pressed={!btcOnly} onClick={()=>update({btcOnly:false})}>BTC 与美股</button>
+            <button aria-pressed={btcOnly} onClick={()=>update({btcOnly:true})}>仅 BTC</button>
+          </div>
+          <form key={date} onSubmit={e=>{
+            e.preventDefault()
+            const value=e.currentTarget.elements.date.value
+            if (validDay(value)) update({matchDate:value})
+          }}>
+            <label>观测日（UTC）<input type="date" name="date" required defaultValue={validDay(date)?date:''} max={utcDate(now-day)}/></label>
+            <button className="textlink" type="submit">按此日匹配</button>
+            <button className="textlink" type="button" onClick={e=>{
+              e.currentTarget.form.reset()
+              update({matchDate:null})
+            }}>最近完整日</button>
+          </form>
+        </div>
+        {issue ? <p role="status" className="matchWarning">{issue}。请检查来源或选择其他已收盘日期。
+          {!btcOnly && '若美股休市或资料不足，可手动切换到仅 BTC。'}</p> : <>
+          <div className="matchAnchor">
+            <span>{target.date} · BTC/USD 收盘 <b>{fmt(target.price)}</b></span>
+            <small>{matchDate?'指定日期':'最近完整日'} · 截至 {utcDate(target.t+day)} 08:00 北京时间
+              {!btcOnly && ' · 纳指对比 '+previousWeekday(target.date)}</small>
+            {!matchDate && utcDate(now-day)>target.date &&
+              <small className="matchWarning">较早观测 · 此后尚无满足条件的完整日</small>}
+          </div>
+          <div className="matchFacts">{target.values.map((value,i)=>
+            <div key={i}><small>{factors[i].name}</small><b>{reading(value,i)}</b></div>)}</div>
+          <p className="matchCounts">从 {first} 至 {target.date} 共 {available} 个可用日。间隔足够的 {eligible} 日中，
+            {compared} 日有可比分位，{qualified} 日满足条件，去重后展示 <b>{rows.length} 例</b>。</p>
+        </>}
+        <Method result={result} btcOnly={btcOnly}/>
+      </section>
+      {target && (rows.length ? <>
+        <Distribution distributions={distributions}/>
+        <section className="panel matchCases" key={target.date+btcOnly}>
+          <div className="row head"><h2>相似案例 · {rows.length}</h2><small>按相似度排列 · 展开核对差异和回撤</small></div>
+          {rows.map((row,i)=><CaseRow key={row.date} row={row} target={target} rank={i+1} go={go} btcOnly={btcOnly}/>)}
+        </section>
+      </> : <section className="panel">
+        <h2>{compared?'没有达到门槛的相似案例':'历史样本不足'}</h2>
+        <p>{compared?'需要 BTC 单日方向一致、相似度至少 80 分且每项差距不超过 40。':
+          '查询日需与候选日相隔至少 38 天，且候选日前一年须有足够的有效观测和变化。'}
+          {!btcOnly && '可切换到仅 BTC 单独研究价格与波动。'}</p>
+      </section>)}
+    </div>
+  }
+}

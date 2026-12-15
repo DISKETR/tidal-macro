@@ -6,6 +6,7 @@ import {chromium} from 'playwright'
 import {site} from './site.mjs'
 import {observations, riskContext} from '../ui/insights.js'
 import {readMarketSeries} from '../ui/market.js'
+import {analogs} from '../ui/analogs.js'
 import {bjTime} from '../ui/freshness.js'
 import {dailyQuote, paired} from '../ui/state.js'
 import {reviewStory} from '../lib/news.js'
@@ -56,7 +57,7 @@ try {
       const bad=await page.evaluate(()=>{
         const over=[]
         if(document.documentElement.scrollWidth>innerWidth+1) over.push('document '+document.documentElement.scrollWidth)
-        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.signals,.observation,.nextEvent')) {
+        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent')) {
           if(el.clientWidth && el.scrollWidth>el.clientWidth+2) over.push(el.className+': '+el.scrollWidth+'/'+el.clientWidth)
         }
         return over
@@ -354,6 +355,82 @@ try {
       }
     }
 
+    // Exercise the actual research path, including an older query with
+    // complete history even when the latest fixed fixture has no analogs.
+    await page.goto(base+'#home')
+    await card.getByText(quote.time,{exact:true}).waitFor()
+    await button(/历史相似行情/,compare).click()
+    const query=page.locator('.matchQuery')
+    const anchor=query.locator('.matchAnchor')
+    const rows=page.locator('.matchRow')
+    const dateInput=query.getByLabel(/观测日/)
+    const chooseDate=async date=>{
+      await dateInput.fill(date)
+      await button('按此日匹配',query).click()
+      assert(page.url().includes('date='+date))
+    }
+    // The legacy 34c5b08e snapshot deliberately exercises cached VIX.
+    const btcOnly=!!series.vix.cached
+    if (btcOnly) {
+      await query.locator('[role=status]').filter({hasText:'^VIX · 快照沿用缓存'}).waitFor()
+      assert.equal(await rows.count(),0)
+      await button('仅 BTC',query).click()
+    }
+    const auto=analogs(series,clock,{btcOnly})
+    await anchor.filter({hasText:auto.target.date}).waitFor()
+    assert.equal(await rows.count(),auto.rows.length)
+    if (!auto.rows.length) await page.getByText('没有达到门槛的相似案例').waitFor()
+    await chooseDate('2026-10-30')
+    const history=analogs(series,clock,{btcOnly,matchDate:'2026-10-30'})
+    await anchor.filter({hasText:'2026-10-30'}).waitFor()
+    assert.equal(await rows.count(),10)
+    assert.deepEqual(await rows.evaluateAll(list=>list.map(el=>el.dataset.date)),history.rows.map(r=>r.date))
+    assert.match(await page.locator('.matchDistribution').innerText(),/不能当作未来概率/)
+    for (const d of history.distributions) {
+      const slot=page.locator('.returnGrid [data-days="'+d.days+'"]')
+      const details=await slot.innerText()
+      assert(details.includes('有效 '+d.n+' 例'))
+      assert(details.includes(d.up+'/'+d.n))
+      assert(details.includes(d.median.toFixed(2)+'%'))
+      assert(details.includes(d.worst.toFixed(2)+'%'))
+      assert.equal(await slot.locator('i').count(),d.n)
+    }
+    await query.locator('summary').click()
+    assert.equal(await query.locator('.matchSources a').count(),btcOnly?1:3)
+    assert.equal(await query.locator('.matchSources a').first().getAttribute('href'),series.btc.url+'history/')
+    await rows.first().locator('summary').click()
+    assert.equal(await rows.first().locator('.gapList li').count(),btcOnly?3:5)
+    assert.match(await rows.first().innerText(),/差距最大/)
+    await layout('historical cases and distribution')
+    await button(/查看截至当日/,rows.first()).click()
+    await page.locator('.cutoff').filter({hasText:history.rows[0].date}).waitFor()
+    await button(/历史相似行情/,compare).click()
+    assert.equal(await dateInput.inputValue(),history.rows[0].date)
+    if (!btcOnly) await anchor.filter({hasText:history.rows[0].date}).waitFor()
+    await chooseDate('2026-12-05') // Saturday, never carry Friday's equity quote.
+    await query.locator('[role=status]').waitFor()
+    assert.equal(await rows.count(),0)
+    await button('仅 BTC',query).click()
+    await anchor.filter({hasText:'2026-12-05'}).waitFor()
+    assert.equal(await page.locator('.matchFacts b').count(),3)
+    await page.reload()
+    await anchor.filter({hasText:'2026-12-05'}).waitFor()
+    assert.equal(await button('仅 BTC',query).getAttribute('aria-pressed'),'true')
+    assert.equal(await dateInput.inputValue(),'2026-12-05')
+    await button('最近完整日',query).click()
+    await anchor.filter({hasText:analogs(series,clock,{btcOnly:true}).target.date}).waitFor()
+    assert(!page.url().includes('date='))
+    await layout('BTC-only replay')
+    await button(/返回事件回放/,query).click()
+    await page.getByLabel('选择历史事件').waitFor()
+    assert.equal(await page.locator('.outcome,.audit').count(),0)
+    await button(/历史相似行情/,page.locator('.caseHeader')).click()
+    await query.waitFor()
+    if (btcOnly) await button('仅 BTC',query).click()
+    await chooseDate('2022-02-01')
+    await page.getByText('历史样本不足',{exact:true}).waitFor()
+    await layout('sparse history')
+
     // Replay both review failures through the real market.json reader. The
     // embedded fallback and HTTP can contain the same fixture, so advance
     // only the envelope timestamp to exercise the incoming snapshot.
@@ -382,9 +459,21 @@ try {
       const expected=key==='vix' && observations(series,checkTime)[0].hit ? 1 : 0
       assert.equal(await ratesAlert.count(),expected)
       await layout('source fallback '+key)
+      await button(/历史相似行情/,compare).click()
+      if (key==='vix') {
+        // The next morning's Beijing timestamp can contain the rejected
+        // date, so compare the UTC trading date itself.
+        const expectedDay=analogs(readMarketSeries(response),checkTime).target.date
+        assert(expectedDay<market.series.vix.points.at(-1)[0])
+        assert((await anchor.locator('span').innerText()).startsWith(expectedDay))
+      } else {
+        await query.locator('[role=status]').filter({hasText:'未通过核验'}).waitFor()
+        assert.equal(await rows.count(),0)
+      }
+      await page.goto(base+'#home')
     }
     await page.close()
-    console.log(width+'px OK · home, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, CPI graph/notes/hidden results')
+    console.log(width+'px OK · home, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, CPI graph/notes/hidden results, historical analogs/sparse dates/gaps')
   }
 } finally {
   await browser?.close()

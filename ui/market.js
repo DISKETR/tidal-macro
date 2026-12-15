@@ -12,7 +12,7 @@ const inputs = {curve:['us10y','us2y'], liquidity:['walcl','tga','rrp'], netflow
 
 // Annotate the in-memory view only. A normal TTL hit has no error and an
 // earlier retrievedAt is not, on its own, evidence of a failed refresh.
-export function readMarketSeries({series,errors}) {
+export function readMarketSeries({series,errors,asOf}) {
   const result={...series}
   for (const [feed,error] of Object.entries(errors || {})) {
     if (!error) continue
@@ -33,6 +33,10 @@ export function readMarketSeries({series,errors}) {
     if (result[key] && dependencies.some(id=>result[id]?.cached)) {
       result[key]={...result[key],cached:true}
     }
+  }
+  // Bound historical queries by the container timestamp as well as each feed.
+  for (const key of ['btc','vix','nasdaq']) {
+    if (result[key]) result[key]={...result[key],snapshotAt:asOf}
   }
   return result
 }

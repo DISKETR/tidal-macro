@@ -14,6 +14,28 @@ const readNote = key => {
   try { return localStorage.getItem(key) || '' } catch { return '' }
 }
 
+// Native Tab scrolling can leave controls behind the sticky bar or clip
+// them inside a scroll container. Preserve the user's focus and tab order.
+function revealCaseFocus(target) {
+  if (target.tabIndex<0 || !target.matches(':focus-visible')) return
+  function reveal() {
+    if (document.activeElement!==target) return
+    const box=target.getBoundingClientRect()
+    const header=target.closest('main')?.querySelector('header.top')?.getBoundingClientRect().bottom ?? 0
+    const viewport=window.visualViewport
+    const top=viewport?.offsetTop ?? 0
+    const bottom=top+(viewport?.height ?? window.innerHeight)
+    const center=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)
+    if (box.top<Math.max(header,top)+6 || box.bottom>bottom-6 || !target.contains(center)) {
+      target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+    }
+  }
+  reveal()
+  // WebKit can apply another native scroll after the first frame when
+  // tabbing quickly out of the memo. Recheck once, only for the active item.
+  requestAnimationFrame(()=>requestAnimationFrame(reveal))
+}
+
 export function createReplay(api) {
   const {React,events,replay,Scenario}=api
   const Candles=createReplayChart(api)
@@ -153,12 +175,17 @@ export function createReplay(api) {
     const minutes=selection.span || (cpi ? 5 : 240)
     const lower=!!selection.lower
     const opened=revealed && Date.parse(event.iso)<=now
+    const disclosure=React.useRef(null)
+    // The event list can shift this button without firing another focus event.
+    React.useLayoutEffect(()=>{
+      if (disclosure.current===document.activeElement) revealCaseFocus(disclosure.current)
+    },[opened])
     const audit=opened && cpi && cpiAudit(event,record,minutes,now,lower)
     const topic=event.id==='tariff'?'oi':['hike26','dec26'].includes(event.id)?'hike':event.topic
     const graphId=id=>'cpi:'+id
     const change=id=>go(graph?'graph':'replay',graph?graphId(id):id)
     const next=()=>graph ? go('replay',event.id) : go('graph',cpi?graphId(event.id):topic)
-    return <div className={'casePage'+(graph?' historical graph':'')}>
+    return <div className={'casePage'+(graph?' historical graph':'')} onFocus={e=>revealCaseFocus(e.target)}>
       <section className="panel caseHeader">
         <div className="row head">
           <h2>{graph ? '历史事件传导图' : '事件回放 · '+(event.id==='tariff' && !opened ? '关税消息与美股盘后观察' : event.title)}</h2>
@@ -195,7 +222,7 @@ export function createReplay(api) {
         {!graph && <Candles {...{event,record,minutes,now,revealed:opened,schedule:calendar}}/>}
         <Notes {...{event,graph,opened,signals,setSignals}}/>
         <div className="wrap actions">
-          <button className="primary" disabled={!(Date.parse(event.iso)<=now)} aria-expanded={opened}
+          <button ref={disclosure} className="primary" disabled={!(Date.parse(event.iso)<=now)} aria-expanded={opened}
             onClick={()=>setRevealed(!opened)}>{opened?'隐藏后续行情':graph?'揭晓历史数据并逐项核验':'揭晓实际结果与行情'}</button>
           {(cpi || opened) && <button className="textlink" onClick={next}>
             {graph?'在历史 K 线上验证 →':opened?'核对失效条件 →':'查看历史传导图 →'}</button>}

@@ -1,6 +1,67 @@
 import assert from 'node:assert/strict'
 import {events} from '../lib/events.ts'
 
+// Check focus after native keyboard navigation, without scrolling the
+// expected element into view from the test. A focus ring can sit behind the
+// sticky header even when the browser considers the link visible.
+async function checkReplayFocus(page,base) {
+  const summary=page.locator('.candleEvents summary')
+  const fed=page.locator('.candleEvents a').filter({hasText:'美联储'})
+  const bls=page.locator('.candleEvents a').filter({hasText:'BLS'})
+  const memo=page.getByLabel('预判和失效条件')
+  const disclosure=page.locator('.caseHeader .actions .primary')
+  const end=page.getByRole('slider',{name:'终点'})
+  const start=page.getByRole('slider',{name:'起点'})
+  const check=async control=>{
+    const state=await control.evaluate(async el=>{
+      await new Promise(resolve=>requestAnimationFrame(resolve))
+      const r=el.getBoundingClientRect()
+      const header=document.querySelector('header.top').getBoundingClientRect().bottom
+      const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
+      return {focused:el===document.activeElement,center:el.contains(hit),header,
+        top:r.top,bottom:r.bottom,height:innerHeight,hit:hit?.className || hit?.tagName}
+    })
+    assert(state.focused && state.center && state.top>=state.header && state.bottom<=state.height,
+      control+' '+JSON.stringify(state))
+  }
+  const key=async (stroke,control)=>{
+    await page.keyboard.press(stroke)
+    await check(control)
+  }
+  for (const height of [480,280]) {
+    await page.setViewportSize({width:320,height})
+    await page.goto('about:blank')
+    await page.goto(base+'#replay/dec26?span=10080')
+    await page.evaluate(()=>document.fonts.ready)
+    await disclosure.click()
+    await summary.press('Enter')
+    await check(summary)
+    for (const control of [fed,bls,memo]) await key('Tab',control)
+    for (const control of [bls,fed,summary,end,start]) await key('Shift+Tab',control)
+
+    // A shorter scroll container should reveal links within it as well.
+    if (height===280) await page.addStyleTag({content:'.candleEvents{max-height:148px;overflow:auto}'})
+    for (const control of [end,summary,fed,bls,memo,disclosure]) await key('Tab',control)
+    await key('Enter',disclosure)
+    assert.equal(await summary.count(),0)
+    await key('Enter',disclosure)
+    assert.equal(await summary.count(),1)
+    for (const control of [memo,summary]) await key('Shift+Tab',control)
+  }
+  // Do not wait between keystrokes. A queued scroll from the memo must
+  // neither cover the final link nor return the view to an earlier control.
+  await page.setViewportSize({width:375,height:320})
+  await page.goto('about:blank')
+  await page.goto(base+'#replay/nov26?span=10080')
+  await page.evaluate(()=>document.fonts.ready)
+  await disclosure.click()
+  await summary.press('Enter')
+  await disclosure.focus()
+  for (let i=0;i<3;i++) await page.keyboard.press('Shift+Tab')
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+  await check(fed)
+}
+
 export async function checkReplayControls(browser,base,clock) {
   const page=await browser.newPage({viewport:{width:320,height:480},isMobile:true,hasTouch:true,
     timezoneId:browser.browserType().name()==='webkit'?'Asia/Tokyo':'America/New_York'})
@@ -129,8 +190,9 @@ export async function checkReplayControls(browser,base,clock) {
     await hide.tap()
     await check(0,19,20)
     assert.equal(await chart.locator('details').count(),0)
+    await checkReplayFocus(page,base)
     assert.deepEqual(errors,[])
-    console.log(browser.browserType().name()+' 320×480 OK · replay zoom, pan, exact closes, conceal/reload, grouped events and partial window')
+    console.log(browser.browserType().name()+' 320×480/280 and 375×320 OK · focus visibility, replay zoom, pan, exact closes, conceal/reload, grouped events and partial window')
   } finally {
     await page.close()
   }

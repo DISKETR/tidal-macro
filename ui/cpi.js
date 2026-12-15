@@ -1,5 +1,6 @@
 import evidence from '../content/cpi-evidence.json' with {type:'json'}
 import {bj, cpiProfiles} from '../lib/events.ts'
+import {newYork} from './freshness.js'
 import {fmt, pct, signed} from '../lib/research.ts'
 
 export const windows = {5:'5 分钟',60:'1 小时',240:'4 小时',1440:'24 小时',10080:'7 天'}
@@ -7,6 +8,7 @@ export const windows = {5:'5 分钟',60:'1 小时',240:'4 小时',1440:'24 小�
 // change the inferred width or move the cutoff of a pre-release bar.
 export const barMinutes={5:1,60:5,240:15,1440:120,10080:504}
 const minute = 60000
+const minuteOpen = end => new Date(end-minute).toISOString().slice(0,16)+'Z'
 const price = n => Number.isFinite(n) && n>0
 const percent = s => /^[+−-]?\d+(\.\d+)?%$/.test(s) ? Number.parseFloat(s.replace('−','-')) : NaN
 const difference = (a,b) => Math.round((percent(a)-percent(b))*100)/100
@@ -39,7 +41,7 @@ function quote(event, symbol, offset, now, manifest) {
   const pair=entry?.[symbol]?.[offset]
   const end=Date.parse(event.iso)+offset*minute
   if (!priorFacts(event)?.aligned || entry?.iso!==event.iso || !Array.isArray(pair) ||
-      !(end<=now) || !price(pair[1]) || pair[0]!==new Date(end-minute).toISOString().slice(0,16)+'Z') return
+      !(end<=now) || !price(pair[1]) || pair[0]!==minuteOpen(end)) return
   const [stamp,value]=pair
   const archive=sourceArchive(symbol,stamp,manifest)
   if (archive) return {value,stamp,...archive}
@@ -97,12 +99,44 @@ export function chartRows(event,record,minutes,now,revealed,manifest=evidence) {
   })
 }
 
+// Source-method links are not observations. No snapshot, proxy, daily close,
+// or futures roll is allowed to turn an absent intermediate step into a score.
 const gaps = [
-  ['政策利率预期','缺少同一到期合约的利率期货盘中报价。','核对公布前后指向同一会议的合约隐含利率。'],
-  ['美债 2 年期收益率','美国财政部日线不能定位公布前后。','需要带时刻的同期两年期收益率。'],
-  ['美元指数','缺少同一窗口的美元指数盘中读数。','核对同源报价，排除其他央行消息。'],
-  ['纳斯达克综合指数','美东 08:30 公布，常规交易 09:30 开始，没有公布前的现货基准。','不能用期货或前日收盘替代。'],
+  {
+    name:'政策利率预期', absent:'未收录同合约报价',
+    detail:'需同一到期月的联邦基金期货（ZQ）。100 减报价是合约月隐含的平均有效联邦基金利率，不是单次会议的加息概率。',
+    links:[['CME · ZQ 合约口径','https://www.cmegroup.com/markets/interest-rates/stirs/30-day-federal-fund/overview']],
+  },
+  {
+    name:'美债 2 年期收益率', absent:'未收录同口径分钟收益率',
+    detail:'需同源、同口径的两年期收益率。财政部曲线依据交易日美东约 15:30 的报价估算，不能替代盘中读数；单只现券成交也不等于固定期限收益率。',
+    links:[['财政部 · 日线口径','https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics/treasury-yield-curve-methodology'],
+      ['FINRA · 现券成交范围','https://www.finra.org/rules-guidance/notices/24-06']],
+  },
+  {
+    name:'美元指数', absent:'未收录同源分钟指数',
+    detail:'需要同一来源的 ICE 美元指数（DXY）盘中读数。不用美元指数期货、其他美元指数或日线替代。',
+    links:[['ICE · DXY 编制口径','https://developer.ice.com/fixed-income-data-services/catalog/ice-data-indices-currency-indices']],
+  },
+  {
+    name:'纳斯达克综合指数', cash:true, absent:'未收录该分钟指数',
+    detail:'纳斯达克综合指数（COMP）按常规时段自美东 09:30:01 起发布。公布前没有现货基准，不能用前收盘、ETF 或期货补齐。',
+    links:[['Nasdaq · COMP 发布时段（PDF）','https://indexes.nasdaq.com/docs/methodology_COMP.pdf#page=3']],
+  },
 ]
+
+// Only the named CPI cases use this schedule. The 60-minute window ends at
+// 09:30 ET: the 09:29 minute cannot contain the first COMP print. A later
+// endpoint, e.g. 12:29 ET, is unobserved, not evidence of a market closure.
+function absentPoint(gap,end,now,before) {
+  if (!Number.isFinite(end) || !Number.isFinite(now)) return '时点待核实'
+  if (now<end) return before ? '尚未公布' : '窗口未结束'
+  if (!gap.cash) return gap.absent
+  const {minutes}=newYork(end-minute)
+  const time=[Math.floor(minutes/60),minutes%60].map(n=>String(n).padStart(2,'0')).join(':')
+  const reason=minutes<9*60+30 ? '现货未开市' : gap.absent
+  return '美东 '+time+' · '+reason
+}
 export const missing='数据不足'
 export function verdict(expected,observed) {
   if (!Number.isFinite(observed)) return missing
@@ -113,7 +147,7 @@ export const quoteText = point => point ? fmt(point.value)+' USDT · '+bj(point.
 
 export function pathFor(lower) {
   const sign=lower ? -1 : 1
-  return ['整体 CPI',...gaps.map(([name])=>name),'BTC/USDT'].map((name,i)=>{
+  return ['整体 CPI',...gaps.map(g=>g.name),'BTC/USDT'].map((name,i)=>{
     const direction=i<4 ? sign : -sign
     const expect=i===0 ? (lower?'低于预期':'高于预期') : (direction>0?'上行':'下行')
     return {name,expect,direction}
@@ -127,7 +161,11 @@ export function cpiAudit(event,record,minutes,now,lower=false,manifest=evidence)
   const {base,to,ethBase,ethTo}=marketWindow(event,record,minutes,now,true,manifest)
   const move=pct(base?.value,to?.value)
   const control=pct(ethBase?.value,ethTo?.value)
-  const span=profile.iso===event.iso ? bj(event.iso)+' 至 '+bj(Date.parse(event.iso)+minutes*minute) : '事件时点待核实'
+  const anchor=profile.iso===event.iso ? Date.parse(event.iso) : NaN
+  const end=anchor+minutes*minute
+  const span=Number.isFinite(anchor) ? bj(anchor)+' 至 '+bj(end) : '事件时点待核实'
+  const aligned=Number.isFinite(anchor) && Number.isFinite(now)
+  const target=aligned && now>=anchor ? [minuteOpen(anchor),minuteOpen(end)] : null
   const cards=pathFor(lower).map((step,i)=>{
     if (i===0) return {...step,status:verdict(step.direction,release?.surprise),
       before:forecast || '预期未核实', after:release?.result || '结果未核实',
@@ -136,20 +174,20 @@ export function cpiAudit(event,record,minutes,now,lower=false,manifest=evidence)
         : '较前值 '+signed(release.priorChange,1,' 个百分点')+'，较预期 '+signed(release.surprise,1,' 个百分点')+'。',
       links:[forecast && [profile.survey,event.forecastUrl],release && ['BLS 公布原文',event.url]].filter(Boolean)}
     if (i===5) return {...step,status:verdict(step.direction,move),span,
-      before:quoteText(base),after:quoteText(to),
+      before:quoteText(base),after:now<end ? '窗口未结束' : quoteText(to),
       detail:Number.isFinite(move) ? '窗口收益 '+signed(move)+'。只描述该交易对的变化。'
-        : '缺少已结束、时点和来源均可核验的完整分钟窗口。',
+        : now<end ? '窗口未结束，暂不计算收益。' : '缺少时点和来源均可核验的完整分钟窗口。',
       links:archiveLinks([base,to])}
-    const [,reason,need]=gaps[i-1]
-    return {...step,status:missing,before:'无可比基准',after:'无同窗观测',span,
-      detail:reason+need, links:i===2 ? [['财政部日线口径 · 非窗口证据','https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve']]
-        : i===4 ? [['Nasdaq 交易时段','https://www.nasdaq.com/market-activity/stock-market-holiday-schedule']] : []}
+    const gap=gaps[i-1]
+    return {...step,status:missing,span,before:absentPoint(gap,anchor,now,true),
+      after:absentPoint(gap,end,now,false),links:gap.links,
+      detail:!aligned ? '公布时点待核实，暂不判断窗口。' : now<anchor ? '尚未公布，暂不判断窗口。' : gap.detail}
   })
   const first=cards.find(card=>card.status==='背离')
   const summary=first ? '首个可核实的背离出现在'+first.name+'，请重新检查这一假设及后续环节。'
     : cards[0].status==='待确认' ? '公布值与预期相同，方向假设没有得到确认。'
     : cards[0].status===missing ? '缺少起点依据，无法确认假设。' : '公布值支持起点假设，中间四个环节仍缺少证据。'
-  return {cards,summary,control:Number.isFinite(control) ? {base:ethBase,to:ethTo,move:control,
+  return {cards,summary,target,control:Number.isFinite(control) ? {base:ethBase,to:ethTo,move:control,
     links:archiveLinks([ethBase,ethTo])} : null}
 }
 

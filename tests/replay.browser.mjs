@@ -62,6 +62,37 @@ async function checkReplayFocus(page,base) {
   await check(fed)
 }
 
+async function checkCpiAvailability(page,base) {
+  await page.setViewportSize({width:320,height:480})
+  await page.goto('about:blank')
+  await page.goto(base+'#graph/cpi:cpi26?span=5')
+  const audit=page.locator('.audit')
+  const row=i=>audit.locator('[data-node="'+i+'"]')
+  const reveal=page.getByRole('button',{name:'揭晓历史数据并逐项核验'})
+  await reveal.waitFor()
+  assert.equal(await audit.count(),0)
+  await reveal.tap()
+  await audit.waitFor()
+  assert.match(await audit.locator('.assessment').innerText(),/2\/6 个节点有可比依据/)
+  assert.match(await audit.textContent(),/2026-11-10T13:29Z → 2026-11-10T13:34Z/)
+  assert.equal(await audit.locator('li').filter({hasText:'数据不足'}).count(),4)
+  assert.match(await row(5).innerText(),/-0\.56%/)
+  assert.match(await row(4).innerText(),/美东 08:34 · 现货未开市/)
+  for (const i of [1,2,3,4]) {
+    assert.equal(await row(i).locator('strong').innerText(),'数据不足')
+    assert(await row(i).locator('a').count()>0)
+  }
+  for (const [label,expected] of [['1 小时',/09:29 · 现货未开市/],['4 小时',/12:29 · 未收录该分钟指数/]]) {
+    await page.locator('.interval').getByRole('button',{name:label,exact:true}).tap()
+    await row(4).getByText(expected).waitFor()
+    assert.match(await row(4).innerText(),/美东 08:29 · 现货未开市/)
+    assert(await audit.evaluate(el=>[el,...el.querySelectorAll('li,dd,a')].every(e=>e.scrollWidth<=e.clientWidth+1)))
+  }
+  await page.getByRole('button',{name:'隐藏后续行情'}).tap()
+  await audit.waitFor({state:'detached'})
+  assert.doesNotMatch(await page.locator('.casePage').innerText(),/目标分钟|09:30:01|73,991\.60/)
+}
+
 export async function checkReplayControls(browser,base,clock) {
   const page=await browser.newPage({viewport:{width:320,height:480},isMobile:true,hasTouch:true,
     timezoneId:browser.browserType().name()==='webkit'?'Asia/Tokyo':'America/New_York'})
@@ -268,6 +299,7 @@ export async function checkReplayControls(browser,base,clock) {
     await close.tap()
     await back()
     await checkReplayFocus(page,base)
+    await checkCpiAvailability(page,base)
     assert.deepEqual(errors,[])
     console.log(browser.browserType().name()+' 320×568/480/280, 375×320 and 568×320 OK · replay dialog, focus, zoom, pan, exact closes, conceal/reload, grouped events and partial window')
   } finally {

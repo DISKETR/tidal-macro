@@ -3,7 +3,7 @@ import {createSimilar} from './similar.jsx'
 import {bj} from '../lib/events.ts'
 import {pct,signed} from '../lib/research.ts'
 import {createReplayChart} from './replayChart.jsx'
-import {cpiAudit,isCpiCase,marketWindow,pathFor,priorFacts,quoteText,releaseFacts,windows} from './cpi.js'
+import {cpiAudit,isCpiCase,marketWindow,missing,pathFor,priorFacts,quoteText,releaseFacts,windows} from './cpi.js'
 
 const eventTime = event => Number.isFinite(Date.parse(event.iso)) ? bj(event.iso) : '公布时间未核实'
 // Keep dates in the narrow picker, and the full title outside it. The tariff
@@ -69,11 +69,14 @@ export function createReplay(api) {
   }
 
   function Audit({audit,minutes,signals}) {
-    const {cards,summary,control}=audit
+    const {cards,summary,control,target}=audit
+    const supported=cards.filter(card=>card.status!==missing).length
     return <section className="panel audit">
       <h2>传导路径核验 · 公布后 {windows[minutes]}</h2>
-      <p className="assessment">{summary} 价格同向变化不能证明因果。可继续核对提前定价和同期其他消息。</p>
-      <small>状态核对预设方向，与预期持平时为待确认。以下均为北京时间。现货端点按截止时刻前最后一根完整分钟线的收盘价计算，标明该分钟的起始时间。</small>
+      <p className="assessment"><b>{supported}/{cards.length} 个节点有可比依据。</b>{summary} 价格同向变化不能证明因果，还需核对提前定价与同期消息。</p>
+      <small>除另注时区外均为北京时间。持平为待确认。口径与时段说明不代表已取得同窗行情。</small>
+      {target && <p>目标分钟（UTC）　{target.join(' → ')}<br/>
+        <small>取截止前最后一个完整分钟的收盘读数，按该分钟的起始时刻标记。</small></p>}
       <ol>{cards.map(({name,expect,status,before,after,detail,span,links},i)=>
         <li key={name} id={'evidence-'+i} tabIndex={-1} data-node={i}>
           <div className="row"><b>{i+1}　{name}</b><strong className={resultClass(status)}>{status}</strong></div>

@@ -195,3 +195,55 @@ test('monthly releases retain their distinct basis and the unavailable seven-day
   }
   assert.equal(cpiAudit(event('xm'),replay.us22,5,now),null)
 })
+
+test('CPI targets the previous closed minute in UTC; index publication and missing observations are different gaps',()=>{
+  for (const [id,utc] of [['us22','12:29Z'],['cpi26','13:29Z'],['nov26','13:29Z']]) {
+    const e=event(id),at=Date.parse(e.iso)
+    for (const span of [5,60,240,1440,10080]) {
+      const audit=cpiAudit(e,replay[id],span,at+span*60000)
+      const {cards,target}=audit
+      assert.equal(target[0],e.iso.slice(0,11)+utc)
+      assert.equal(Date.parse(target[1]),at+(span-1)*60000)
+      assert.equal(cards.length,6)
+      assert(cards.slice(1,5).every(card=>card.status==='数据不足'))
+      assert(cards.slice(1,4).every(card=>card.before===card.after && card.before.startsWith('未收录')))
+      assert.equal(cards[4].before,'美东 08:29 · 现货未开市')
+      assert.equal(cards[4].after,{
+        5:'美东 08:34 · 现货未开市',60:'美东 09:29 · 现货未开市',
+        240:'美东 12:29 · 未收录该分钟指数',
+        1440:'美东 08:29 · 现货未开市',10080:'美东 08:29 · 现货未开市',
+      }[span])
+    }
+  }
+})
+
+test('the November CPI case retains actual price evidence; methodology is never a proxy price or a meeting probability',()=>{
+  const {cards,target}=cpiAudit(event('cpi26'),replay.cpi26,5,now)
+  assert.deepEqual(target,['2026-11-10T13:29Z','2026-11-10T13:34Z'])
+  assert.deepEqual(cards.map(c=>c.status),['符合','数据不足','数据不足','数据不足','数据不足','符合'])
+  assert.match(cards[1].detail,/同一到期月.*ZQ.*平均有效联邦基金利率.*不是单次会议/)
+  assert.match(cards[2].detail,/15:30.*不能替代.*单只现券/)
+  assert.match(cards[3].detail,/ICE.*DXY.*不用美元指数期货/)
+  assert.match(cards[4].detail,/COMP.*09:30:01.*不能用前收盘、ETF 或期货/)
+  assert.deepEqual(cards.slice(1,5).flatMap(c=>c.links.map(([,url])=>new URL(url).hostname)),
+    ['www.cmegroup.com','home.treasury.gov','www.finra.org','developer.ice.com','indexes.nasdaq.com'])
+  assert.match(cards[5].before,/74,410\.78.*21:29/)
+  assert.match(cards[5].after,/73,991\.60.*21:34/)
+  assert.match(cards[5].detail,/-0\.56%/)
+})
+
+test('unfinished, unaligned and elapsed-but-unrecorded windows never infer market results',()=>{
+  const e=event('nov26'),end=Date.parse(e.iso)+10080*60000
+  const blind=cpiAudit(e,replay.nov26,5,Date.parse(e.iso)-1)
+  assert.equal(blind.target,null)
+  assert(blind.cards.slice(1,5).every(c=>c.before==='尚未公布' && !c.detail.includes('现货基准')))
+  const pending=cpiAudit(e,replay.nov26,10080,end-1)
+  assert(pending.cards.slice(1).every(c=>c.after==='窗口未结束' && c.status==='数据不足'))
+  const expired=cpiAudit(e,replay.nov26,10080,end)
+  assert.equal(expired.cards[5].after,'未收录')
+  assert.equal(expired.cards[5].status,'数据不足')
+  const unaligned=cpiAudit({...e,iso:'2026-12-10T15:30Z'},replay.nov26,5,end)
+  assert.equal(unaligned.target,null)
+  assert(unaligned.cards.slice(1,5).every(c=>c.before==='时点待核实' && c.after==='时点待核实'))
+  assert.doesNotMatch(unaligned.cards[4].detail,/开市|09:30/)
+})

@@ -135,8 +135,10 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
         {label}
         <strong>{fmt(last(s))}{unit}</strong>
         <span className="move">
-          <span className="num" style={{color:delta ? color : undefined}}>{delta ? change(s) : '—'}</span>
-          {delta && <Sparkline color={color} values={s.points.slice(-32).map(p=>p[1])}/>}
+          {delta ? <>
+            <span className="num" style={{color}}>{change(s)}</span>
+            <Sparkline color={color} values={s.points.slice(-32).map(p=>p[1])}/>
+          </> : <span className="movePlaceholder" aria-hidden="true">—</span>}
         </span>
         <small className="observed">{status.period}{coin && ' UTC'}</small>
         <small className={status.usable ? '' : 'delayed'}>{status.label}{coin && ' · '+quote.status}</small>

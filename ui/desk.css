@@ -1,0 +1,389 @@
+/* Shared dark workspace. Keep price movement distinct from interaction
+   states and from the amber notices used for delayed or missing data. */
+:root {
+  --bg:#0a0d12;
+  --panel:#11161e;
+  --line:#28303c;
+  --text:#eef2f8;
+  --teal:#46dbad;
+  --red:#ff8292;
+  --accent:#9ccaff;
+  --selected:#1b324b;
+  --surface:#171e28;
+  --attention:#f4c781;
+  --corner:10px;
+  --sp:16px;
+  --number-font:"Inter","SF Pro Text","Segoe UI",Arial,var(--ui-font);
+}
+body { font-variant-numeric:tabular-nums }
+body :is(button,a,summary):focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+body :is(button,summary) { touch-action:manipulation }
+body :is(button,input,select,textarea):disabled { cursor:default }
+@media (prefers-reduced-motion:reduce) {
+  body :is(button,a,input,select,textarea) { transition:none }
+}
+.app .side { background:#0e1219; border-color:var(--line); overscroll-behavior:contain }
+.app .side nav { padding:4px 12px 16px }
+.app .side nav small {
+  display:flex; align-items:center; gap:12px; font-size:12px; letter-spacing:.04em;
+  font-weight:500; margin:18px 10px 6px; color:#97a7bc
+}
+.app .side nav small::after { content:""; height:1px; background:var(--line); flex:1 }
+.app .side nav button { margin:0; font-size:14px; color:#c2cbd9; gap:12px; padding:9px 11px }
+.app .side nav button svg { width:18px; height:18px }
+.app .side nav button:hover { background:var(--surface); color:var(--text) }
+.app .side nav button.active { background:var(--selected); color:#c6e1ff }
+.app .side nav button.active svg { color:var(--accent) }
+.app .sideFoot { color:#9faec2; padding:16px 22px }
+.app .sideFoot small { font-size:15px; font-family:var(--number-font); letter-spacing:.06em }
+.menuDrawer { background:#0e1219; color:var(--text); border:0; padding:0; margin:0; height:100dvh; max-height:none;
+  width:min(260px,84vw); max-width:none; overscroll-behavior:contain }
+.menuDrawer::backdrop { background:#03060bd6 }
+.menuDrawer .side.on { position:static; width:100%; height:auto; min-height:100%; padding-bottom:env(safe-area-inset-bottom) }
+.drawerHead { display:flex; align-items:center; justify-content:space-between; padding:8px 12px 0 22px }
+.drawerHead .icon { width:44px; height:44px; color:var(--text) }
+.app .top { height:60px; padding-inline:clamp(16px,1.7vw,28px); background:#0a0d12f5; border-color:var(--line) }
+.app .top h1 { font-weight:620; letter-spacing:0 }
+.app .top .searchBtn { background:var(--panel); border-color:var(--line); font-size:13px }
+.app .top .searchBtn kbd { color:#b3bfd2; border-color:#394351; font-size:11px }
+.app .top .status { font-size:13px; gap:6px; color:#c0cbd9 }
+.app .top .status i { margin-left:4px; background:var(--teal); box-shadow:0 0 0 3px #46dbad1f }
+.app .top .status[data-state=local] i { background:var(--attention); box-shadow:0 0 0 3px #f4c7811f }
+.app .top .status[data-state=pending] i { background:var(--mt); box-shadow:none }
+.app .top :is(.icon,.searchBtn,.status):hover { color:var(--accent) }
+.app .chartDialog button,.app .conditionToggle { color:var(--accent) }
+.app .chartDialog button { background:var(--surface); border-color:#334154 }
+.app .chartDialog button[aria-disabled=true] { color:var(--mt) }
+.app .chartDialog button:hover:not([aria-disabled=true]) { background:var(--selected); border-color:var(--accent) }
+.app .viewport { padding:18px clamp(16px,1.7vw,28px) 12px }
+.app .viewport footer { color:#9cabbf; font-size:12px }
+.app .panel,.app .tile { border-radius:var(--corner) }
+.app .panel h2 { color:var(--text); font-size:16px; letter-spacing:.01em; gap:9px }
+.app .panel h2 svg,.app .panel h3 svg { color:var(--accent) }
+.app .textlink { font-size:14px; color:var(--accent) }
+.app .textlink:hover,.app a:hover { color:#c7e1ff }
+.app .textlink:focus-visible { text-decoration:underline; text-underline-offset:3px }
+.app .seg,.app .seg button { border-radius:7px }
+.app .seg { background:#0c1017; border:1px solid var(--line); padding:2px }
+.app .seg button { font-size:14px; color:#b5c2d1 }
+.app .seg button:hover:not(:disabled) { background:#202a39; color:var(--text) }
+.app .seg button[aria-pressed=true],.app .pills button[aria-pressed=true] {
+  color:#c4e0ff; background:var(--selected); border-color:#385c84; font-weight:600
+}
+.app :is(select,input:not([type=range],[type=checkbox]),textarea) { background:#0c1017; border-color:#333e4e }
+.app :is(input[type=range],input[type=checkbox]) { accent-color:var(--accent) }
+.app .pills :is(button,a) { font-size:14px; color:#c6d0de; background:var(--surface); border:1px solid var(--line) }
+.app :is(.boardToggle,.expandChart,.rollNotice button,.sectorCursor button) {
+  background:var(--surface); color:var(--accent); border:1px solid #334154; border-radius:7px; font-size:14px
+}
+.app :is(.boardToggle,.expandChart,.rollNotice button,.sectorCursor button):hover:not(:disabled) {
+  border-color:var(--accent); color:var(--text); background:var(--selected)
+}
+.app :is(.boardToggle,.expandChart,.seg button,.pills button,.filters select,.filters input) { min-height:44px }
+
+/* The two intraday tickers have their own clock. Keep the four daily
+   observations separate, with their own dates, status and pinned links. */
+.deskStamp { display:none }
+.marketStrip {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr);
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--corner)
+}
+.deskPending .marketStrip { grid-template-columns:1fr; margin-top:var(--sp) }
+/* The legacy ticker attaches after the first effect. Reserve its row so
+   keyboard Back to an observation does not move under the user's finger. */
+.spotGroup { min-width:0; align-self:stretch }
+.spotGroup:empty { min-height:125px }
+.spotGroup .liveSpot {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); height:100%; margin:0; padding:0;
+  border:none; gap:0; background:transparent; align-items:stretch; grid-template-rows:1fr auto
+}
+.spotGroup .liveSpot.localQuote { display:flex; align-items:center; gap:8px; padding:16px }
+.spotGroup .localQuote button { min-height:44px }
+.spotGroup .liveSpotLabel {
+  grid-column:1/-1; grid-row:2; min-width:0; display:flex; gap:2px 10px;
+  align-items:baseline; flex-wrap:wrap; padding:0 16px 13px; overflow-wrap:anywhere
+}
+.spotGroup .liveSpot.localQuote .liveSpotLabel { padding:0 }
+.spotGroup .liveSpot .liveSpotLabel b { font-size:12px; font-weight:500; color:var(--mt) }
+.spotGroup .liveSpotLabel small { font-size:12px }
+.facts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.18fr); min-width:0 }
+.spotGroup .liveSpot a,.facts .observation {
+  min-width:0; display:flex; flex-direction:column; align-items:flex-start; justify-content:flex-start;
+  padding:15px 16px 12px; line-height:1.45; overflow-wrap:anywhere; gap:2px;
+  color:var(--text); border-left:1px solid var(--line)
+}
+.spotGroup .liveSpot a { padding-bottom:4px }
+.spotGroup .liveSpot a:first-of-type { border:0 }
+.spotGroup .liveSpot a>span,.facts .readingName { color:#c7d3e0; font-size:14px; font-weight:500 }
+.facts .readingName>span { color:#91a7c0; padding-left:5px; font-size:12px }
+.spotGroup .liveSpot a:hover,.facts a.observation:hover { background:#1a2431; color:var(--text) }
+.spotGroup .liveSpot a:hover>span,.facts a:hover .readingName { color:var(--accent) }
+.spotGroup .liveSpot strong,.facts .observation strong {
+  font:600 clamp(20px,1.65vw,26px)/1.3 var(--number-font);
+  font-variant-numeric:tabular-nums; margin:3px 0; letter-spacing:-.025em
+}
+.facts .observation strong>span { font:400 12px/1.5 var(--ui-font); letter-spacing:0; color:var(--mt); white-space:nowrap }
+.facts .observation .readout { display:flex; flex-direction:column; gap:2px; font-size:14px; font-weight:550; line-height:20px }
+.facts .factDate { display:flex; flex-direction:column; gap:2px }
+.facts .factDate time { white-space:nowrap }
+.facts .observation .flowUnit { color:var(--mt) }
+.spotGroup .liveSpot a small,.facts .observation small { line-height:1.45; font-size:12px; color:var(--mt) }
+.spotGroup .liveSpot a small { font-size:13px }
+.spotGroup :is(.warn,.liveSpot .warn),.facts .observation .attention { color:var(--attention) }
+
+/* A single evidence surface: chart and event sit side by side on desktop.
+   A changed selection never changes the headline or the snapshot scope. */
+.brief { min-width:0; overflow-wrap:anywhere }
+.deskLead { display:grid; grid-template-columns:minmax(0,1fr) minmax(300px,29%);
+  gap:var(--sp); margin-top:var(--sp); align-items:start }
+.deskAside { display:grid; gap:var(--sp); min-width:0; grid-column:2; grid-row:1; align-self:stretch; grid-template-rows:auto 1fr }
+.deskLead>.compare { grid-column:1; grid-row:1; min-width:0; align-self:stretch; display:flex; flex-direction:column }
+.deskLead>.compare>[role=img] { margin-block:auto }
+.deskAside .head { margin-bottom:11px; gap:4px 10px }
+.deskAside .assessment .head small { flex-basis:100% }
+.deskAside .assessment h3 { font-size:clamp(18px,1.45vw,24px); line-height:1.4; color:var(--text); font-weight:620 }
+.deskAside .assessment p,.deskAside .nextEvent p { line-height:1.7; color:#c5cfdd; margin:8px 0 12px }
+.deskAside .assessment>small { display:block; border-top:1px solid var(--line); padding-top:12px }
+.deskAside .nextEvent .head { margin-bottom:6px }
+.deskAside .nextEvent .textlink { min-height:44px; margin-block:-8px }
+.deskAside .nextEvent p { margin-bottom:0 }
+.eventLink { width:100%; text-align:left; padding:6px 0; min-height:44px;
+  display:grid; gap:4px 14px; grid-template-columns:auto minmax(0,1fr); align-items:baseline }
+.eventLink time { font:600 26px/1.25 var(--number-font); color:var(--accent); letter-spacing:-.02em }
+.eventLink b { font-size:16px }
+.eventLink small { grid-column:1/-1 }
+.following { border-top:1px solid var(--line); padding-top:10px; margin-top:14px }
+.following button { display:flex; width:100%; justify-content:space-between; align-items:baseline; min-height:44px;
+  gap:3px 12px; text-align:right; padding:7px 0; font-size:13px; color:#d9e1ed; line-height:1.5 }
+.following time { color:var(--mt); white-space:nowrap }
+.following button:hover span,.eventLink:hover b { color:var(--accent) }
+.deskLead .compare { scroll-margin-top:76px }
+.app .compare .backToBrief { font-size:13px }
+.app .compare:focus,.brief:focus { outline:0 }
+.windowKey { display:flex; flex-wrap:wrap; gap:6px 22px; color:var(--mt); padding:12px 0; font-size:14px;
+  border-top:1px solid var(--line); line-height:1.5 }
+.windowKey>span:not(:first-child) { display:inline-flex; align-items:center; gap:6px; color:var(--text); flex-wrap:wrap }
+.windowKey i { width:10px; height:10px; display:inline-block; border-radius:3px }
+.windowKey b { font-family:var(--number-font); font-weight:600 }
+@media(max-width:670px) {
+  .windowKey { gap:5px 14px; font-size:13px }
+  .windowKey>span:first-child { flex-basis:100% }
+}
+.brief .briefSources { gap:0 18px; padding:4px 2px; border-bottom:1px solid var(--line) }
+.brief .briefSources>small { margin-right:auto; font-size:13px }
+.brief .briefSources :is(a,summary) { color:var(--accent); font-size:14px; text-decoration:none }
+.provenance[open] { flex-basis:100% }
+.brief .provenance summary { min-height:44px; line-height:1.5; padding:11px 0 }
+.brief .provenance p { margin:0 0 12px; line-height:1.7; font-size:14px }
+.brief .sourceLedger { margin:16px 0 }
+.brief .sourceLedger>div { gap:5px 18px }
+.brief .sourceLedger small { font-size:13px }
+.brief .sourceLedger a { font-size:13px; min-height:32px }
+
+/* One timeline and identical colours for the keys, plot and daily reader. */
+.app .compare .head { gap:8px 12px; margin-bottom:8px }
+.app .compare .head h2 { margin-right:auto }
+.app .compare .head .seg button { padding-inline:12px }
+.chartBasis { display:flex; flex-wrap:wrap; gap:2px 14px; justify-content:space-between; font-size:13px; color:var(--mt) }
+.app .compare .legend { margin:6px 0 4px; gap:4px 24px }
+.app .compare .legend button { gap:7px; font-size:14px; padding:0; color:#d5deeb }
+.app .compare .legend button[aria-pressed=true]:disabled { opacity:1 }
+.app .compare .legend button[aria-pressed=false] { opacity:1; color:#9aaabd }
+.app .compare .legend button:hover:not(:disabled) { color:#fff }
+.app .compare .legend i,.dailyReader i { display:inline-block; width:9px; height:9px; border-radius:3px }
+.app .compare .legend em { font-size:14px; font-family:var(--number-font); font-weight:600 }
+.app .compare .foot { border-top:1px solid var(--line); padding-top:4px; margin-top:7px; gap:0 16px }
+.app .compare .foot button { min-height:44px }
+.app .compare .dailyReader { margin-top:0; color:var(--mt); border-top:1px solid var(--line) }
+.app .compare details summary { font-size:14px; color:var(--accent); min-height:44px; line-height:1.5; padding:11px 0 }
+.app .compare details+.dailyReader,.app .compare .dailyReader+details { margin-top:0 }
+.readerLine { display:flex; gap:12px; flex-wrap:wrap; align-items:center; color:var(--text); margin-bottom:6px }
+.readerLine input { flex:1 1 120px; min-width:0; min-height:44px; scroll-margin-top:84px }
+.readerData { display:grid; gap:0 24px; grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr)); margin:2px 0 10px }
+.readerData>div { display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap; border-bottom:1px solid var(--line); padding:8px 0 }
+.readerData b { color:var(--text) }
+.readerData i { margin-right:7px }
+
+/* One heading line above the personal grid. Each tile keeps its own
+   observation, comparison period, price and warning in reading order. */
+.app .boardHeading { gap:6px 16px; margin-bottom:4px }
+.app .boardHeading h2 { font-weight:620 }
+.app .boardHint { color:var(--mt) }
+.app .marketCards { gap:10px; align-items:stretch }
+.app .marketCards .tile { padding:13px 15px; border-color:var(--line); color:var(--text); justify-content:flex-start }
+.app .tile:has(.tileOpen:hover),.app .tile:focus-within { background:#18212d; border-color:#405777 }
+.tileOpen { display:flex; flex-direction:column; align-items:stretch; width:100%; text-align:left; padding:0;
+  color:inherit; gap:1px; overflow-wrap:anywhere; line-height:1.45 }
+.tileOpen small { line-height:1.5 }
+.tileOpen { margin-bottom:auto }
+.app .marketCards .tile .move { display:flex; align-items:center; gap:12px; min-height:31px; margin:2px 0 6px; width:100% }
+.app .tile .tileName { font-size:14px; font-weight:500; color:#c5d2e3; gap:7px }
+.app .tile strong { font:600 clamp(18px,1.48vw,24px)/1.3 var(--number-font);
+  font-variant-numeric:tabular-nums; margin:6px 0 1px; letter-spacing:-.02em }
+.app .tile .spark { height:29px; min-width:0; max-width:100%; margin:0 0 0 auto; flex:1 }
+.app .tile .quoteMeta { margin:8px 0 -8px; width:100%; border-top:1px solid var(--line) }
+.app .tile .quoteMeta summary { min-height:44px; display:flex; align-items:center; color:var(--accent); gap:5px;
+  padding:6px 0; font-size:13px; cursor:pointer; line-height:1.45; list-style:none }
+.app .tile .quoteMeta summary::-webkit-details-marker { display:none }
+.app .tile .quoteMeta summary::before { content:'▸'; font-size:15px }
+.app .tile .quoteMeta[open] summary::before { content:'▾' }
+.app .tile .quoteMeta small { display:block; line-height:1.6; word-break:normal }
+.app .tile .quoteMeta small:last-child { padding-bottom:8px }
+.app .tile .delayed { color:var(--attention) }
+.app .tile .num { font-family:var(--number-font); font-size:14px }
+.app .boardEditor,.app .conditionGrid .condition { border-color:var(--line); background:var(--panel) }
+.app .conditionGrid { gap:0; border-block:1px solid var(--line) }
+.app .conditionGrid .condition { border:0; border-radius:0 }
+.app .conditionGrid .condition:not(:nth-child(3n+1)) { border-left:1px solid var(--line) }
+.app .conditionGrid .condition:nth-child(n+4) { border-top:1px solid var(--line) }
+.app .conditionGrid .condition summary:hover { background:var(--surface) }
+.app .conditionLine>b { text-align:right }
+
+/* The same subdued dividers, action states and table rhythm across routes. */
+.app :is(.newsline,.agenda article,.sourceTiles>*,.matchRow,.rp-entry,.conditionBody,.factor) { border-color:var(--line) }
+.app .newsline { padding:13px 0 }
+.app .newsline time { align-self:start; font-family:var(--number-font); font-size:14px; line-height:1.5; font-weight:600 }
+.app .newsline time small { font-weight:400 }
+.app .newsline b { line-height:1.6; font-size:15px; font-weight:500 }
+.app .newsline:hover b { color:var(--accent) }
+.app .newsline :is(small,small span) { color:#a9bad0 }
+.app .newsline .stars { font-size:12px; white-space:nowrap }
+.app .agenda article :is(.num,.wide) { min-height:44px }
+.app .agenda article .num { font-size:13px; text-align:right }
+.app .agenda .agendaDate { font-family:var(--number-font); font-size:14px }
+.app :is(.agenda,.feed) select { font-size:14px; min-height:44px }
+.app .panel :is(.callout,.note,.prior,.sectorNote,.sectorCursor,.matchAnchor,.matchDetail,.divergence,.rollNotice) {
+  background:var(--surface); border-color:var(--line)
+}
+.app .panel :is(.sectorNote,.divergence) { border-left-color:var(--attention) }
+.app .panel :is(.sectorGroups button,.matchFacts>div,.hypPath li,.audit dl,.statGrid button) {
+  background:var(--surface); border-color:var(--line)
+}
+.app .panel .sectorGroups button[aria-pressed=true] { border-color:var(--accent); background:var(--selected); color:#c8e1ff }
+.app .daily-report { --t:var(--accent); --l:var(--line); --m:var(--mt) }
+.app .lr-panel,.app .rp-hero,.app .rp-content,.app .rp-notice { border-radius:var(--corner) }
+.app .lr-panel,.app .rp-hero,.app .rp-content { border-color:var(--line); background:var(--panel) }
+.app .matchRow summary:hover,.app .matchRow[open] summary { background:var(--surface) }
+.app .matchMoves b { text-align:right }
+.app .matchMoves span { text-align:right }
+.app .hypPath li b { color:var(--text) }
+.app .readerData b { font-variant-numeric:tabular-nums }
+
+@media(max-width:1140px) {
+  .app .conditionGrid .condition:nth-child(n) { border:0 }
+  .app .conditionGrid .condition:nth-child(even) { border-left:1px solid var(--line) }
+  .app .conditionGrid .condition:nth-child(n+3) { border-top:1px solid var(--line) }
+}
+@media(max-width:690px) {
+  .app .conditionGrid .condition:nth-child(n) { border-left:0 }
+  .app .conditionGrid .condition:nth-child(n+2) { border-top:1px solid var(--line) }
+}
+@media(max-width:1230px) {
+  .spotGroup .liveSpot a,.facts .observation { padding-inline:12px }
+  .spotGroup .liveSpotLabel { padding-inline:12px }
+  .app .marketCards .tile { padding-inline:11px }
+}
+@media(max-width:1130px) {
+  .app .viewport { padding:14px }
+  .app .top { height:58px; padding-inline:14px }
+}
+@media(max-width:1030px) {
+  .marketStrip { grid-template-columns:1fr }
+  .spotGroup:empty { min-height:92px }
+  .spotGroup .liveSpot:not(.localQuote) { grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1.3fr); grid-template-rows:auto }
+  .spotGroup .liveSpotLabel { grid-column:3; grid-row:1; flex-direction:column; justify-content:center; padding:10px 16px }
+  .spotGroup .liveSpot a { display:grid; grid-template-columns:auto auto; align-items:center; gap:0 12px; padding:10px 14px }
+  .spotGroup .liveSpot a small { grid-column:1/-1 }
+  .facts { border-top:1px solid var(--line) }
+  .facts .observation:first-child { border-left:0 }
+  .facts .observation { padding-block:12px }
+}
+@media(max-width:960px) {
+  .deskLead { grid-template-columns:1fr; gap:12px; margin-top:12px }
+  .deskAside { grid-column:1; grid-row:1; grid-template-columns:1fr 1fr; grid-template-rows:auto; gap:12px }
+  .deskLead>.compare { grid-row:2; scroll-margin-top:68px }
+  .following { display:none }
+  .deskAside .assessment,.deskAside .nextEvent { padding:15px }
+  .deskAside .assessment>small { padding-top:8px }
+  .deskAside .assessment p { margin-block:5px 7px }
+}
+@media(max-width:780px) {
+  .app .viewport { padding:12px }
+  .app .compare .legend { gap:2px 15px }
+  .app .boardHeading h2>span { font-size:13px }
+  .app :is(.panel,.filters,.daily-report) :is(select,input:not([type=checkbox],[type=range]),textarea) { font-size:16px }
+  .app .top .status { font-size:12px }
+}
+@media(max-width:670px) {
+  .app .top { height:56px; padding-inline:6px }
+  .app .viewport { padding:8px 12px 12px }
+  .app .panel h2 { font-size:15px }
+  .app .top .searchBtn { background:transparent }
+  .deskStamp { display:block; margin:0 2px 8px; color:#b4c0d0; font-size:12px }
+  .marketStrip { overflow-wrap:anywhere }
+  .spotGroup:empty { min-height:112px }
+  .spotGroup .liveSpot:not(.localQuote) { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto auto }
+  .spotGroup .liveSpotLabel { grid-column:1/-1; grid-row:2; flex-direction:row; justify-content:flex-start; padding:0 12px 9px; gap:0 8px }
+  .spotGroup .liveSpot a { display:flex; align-items:flex-start; padding:10px 12px 4px; gap:1px }
+  .spotGroup .liveSpot a small { font-size:12px }
+  .facts { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .facts .observation { padding:8px 12px; gap:1px }
+  .facts .observation .readout { flex-direction:row; align-items:baseline; gap:0 6px; flex-wrap:wrap; font-size:13px }
+  .facts .factDate { flex-direction:row; flex-wrap:wrap; gap:0 7px }
+  .facts .observation .flowUnit { display:none }
+  .facts .observation:nth-child(odd) { border-left:0 }
+  .facts .observation:nth-child(n+3) { border-top:1px solid var(--line) }
+  .facts .observation small { font-size:12px }
+  .facts .observation strong,.spotGroup .liveSpot strong { font-size:20px; margin-block:1px }
+  .facts .readingName,.spotGroup .liveSpot a>span { font-size:13px }
+  .deskAside { grid-template-columns:1fr; gap:0; border:1px solid var(--line); border-radius:var(--corner); background:var(--panel) }
+  .app .deskAside .panel { padding:10px 12px; border:0; background:none }
+  .app .deskAside .nextEvent { order:-1; border-bottom:1px solid var(--line); border-radius:0 }
+  .deskAside .nextEvent p { display:none }
+  .deskAside .assessment>small { display:none }
+  .app .deskAside .assessment { display:grid; gap:4px 10px; grid-template-columns:auto minmax(0,1fr); align-items:baseline }
+  .deskAside .assessment .head { display:contents }
+  .deskAside .assessment .head small { grid-column:1/-1; grid-row:3 }
+  .deskAside .assessment p { grid-column:1/-1; grid-row:2; margin:0 }
+  .deskAside .assessment h3 { grid-column:2; grid-row:1; text-align:right }
+  .deskAside .assessment h3 { font-size:17px }
+  .deskAside .assessment .head small { flex-basis:auto; font-size:12px }
+  .deskAside .head { margin-bottom:5px }
+  .deskAside .eventLink { gap:2px 10px; padding:2px 0 }
+  .deskAside .eventLink time { font-size:21px }
+  .deskAside .eventLink b { font-size:15px }
+  .app .compare .head { gap:4px 8px; margin-bottom:8px }
+  .app .compare .head .seg { flex-basis:100% }
+  .app .compare .head .seg button { flex:1; padding-inline:6px }
+  .app .compare .legend { gap:0 12px }
+  .app .compare .legend button { font-size:13px }
+  .app .compare .legend em { font-size:13px }
+  .app .compare .foot { gap:0 8px }
+  .app .compare .foot button { font-size:13px }
+  .app .marketCards { gap:8px }
+  .app .marketCards .tile { padding:12px }
+  .app .tile .tileName { font-size:13px }
+  .app .tile .quoteMeta :is(summary,small) { font-size:12px }
+  .app .marketCards .tile .move { gap:7px }
+  .tileOpen small,.quoteMeta summary span { text-wrap:balance }
+  .quoteMeta summary span { word-break:keep-all }
+  .app .boardHint { gap:2px 10px }
+  .brief .briefSources>small { order:3 }
+  .app .newsline b { font-size:14px }
+  .app .newsline .stars { font-size:11px }
+}
+@media(max-width:400px) {
+  .app .viewport { padding-inline:9px }
+  .app .top { padding-inline:5px }
+  .app .top .status { font-size:11px }
+  .app .top h1 { font-size:16px }
+  .app .panel.compare { padding:12px }
+  .app .marketCards .tile,.facts .observation,.spotGroup .liveSpot a { padding-inline:10px }
+  .facts .observation strong,.spotGroup .liveSpot strong { font-size:19px }
+  .app .tile strong { font-size:17px }
+}
+
+@media(max-width:342px) {
+  .facts .observation[data-series=etf] { padding-inline:6px }
+  .spotGroup:empty { min-height:126px }
+}

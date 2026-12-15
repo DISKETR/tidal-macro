@@ -1,0 +1,26 @@
+import {build} from 'esbuild'
+import {readFile, writeFile} from 'node:fs/promises'
+import assert from 'node:assert/strict'
+
+// Preserve the existing inline fonts, React/ECharts runtime, embedded snapshots
+// and licenses. Pages and the offline HTML both work without installing tooling.
+const path = new URL('../public/index.html',import.meta.url)
+const source = await readFile(path,'utf8')
+let html = source
+for (const [name, entry] of [['UI','ui/index.jsx'], ['CSS','ui/styles.css']]) {
+  const options = name==='UI' ? {format:'iife',globalName:'TidalUI'} : {}
+  const output = await build({entryPoints:[entry], write:false, minify:true,
+    bundle:true, target:'es2022', charset:'utf8', ...options})
+  const start = '/* TIDAL_'+name+'_START */'
+  const end = '/* TIDAL_'+name+'_END */'
+  assert.equal(html.split(start).length,2)
+  assert.equal(html.split(end).length,2)
+  const left = html.indexOf(start)+start.length, right = html.indexOf(end)
+  assert(left<=right)
+  html = html.slice(0,left)+'\n'+output.outputFiles[0].text+html.slice(right)
+}
+if (process.argv.includes('--check')) {
+  assert(html===source,'Inline dashboard is out of date. Run npm run build:ui.')
+} else if (html!==source) {
+  await writeFile(path,html)
+}

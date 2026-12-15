@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 import {events,bj} from '../lib/events.ts'
 import {rankNews,diagnose,change,fmt,last,signed,diff} from '../lib/research.ts'
+import {reviewStory,headlineStatus} from '../lib/news.js'
 import {atlas} from '../content/atlas.ts'
 
 const store=fileURLToPath(new URL('../public/store/',import.meta.url))
@@ -47,16 +48,8 @@ const fresh=Number.isFinite(btcChange)&&Date.parse(S.btc?.asOf)<=now&&now-Date.p
 const stale=fresh?'':'行情时间不足以代表今天，以下为最近一次可核实快照。'
 const theme=initial?'空头回补可能助推反弹，现货买盘仍待验证':fresh?diagnosis.summary:'最新行情待核对'
 const intro=initial?'比特币在周末回升，过去 24 小时的强平金额约九成来自空头。美国现货 ETF 上一个交易日仍在净赎回。要判断反弹能走多远，先等美国市场重开，再看现货买盘能否延续。':stale+diagnosis.reason
-const micro=[
- [/Bamboo/i,'澳大利亚加密应用 Bamboo 暂停提款','一家平台限制提款，会影响其客户调动资金。局部流动性压力能否扩散，取决于其他平台是否也出现异常。','核查恢复提款公告、稳定币价格与其他交易所出入金。若只影响个别账户，降低系统性风险判断。'],
- [/DeFi protocol collected/i,'DeFi 协议受攻击，存款损失与费用引发关注','协议手续费收入与存款安全是两回事。局部损失可能迫使参与者减仓，但单个项目受损无法解释整个市场的涨跌。','追踪受损协议资产构成与关联抵押品。如果主要稳定币和借贷利率均平稳，直接冲击可能有限。'],
- [/Bitcoin rebounds toward/i,'BTC 反弹，市场关注周线能否止跌','周线收盘前的反弹，可能同时包含抄底和空头买回。即使周线收涨，也仍需现货量能和后续资金流确认。','观察周线收盘后能否守住反弹区间。持仓额下降、价格回吐时，优先检查短期回补。'],
- [/After AI ate the seed/i,'AI 争夺早期融资，加密创业项目面临资金压力','这是对一级市场融资环境的报道。融资困难会影响项目现金储备和代币供给节奏，传导到 BTC 往往需要更长时间。','跟踪季度融资总额和解锁规模。若企业融资改善，就应下调供给压力假设。'],
- [/AI agents went mainstream/i,'AI 智能体的加密支付仍集中在小额场景','支付次数可能上升，单笔金额和持币需求却未必增加。实际采用要和短期题材热度分开。','检查结算规模、手续费和重复用户，避免从交易笔数直接推算币价。'],
- [/Continuous Improvement in Financial Stability/i,'库克谈金融稳定分析的改进','金融稳定讲话影响市场对脆弱性的理解。若没有明确政策表态，就不能将监管分析当成下一次利率投票。','比对短债收益率与利率期货。缺少同步重定价时，暂不改变政策假设。']
-]
 const lookup=new Map(atlas.map(a=>[a.id,a]))
-const candidates=rankNews([...events.filter(e=>e.result),...news.items],now)
+const candidates=rankNews([...events.filter(e=>e.result),...news.items.map(reviewStory)],now)
   .filter(x=>safeUrl(x.url)&&Date.parse(x.iso)<=Math.min(now,Date.parse(news.checked)||now))
 const priority=e=>(now-Date.parse(e.iso)<=daily?10:0)+e.score+
   (/Federal Reserve|BLS|联储|SEC|BEA/.test(e.source)?.6:0)+(/Bitcoin rebounds|Bitcoin ETF/i.test(e.raw??'')?.45:0)
@@ -67,12 +60,14 @@ for(const e of candidates.sort((a,b)=>priority(b)-priority(a)||Date.parse(b.iso)
  if(take.length===5)break
 }
 const stories=take.map(n=>{
- const m=micro.find(a=>a[0].test(n.raw??n.title))
- const a=lookup.get(n.topic)
- const title=clean(m?.[1]??n.title)
- const text=n.actual?clean(n.actual):m?.[2]??(a? a.why+' 先核对原文及市场共识，当前只确认报道标题。':'目前只确认消息标题。先核对发布主体、实施范围和预期，不以热度推断影响方向。')
- const condition=m?.[3]??(a?a.verify+' '+a.invalid:'对照下一次正式披露。若价格与预期路径背离，暂缓归因。')
- return row(title,'报道',bj(n.iso)+' 北京时间 · '+clean(n.source)+' · '+n.score+'/5 重要度。'+(n.forecast?'市场预期 '+n.forecast+'，实际 '+n.result+'。':'')+(n.actual?'':'依据标题，未核验全文。'),'推演 · '+text+' '+condition,[link('消息原文',n.url),n.forecastUrl&&link('预期来源',n.forecastUrl)])
+ const details=[bj(n.iso)+' 北京时间',clean(n.source),n.score+'/5 重要度']
+ if(n.actual){
+   if(n.forecast)details.push('市场预期 '+n.forecast)
+   details.push('实际 '+n.result)
+ }else details.push(headlineStatus(n))
+ const check=n.actual?'事件解读 · '+clean(n.actual):n.check?'核验要点 · '+n.check:''
+ return row(clean(n.title),'报道',details.join(' · '),check,
+   [link('消息原文',n.url),n.forecastUrl&&link('预期来源',n.forecastUrl)])
 })
 const macro=obs('usd')!==obs('real')?'美元与实际利率的最新观测日不同，不能仅凭两者的最后读数判断资金成本。':diff(S.usd)>0&&value('real')>last(S.real,1)?'美元和实际利率同时走高，融资和持有无息资产的机会成本可能上升。':
   diff(S.usd)<0&&value('real')<last(S.real,1)?'美元和实际利率同期走低，风险资产的估值压力可能缓和。':'美元和实际利率未给出同方向确认，当前更需要拆开增长与通胀两条线索。'
@@ -135,7 +130,7 @@ if(configured&&!initial){
      asOf:input.asOf,clock:'UTC',
      markets:Object.fromEntries(['btc','eth','nasdaq','spx','usd','gold','real','us10y','vix','etf','oi','funding','shortliq','longliq','stable']
       .map(k=>[k,S[k]?.points.slice(-2).map(([date,v])=>[String(date).slice(0,10),Number(v)])])),
-     publicTopics:take.map(n=>({topic:lookup.has(n.topic)?n.topic:'other',weight:Number(n.score)})),
+     publicTopics:take.filter(n=>n.actual||n.check).map(n=>({topic:lookup.has(n.topic)?n.topic:'other',weight:Number(n.score)})),
      context:'etf、shortliq 和 longliq 单位百万美元，清算为滚动 24 小时。oi 为 OKX 单所，单位十亿美元。所有比率单位为 %。'
    }
    const res=await fetch(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(40000),

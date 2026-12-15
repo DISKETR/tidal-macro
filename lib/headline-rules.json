@@ -1,0 +1,43 @@
+[
+  {
+    "topic": "corporate", "label": "公司清盘", "score": 2,
+    "pattern": "\\b(?:provisional |joint |court[- ]appointed )?liquidators?\\b|\\b(?:winding[- ]up|wind up|receivership|insolvency|bankruptcy)\\b|(?:court|board|firm|company|corporate|shareholders?|creditors?|fund)\\b.{0,60}\\bliquidat(?:ion|ed)\\b|\\b(?:enters?|into|ordered into|voluntary) liquidation\\b|\\bliquidation (?:of (?:the )?(?:company|firm|exchange|fund)|proceedings|order|petition)\\b|清[盘盤]|破[产產]|(?:公司|法院|董事会|接管|债权人).{0,20}清算|清算(?:人|组|程序)"
+  },
+  {
+    "topic": "liquidations", "label": "合约强平", "score": 4,
+    "pattern": "\\b(?:longs?|shorts?|leverage[d]?|margin|futures?|perps?|perpetuals?|derivatives?|positions?|traders?)\\b.{0,48}\\bliquidat(?:ed|ions?|es?)\\b|\\bliquidat(?:ed|ions?|es?)\\b.{0,48}\\b(?:longs?|shorts?|leveraged|margin|futures?|perps?|perpetuals?|derivatives?|positions?|traders?)\\b|\\b(?:btc|bitcoin|eth|ether|crypto) liquidations\\b|爆[仓倉]|[强強](?:制)?平[仓倉]?|(?:合[约約]|杠杆|多[头頭]|空[头頭]|永[续續]).{0,16}清算|清算.{0,12}(?:合[约約]|多[头頭]|空[头頭])",
+    "check": "核对交易所、统计时段和多空强平金额，再对照同一时段的合约张数与现货成交。仅凭强平总额无法判定方向。"
+  },
+  {
+    "topic": "other", "label": "待核实", "score": 2,
+    "pattern": "\\bliquidat\\w*\\b|\\bforced (sales?|selling)\\b|清算"
+  },
+  {
+    "topic": "oi", "label": "合约持仓", "score": 4,
+    "pattern": "\\bopen interest\\b|未平[仓倉](?:合[约約]|量)|合[约約]持[仓倉]",
+    "check": "对照同一交易所的合约张数和名义持仓额。若只有美元计价金额变化，先排除币价波动的影响。"
+  },
+  {
+    "topic": "funding", "label": "资金费率", "score": 4,
+    "pattern": "\\bfunding rates?\\b|资金费率",
+    "check": "核对永续合约的费率、结算周期及期现基差。不同交易所应换算到同一周期。"
+  },
+  {
+    "topic": "regulation", "label": "稳定币监管", "score": 3,
+    "pattern": "stablecoins?.{0,60}(?:issuers?|regulat|licen|laws?|policy|rules?|OCC)|(?:regulat|licen|laws?|policy|rules?|OCC).{0,60}stablecoin|稳定币.{0,16}(?:政策|监管|牌照|立法)",
+    "check": "核对监管原文中的申请条件、适用对象与生效日。申请开放、获批和实际发行是三个不同环节。"
+  },
+  {
+    "topic": "ipo", "label": "企业上市", "score": 2,
+    "pattern": "\\bIPOs?\\b|\\binitial public offering|首次公开募股"
+  },
+  {
+    "topic": "technology", "label": "密码技术", "score": 2,
+    "pattern": "\\bcryptograph\\w*\\b|密码学"
+  },
+  {
+    "topic": "etf", "label": "ETF 资金", "score": 4,
+    "pattern": "(?:btc|bitcoin|比特币).{0,30}ETF.{0,28}(?:inflows?|outflows?|net flows?|流入|流出|净额)|(?:inflows?|outflows?).{0,28}(?:btc|bitcoin).{0,16}ETF",
+    "check": "按基金披露的交易日核对净申赎和份额变化，区分二级市场成交与新增资金。"
+  }
+]

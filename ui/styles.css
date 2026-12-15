@@ -1,0 +1,70 @@
+:root { --mt:#adbed1 }
+.panel p, .panel p.desc, .factor, .panel .factor small:first-of-type, .factor b, .agenda b, .newsline b,
+.liveSpot .liveSpotLabel b, .liveSpot a>span, .tileName, .tile .num, .panel details { font-size:14px }
+.panel p.desc, .source, .tileName { color:var(--mt) }
+.marketHint small, .liveSpot small, .newsline small, .agendaDate small, .agenda .wide small,
+.statGrid small, .source, .foot small, .panel small, .wrap.legend, .legend em, .seg button, .tile small { font-size:13px }
+.newsline small span { color:#9ebfe5 }
+.newsline time small { font-size:12px }
+.story, .daily-report .rp-entry, .liveSpot a, .factor, .audit li { overflow-wrap:anywhere }
+.story h1 { line-height:1.55 }
+.panel .head, .compare .foot, .brief .head { flex-wrap:wrap }
+.panel .seg { flex-wrap:wrap; overflow:visible }
+.seg button { min-height:32px }
+.panel .legend button { min-height:32px }
+.panel .legend button[aria-pressed=false] { opacity:.58; text-decoration:line-through }
+.legend .inline { flex-wrap:wrap; max-width:100% }
+.selectAdd:focus-within { outline:2px solid var(--teal) }
+
+.brief { border-top:2px solid #38d5b3; background:linear-gradient(110deg,#11262b,var(--panel) 60%) }
+.briefGrid { display:grid; grid-template-columns:1fr 1.15fr 1fr; margin:12px 0; gap:12px 20px }
+.briefGrid>div+div { padding-left:20px; border-left:1px solid #29404b }
+.observation { display:block; color:#bfd5e5; margin-top:5px; text-align:left; font-variant-numeric:tabular-nums }
+.observation:hover, .agenda h3.year { color:var(--teal) }
+.marketCards { display:grid; grid-template-columns:repeat(2,minmax(0,1.45fr)) repeat(3,minmax(0,1fr)) }
+.marketCards .tile:nth-child(-n+2) { grid-row:span 2 }
+.tile { display:flex; flex-direction:column; justify-content:center; align-items:flex-start; overflow-wrap:anywhere }
+.tileName { white-space:normal }
+.tile .spark { margin-bottom:4px }
+.quoteMeta { display:block; margin-top:4px; border-top:1px solid var(--line); width:100%; padding-top:5px }
+.quoteMeta small { display:block; word-break:keep-all }
+.quoteMeta small:first-child { color:var(--teal) }
+.factor { column-gap:5px; grid-template-columns:1fr 1.25fr auto }
+.factor small:last-child { grid-column:1/-1 }
+.divergence, .rollNotice { margin:12px 0; padding:12px; background:#142331; border-radius:8px }
+.coefficient { font-weight:600; font-variant-numeric:tabular-nums }
+.coefficient.limited { font-weight:400; color:#d9bd89 }
+.rollControls label { display:flex; align-items:center; flex-wrap:wrap; gap:6px }
+.rollControls input { max-width:115px }
+.agenda h3.year { margin:20px 0 6px }
+.agenda .agendaDate { min-width:84px; white-space:nowrap }
+.agenda .row { flex-wrap:wrap }
+.agenda .row .wide { min-width:125px }
+.agenda .stars { white-space:normal }
+.agenda .num { margin-left:auto }
+.audit { padding:16px 0; border-top:1px solid var(--line) }
+.audit li { display:grid; grid-template-columns:1fr 80px 2fr; gap:8px; padding:10px 0; border-bottom:1px solid var(--line) }
+@media (max-width:920px){
+  .briefGrid { grid-template-columns:1fr 1fr }
+  .briefGrid>div:last-child { grid-column:1/-1; border:0; padding:0 }
+  .marketCards { grid-template-columns:repeat(6,minmax(0,1fr)) }
+  .marketCards .tile { grid-column:span 2 }
+  .marketCards .tile:nth-child(-n+2) { grid-column:span 3; grid-row:auto }
+}
+@media (max-width:670px){
+  .marketCards { grid-template-columns:repeat(2,minmax(0,1fr)); overflow:visible }
+  .marketCards .tile, .marketCards .tile:nth-child(-n+2) { grid-column:span 1 }
+  .briefGrid { grid-template-columns:1fr }
+  .briefGrid>div+div { padding:8px 0 0; border-left:0; border-top:1px solid var(--line) }
+  .audit li { grid-template-columns:1fr auto }
+  .audit small { grid-column:1/-1 }
+  .newsline { grid-template-columns:46px minmax(0,1fr) auto }
+  .panel select { max-width:100% }
+  .panel .row .wide { min-width:116px }
+  .seg button { min-height:36px }
+  .marketHint small { font-size:12px }
+}
+
+.historical { margin-top:16px }
+.historical>.wrap { justify-content:space-between; margin:12px 0 }
+.historical .primary { margin:0 }

@@ -1,0 +1,140 @@
+import {bj} from '../lib/events.ts'
+import {common, association} from '../lib/research.ts'
+
+export const ranges = new Map([[7,'7日'],[30,'1月'],[90,'3月'],[365,'1年'],[1095,'3年'],[1825,'5年']])
+export const windows = [5,10,20,30,60,90]
+const unique = items => [...new Set(items)]
+export function readRoute(hash) {
+  const [path, query = ''] = hash.slice(1).split('?')
+  const [page, encoded] = path.split('/')
+  try {
+    return [page || 'home', decodeURIComponent(encoded || ''), query]
+  } catch {
+    return ['home', '', '']
+  }
+}
+
+export function comparisonState(page, focus, query, series) {
+  const valid = key => Object.hasOwn(series, key) && series[key]?.points?.length > 0
+  const q = new URLSearchParams(query)
+  const days = Number(q.get('days'))
+  const window = Number(q.get('window'))
+  const lag = Number(q.get('lag'))
+  const selected = unique((q.get('assets') || '').split(',').filter(valid)).slice(0,6)
+  const defaults = page === 'cross'
+    ? ['btc', valid(focus) && focus !== 'btc' ? focus : 'nasdaq']
+    : ['btc','nasdaq','gold','usd']
+  const assets = selected.length ? selected : defaults.filter(valid)
+  const hidden = unique((q.get('hidden') || '').split(',').filter(key => assets.includes(key)))
+  return {
+    days: ranges.has(days) ? days : page === 'cross' ? 365 : 90,
+    assets,
+    hidden: hidden.length < assets.length ? hidden : [],
+    window: windows.includes(window) ? window : 20,
+    lag: Number.isInteger(lag) && Math.abs(lag) <= 10 ? lag : 0,
+  }
+}
+
+export function routeHash(page, focus, state) {
+  const q = new URLSearchParams()
+  if (state) {
+    q.set('days', state.days)
+    q.set('assets', state.assets.join(','))
+    if (state.hidden.length) q.set('hidden', state.hidden.join(','))
+    if (state.window !== 20) q.set('window', state.window)
+    if (state.lag) q.set('lag', state.lag)
+  }
+  return '#' + page + (focus ? '/' + encodeURIComponent(focus) : '') + (q.size ? '?' + q : '')
+}
+
+export const visibleAssets = state => state.assets.filter(key => !state.hidden.includes(key))
+
+// Keep the comparison in the URL, including on intervening routes. Range changes
+// replace the current entry. Page changes keep native Back/Forward semantics.
+export function createRouter(React, pages) {
+  return function useRoute(series) {
+    const [[name, focus, query], setRoute] = React.useState(() => readRoute(location.hash))
+    const page = Object.hasOwn(pages, name) ? name : 'home'
+    const selection = comparisonState(page, focus, query, series)
+    React.useEffect(() => {
+      const sync = () => setRoute(readRoute(location.hash))
+      window.addEventListener('hashchange', sync)
+      return () => window.removeEventListener('hashchange', sync)
+    }, [])
+    function update(patch) {
+      const next = {...selection, ...patch}
+      const asset = page === 'cross' ? visibleAssets(next)[1] || '' : focus
+      const hash = routeHash(page, asset, next)
+      history.replaceState(history.state, '', hash)
+      setRoute(readRoute(hash))
+    }
+    function navigate(target, id = '', patch) {
+      let next = query || page === 'cross' || target === 'cross' ? selection : null
+      if (target === 'cross' && id && !patch) {
+        next = {...selection, assets: ['btc', id === 'btc' ? 'nasdaq' : id], hidden: []}
+      }
+      if (patch) next = {...selection, ...patch}
+      if (target === 'cross') id = visibleAssets(next)[1] || ''
+      const hash = routeHash(target, id, next)
+      if (location.hash !== hash) location.hash = hash
+      setRoute(readRoute(hash))
+    }
+    return {page, focus, selection, update, navigate}
+  }
+}
+
+export function metricMode(key, series) {
+  if (key === 'etf' || key.endsWith('Flow')) return 'level'
+  return series.unit === '%' || series.points.some(([,v]) => v <= 0) ? 'diff' : 'ret'
+}
+
+export function paired(series, keys, {days, window, lag}) {
+  const {dates, values} = common(keys.map(key => series[key]), days)
+  const modes = keys.map(key => metricMode(key, series[key]))
+  return {...association(values[0] || [], values[1] || [], window, lag, modes[1], modes[0]), dates, modes}
+}
+
+export function rangeSuggestion(series, keys, state) {
+  for (const [days, name] of ranges) {
+    if (days <= state.days) continue
+    const result = paired(series, keys, {...state, days})
+    if (result.rolling.some(Number.isFinite)) return {days, name, count: result.count}
+  }
+}
+
+export function calendarValues(event, now) {
+  const missing = v => v == null || String(v).trim() === ''
+  const qualitative = ['etp24', 'tariff'].includes(event.id)
+  const pending = Date.parse(event.iso) > now
+  const forecast = missing(event.forecast) ? qualitative ? '不适用' : '未收录' : event.forecast
+  const result = missing(event.result) ? pending ? '未公布' : '未收录' : event.result
+  const delta = !missing(event.delta) ? event.delta : missing(event.forecast) || qualitative
+    ? '不适用' : pending && missing(event.result) ? '未公布' : '未收录'
+  return {forecast, result, delta}
+}
+
+export function dailyQuote(series) {
+  const day = series.points.at(-1)?.[0]
+  const prior = series.points.at(-2)?.[0]
+  const stamp = series.asOf
+  const time = stamp?.includes('T') && Number.isFinite(Date.parse(stamp))
+    ? bj(stamp, true) + ' 北京时间' : '报价时刻未收录'
+  const retrieved = series.retrievedAt || stamp
+  // A quote from the observation day cannot establish a final close. In
+  // particular, a cached quote does not become final at the next midnight.
+  const intraday = retrieved?.includes('T') && Number.isFinite(Date.parse(retrieved))
+    && new Date(retrieved).toISOString().slice(0,10) === day
+  const status = intraday ? '采集时未收盘' : '收盘状态未确认'
+  return {day, prior, time, status}
+}
+
+export function replayAxis(axis, candles) {
+  const prices = candles.flatMap(row => row.slice(1)).filter(Number.isFinite)
+  const step = (Math.max(...prices) - Math.min(...prices)) / axis.splitNumber
+  // ECharts rounds to a nearby interval. Retain guard digits for that rounding
+  // and render full prices rather than rounding adjacent ticks to thousands.
+  const digits = step > 0 ? Math.min(12, Math.max(2, 2 - Math.floor(Math.log10(step)))) : 8
+  const format = new Intl.NumberFormat('en-US', {maximumFractionDigits: digits})
+  return {...axis, axisLabel: {...axis.axisLabel, fontSize: 12, color: '#b8c8da',
+    hideOverlap: true, formatter: value => format.format(value)}}
+}

@@ -12,6 +12,12 @@ FEEDS={
 'crypto':('CoinDesk', 'https://www.coindesk.com/arc/outboundfeeds/rss/'),
 'sec':('SEC', 'https://www.sec.gov/news/pressreleases.rss'),
 'ecb':('欧洲央行', 'https://www.ecb.europa.eu/rss/press.html')}
+# Also applied when reading older caches / Mac snapshots in the app and report.
+# A standalone feed copy can still emit legacy tags. The two consumers
+# re-check the original headline even when the feed has no rules file.
+rules_file=BASE.parent/'lib/headline-rules.json'
+headline_rules=[(re.compile(rule['pattern'],re.I),rule['topic'],rule['score'])
+                for rule in json.loads(rules_file.read_text(encoding='utf8'))] if rules_file.is_file() else []
 topics=[
  ('fomc statement|interest rate decision|rate cut|rate hike|monetary policy decision', 'fed',5),
  ('release economic projections from','dots',5),
@@ -19,14 +25,15 @@ topics=[
  ('employment situation|nonfarm payroll|non-farm payroll','jobs',5),('jolts|job openings','jolts',4),
  ('by county|by state|for the commonwealth|for puerto rico','gdp',2),
  ('gross domestic product|^gdp','gdp',4), ('international trade','trade',4),
- ('liquidat|forced sale|leverage|perps|open interest|funding rate','oi',4),
  ('bitcoin etf|spot etf|etf inflow|etf outflow','etf',4),
  ('strategy (buys|sells|raises)|mstr','mstr',4),
  ('fomc minutes|minutes of the federal open market','minutes',4),
  ('treasury|liquidity|repurchase','liquidity',3),
- ('bitcoin|stablecoin|crypto|ethereum|defi','btc',3),
+ (r'bitcoin|stablecoin|crypto\b|ethereum|defi','btc',3),
  ('monetary policy|interest rate|inflation|labor market|economic outlook|financial stability','speech',3)]
 def classify(name,title):
+ for pattern,topic,score in headline_rules:
+  if pattern.search(title):return topic,score
  if name=='speech':return 'speech',3
  if name=='ecb':return 'ecb',4 if 'monetary policy decisions' in title.lower() else 2
  if name=='sec':return 'sec',3 if re.search('crypto|bitcoin|digital asset|ether|stablecoin',title,re.I) else 1

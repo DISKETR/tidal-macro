@@ -1,6 +1,8 @@
 import {createEvidence} from './evidenceView.jsx'
 import {createReport} from './report.jsx'
 import {reviewStory} from '../lib/news.js'
+import {headlineTerms} from '../lib/headlines.js'
+import {revealFocus} from './focus.js'
 import {bj} from '../lib/events.ts'
 import {readMarketSeries} from './market.js'
 import {createHome} from './home.jsx'
@@ -100,7 +102,8 @@ export function createViews(api) {
   }
 
   function Headline({story, go, label}) {
-    return <section className="panel story">
+    const terms=headlineTerms(story)
+    return <section className="panel story" onFocus={e=>revealFocus(e.target)}>
       <div className="head row">
         <button className="textlink" onClick={()=>go('news')}>← 新闻中心</button>
         <span className="stars">{'★'.repeat(story.score)}</span>
@@ -113,10 +116,11 @@ export function createViews(api) {
         {'　'}{bj(story.iso)} 北京时间</p>
       <span className="tag">{story.label || label || '综合'}</span>
       <p className="desc">仅收录标题，全文待核验。</p>
+      {terms && <p className="headlineTerms"><strong>缩写常见释义</strong>　{terms}</p>}
       {story.check && <><h2>核验要点</h2><p>{story.check}</p></>}
     </section>
   }
 
   return {Search, useBrowserTime, useMarketSeries, useRoute, Comparison, Calendar, Headline, Brief, Cards, Factors,
-    ...createReplay(api),reviewStory, Report, Asset:evidence.Asset}
+    ...createReplay(api),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

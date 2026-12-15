@@ -136,6 +136,12 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .newsline time small { font-size:12px }
 .story, .daily-report .rp-entry, .liveSpot a, .factor, .audit li { overflow-wrap:anywhere }
 .story h1 { line-height:1.55 }
+.newsline b { overflow-wrap:anywhere }
+.story :is(summary,a,button) { scroll-margin-block:84px 10px }
+.story summary, .story .textlink { min-height:44px; line-height:1.6; padding-block:11px }
+.story a.textlink { display:inline-block }
+.story summary, .headlineTerms strong { color:var(--teal) }
+.story summary:focus-visible { outline:2px solid var(--teal); outline-offset:2px }
 .panel .head, .compare .foot, .brief .head { flex-wrap:wrap }
 .panel .seg { flex-wrap:wrap; overflow:visible }
 .seg button { min-height:32px }

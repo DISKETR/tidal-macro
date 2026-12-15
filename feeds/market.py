@@ -28,6 +28,8 @@ Y = {
     "gold": ("GC=F", "黄金期货", "USD/盎司"), "silver": ("SI=F", "白银期货", "USD/盎司"),
     "oil": ("CL=F", "WTI 原油期货", "USD/桶"), "brent": ("BZ=F", "布伦特期货", "USD/桶"),
     "copper": ("HG=F", "铜期货", "USD/磅"), "qqq": ("QQQ", "纳指 100 ETF", "USD"),
+    "mu": ("MU", "美光科技 MU", "USD"), "sndk": ("SNDK", "闪迪 SNDK", "USD"),
+    "soxx": ("SOXX", "iShares 半导体 ETF SOXX", "USD"),
     "tech": ("XLK", "科技板块 ETF", "USD"), "nvda": ("NVDA", "英伟达", "USD"),
     "mstr": ("MSTR", "Strategy", "USD"), "ibit": ("IBIT", "IBIT 份额价格", "USD")
 }
@@ -134,8 +136,18 @@ def parse(key, raw):
         m = r['meta']
         if m['symbol'].lower() != symbol.lower():
             raise ValueError('行情代码不符')
+        if sym in ('mu', 'sndk', 'soxx'):
+            kind = 'ETF' if sym == 'soxx' else 'EQUITY'
+            if (m['currency'], m['dataGranularity'], m['instrumentType'], m['exchangeTimezoneName']) != (
+                    'USD', '1d', kind, 'America/New_York'):
+                raise ValueError('美股日线口径不符')
         close = r['indicators']['quote'][0]['close']
         points = [(iso(t),v) for t,v in zip(r['timestamp'],close) if v is not None]
+        if sym == 'sndk':
+            # Regular trading after separation. Exclude earlier when-issued quotes.
+            points = [(date, v) for date, v in points if date >= '2025-02-24']
+            if not points:
+                raise ValueError('缺少独立上市后的 SNDK 交易日')
         when = epoch(m['regularMarketTime'])
         # Daily timestamps use the trading date. Avoid treating an overnight futures tick as a second day.
         asof = stamp(when) if points[-1][0] == when.date().isoformat() else points[-1][0]

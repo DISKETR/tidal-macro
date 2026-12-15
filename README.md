@@ -34,6 +34,24 @@ npm run test:browser
 - 背离观察覆盖 10 年期美债收益率和纳指同跌、美元指数和 BTC 同跌、BTC 上涨而 OKX 美元名义持仓额下降。按共同截止日向前取 90 个自然日，分母只含两侧起止日一致的相邻观测区间。触发次数含本期，缺口会中断连续计数。美债与纳指要求连续工作日，含 BTC 时要求连续自然日，美元指数只比较工作日。排除当前 UTC 日及仍可变化的美元指数和 OKX 最后一期。不同市场日界有别，不能据此推断因果。
 - 提醒链接用 `through=YYYY-MM-DD` 锁定比较图和相关性的观测截止日，可点“恢复最新”。图表按共同观测日绘制，可能跨越提醒统计已剔除的缺口。
 
+## 美股行业对照
+
+在首页或跨市场联动的“多资产联动”图上点“美股行业对照”，也可直达 `#cross/sectors`。支持存储芯片（MU、SNDK、SOXX、QQQ）、科技与算力（NVDA、XLK、QQQ）及加密相关（MSTR、IBIT、QQQ）。组合、窗口和比较设置可随链接恢复。图下可拖动日期、点前一日或后一日查看各标的当日收盘价、相对起点的累计收益。
+
+### 两种独立数据范围
+
+- `#cross/sectors?group=memory&basis=cpi26&sessions=20` 使用固定历史档案。沿用日历中 BLS 在纽约 08:30 发布的两次 CPI，`cpi26` 为 2026-11-10，`nov26` 为 2026-12-10。以前一交易日收盘为基准，公布日计第 1 个交易日。11 月案例可看第 1、5、20 日，绕过感恩节，计入 11 月 27 日的提前收盘。12 月案例在档案内只有 3 个交易日，仅可计算公布日。区间包含隔夜变动和其他消息，不能从日线分离公告的盘中影响。
+- `#cross/sectors?group=tech&basis=snapshot&days=30` 使用当前快照。其余组合可用 `group=crypto` 或 `group=memory`。从各序列最近有效交易日中的最早一天起，按自然日回看所选范围。起点取范围内首个 QQQ 交易日。起点偏移、相邻交易日间隔或各标的末日差超过 4 天时暂停。区间内各标的实际日期须一致，拒绝重复、缺价和非正价格，不插值。不用固定档案修补快照。
+- `feeds/market.py` 在原 Yahoo Finance 5 年日线清单加入可选 `mu`、`sndk`、`soxx`，沿用相同的请求、频率和系列结构。新标的核对美元、纽约时区、日线及品种类型，SNDK 从[独立上市日](https://investor.sandisk.com/news-releases/news-release-details/sandisk-celebrates-nasdaq-listing-after-completing-separation) 2025-02-24 开始。原有 Mac 采集副本不会自动获得这三条序列。旧快照可使用固定案例和已有组合，只有收到新增序列的完整快照时才计算存储芯片的滚动区间。无需新增文件、账户或浏览器取数。
+- 快照按纽约当地时间判定，源端、采集、容器和浏览器时间均须达到 16:00 才使用当日。缓存、来源异常或无精确时间戳时不计算。未接入完整休市及提前收盘日历，可能保守排除短交易日。旧格式不能逐日证明已收盘，来源漏行时可能继承上次盘中尾值。
+- 日线采用 Yahoo Finance 的 Close，按拆股调整，未计股息再投资。历史价可能按后来的股数口径重述。按相同起止日计算简单价格收益率和相对 QQQ、SOXX 的百分点差，不重复复权。窗口内列出截至档案核验日已查到的拆股。相邻价较大值达到较小值的 1.5 倍时暂停并提示核查，可能漏掉真实大行情，也不能检出所有口径异常。
+
+### 核验固定行业档案
+
+`content/sector-closes.json` 保存 2026-12-15 核验的 8 个标的各 25 个收盘价（2026-11-09 至 12-14）和已查到的拆股记录。来自项目原有的 [Yahoo Finance 日线接口](https://query1.finance.yahoo.com/v8/finance/chart/SNDK?interval=1d&range=5y&events=splits)，读取 `indicators.quote[0].close` 及 `events.splits`。SOXX 于 11 月 5 日、[SNDK](https://investor.sandisk.com/news-releases/news-release-details/sandisk-reports-fiscal-first-quarter-2027-financial-results) 于 11 月 20 日开始按拆股后口径交易。后续价格更正或新拆股可能导致最新响应与档案不一致，须重新核实。
+
+将此地址中的 SNDK 换成上述各代码，保留 `events=splits`，将原始 JSON 分别保存在仓库外的 `MU.json`、`SNDK.json`、`SOXX.json`、`QQQ.json`、`NVDA.json`、`XLK.json`、`MSTR.json` 和 `IBIT.json`。运行 `python3 -B scripts/verify-sectors.py /path/to/responses` 离线核对品种、时区、交易日、价格和拆股。常规 `npm test` 与 `npm run test:browser` 使用仓库内的固定资料。
+
 ## 历史相似行情
 
 从首页或跨市场联动的比较图下方、历史复盘的事件选择区进入 `#replay/similar`。默认显示最近满足全部输入要求的一天，页面标明实际观测日。用 `#replay/similar?date=2026-10-30` 固定 UTC 日，追加 `&mode=btc` 只比较 BTC。比较图的截止日会作为初次查询日，之后的匹配日期与图表设置独立。指定日期缺测时保留该日期，不自动换日或删减特征。
@@ -42,7 +60,7 @@ npm run test:browser
 
 - 直接读已有 `market.json`。取 Yahoo Finance 的 [BTC-USD](https://finance.yahoo.com/quote/BTC-USD/history/)、[VIX](https://finance.yahoo.com/quote/%5EVIX/history/)、[纳斯达克综合](https://finance.yahoo.com/quote/%5EIXIC/history/) 日线。`feeds/market.py` 取行情响应中的 `indicators.quote[0].close`。核对来源、URL、频率和单位。来源刷新失败、沿用缓存或时间字段缺失时暂停对应模式。
 - 以查询日的下一天 UTC 00:00（北京 08:00）为界，不能晚于浏览器时钟。每条序列还受源端 `asOf`、采集 `retrievedAt` 及快照 `asOf` 限制。[BTC 日界](https://support.coinmarketcap.com/hc/en-us/articles/360016193231-Market-Open-and-Close-Times)按 UTC，舍弃未完结日。美股按同名交易日对齐，纳指和 VIX 末端分别核对纽约 16:00 和 16:15（自动处理夏令时）。两者收盘早于 BTC 日界。未使用盘中同刻假设，休市及提前收盘时可能漏掉样本。
-- 只以当日可观察的市场收盘价构造特征。快照保留当前历史价格，未存每个交易日首次入库的版本，无法排除供应商事后纠错。因此适用于收盘行情对照，不能验证逐笔成交或当日实际数据延迟。未采用有修订风险的经济指标、缺逐日首次披露时点的美债收益率和 ETF 申赎、日界未核实的美元指数、历史过短的资金费率。无新增外部请求。
+- 只以当日可观察的市场收盘价构造特征。快照保留当前历史价格，未存每个交易日首次入库的版本。旧格式无法逐日证明收盘，来源缺行时可能保留上次盘中尾值，供应商也可能事后纠错。因此适用于收盘行情对照，不能验证逐笔成交或当日实际数据延迟。未采用有修订风险的经济指标、缺逐日首次披露时点的美债收益率和 ETF 申赎、日界未核实的美元指数、历史过短的资金费率。无新增外部请求。
 - BTC 每个特征日需连续 8 个唯一、有限、正数收盘价。跨市场模式另需当日 VIX、当日和前一工作日的纳指，周一对周五，前一工作日无记录就跳过。重复日期作缺测处理，不插值。相邻有效收盘的跳涨跳跌保留原幅度，另用原值差上限约束匹配。仅 BTC 模式独立计算，不能混用两种模式的排名。
 
 ### 匹配与后续表现

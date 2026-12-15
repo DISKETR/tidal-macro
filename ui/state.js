@@ -1,3 +1,4 @@
+import {sectorOptions} from './sectors.js'
 import {validDay} from './freshness.js'
 import {bj} from '../lib/events.ts'
 import {common, association} from '../lib/research.ts'
@@ -30,6 +31,7 @@ export function comparisonState(page, focus, query, series) {
   const assets = selected.length ? selected : defaults.filter(valid)
   const hidden = unique((q.get('hidden') || '').split(',').filter(key => assets.includes(key)))
   return {
+    ...(page==='cross' && focus==='sectors' ? sectorOptions(q) : {}),
     ...(page==='replay' && focus==='similar' && q.has('date') ? {matchDate:q.get('date')} : {}),
     ...(page==='replay' && focus==='similar' && q.get('mode')==='btc' ? {btcOnly:true} : {}),
     ...([5,60,240,1440,10080].includes(span) ? {span} : {}),
@@ -52,7 +54,11 @@ export function routeHash(page, focus, state) {
     if (state.hidden.length) q.set('hidden', state.hidden.join(','))
     if (state.window !== 20) q.set('window', state.window)
     if (state.lag) q.set('lag', state.lag)
-    if (page==='replay' && focus==='similar') {
+    if (page==='cross' && focus==='sectors') {
+      if (state.group) q.set('group',state.group)
+      if (state.basis) q.set('basis',state.basis)
+      if (state.sessions) q.set('sessions',state.sessions)
+    } else if (page==='replay' && focus==='similar') {
       if (state.matchDate!=null) q.set('date',state.matchDate)
       if (state.btcOnly) q.set('mode','btc')
     } else if (['graph','replay','calendar'].includes(page)) {
@@ -96,18 +102,19 @@ export function createRouter(React, pages) {
     }, [])
     function update(patch) {
       const next = {...selection, ...patch}
-      const asset = page === 'cross' ? visibleAssets(next)[1] || '' : focus
+      const asset = page === 'cross' && focus!=='sectors' ? visibleAssets(next)[1] || '' : focus
       const hash = routeHash(page, asset, next)
       history.replaceState(history.state, '', hash)
       setRoute(readRoute(hash))
     }
     function navigate(target, id = '', patch) {
       let next = query || page === 'cross' || target === 'cross' ? selection : null
-      if (target === 'cross' && id && !patch) {
+      const sectors=target==='cross' && id==='sectors'
+      if (target === 'cross' && !sectors && id && !patch) {
         next = {...selection, assets: ['btc', id === 'btc' ? 'nasdaq' : id], hidden: [], through: null}
       }
       if (patch) next = {...selection, ...patch}
-      if (target === 'cross') id = visibleAssets(next)[1] || ''
+      if (target === 'cross' && !sectors) id = visibleAssets(next)[1] || ''
       const hash = routeHash(target, id, next)
       if (location.hash !== hash) location.hash = hash
       setRoute(readRoute(hash))

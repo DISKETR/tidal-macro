@@ -1,10 +1,10 @@
-import {day, newYork, closeMinutes, weekday, previousWeekday, utcDate, validDay} from './freshness.js'
+import {day, previousWeekday, utcDate, validDay} from './freshness.js'
+import {dailyPrices} from './closed.js'
 import {pct as move} from '../lib/research.ts'
 
 export const horizons = [1,7,30]
 const lookback = 7
 const separation = lookback + Math.max(...horizons) + 1
-const instruments = {btc:'BTC-USD', vix:'^VIX', nasdaq:'^IXIC'}
 // Caps are in percentage points, except for the VIX level (index points).
 export const factors = [
   {name:'BTC 1 日', cap:3},
@@ -13,41 +13,6 @@ export const factors = [
   {name:'VIX', cap:8, points:true},
   {name:'纳指单期', cap:2},
 ]
-const stamp = value => typeof value==='string' && validDay(value.slice(0,10)) &&
-  /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(value) ? Date.parse(value) : NaN
-
-// The last row can still be live. An old intraday quote does not become a
-// close by waiting. Bound the input by its own timestamps, never by the
-// existence, price or quality of a subsequent row.
-export function dailyPrices(key, series, end) {
-  const symbol=instruments[key]
-  const prices=new Map()
-  const url='https://finance.yahoo.com/quote/'+encodeURIComponent(symbol)+'/'
-  const info={key,symbol,url,prices}
-  if (!series || series.derived || series.source!=='Yahoo Finance · '+symbol ||
-    series.frequency!=='日线' || series.unit!==(key==='btc'?'USD':'点') ||
-    series.url!==url || !Array.isArray(series.points)) return {...info,issue:'来源或口径缺失'}
-  if (series.cached) return {...info,issue:'快照沿用缓存'}
-  const limit=Math.min(end,stamp(series.asOf),stamp(series.retrievedAt),stamp(series.snapshotAt))
-  if (!Number.isFinite(limit)) return {...info,issue:'时点未核实'}
-  let last=utcDate(limit-day)
-  if (key!=='btc') {
-    const {date,minutes}=newYork(limit)
-    last=minutes>=closeMinutes[key] ? date : previousWeekday(date)
-  }
-  const seen=new Set()
-  for (const row of series.points) {
-    if (!Array.isArray(row)) continue
-    const [date,value]=row
-    if (typeof date!=='string' || !validDay(date) || date>last || (key!=='btc' && !weekday(date))) continue
-    const t=Date.parse(date)
-    if (seen.has(t) || !Number.isFinite(value) || value<=0) prices.delete(t)
-    else prices.set(t,value)
-    seen.add(t)
-  }
-  return {...info,last,asOf:series.asOf,retrieved:series.retrievedAt}
-}
-
 const mean = xs => xs.reduce((sum,x)=>sum+x,0)/xs.length
 
 // Each raw vector depends only on dates t-7 through t. A missing close

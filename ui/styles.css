@@ -150,3 +150,74 @@
 .hypPath button { min-height:32px; text-decoration:underline; text-underline-offset:3px }
 .casePage .picked { color:var(--teal) }
 .casePage .audit li:focus { outline:2px solid var(--teal); outline-offset:2px }
+
+/* Historical comparisons */
+.matches { display:grid; gap:16px; font-variant-numeric:tabular-nums; min-width:0 }
+.matches .panel { min-width:0; margin:0; overflow-wrap:anywhere }
+.matches .row, .matchLinks { flex-wrap:wrap; gap:8px }
+.matches .textlink, .matchLinks button { min-height:34px; white-space:normal }
+.matchQuery { border-top:2px solid var(--teal); background:linear-gradient(110deg,#11262b,var(--panel) 65%) }
+.matchFilters, .matchFilters form, .matchFilters label { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px }
+.matchFilters form, .matchFilters label { font-size:14px; min-width:0 }
+.matchFilters input { color-scheme:dark; max-width:100%; min-height:34px; padding:5px 10px; color:#e4f0fd; border:1px solid #375565; background:#10202c; border-radius:6px }
+.matchAnchor { margin:16px 0 0; display:flex; gap:6px 18px; flex-wrap:wrap; align-items:baseline }
+.matchAnchor span { font-size:16px }
+.matchAnchor b { color:var(--teal); font-size:20px }
+.matches .matchWarning { color:#f1c47e }
+.matchFacts, .returnGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(132px,1fr)); gap:12px; margin:14px 0 }
+.matchFacts>div { border-left:2px solid #365467; padding-left:12px }
+.matchFacts b { display:block; font-size:18px; margin-top:3px }
+.matchCounts, .matchMethod, .matchDetail { color:#b6c8db; line-height:1.75 }
+.matchCounts b, .matchMethod summary { color:var(--teal) }
+.matchMethod summary { cursor:pointer }
+.matchMethod ol { padding-left:1.4em }
+.matchMethod li { padding:4px 0 }
+.matchSources { padding:0; list-style:none }
+.matchSources li { display:grid; grid-template-columns:1fr 1.3fr 1.7fr; gap:4px 14px; border-bottom:1px solid var(--line); align-items:center }
+.returnGrid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px }
+.returnGrid>div { border-top:1px solid var(--line); padding-top:14px }
+.returnGrid .row { justify-content:space-between }
+.matchMedian { color:var(--mt); font-size:13px; margin-top:8px }
+.matchMedian strong { font-size:23px; margin-right:6px }
+.returnPlot { display:grid; height:76px; align-content:space-evenly; background:linear-gradient(to right,transparent calc(50% - .5px),#62748a calc(50% - .5px),#62748a calc(50% + .5px),transparent calc(50% + .5px)); margin:12px 0 }
+.returnPlot div { position:relative; height:5px }
+.returnPlot i { position:absolute; min-width:2px; height:100%; border-radius:2px }
+.returnGrid dl { display:grid; margin:0; grid-template-columns:auto 1fr; gap:6px 8px; font-size:14px }
+.returnGrid dt { color:var(--mt) }
+.returnGrid dd { margin:0; text-align:right }
+.matchRow { border-top:1px solid var(--line) }
+.matchRow summary { display:grid; grid-template-columns:136px 1fr minmax(250px,.95fr) 40px; gap:12px; cursor:pointer; padding:15px 0; align-items:center; color:#e2edf9 }
+.matchRow summary::-webkit-details-marker { display:none }
+.matchRow summary:hover, .matchRow[open] summary { background:#132533 }
+.matchRow summary .textlink { display:flex; align-items:center }
+.matchStamp b { font-size:16px }
+.matchStamp em { display:block; font-style:normal; color:var(--teal) }
+.matchReason span, .matchMoves b { display:block }
+.matchReason span+span { color:#c8d4e5 }
+.matchMoves { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px }
+.matchMoves span { text-align:center }
+.matchDetail { padding:1px 12px 12px; background:#10212d }
+.gapList { list-style:none; padding:0 }
+.gapList li { border-top:1px solid var(--line); display:grid; grid-template-columns:1fr 2fr 1.45fr 2fr; gap:2px 12px; padding:8px 0 }
+.gapList b { color:#e1eff8 }
+@media(max-width:1120px) {
+  .matchRow summary { grid-template-columns:1fr 1.8fr }
+  .matchMoves { grid-column:1/-1; grid-row:2 }
+  .matchRow summary .textlink { min-height:0; grid-column:1/-1; justify-content:center }
+  .gapList li { grid-template-columns:1fr 1.5fr }
+}
+@media(max-width:890px) {
+  .returnGrid, .matchSources li { grid-template-columns:1fr }
+}
+@media(max-width:600px) {
+  .gapList li, .matchRow summary { grid-template-columns:1fr }
+  .matchMoves { grid-row:auto }
+  .matchStamp { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px }
+  .matchFacts { grid-template-columns:1fr 1fr }
+  .matchFacts>div { padding-left:7px }
+  .matchFacts b { font-size:16px }
+  .matchFilters form, .matchFilters label { gap:6px 14px }
+  .matchFilters label { flex-basis:100% }
+  .matchDetail { padding:1px 8px 12px }
+  .matchRow summary { gap:8px }
+}

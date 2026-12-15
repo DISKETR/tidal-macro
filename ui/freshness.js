@@ -16,7 +16,7 @@ export function previousWeekday(date) {
   return utcDate(cursor)
 }
 
-function newYork(time) {
+export function newYork(time) {
   const parts = Object.fromEntries(ny.formatToParts(time).map(p=>[p.type,p.value]))
   return {date: [parts.year,parts.month,parts.day].join('-'), minutes:Number(parts.hour)*60 + Number(parts.minute)}
 }
@@ -34,7 +34,7 @@ export const bjTime = stamp => timed(stamp) ? bj(stamp,true) : '时刻未收录'
 
 const sessionKeys = ['nasdaq','spx','vix','us10y','us2y','real']
 // New York regular-session thresholds. VIX dissemination runs 15 minutes longer.
-const closeMinutes = {nasdaq:16*60, spx:16*60, vix:16*60+15}
+export const closeMinutes = {nasdaq:16*60, spx:16*60, vix:16*60+15}
 
 // Keep the period, source quote and retrieval timestamps independent. A
 // successful fetch must never promote an older observation to today's value.

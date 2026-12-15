@@ -30,6 +30,8 @@ export function comparisonState(page, focus, query, series) {
   const assets = selected.length ? selected : defaults.filter(valid)
   const hidden = unique((q.get('hidden') || '').split(',').filter(key => assets.includes(key)))
   return {
+    ...(page==='replay' && focus==='similar' && q.has('date') ? {matchDate:q.get('date')} : {}),
+    ...(page==='replay' && focus==='similar' && q.get('mode')==='btc' ? {btcOnly:true} : {}),
     ...([5,60,240,1440,10080].includes(span) ? {span} : {}),
     ...(q.get('hypothesis')==='lower' ? {lower:true} : {}),
     ...(validDay(through) ? {through} : {}),
@@ -50,7 +52,10 @@ export function routeHash(page, focus, state) {
     if (state.hidden.length) q.set('hidden', state.hidden.join(','))
     if (state.window !== 20) q.set('window', state.window)
     if (state.lag) q.set('lag', state.lag)
-    if (['graph','replay','calendar'].includes(page)) {
+    if (page==='replay' && focus==='similar') {
+      if (state.matchDate!=null) q.set('date',state.matchDate)
+      if (state.btcOnly) q.set('mode','btc')
+    } else if (['graph','replay','calendar'].includes(page)) {
       if (state.span) q.set('span',state.span)
       if (state.lower) q.set('hypothesis','lower')
     }

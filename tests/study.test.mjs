@@ -21,8 +21,8 @@ test('public study uses the reviewed author and three exact first-party post lin
     ['BTC','https://www.binance.com/zh-CN/square/post/999495']
   ])
   assert.match(cases[0].summary,/做多 WLD.*止损/)
-  assert.match(cases[1].summary,/合约上线前买入现货.*没有说明.*合约方向/)
-  assert.doesNotMatch(cases[1].summary,/做多|做空/)
+  assert.equal(cases[1].summary,'作者在正文中说，自己在 DYM 合约上线前买入现货。')
+  assert.match(cases[1].exercise.answer,/合约是否成交、方向如何，都需要单独的证据/)
   assert.match(cases[2].summary,/挂了单.*价格提醒/)
 })
 

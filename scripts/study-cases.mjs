@@ -6,7 +6,7 @@ const square='https://www.binance.com/zh-CN/square/'
 const profile=square+'profile/Square-Creator-4e7146870'
 const reviewed=[
   ['WLD','1073744','1da5c841d1cf96fe2a09c96312f159c7782c181bc533350bb0e6b23ff3a2ea28'],
-  ['DYM','3826226637378','3c1877f3e3e50f7d6a674bf20a7889171e3385b17d01f4825862138c7f4d8034'],
+  ['DYM','3826226637378','72a28f1be718ce79d1c0962b25c116fc1d1bca52cd4895f8290a92e4d0e6ec2d'],
   ['BTC','999495','ad74d6666b09513e7584707b45a982c03674d7071a39dd7d9e62df5beaac3abf']
 ]
 

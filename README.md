@@ -35,7 +35,7 @@ npm run test:browser
 从“交易学习”的“熬鹰案例”进入，也可直达 `#learn/cases`。三则练习来自[币安广场 Allincrypto 主页](https://www.binance.com/zh-CN/square/profile/Square-Creator-4e7146870)列出的原帖。名称沿用主页自称，未核实账号背后的身份。本人公开自述，不是已独立核验的成交。
 
 - [WLD](https://www.binance.com/zh-CN/square/post/1073744) 把止损动作与对入场依据的评价分开。
-- [DYM](https://www.binance.com/zh-CN/square/post/3826226637378) 区分现货买入与未说明的合约方向。
+- [DYM](https://www.binance.com/zh-CN/square/post/3826226637378) 区分正文中提到的现货买入与合约交易，不能从前者推断后者的方向。
 - [BTC](https://www.binance.com/zh-CN/square/post/999495) 区分挂单、价格提醒与订单成交。
 
 原帖摘要、本站练习与参考解析分开显示。点链接才打开外站，案例没有嵌入媒体或交易记录。阅读与展开解析不写入学习进度。原有课程、观察清单和研究笔记继续使用当前浏览器的本地存储。

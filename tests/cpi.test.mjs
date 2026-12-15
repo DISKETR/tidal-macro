@@ -3,6 +3,7 @@ import test from 'node:test'
 import {readFileSync} from 'node:fs'
 import {events, bj} from '../lib/events.ts'
 import evidence from '../content/cpi-evidence.json' with {type:'json'}
+import {candleSeries,intervalText,markerGroups,markerTime,measure} from '../ui/candles.js'
 import {cpiAudit, marketWindow, chartRows, priorFacts, releaseFacts, verdict, windows} from '../ui/cpi.js'
 
 const html=readFileSync('public/index.html','utf8')
@@ -13,6 +14,88 @@ const us=event('us22')
 const now=Date.parse('2026-12-15T04:35Z')
 const anchor=Date.parse(us.iso)
 const read=(record=replay.us22,manifest=evidence,when=now)=>cpiAudit(us,record,5,when,false,manifest)
+
+test('visible candles keep their archived widths and never depend on future prices or endpoints',()=>{
+  for (const [id,record] of Object.entries(replay)) {
+    const e=event(id), at=Date.parse(e.iso)
+    for (const [n,width] of [[5,1],[60,5],[240,15],[1440,120],[10080,504]]) {
+      const before=candleSeries(e,record,n,now,false)
+      assert.equal(before.length,20)
+      assert.equal(before[0].start,at-20*width*60000)
+      assert.equal(before.at(-1).end,at)
+      const open=candleSeries(e,record,n,now,true)
+      const count=Math.min(record.marks[n].candles.length,20+Math.floor(n/width))
+      assert.equal(open.length,count,id+' '+n)
+      assert.deepEqual(open.slice(0,20),before)
+      assert(open.every(b=>b.end-b.start===width*60000 && b.end<=at+n*60000))
+      const changed=structuredClone(record)
+      changed.marks[n].to=null
+      changed.marks[n].candles=changed.marks[n].candles.filter(([offset])=>offset<0)
+      assert.deepEqual(candleSeries(e,changed,n,now,false),before)
+      assert.deepEqual(markerGroups(events,[],id,before,false),[])
+    }
+  }
+})
+
+test('measure the selected closes and exclude the unfinished minute even after reveal',()=>{
+  const bars=candleSeries(us,replay.us22,5,now,true)
+  assert.equal(intervalText(bars[19]),'2022-09-13 20:29 至 20:30')
+  assert.equal(intervalText(bars[24]),'2022-09-13 20:34 至 20:35')
+  assert.equal(measure(bars.slice(19)).toFixed(2),'-3.52')
+  assert.equal(measure(bars.slice(18)).toFixed(2),'-3.54')
+  assert.deepEqual(candleSeries(us,replay.us22,5,anchor+299999,true),bars.slice(0,-1))
+  assert.deepEqual(candleSeries(us,replay.us22,5,anchor+300000,true),bars)
+  assert(Number.isNaN(measure(bars.slice(0,1))))
+  assert(Number.isNaN(measure([bars[0],bars[2]])))
+  assert(Number.isNaN(measure([bars[0],{...bars[1],close:0}])))
+  const late=candleSeries(event('nov26'),replay.nov26,10080,now,true)
+  assert.equal(late.length,24)
+  assert.equal(intervalText(late.at(-1)),'2026-12-11 22:42 至 2026-12-12 07:06')
+  assert(Number.isFinite(measure(late)))
+  assert.equal(marketWindow(event('nov26'),replay.nov26,10080,now,true).to,undefined)
+})
+
+test('gaps, duplicates, invalid OHLC, inconsistent endpoints and missing archives cannot create a return',()=>{
+  for (const damage of [
+    m=>m.candles.shift(), m=>m.candles.splice(24,1), m=>{m.candles[24][2]=null},
+    m=>m.candles.splice(1,1), m=>m.candles.splice(4,0,m.candles[4]),
+    m=>{m.candles[3][0]=-2.5}, m=>{m.candles[1][2]=null}, m=>{m.candles[2][3]=m.candles[2][4]+1},
+    m=>{m.candles[19][2]-=0.01}, m=>{m.candles[24][2]+=0.01}, m=>{m.to=null},
+  ]) {
+    const record=structuredClone(replay.us22)
+    damage(record.marks[5])
+    assert.deepEqual(candleSeries(us,record,5,now,true),[])
+  }
+  const damaged=structuredClone(evidence)
+  delete damaged.archives['BTCUSDT-1m-2026-12-09']
+  assert.deepEqual(candleSeries(event('nov26'),replay.nov26,10080,now,true,damaged),[])
+  const ambiguous={...event('cut24'),iso:'2024-09-18T18:00'}
+  assert.deepEqual(candleSeries(ambiguous,{...replay.cut24,iso:ambiguous.iso},5,now,true),[])
+})
+
+test('cluster only visible events and retain every time and source, including coincident schedule entries',()=>{
+  const bars=candleSeries(us,replay.us22,5,now,true)
+  const scheduled=(iso,source,url='https://example.org/'+source)=>({iso,title:'schedule',source,url})
+  const extra=[
+    scheduled('2022-09-13T20:30:30.125+08:00','later'),
+    scheduled('2022-09-13T12:35Z','exclusive'),scheduled('2022-09-13T12:09Z','too early'),
+    scheduled('2022-09-13T12:30','ambiguous'),scheduled('2022-09-13T12:10Z','first'),
+    scheduled('2022-09-13T12:30Z','second','javascript:invalid'),
+    scheduled('2022-09-13T08:30:00.000-04:00','third'),
+  ]
+  const groups=markerGroups(events,extra,us.id,bars,true)
+  assert.deepEqual(groups.map(g=>[g.label,g.slot]),[['1',0],['事件',20]])
+  const rows=groups.flatMap(g=>g.items)
+  assert.deepEqual(rows.map(r=>r.source),['first','BLS','second','third','later'])
+  assert.deepEqual(rows.map(r=>r.url),[extra[4].url,us.url,null,extra[6].url,extra[0].url])
+  assert.equal(rows.at(-1).stamp,anchor+30125)
+  assert.equal(markerTime(rows.at(-1).stamp),'2022-09-13 20:30:30.125')
+  assert.deepEqual(markerGroups(events,extra,us.id,bars.slice(1,20),true),[])
+  assert.deepEqual(markerGroups(events,extra,us.id,bars,false),[])
+  const dense=candleSeries(event('nov26'),replay.nov26,10080,now,true)
+  const [group]=markerGroups(events,[],'nov26',dense,true)
+  assert.deepEqual(group.items.map(r=>r.url),[event('dec26').url,event('nov26').url])
+})
 
 test('the 2022 release uses a prior survey and separates YoY change from surprise',()=>{
   assert.equal(bj(us.iso),'2022-09-13 20:30')

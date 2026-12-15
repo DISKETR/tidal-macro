@@ -1,7 +1,9 @@
 import {fmt} from '../lib/research.ts'
-import {chartWindow,detailAxes} from './chartWindow.js'
+import {createChartRange} from './chartRange.jsx'
+import {detailAxes} from './chartWindow.js'
 
 export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
+  const {useRange,RangeButtons,RangeInputs}=createChartRange(React)
   function Modal({name,kind,close,children}) {
     const ref=React.useRef(null)
     React.useLayoutEffect(()=>{
@@ -47,13 +49,9 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
 
   function ChartDialog({data,close}) {
     const {dates,values,labels,colors,mixed,marks}=data
-    const {length}=dates
-    const [[start,end],setWindow]=React.useState([0,length-1])
-    const count=end-start+1
-    const change=(action,index)=>setWindow(prev=>chartWindow(prev,length,action,index))
+    const range=useRange(dates.length)
+    const {start,end}=range
     const reading=value=>Number.isFinite(value) ? fmt(value,mixed?3:4)+(mixed?'σ':'%') : '缺测'
-    const adjust=(action,text,disabled)=><button aria-disabled={disabled}
-      onClick={()=>{if (!disabled) change(action)}}>{text}</button>
     return <Modal kind="chartDialog" name="多资产联动大图" close={close}>
       <section className="chartSheet">
         <div className="chartHeading">
@@ -62,24 +60,12 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
         </div>
         <p className="chartOrigin">{mixed ? '标准分 · 按原区间计算' : '累计涨跌幅 · 基准日 '+dates[0]}
           {marks && ' · 大图省略事件线'}</p>
-        <div className="chartControls">
-          {adjust('in','放大',count===2)}
-          {adjust('out','缩小',count===length)}
-          {adjust('earlier','前移',start===0)}
-          {adjust('later','后移',end===length-1)}
-          {adjust('reset','复位',count===length)}
-        </div>
-        <p className="chartPeriod" role="status">{dates[start]} 至 {dates[end]} · {count} 个观测日</p>
+        <RangeButtons {...range}/>
+        <p className="chartPeriod" role="status">{dates[start]} 至 {dates[end]} · {end-start+1} 个观测日</p>
         <Chart values={values.map(row=>row.slice(start,end+1))} dates={dates.slice(start,end+1)}
           colors={colors} labels={labels} axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={reading}
           h="clamp(220px,100dvh - 232px,740px)"/>
-        <div className="chartBounds">
-          {['start','end'].map((action,i)=><label key={action}>
-            {i?'终点':'起点'}
-            <input type="range" min={0} max={length-1} value={i?end:start}
-              aria-valuetext={dates[i?end:start]} onChange={e=>change(action,Number(e.target.value))}/>
-          </label>)}
-        </div>
+        <RangeInputs {...range} labels={dates}/>
         <table>
           <thead><tr><th scope="col">图上读数</th><th scope="col">起点<time>{dates[start]}</time></th>
             <th scope="col">终点<time>{dates[end]}</time></th></tr></thead>

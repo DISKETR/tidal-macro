@@ -184,6 +184,28 @@ export async function checkTouch(browser,base,market,reports,clock) {
     assert.equal(await archive.inputValue(),reports.at(-1).day)
     await archive.selectOption(reports[0].day)
     assert.equal(await archive.inputValue(),reports[0].day)
+    // A refresh can leave only one observation while a frozen chart is open.
+    // The trigger disappears, so restore focus to the selected period instead.
+    const sparse=structuredClone(market)
+    sparse.asOf=new Date(Date.parse(market.asOf)+60000).toISOString()
+    sparse.series.btc.points=sparse.series.btc.points.slice(-1)
+    let release
+    const pending=new Promise(resolve=>{release=resolve})
+    await page.route(base+'store/market.json',async route=>{
+      await pending
+      await route.fulfill({json:sparse})
+    })
+    await page.goto(base+'#cross?days=30&assets=btc')
+    await page.reload()
+    await expand.tap()
+    await chart.waitFor()
+    release()
+    await page.locator('.compare .empty').waitFor()
+    assert.equal(await page.locator('.expandChart').count(),0)
+    await page.keyboard.press('Escape')
+    await chart.waitFor({state:'hidden'})
+    await page.waitForSelector('.compare .seg button:focus')
+    await focused(button('1月',page.locator('.compare')))
     assert.deepEqual(errors,[])
     console.log(browser.browserType().name()+' 320×568/480 OK · search, focus, zoom, endpoints, keyboard, touch, hidden assets, report archive')
   } finally {

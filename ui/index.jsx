@@ -4,6 +4,7 @@ import {reviewStory} from '../lib/news.js'
 import {bj} from '../lib/events.ts'
 import {readMarketSeries} from './market.js'
 import {createHome} from './home.jsx'
+import {observeGoldDollar,currentGoldDollar,interruptGoldDollar} from './goldDollar.js'
 import {createRouter, replayAxis} from './state.js'
 import {createDialogs} from './dialogs.jsx'
 import {createComparison} from './comparison.jsx'
@@ -16,7 +17,70 @@ export {events} from '../lib/events.ts'
 export function createViews(api) {
   const {React, pages} = api
   const {Brief,Cards,Factors} = createHome(api)
-  const useMarketSeries = snapshot => React.useMemo(()=>readMarketSeries(snapshot),[snapshot])
+  const offline=()=>location.protocol==='file:' || navigator.onLine===false
+  function useMarketSeries(snapshot) {
+    const [view,save]=React.useState(null)
+    const generation=React.useRef(0)
+    // Responses from a request begun before an interruption may arrive
+    // after a successful retry. Discard them before committing any data.
+    function beginSync() {
+      const id=generation.current
+      return ()=>id===generation.current
+    }
+    const setLocal=React.useCallback(failed=>{
+      const local=failed || offline()
+      if (local) generation.current++
+      const now=Date.now()
+      save(old=>{
+        if (local) return {...old,local,goldWindow:interruptGoldDollar(old.goldWindow,old.series,now)}
+        if (!old.local) return old
+        return {...old,local,goldWindow:{...old.goldWindow,reason:'同步已恢复，等待两项新报价'}}
+      })
+    },[])
+
+    // Keep the observation clock at the app level, including on other routes.
+    // Apply a pause or expiry before painting the market and its alert count.
+    const now=Date.now(), tick=performance.now()
+    const changed=view?.snapshot!==snapshot
+    const series=changed ? readMarketSeries(snapshot) : view.series
+    const local=view?.local || offline()
+    let goldWindow=currentGoldDollar(view?.goldWindow,now,tick)
+    if (local && (changed || !view?.local)) goldWindow=interruptGoldDollar(goldWindow,series,now)
+    else if (changed) goldWindow=observeGoldDollar(goldWindow,series,now,tick)
+    if (changed || view.goldWindow!==goldWindow || view.local!==local)
+      save({snapshot,series,local,goldWindow})
+
+    React.useEffect(()=>{
+      const lost=()=>setLocal(true)
+      window.addEventListener('offline',lost)
+      return ()=>window.removeEventListener('offline',lost)
+    },[setLocal])
+
+    const {until,deadline}=goldWindow
+    React.useEffect(()=>{
+      if (!until) return
+      let timer
+      function check() {
+        clearTimeout(timer)
+        const wall=Date.now(), elapsed=performance.now()
+        const remaining=Math.min(until-wall,deadline-elapsed)
+        if (remaining>0) timer=setTimeout(check,Math.ceil(remaining))
+        save(old=>{
+          const next=currentGoldDollar(old.goldWindow,wall,elapsed)
+          return next===old.goldWindow ? old : {...old,goldWindow:next}
+        })
+      }
+      check()
+      document.addEventListener('visibilitychange',check)
+      window.addEventListener('pageshow',check)
+      return ()=>{
+        clearTimeout(timer)
+        document.removeEventListener('visibilitychange',check)
+        window.removeEventListener('pageshow',check)
+      }
+    },[until,deadline])
+    return {series,goldWindow,local,setLocal,beginSync}
+  }
   const useRoute = createRouter(React, pages)
   const {Search,ChartDialog} = createDialogs(api)
   const Comparison = createComparison({...api,ChartDialog})

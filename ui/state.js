@@ -119,7 +119,7 @@ export function createRouter(React, pages) {
       if (location.hash !== hash) location.hash = hash
       setRoute(readRoute(hash))
     }
-    return {page, focus, selection, update, navigate}
+    return {page, focus, selection, query, update, navigate}
   }
 }
 

@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {chromium,webkit} from 'playwright'
 import {checkTouch} from './touch.browser.mjs'
+import {checkEvidence} from './evidence.browser.mjs'
 import {checkReplayControls} from './replay.browser.mjs'
 import {site} from './site.mjs'
 import {checkDashboard,checkBoardFallbacks} from './dashboard.browser.mjs'
@@ -82,6 +83,7 @@ try {
   const base='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
   await checkTouch(browser,base,market,reports,clock)
   await checkReplayControls(browser,base,clock)
+  await checkEvidence(browser,base,market,reports,clock)
   if (!snapshot && !touchOnly) {
     await checkFirstRender(browser,base)
     await checkBoardFallbacks(browser,base,market,clock)
@@ -110,7 +112,7 @@ try {
       const bad=await page.evaluate(()=>{
         const over=[]
         if(document.documentElement.scrollWidth>innerWidth+1) over.push('document '+document.documentElement.scrollWidth)
-        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.sectors,.sectorGroups button,.sectorRows article,.sectorSources li,.sectorChoices,.sectorCursor,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent,.conditions,.conditions *,.dashboard,.dashboard *')) {
+        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.rp-asof,.rp-quotes>*,.evidence,.evidence dd,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.sectors,.sectorGroups button,.sectorRows article,.sectorSources li,.sectorChoices,.sectorCursor,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent,.conditions,.conditions *,.dashboard,.dashboard *')) {
           if(el.clientWidth && el.scrollWidth>el.clientWidth+2) over.push(el.className+': '+el.scrollWidth+'/'+el.clientWidth)
         }
         return over
@@ -187,6 +189,8 @@ try {
     await brief.locator('.provenance summary').click()
     await brief.locator('.observation[data-series=nasdaq]').click()
     await page.waitForURL(/#asset\/nasdaq/)
+    await page.locator('.evidence dl').waitFor()
+    await layout('homepage observation')
     await page.goBack()
     await brief.waitFor()
     const matches=observations(series,clock).filter(r=>r.hit)
@@ -372,7 +376,14 @@ try {
     await button('导出 Markdown').click()
     const md=readFileSync(await (await download).path(),'utf8')
     assert(md.includes(report.day))
+    assert(md.includes('来源页可能已更新') && md.includes(report.metrics[0].value))
     if(!snapshot) assert(md.includes('公司清盘') && md.includes('合约强平'))
+    await page.locator('#quote-0').click()
+    const stored=page.locator('.daily-report .evidence')
+    assert((await stored.innerText()).includes(report.metrics[0].value))
+    await layout('archived quote')
+    await page.goBack()
+    await page.locator('.rp-quotes').waitFor()
 
     await nav('经济日历')
     const agenda=page.locator('.agenda')
@@ -646,7 +657,7 @@ try {
       await page.goto(base+'#home')
     }
     await page.close()
-    console.log(width+'px OK · home, dashboard/order/pins/preferences, conditions/keyboard/gaps, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, CPI graph/notes/hidden results, historical analogs/sparse dates/gaps, sectors/splits/cursor')
+    console.log(width+'px OK · home, dashboard/order/pins/preferences, conditions/keyboard/gaps, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export/evidence, calendar, replay ×10, CPI graph/notes/hidden results, historical analogs/sparse dates/gaps, sectors/splits/cursor')
   }
 } finally {
   await browser?.close()

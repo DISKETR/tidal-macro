@@ -1,3 +1,4 @@
+import {revealFocus} from './focus.js'
 import {createSimilar} from './similar.jsx'
 import {bj} from '../lib/events.ts'
 import {pct,signed} from '../lib/research.ts'
@@ -12,28 +13,6 @@ const pickerTitle=e=>e.id==='etp24' ? 'BTC ETP 首日' : e.id==='tariff' ? '关�
 const resultClass = status => status==='符合' ? 'pos' : status==='背离' ? 'neg' : 'pending'
 const readNote = key => {
   try { return localStorage.getItem(key) || '' } catch { return '' }
-}
-
-// Native Tab scrolling can leave controls behind the sticky bar or clip
-// them inside a scroll container. Preserve the user's focus and tab order.
-function revealCaseFocus(target) {
-  if (target.tabIndex<0 || !target.matches(':focus-visible')) return
-  function reveal() {
-    if (document.activeElement!==target) return
-    const box=target.getBoundingClientRect()
-    const header=target.closest('main')?.querySelector('header.top')?.getBoundingClientRect().bottom ?? 0
-    const viewport=window.visualViewport
-    const top=viewport?.offsetTop ?? 0
-    const bottom=top+(viewport?.height ?? window.innerHeight)
-    const center=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)
-    if (box.top<Math.max(header,top)+6 || box.bottom>bottom-6 || !target.contains(center)) {
-      target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
-    }
-  }
-  reveal()
-  // WebKit can apply another native scroll after the first frame when
-  // tabbing quickly out of the memo. Recheck once, only for the active item.
-  requestAnimationFrame(()=>requestAnimationFrame(reveal))
 }
 
 export function createReplay(api) {
@@ -178,14 +157,14 @@ export function createReplay(api) {
     const disclosure=React.useRef(null)
     // The event list can shift this button without firing another focus event.
     React.useLayoutEffect(()=>{
-      if (disclosure.current===document.activeElement) revealCaseFocus(disclosure.current)
+      if (disclosure.current===document.activeElement) revealFocus(disclosure.current)
     },[opened])
     const audit=opened && cpi && cpiAudit(event,record,minutes,now,lower)
     const topic=event.id==='tariff'?'oi':['hike26','dec26'].includes(event.id)?'hike':event.topic
     const graphId=id=>'cpi:'+id
     const change=id=>go(graph?'graph':'replay',graph?graphId(id):id)
     const next=()=>graph ? go('replay',event.id) : go('graph',cpi?graphId(event.id):topic)
-    return <div className={'casePage'+(graph?' historical graph':'')} onFocus={e=>revealCaseFocus(e.target)}>
+    return <div className={'casePage'+(graph?' historical graph':'')} onFocus={e=>revealFocus(e.target)}>
       <section className="panel caseHeader">
         <div className="row head">
           <h2>{graph ? '历史事件传导图' : '事件回放 · '+(event.id==='tariff' && !opened ? '关税消息与美股盘后观察' : event.title)}</h2>

@@ -1,3 +1,6 @@
+import {evidenceHref,snapshotRecord,sourceUrl} from './evidence.js'
+import {rememberLink,useReturnFocus} from './evidenceView.jsx'
+import {revealFocus} from './focus.js'
 import {bj} from '../lib/events.ts'
 import {fmt, last, signed, change, names} from '../lib/research.ts'
 import {createDashboard} from './dashboardView.jsx'
@@ -28,7 +31,9 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
           return <div key={key} data-series={key}>
             <div>
               <b>{s.name}</b>
-              <a className="textlink" href={s.url} rel="noreferrer" target="_blank">{s.source} ↗</a>
+              {s.source && sourceUrl(s.url)
+                ? <a className="textlink" href={s.url} rel="noreferrer" target="_blank">{s.source} ↗</a>
+                : <small>{s.source || '来源未收录'} · 暂无可靠链接</small>}
             </div>
             <div>
               <span>{status.period} · {status.label}</span>
@@ -47,7 +52,8 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
     </details>
   }
 
-  function Brief({m, now, calendar, go}) {
+  function Brief({m, now, calendar, go, selection}) {
+    useReturnFocus(React,true)
     const next=nextEvent([...events,...calendar],now)
     const {summary,check}=riskContext(m,now)
     const dates=new Set(['nasdaq','vix','real','etf'].map(key=>m[key]?.points.at(-1)?.[0]).filter(Boolean))
@@ -56,12 +62,14 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
       const status=freshness(key,s,now)
       const value=key==='etf' ? signed(last(s),1,' 百万美元') : change(s)
       if(!s?.points.length) return <small>{keyName(key)} · 缺测</small>
-      return <button className="observation" data-series={key} onClick={()=>go('asset',key)}>
-        <span>{keyName(key)}　<b>{value}</b> ↗</span>
-        <small>{status.period} · {status.label}</small>
-      </button>
+      const record=snapshotRecord(key,s,now)
+      const body=<><span>{keyName(key)}　<b>{value}</b>{record && ' ↗'}</span>
+        <small>{status.period} · {status.label}</small></>
+      if (!record) return <div className="observation" data-series={key}>{body}<small>缺少可回溯依据</small></div>
+      return <a className="observation" data-series={key} id={'brief-'+key} data-evidence=""
+        href={evidenceHref('asset',key,selection,record)} onClick={e=>rememberLink(e)}>{body}</a>
     }
-    return <section className="panel brief">
+    return <section className="panel brief" onFocus={e=>revealFocus(e.target)}>
       <div className="head row">
         <h2><LogicIcon/>今日市场研判</h2>
         <small>{bj(now).slice(0,10)} 北京时间{dates.size>1 && ' · 跨日参考'}</small>
@@ -85,6 +93,10 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon}) {
         </div>
       </div>
       <p className="assessment"><b>核验重点</b>　{check} ETF 申赎仅作日终参考，不能推断盘中流向。</p>
+      <div className="briefSources">
+        <small>以上为当前快照自动整理，点选指标可核对观测与来源。</small>
+        <a className="textlink" id="brief-archive" data-evidence="" onClick={e=>rememberLink(e)} href={evidenceHref('report','',selection)}>另查日报存档 ↗</a>
+      </div>
       <Provenance m={m} now={now}/>
     </section>
   }

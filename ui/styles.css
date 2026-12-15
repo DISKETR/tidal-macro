@@ -466,3 +466,43 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
   .matchDetail { padding:1px 8px 12px }
   .matchRow summary { gap:8px }
 }
+
+/* Dated evidence and the archived report reader. */
+.brief a.observation { text-decoration:none; min-height:44px }
+.briefSources { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0 12px }
+.briefSources .textlink,.evidence .textlink,.daily-report .rp-links a,.daily-report .rp-asof .textlink {
+  display:flex; align-items:center; width:fit-content; min-height:44px; font-size:14px; line-height:1.55;
+  max-width:100%; overflow-wrap:anywhere; text-decoration:underline; text-underline-offset:3px
+}
+.evidence { max-width:780px; overflow-wrap:anywhere }
+.evidence h2,.daily-report .rp-content h3 { scroll-margin-top:88px }
+.evidence h2 { line-height:1.5 }
+.evidence p,.evidence dl,.daily-report .rp-guide,.daily-report .rp-notice {
+  color:#c5d5e5; line-height:1.7; margin:12px 0; font-size:14px
+}
+.evidence dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px 18px; padding:14px 0;
+  border-block:1px solid var(--line); font-variant-numeric:tabular-nums }
+.evidence dt { color:var(--mt) }
+.evidence dd { color:var(--text); margin:0 }
+.evidence strong { font-size:17px; color:var(--teal) }
+:is(.brief,.daily-report,.evidence) :is(a,button,select,summary) { scroll-margin-block:84px 10px }
+:is(.brief,.daily-report,.evidence) :is(a,button,select,h2,h3,summary):focus-visible {
+  outline:2px solid var(--teal); outline-offset:2px; border-radius:4px
+}
+.daily-report .rp-quotes a:focus-visible,.daily-report .rp-layout nav button:focus-visible { outline-offset:-3px }
+.daily-report .rp-quotes>div { min-width:0; padding:10px; background:#0d151f; line-height:1.55 }
+.daily-report .rp-quotes>div strong,.daily-report .rp-quotes>div small { display:block }
+.daily-report .rp-quotes>* { overflow-wrap:anywhere }
+.daily-report .rp-quotes a>div { flex-wrap:wrap; gap:2px 6px; font-size:14px }
+.daily-report .rp-quotes a>span,.daily-report .rp-quotes small,
+.daily-report .rp-hint,.daily-report .rp-asof,.daily-report .rp-time { font-size:13px; color:#b7c8da }
+.daily-report .rp-layout nav button { scroll-margin-inline:6px }
+.daily-report .rp-links { gap:0 16px }
+.daily-report .rp-links a[data-evidence] { color:var(--teal) }
+.daily-report .rp-hero>div:first-child:nth-last-child(2) { grid-column:1/-1 }
+@media(max-height:540px) { .daily-report .rp-layout nav { position:static } }
+@media(max-width:410px) {
+  .daily-report .rp-quotes a { padding:9px 7px }
+  .daily-report .rp-quotes a strong { font-size:15px }
+  .evidence dl { gap:8px 10px }
+}

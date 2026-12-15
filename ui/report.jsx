@@ -1,0 +1,185 @@
+import {reviewArchive} from '../lib/news.js'
+import {bj} from '../lib/events.ts'
+import {fmt} from '../lib/research.ts'
+import {bjTime,validDay} from './freshness.js'
+import {stamp} from './closed.js'
+import {evidenceHref,linkedMetric,linkedRelease,reportRecord,selectArchive,sourceUrl,validIssue} from './evidence.js'
+import {rememberLink,useReturnFocus} from './evidenceView.jsx'
+import {revealFocus} from './focus.js'
+
+const number=index=>String(index+1).padStart(2,'0')
+const text=value=>typeof value==='string'?value:''
+const list=value=>Array.isArray(value)?value.filter(x=>x && typeof x==='object'):[]
+
+// Older archives have narrative and links but no way to retrieve the original
+// market feed. Use only their own headlines for legacy read/export corrections.
+function readReports(archive) {
+  return list(archive).filter(r=>validDay(r.day) && r.sections?.length===7 && Array.isArray(r.sections))
+    .map(r=>reviewArchive({...r,theme:text(r.theme),lead:text(r.lead),
+      metrics:list(r.metrics).map(m=>({...m,name:text(m.name),unit:text(m.unit),value:text(m.value),
+        move:text(m.move),url:sourceUrl(m.url)})),
+      sections:r.sections.map(s=>({...s,rows:list(s?.rows).map(row=>({...row,
+        title:text(row.title),body:text(row.body),check:text(row.check),
+        links:list(row.links).filter(link=>text(link.name) && sourceUrl(link.url))
+      }))}))
+    },[])).sort((a,b)=>b.day.localeCompare(a.day))
+}
+
+function chartAvailable(report) {
+  const chart=report.chart
+  const btc=report.metrics.find(m=>m.key==='btc')
+  return reportRecord(report,btc) && Array.isArray(chart) && chart.length>=2 &&
+    chart.every((p,i)=>Array.isArray(p) && validDay(p[0]) && Number.isFinite(p[1]) && p[1]>0 &&
+      (!i || p[0]>chart[i-1][0])) && chart.at(-1)[0]===btc.date && fmt(chart.at(-1)[1])===btc.value
+}
+
+export function createReport(api,{Evidence,ArchiveEvidence}) {
+  const {React,events,replay,reportUrl,embeddedReports,ReportChart,exportReport,
+    ReportIcon,CalendarIcon,DownIcon,DownloadIcon}=api
+
+  function useReports() {
+    const online=/^https?:$/.test(location.protocol)
+    const [state,set]=React.useState(()=>online ? {loading:true,reports:[]} :
+      {reports:readReports(embeddedReports),notice:'本地内嵌存档'})
+    React.useEffect(()=>{
+      if (!online) return
+      let active=true, busy=false
+      async function refresh() {
+        if (busy) return
+        busy=true
+        const controller=new AbortController()
+        const timer=setTimeout(()=>controller.abort(),12000)
+        try {
+          const response=await fetch(reportUrl,{cache:'no-store',signal:controller.signal})
+          const data=response.ok && await response.json()
+          if (!Array.isArray(data?.reports)) throw Error()
+          const reports=readReports(data.reports)
+          if (active) set({reports})
+        } catch {
+          if (active) set(old=>old.loading
+            ? {reports:readReports(embeddedReports),notice:'在线存档读取失败，仅显示内嵌存档'}
+            : {...old,notice:'在线存档刷新失败，保留上次读取的存档'})
+        } finally { clearTimeout(timer); busy=false }
+      }
+      refresh()
+      const interval=setInterval(refresh,300000)
+      return ()=>{active=false;clearInterval(interval)}
+    },[online])
+    return state
+  }
+
+  function Quotes({report,linkProps}) {
+    return <div className="rp-quotes">
+      {report.metrics.map((m,i)=>{
+        const linked=!!reportRecord(report,m)
+        const Tag=linked ? 'a':'div'
+        return <Tag key={i} {...(linked ? linkProps(m,'quote-'+i) : {})}>
+          <span>{m.name || '名称未收录'}{linked && ' ↗'}</span>
+          <strong>{m.value || '未收录'}</strong>
+          <div><b className={m.move.startsWith('-')?'loss':'gain'}>{m.move}</b>
+            <small>{validDay(m.date) ? m.date : '日期未收录'}</small></div>
+          {!linked && <small>{m.source && m.source+' · '}缺少可回溯依据</small>}
+        </Tag>
+      })}
+    </div>
+  }
+
+  function References({report,row,id,linkProps,origin,selection,now}) {
+    if (!row.links.length) return null
+    return <div className="rp-links">
+      {row.links.map((link,i)=>{
+        const metric=linkedMetric(report,row,link)
+        const release=linkedRelease(report,row,link,events,now)
+        const trigger=id+'-'+i
+        if (metric) return <a key={i} {...linkProps(metric,trigger)}>
+          本期 · {metric.name} · {metric.date} ↗</a>
+        return <React.Fragment key={i}>
+          <a href={link.url} target="_blank" rel="noreferrer">
+            {!release && ['推断','事实'].includes(row.kind) && '来源页 · '}{link.name} ↗</a>
+          {release && Object.hasOwn(replay,release.id) &&
+            <a id={trigger} data-evidence="" href={evidenceHref('replay',release.id,selection)}
+              onClick={e=>rememberLink(e,origin)}>独立复盘 · {release.title} · {bj(release.iso)} 北京时间 ↗</a>}
+        </React.Fragment>
+      })}
+    </div>
+  }
+
+  function Contents({report,selection,now,origin}) {
+    const [current,setCurrent]=React.useState(0)
+    const linkProps=(metric,id)=>({
+      href:evidenceHref('report',report.day,selection,reportRecord(report,metric)),
+      id,'data-evidence':'',onClick:event=>rememberLink(event,origin),
+    })
+    function jump(index) {
+      setCurrent(index)
+      const heading=document.querySelector('#rp-block-'+index+' h3')
+      heading.focus({preventScroll:true})
+      heading.scrollIntoView({block:'start',behavior:'instant'})
+    }
+    return <>
+      <header className="rp-hero">
+        <div>
+          <div className="rp-time"><b>{report.mode}</b>　{bjTime(report.created)} 北京时间</div>
+          <h2>{report.theme}</h2>
+          <p><b>推断</b>　{report.lead}</p>
+        </div>
+        {chartAvailable(report) && <ReportChart r={report}/>}
+        <div className="rp-asof">行情批次 {bjTime(report.asOf)}　消息截至 {bjTime(report.newsAsOf)}　{report.note}
+          {validIssue(report) && <a className="textlink" href={origin}>本期链接 · {report.day} ↗</a>}
+        </div>
+      </header>
+      <div className="rp-layout">
+        <nav aria-label="日报目录">{report.sections.map((s,i)=>
+          <button key={i} aria-current={current===i?'location':undefined} onClick={()=>jump(i)}>
+            <span>{number(i)}</span>{s.title}</button>)}</nav>
+        <div className="rp-content">{report.sections.map((section,i)=>
+          <section id={'rp-block-'+i} key={i}>
+            <h3 tabIndex={-1}><span>{number(i)}</span>{section.title}</h3>
+            <div className="rp-hint">{section.hint}</div>
+            {i===0 && <>
+              <p className="rp-guide">点选行情核对本期存档。外部来源页可能已更新，未存档的读数无法回溯。
+                分析和情景是待验证的假设，行情同向不代表因果。</p>
+              {report.metrics.length ? <Quotes report={report} linkProps={linkProps}/> :
+                <p>本期未保存逐项行情。</p>}
+            </>}
+            {section.rows.map((row,j)=><article key={j} className="rp-entry">
+              <h4><span data-kind={row.kind}>{row.kind}</span>{row.title}</h4>
+              <p>{row.body}</p>
+              {row.check && <p className="rp-check">{row.check}</p>}
+              <References {...{report,row,linkProps,origin,selection,now}} id={'ref-'+i+'-'+j}/>
+            </article>)}
+          </section>)}</div>
+      </div>
+    </>
+  }
+
+  return function Report({selection,query,focus:day,go,now}) {
+    const {loading,reports,notice}=useReports()
+    const {report,metric}=selectArchive(reports,day,query)
+    const origin=report && evidenceHref('report',report.day,selection,validIssue(report)?{issued:report.created}:{})
+    useReturnFocus(React,!metric && origin)
+    if (loading) return <p role="status">正在读取日报存档…</p>
+    const canExport=report && !metric && [report.created,report.asOf,report.newsAsOf].every(t=>Number.isFinite(stamp(t)))
+    const download=()=>exportReport({...report,
+      note:(report.note || '')+' 行情数字取自本期存档。来源页可能已更新，外链不保证重现当时读数。'})
+    return <div className="daily-report" onFocus={e=>{
+      if (!e.target.closest('.evidence')) revealFocus(e.target,e.target.closest('.rp-layout nav'))
+    }}>
+      <div className="rp-tools">
+        <span><ReportIcon size={18}/>市场研究日报</span>
+        <label><CalendarIcon size={15}/>
+          <select aria-label="历史日报" value={report?.day || ''} onChange={e=>go('report',e.target.value)}>
+            {!report && <option value="" disabled>选择现有日报</option>}
+            {reports.map((r,i)=><option key={i} value={r.day}>{r.day}</option>)}
+          </select><DownIcon size={14}/>
+        </label>
+        {canExport && <button type="button" onClick={download}><DownloadIcon size={15}/>导出 Markdown</button>}
+      </div>
+      {notice && <p className="rp-notice" role="status">{notice}</p>}
+      {!report ? <Evidence title="这条日报存档不可用" back={evidenceHref('report','',selection)} label="查看现有日报">
+        <p role="status">{validDay(day) && day+' 期'}没有匹配的日期、生成版本或行情依据。每个日期只保留一期，同日重新生成后旧链接可能失效。</p>
+      </Evidence> : metric ? <ArchiveEvidence report={report} metric={metric} back={origin}/> :
+        <Contents key={report.day} {...{report,selection,now,origin}}/>}
+    </div>
+  }
+}

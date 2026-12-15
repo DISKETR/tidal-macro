@@ -8,8 +8,8 @@ export const cpiProfiles: Record<string, {
   us22: {
     iso:'2022-09-13T12:30Z', measure:'美国 CPI-U · 整体同比 · 未季调', prior:'8.5%',
     priorUrl:'https://www.bls.gov/news.release/archives/cpi_08102022.htm',
-    survey:'Comerica 经济周报 · 第 2 页',date:'2022-09-09',
-    surveyUrl:'https://www.comerica.com/content/dam/comerica/en/insights/assets/economic-commentaries/2022/sep-09/Comerica%20Economic%20Weekly%2009.09.22.pdf#page=2',
+    survey:'Scotiabank Economics · The Global Week Ahead · 第 5 页',date:'2022-09-09',
+    surveyUrl:'https://www.scotiabank.com/content/dam/scotiabank/sub-brands/scotiabank-economics/english/documents/the-global-week-ahead/globalweekahead20220909.pdf#page=5',
   },
   cpi26: {
     iso:'2026-11-10T13:30Z', measure:'美国 CPI-U · 整体环比 · 季调', prior:'+0.6%',

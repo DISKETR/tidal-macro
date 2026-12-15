@@ -17,7 +17,11 @@ const read=(record=replay.us22,manifest=evidence,when=now)=>cpiAudit(us,record,5
 test('the 2022 release uses a prior survey and separates YoY change from surprise',()=>{
   assert.equal(bj(us.iso),'2022-09-13 20:30')
   assert.equal(priorFacts(us).profile.date,'2022-09-09')
-  assert.match(us.forecastUrl,/comerica\.com.*09\.09\.22/)
+  assert.equal(us.forecastUrl,'https://www.scotiabank.com/content/dam/scotiabank/sub-brands/scotiabank-economics/english/documents/the-global-week-ahead/globalweekahead20220909.pdf#page=5')
+  assert.equal(priorFacts(us).profile.survey,'Scotiabank Economics · The Global Week Ahead · 第 5 页')
+  assert.equal(priorFacts(us).forecast,'8.1%')
+  assert.equal(priorFacts(us).profile.prior,'8.5%')
+  assert.deepEqual(read().cards[0].links[0],[priorFacts(us).profile.survey,us.forecastUrl])
   assert.equal(releaseFacts(us,anchor-1),null)
   assert.equal(priorFacts(us,Date.parse('2022-09-08')).forecast,null)
   assert.deepEqual(releaseFacts(us,anchor),{result:'8.3%',priorChange:-0.2,surprise:0.2})

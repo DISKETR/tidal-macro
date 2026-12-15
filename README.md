@@ -40,10 +40,11 @@ npm run test:browser
 
 | 公布时间（北京） | 统计口径 | 事前预期快照 | 公布原文 |
 | --- | --- | --- | --- |
-| 2022-09-13 20:30 | 8 月 CPI-U 整体同比，未季调 | [Comerica，9 月 9 日第 2 页](https://www.comerica.com/content/dam/comerica/en/insights/assets/economic-commentaries/2022/sep-09/Comerica%20Economic%20Weekly%2009.09.22.pdf#page=2) | [BLS](https://www.bls.gov/news.release/archives/cpi_09132022.htm) |
+| 2022-09-13 20:30 | 8 月 CPI-U 整体同比，未季调 | [Scotiabank Economics《The Global Week Ahead》，9 月 9 日第 5 页](https://www.scotiabank.com/content/dam/scotiabank/sub-brands/scotiabank-economics/english/documents/the-global-week-ahead/globalweekahead20220909.pdf#page=5) | [BLS](https://www.bls.gov/news.release/archives/cpi_09132022.htm) |
 | 2026-11-10 21:30 | 10 月 CPI-U 整体环比，季调 | [TD Economics，11 月 6 日第 4 页](https://economics.td.com/domains/economics.td.com/documents/reports/bottom-line/USBottomLine_20261106.pdf#page=4) | [BLS](https://www.bls.gov/news.release/archives/cpi_11102026.htm) |
 | 2026-12-10 21:30 | 11 月 CPI-U 整体环比，季调 | [First Trust，12 月 7 日第 1 页](https://www.ftportfolios.com/Commentary/Insights/2026/12/7/week-ended-december-4%2C-2026#page=1) | [BLS](https://www.bls.gov/news.release/archives/cpi_12102026.htm) |
 
+- 2022 年预期取自周报第 5 页（页脚 A1）美国 09/13 08:30 的 CPI (y/y) Aug 行。Consensus 列为 8.1%，Latest 列为 8.5%。
 - 预期采用当期周报记录的共识。周报有日期，未假定具体发布时间。方向比较分别核对实际值与事前预期、价格变化与所选假设。持平标为“待确认”。缺少来源、同窗基准、可核对的时间或完整端点时标为“数据不足”。
 - 利率期货、美债 2 年期收益率、美元指数没有可比的盘中端点。三次发布均为美东 08:30，早于[纳斯达克常规交易时段](https://www.nasdaq.com/market-activity/stock-market-holiday-schedule)。不使用日线、当前行情或其他合约填补。BTC 与 ETH 同向也不能证明传导路径。
 - 行情取 Binance 现货。若事件时间为 T、窗口为 N 分钟，事件前收益使用 T−N 和 T 两个截止时刻，事件后收益使用 T 和 T+N。各取截止前最后完整一分钟的收盘价。2022 年案例另有 ETH/USDT 同场对照。2026 年 12 月案例未收录 7 天后端点。

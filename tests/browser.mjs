@@ -9,7 +9,7 @@ import {readMarketSeries} from '../ui/market.js'
 import {bjTime} from '../ui/freshness.js'
 import {dailyQuote, paired} from '../ui/state.js'
 import {reviewStory} from '../lib/news.js'
-import {bj} from '../lib/events.ts'
+import {bj,cpiProfiles} from '../lib/events.ts'
 import evidence from '../content/cpi-evidence.json' with {type:'json'}
 
 const snapshot=process.env.TIDAL_SNAPSHOT
@@ -221,6 +221,8 @@ try {
     // Enter the 2022 history from the calendar and keep the graph blind.
     const usRow=agenda.locator('article').filter({hasText:'2022-09-13'})
     assert.doesNotMatch(await usRow.innerText(),/8\.3%|0\.2 个百分点/)
+    const survey=cpiProfiles.us22
+    assert.equal(await usRow.getByRole('link',{name:/预期来源/}).getAttribute('href'),survey.surveyUrl)
     await button('揭晓公布值',usRow).click()
     assert.match(await usRow.innerText(),/8\.3%/)
     await button('隐藏公布值',usRow).click()
@@ -231,6 +233,7 @@ try {
     const blind=async ()=>{
       await currentCase.waitFor()
       assert.equal(await currentCase.locator('.outcome,.audit').count(),0)
+      assert.equal(await currentCase.getByRole('link',{name:survey.survey}).getAttribute('href'),survey.surveyUrl)
       assert.doesNotMatch(await currentCase.innerText(),/8\.3%|0\.2 个百分点|21,913\.52|-3\.52%|20:34|窗口收益/)
       assert.equal(await currentCase.locator('a[href*="09132022"], a[href*="binance.vision"]').count(),0)
     }
@@ -288,6 +291,7 @@ try {
     await button(/揭晓实际/).click()
     const releaseCard=page.locator('.audit [data-node="0"]')
     const btcCard=page.locator('.audit [data-node="5"]')
+    assert.equal(await releaseCard.getByRole('link',{name:survey.survey}).getAttribute('href'),survey.surveyUrl)
     assert.deepEqual(await releaseCard.locator('dd').allTextContents(),['8.1%','8.3%'])
     assert.match(await releaseCard.innerText(),/较前值 -0\.2 个百分点，较预期 \+0\.2 个百分点/)
     assert.match(await releaseCard.locator('a').last().getAttribute('href'),/bls\.gov.*09132022/)

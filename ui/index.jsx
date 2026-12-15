@@ -6,6 +6,7 @@ import {revealFocus} from './focus.js'
 import {bj} from '../lib/events.ts'
 import {readMarketSeries} from './market.js'
 import {createHome} from './home.jsx'
+import {createStudy} from './study.jsx'
 import {observeGoldDollar,currentGoldDollar,interruptGoldDollar} from './goldDollar.js'
 import {createRouter, replayAxis} from './state.js'
 import {createDialogs} from './dialogs.jsx'
@@ -147,5 +148,5 @@ export function createViews(api) {
   }
 
   return {Search, HomeLoading, useMarketSeries, useRoute, Comparison, Calendar, Headline, Brief, Cards, Factors,
-    ...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
+    ...createStudy(React),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

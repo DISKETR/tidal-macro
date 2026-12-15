@@ -1,3 +1,5 @@
+export const stocks={mu:'MU',sndk:'SNDK',soxx:'SOXX',qqq:'QQQ',nvda:'NVDA',tech:'XLK',mstr:'MSTR',ibit:'IBIT'}
+
 // Cache identifiers in feeds/market.py do not always match series IDs.
 // A failed request can still return parsed raw data without series.cached.
 const outputs = {
@@ -35,7 +37,7 @@ export function readMarketSeries({series,errors,asOf}) {
     }
   }
   // Bound historical queries by the container timestamp as well as each feed.
-  for (const key of ['btc','vix','nasdaq']) {
+  for (const key of ['btc','vix','nasdaq',...Object.keys(stocks)]) {
     if (result[key]) result[key]={...result[key],snapshotAt:asOf}
   }
   return result

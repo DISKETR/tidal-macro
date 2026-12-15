@@ -1,3 +1,4 @@
+import {createSectors} from './sectorView.jsx'
 import {common, pct, fmt, signed, names, palette} from '../lib/research.ts'
 import {ranges, windows, visibleAssets, paired, rangeSuggestion, metricMode, removeAsset, throughDate} from './state.js'
 
@@ -54,7 +55,7 @@ export function createComparison({React, Chart, Source, CompareIcon}) {
     </section>
   }
 
-  return function Comparison({m:market, full, go, selection:state, update}) {
+  function Regular({m:market, full, go, selection:state, update}) {
     const [marks, setMarks] = React.useState(!!full)
     const {assets, hidden, days, through} = state
     const series=React.useMemo(()=>throughDate(market,assets,through),[market,assets.join(),through])
@@ -69,6 +70,7 @@ export function createComparison({React, Chart, Source, CompareIcon}) {
       <section className="panel compare">
         <div className="row head">
           <h2><CompareIcon/>多资产联动</h2>
+          <button className="textlink" onClick={()=>go('cross','sectors')}>美股行业对照 ↗</button>
           <div className="seg">
             {[...ranges].map(([n,label]) => (full || n <= 365 || days === n) &&
               <button key={n} aria-pressed={days===n} onClick={()=>update({days:n})}>{label}</button>)}
@@ -121,5 +123,10 @@ export function createComparison({React, Chart, Source, CompareIcon}) {
       {full && (pair.length===2 ? <Correlation pair={pair} series={series} name={name} state={state} update={update}/>
         : <p className="notice">至少显示两个指标才能计算相关性。</p>)}
     </>
+  }
+  const Sectors=createSectors({React,Chart})
+  return function Comparison(props) {
+    if (props.full && props.focus==='sectors') return <Sectors {...props}/>
+    return <Regular {...props}/>
   }
 }

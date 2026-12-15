@@ -57,7 +57,7 @@ try {
       const bad=await page.evaluate(()=>{
         const over=[]
         if(document.documentElement.scrollWidth>innerWidth+1) over.push('document '+document.documentElement.scrollWidth)
-        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent')) {
+        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.sectors,.sectorGroups button,.sectorRows article,.sectorSources li,.sectorChoices,.sectorCursor,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent')) {
           if(el.clientWidth && el.scrollWidth>el.clientWidth+2) over.push(el.className+': '+el.scrollWidth+'/'+el.clientWidth)
         }
         return over
@@ -145,6 +145,78 @@ try {
     await page.reload()
     await selected('1月')
     assert.match(await compare.locator('.legend').innerText(),/恐慌指数/)
+
+    // Enter from the user's home chart. Sector settings are separate from
+    // the normal comparison, including when a ticker is absent on an old Mac.
+    const activate=async loc=>width<768 ? loc.tap() : loc.click()
+    const sectors=page.locator('.sectors')
+    const selectSector=async label=>activate(button(label,sectors))
+    const period=sectors.locator('.sectorPeriod')
+    const list=sectors.locator('.sectorRows')
+    const cursor=sectors.locator('#sector-day')
+    await activate(button(/美股行业对照/,compare))
+    await period.filter({hasText:'2026-11-09 → 2026-11-16'}).waitFor()
+    assert.match(page.url(),/#cross\/sectors/)
+    assert.deepEqual(await list.locator('article').evaluateAll(nodes=>nodes.map(n=>n.dataset.symbol)),['MU','SNDK','SOXX','QQQ'])
+    assert.match(await list.locator('[data-symbol=MU]').innerText(),/较 SOXX \+1\.85 个百分点/)
+    assert.match(await list.locator('[data-symbol=SNDK]').innerText(),/-8\.73%/)
+    await layout('industry event preview')
+    await selectSector('第 20 日')
+    await page.reload()
+    await period.filter({hasText:'2026-12-08'}).waitFor()
+    assert.equal(await button('第 20 日',sectors).getAttribute('aria-pressed'),'true')
+    await list.getByText(/2026-11-20 拆股 8:1/).waitFor()
+    await sectors.locator('svg text').first().waitFor()
+    await selectSector('前一日')
+    assert.equal(await cursor.getAttribute('aria-valuetext'),'2026-12-07')
+    await selectSector('后一日')
+    assert.equal(await cursor.getAttribute('aria-valuetext'),'2026-12-08')
+    await cursor.scrollIntoViewIfNeeded()
+    if (width<768) {
+      const box=await cursor.boundingBox()
+      await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2)
+      assert.equal(await cursor.getAttribute('aria-valuetext'),'2026-11-23')
+    } else {
+      await cursor.press('Home')
+      assert.equal(await cursor.getAttribute('aria-valuetext'),'2026-11-09')
+      assert.equal(await sectors.locator('[aria-live] span').filter({hasText:'0.00%'}).count(),4)
+    }
+    await activate(sectors.locator('.sectorSources summary'))
+    assert.equal(await sectors.locator('.sectorSources li a').count(),4)
+    await layout('sector split, cursor and price sources')
+    await selectSector('2026-12-10 CPI')
+    await sectors.getByRole('status').filter({hasText:'不能计算第 20 日'}).waitFor()
+    assert.equal(await list.count(),0)
+    await selectSector('公布日')
+    await period.filter({hasText:'2026-12-09 → 2026-12-10'}).waitFor()
+    await selectSector('快照区间')
+    if (!series.sndk) {
+      await sectors.getByRole('status').filter({hasText:'SNDK · 快照未收录'}).waitFor()
+      assert.equal(await list.count(),0)
+      await layout('legacy snapshot coverage')
+    }
+    await selectSector(/科技与算力/)
+    await selectSector('1月')
+    await period.filter({hasText:series.qqq.points.at(-1)[0]}).waitFor()
+    assert.equal(await list.locator('article').count(),3)
+    assert(page.url().includes('basis=snapshot') && page.url().includes('group=tech'))
+    await page.reload()
+    await period.filter({hasText:series.qqq.points.at(-1)[0]}).waitFor()
+    assert.match(await list.innerText(),/NVDA/)
+    await layout('industry daily snapshot')
+    await selectSector(/加密相关/)
+    await selectSector('5年')
+    await sectors.getByRole('status').filter({hasText:'共同历史不足'}).waitFor()
+    await selectSector('1月')
+    await list.getByText(/IBIT/).waitFor()
+    await selectSector(/返回多资产联动/)
+    await selected('1月')
+    assert(page.url().includes('hidden=gold'))
+    assert.equal(await page.getByLabel('滚动窗口').inputValue(),'10')
+    await activate(button(/美股行业对照/,compare))
+    await sectors.waitFor()
+    await page.goBack()
+    await compare.waitFor()
 
     await page.goto(base+'#cross/nasdaq')
     await button('7日',compare).click()
@@ -473,7 +545,7 @@ try {
       await page.goto(base+'#home')
     }
     await page.close()
-    console.log(width+'px OK · home, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, CPI graph/notes/hidden results, historical analogs/sparse dates/gaps')
+    console.log(width+'px OK · home, VIX cutoff, cache fallback, navigation, correlation, news, story, report/export, calendar, replay ×10, CPI graph/notes/hidden results, historical analogs/sparse dates/gaps, sectors/splits/cursor')
   }
 } finally {
   await browser?.close()

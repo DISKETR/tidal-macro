@@ -15,7 +15,7 @@ export function createSectors({React,Chart}) {
     return <details className="sectorSources" open={!!result.issue}>
       <summary>数据来源、交易日覆盖与拆股口径</summary>
       <p>{fixed ? '独立历史档案 · '+checked+' 核验，截止 2026-12-14，不随快照更新。'
-        : '行情快照的历史序列。覆盖日期按纽约交易日。末次报价、采集、快照时间和当前时刻均须达到纽约 16:00 才纳入当日。'}
+        : '行情快照的历史序列。覆盖日期按纽约交易日。末次报价、采集、快照时间和当前时刻均须达到纽约收盘时点才纳入当日（通常 16:00，按已核验的提前收盘日调整）。'}
         只比较美元日线，来源为 Yahoo Finance 的 Close，已按拆股调整，不重复折算，不含分红再投资。</p>
       <ul>{inputs.map(s=><li key={s.key}>
         <a href={s.url+'history/'} className="textlink" target="_blank" rel="noreferrer">{s.symbol} 历史日线 ↗</a>
@@ -102,7 +102,7 @@ export function createSectors({React,Chart}) {
       {!fixed && result.historyOnly && <div className="trustNote">
         <b>{result.cached?'缓存历史':'历史观测'}{dates && ' · 截止 '+dates.at(-1)}</b> · 当前比较暂停。
         {result.inputs.filter(s=>!s.status.usable).map(s=>s.symbol+' '+s.status.label).join('，')}。
-        仅看可核对的历史收盘，不代表本次更新。
+        仅展示符合收盘筛查的历史价格，不代表本次更新。
       </div>}
       {issue ? <div className="sectorWarning" role="status">
         <b>暂无可比区间</b><p>{issue}</p>

@@ -36,6 +36,13 @@ const sessionKeys = ['nasdaq','spx','vix','us10y','us2y','real']
 // New York regular-session thresholds. VIX dissemination runs 15 minutes longer.
 export const closeMinutes = {nasdaq:16*60, spx:16*60, vix:16*60+15}
 
+// Confirmed common early closes for Nasdaq and NYSE / NYSE Arca cash markets.
+// https://www.nasdaq.com/market-activity/stock-market-holiday-schedule
+// https://www.nyse.com/trade/hours-calendars
+// Do not apply these to the VIX index, options, or the 17:00 research cutoff.
+const cashEarly=new Set(['2026-11-27','2026-12-24','2027-11-26'])
+export const marketCloseMinutes=(key,date)=>key!=='vix' && cashEarly.has(date) ? 13*60 : closeMinutes[key]
+
 // Conservative closure exclusions for ETF flows and the intraday screen.
 // See README for the official calendars and the 2025 day of mourning.
 // Retain the conservative 17:00 ET cutoff even on early-close days.
@@ -103,7 +110,7 @@ export function freshness(key, s, now) {
     if (Object.hasOwn(closeMinutes,key)) {
       if (sourceTime===null) return status('收盘时点待核实')
       const quote=newYork(sourceTime)
-      if (quote.date!==date || quote.minutes<closeMinutes[key]) return status('盘中读数')
+      if (quote.date!==date || quote.minutes<marketCloseMinutes(key,date)) return status('盘中读数')
     }
     return status('最近交易日',true)
   }

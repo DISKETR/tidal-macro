@@ -1,10 +1,10 @@
-import {day,newYork,closeMinutes,weekday,previousWeekday,utcDate,validDay} from './freshness.js'
+import {day,newYork,marketCloseMinutes,weekday,previousWeekday,utcDate,validDay} from './freshness.js'
 import {stocks} from './market.js'
 
 const instruments = {btc:'BTC-USD', eth:'ETH-USD', vix:'^VIX', nasdaq:'^IXIC', spx:'^GSPC', ...stocks}
 export function stockDay(time) {
   const {date,minutes}=newYork(time)
-  return minutes>=16*60 && weekday(date) ? date : previousWeekday(date)
+  return minutes>=marketCloseMinutes('nasdaq',date) && weekday(date) ? date : previousWeekday(date)
 }
 
 export const stamp = value => typeof value==='string' && validDay(value.slice(0,10)) &&
@@ -30,7 +30,7 @@ export function dailyPrices(key, series, end) {
   if (Object.hasOwn(stocks,key)) last=stockDay(limit)
   else if (!crypto) {
     const {date,minutes}=newYork(limit)
-    last=minutes>=closeMinutes[key] ? date : previousWeekday(date)
+    last=minutes>=marketCloseMinutes(key,date) ? date : previousWeekday(date)
   }
   const seen=new Set()
   for (const row of series.points) {

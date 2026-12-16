@@ -9,9 +9,16 @@ export function createObservationView(React) {
     </small>
   }
 
+  function IndexNote({record}) {
+    return record.key==='vix' && <small className="observationTimes">
+      VIX 为 Yahoo Finance 快照，不代表 Cboe 官方逐日收盘。
+    </small>
+  }
+
   function Reading({record:r,item}) {
     const value=item.points.at(-1)?.[1]
-    const move=r.usable ? '相邻变化' : r.cached || r.previous ? '缓存历史变化' : '历史变化'
+    const move=r.cached || r.previous ? '缓存历史变化'
+      : r.usable ? r.provisional ? '盘中相邻变化' : '相邻变化' : '历史变化'
     const cutoff=r.points.at(-1)?.[0]
     return <div className="assetReading" data-observation={r.key}>
       <div className="quoteCondition">
@@ -26,6 +33,7 @@ export function createObservationView(React) {
       {cutoff && cutoff!==r.date && <p className="trustWarning">仅展示截至 {cutoff} 的历史序列。</p>}
       {!cutoff && <p className="trustWarning">没有可核对的历史读数。</p>}
       <Times record={r}/>
+      <IndexNote record={r}/>
       {r.points.length!==item.points.length && <small>图表只列可核对的观测；CSV 保留来源的原始记录。</small>}
     </div>
   }
@@ -34,6 +42,7 @@ export function createObservationView(React) {
     return <div className="quoteProvenance" data-observation={r.key}>
       <span>{r.name} · 观测 {r.period} · <b className={!r.usable?'trustWarning':''}>{r.label}</b></span>
       <Times record={r}/>
+      <IndexNote record={r}/>
     </div>
   }
   return {Times,Reading,Provenance}

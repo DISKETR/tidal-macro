@@ -1,7 +1,7 @@
 import {change, names, tickers} from '../lib/research.ts'
 import {cachedAt, stocks} from './market.js'
 import {stamp} from './closed.js'
-import {day, freshness, validDay, weekday, knownSession, utcDate, newYork, closeMinutes, flowIssue} from './freshness.js'
+import {day, freshness, validDay, weekday, knownSession, utcDate, newYork, closeMinutes, marketCloseMinutes, flowIssue} from './freshness.js'
 
 // Contracts for the daily instruments on the board. An alias, similarly
 // named page or another currency cannot stand in for the requested series.
@@ -27,7 +27,9 @@ function matches(key,s) {
   return true
 }
 
-const isSession=date=>date>='2024-01-01' && date<'2029-01-01' ? knownSession(date) : weekday(date)
+// VIX has published observations on some cash-equity holidays. A cash
+// calendar can veto unverified current comparison, not rewrite its history.
+const cashSession=date=>date>='2024-01-01' && date<'2029-01-01' ? knownSession(date) : weekday(date)
 export function available(s) {
   const row=Array.isArray(s?.points) && s.points.at(-1)
   return Array.isArray(row) && validDay(row[0]) && Number.isFinite(row[1])
@@ -51,18 +53,29 @@ export function observation(key,s,now) {
   const collected=stamp(s?.retrievedAt), batch=stamp(s?.snapshotAt), source=stamp(s?.asOf)
   const expired=now-collected>2*day
   const warned=cached ? '缓存' : previous ? '前值缓存' : ''
-  const completeTime=Number.isFinite(source)
-  const quoteTime=completeTime ? utcDate(source) : s?.asOf
+  const timed=Number.isFinite(source)
+  const sourceDay=timed ? utcDate(source) : s?.asOf
   const daily=s?.frequency==='日线'
+  const dateOnly=daily && !timed && validDay(sourceDay)
   const order=collected<=batch && batch<=now
   const origin=!!s && matches(key,s)
-  const regular=close && completeTime && newYork(source)
-  const unsettled=regular && (regular.date!==date || regular.minutes<close)
+  const regular=close && timed && newYork(source)
+  const session=d=>key==='vix' ? weekday(d) : cashSession(d)
+  const special=key==='vix' && validDay(sourceDay) && weekday(sourceDay) && !cashSession(sourceDay)
+  const closeMatches=regular && regular.date===sourceDay
+  const afterClose=closeMatches && regular.minutes>=marketCloseMinutes(marketKey,regular.date) && !special
+  const unsettled=!!close && !afterClose
   const flow=key==='etf' || key.endsWith('Flow')
+  const flowProblem=flow && flowIssue(s,now)
+  // Daily feeds may intentionally omit the time when a source tick and
+  // the observation date disagree. The day is still a usable historical
+  // observation, not evidence the latest reading is a final close.
+  const sourceOK=validDay(sourceDay) && (!timed || source<=collected)
   const seen=new Set(), duplicates=new Set()
   let unordered=false, before
   for (const row of rows) {
     const date=row?.[0]
+    if (!validDay(date)) continue
     if (before>date) unordered=true
     if (seen.has(date)) duplicates.add(date)
     seen.add(date)
@@ -71,38 +84,44 @@ export function observation(key,s,now) {
   const issue=!s ? '快照暂缺' : !origin ? '来源或口径待核实'
     : missing ? '缺测'
     : unordered || duplicates.has(date) ? '序列待核实'
-    : !order || Date.parse(date)>collected || quoteTime!==date || (daily && !completeTime) ||
-      (completeTime && source>collected) ? '时点待核实'
+    : !order || !sourceOK || Date.parse(date)>collected || sourceDay!==date ||
+      (regular && !closeMatches) ? '时点待核实'
     : price && last[1]<=0 ? '价格待核实'
-    : close && (!isSession(date) || regular.date!==date) ? '交易日待核实'
-    : flow && flowIssue(s,now) || ''
+    : close && !session(date) ? '交易日待核实'
+    : flowProblem || ''
   const unverified=!!issue && !!s && !missing
-  const provisional=!!(!issue && (unsettled || (daily && !close && utcDate(collected)===date)))
-  const deferred=!!issue || !!unsettled
-  let label=issue || (expired ? '采集已过期' : status.label)
+  // For crypto / FX / futures a same-date source quote does not prove
+  // settlement. Collection after midnight cannot change that quote's status.
+  const provisional=!issue && daily && (!close || unsettled)
+  let label=issue || (expired ? '采集已过期' : special ? '特殊交易日 · 收盘待核实' : status.label)
   if (warned && !label.includes('缓存')) label=warned+' · '+label
   if (issue && expired) label+=' · 采集已过期'
-  if (provisional && !label.includes('盘中')) label+=' · 盘中参考'
+  if (!issue && dateOnly) label+=' · 源端时刻未收录，收盘未确认'
+  else if (provisional && !special && !label.includes('盘中')) label+=' · 盘中参考'
 
-  // If only the last quote fails chronology, keep earlier dated observations.
-  // An unknown origin or invalid batch cannot substantiate any calculated value.
-  const cutoff=origin && order && !unordered && validDay(quoteTime)
-    ? Math.min(Date.parse(utcDate(collected)),Date.parse(quoteTime)) : NaN
-  const historyLimit=deferred ? cutoff-day : cutoff
+  // Bound history by the metadata, independently of the raw last row.
+  // A malformed or future append must not evict the last trustworthy point.
+  const metadataDay=Date.parse(sourceDay)
+  const sourceCutoff=sourceOK && !unsettled && !flowProblem ? metadataDay
+    : Date.parse(regular?.date && !closeMatches ? regular.date : sourceDay)-day
+  const historyLimit=origin && order && !unordered && validDay(sourceDay)
+    ? Math.min(Date.parse(utcDate(collected)),sourceCutoff) : NaN
   const usableRows=rows.filter(row=>{
     if (!Array.isArray(row)) return false
     const [d,v]=row
     return validDay(d) && Date.parse(d)<=historyLimit && !duplicates.has(d) &&
-      Number.isFinite(v) && (!price || v>0) && (!close || isSession(d)) &&
-      (key!=='sndk' || d>='2025-02-24') && (!deferred || d<date)
+      Number.isFinite(v) && (!price || v>0) && (!close || session(d)) &&
+      (key!=='sndk' || d>='2025-02-24')
   })
   const paired=!!(usableRows.length>=2 && usableRows.at(-1)===last && usableRows.at(-2)===prior)
-  const delta=paired ? change(s) : '—'
-  const reason=issue || (unsettled?'盘中读数，未到收盘时点':!paired?'缺少相邻的有效观测'
+  const delta=paired && !dateOnly ? change(s) : '—'
+  const reason=issue || (dateOnly ? '源端时刻未收录，收盘未确认'
+    : unsettled ? (special ? '特殊交易日，收盘时点待核实' : '盘中读数，未到核验收盘时点')
+    : !paired?'缺少相邻的有效观测'
     : delta==='—'?'前值为零或变化无法计算':'')
   const usable=!!status.usable && !expired && !reason && !warned
   return {key,date,period:status.period,from,label,issue,reason,cached,previous,expired,
-    provisional,missing,unverified,usable,points:usableRows,delta,
+    provisional,dateOnly,missing,unverified,usable,points:usableRows,delta,
     asOf:s?.asOf,retrievedAt:s?.retrievedAt,snapshotAt:s?.snapshotAt,
     failedYears:s?.failedYears, name:stocks[key] || tickers[key] || names[key] || s?.name || key}
 }
@@ -130,13 +149,15 @@ export function comparisonNote(records,keys,dates) {
     /过期|延迟|较早|滞后|超过|跨日|待核实/.test(item.label))
   const cached=items.filter(item=>item.cached || item.previous ||
     item.failedYears && dates.some(d=>item.failedYears.includes(d.slice(0,4))))
-  const partial=items.filter(item=>item.provisional && item.date===end)
+  const partial=items.filter(item=>item.provisional && !item.dateOnly && item.date===end)
+  const dateOnly=items.filter(item=>item.dateOnly && item.date===end)
   const deferred=items.filter(item=>item.provisional && item.points.at(-1)?.[0]!==item.date)
   if (expired) warnings.push('过期快照'+(end?'，截止 '+end:''))
   if (delayed.length) warnings.push(delayed.map(item=>item.name+' '+item.label).join('、'))
   if (cached.length) warnings.push(list(cached)+(end?' · 缓存历史':' · 缓存'))
   if (gap.length) warnings.push(gap.map(item=>item.name+' '+item.issue).join('、')+(end?'，仅用较早观测':''))
+  if (dateOnly.length) warnings.push(list(dateOnly)+' 源端时刻未收录，收盘未确认')
   if (partial.length) warnings.push(list(partial)+' 含盘中参考，非收盘')
-  if (deferred.length) warnings.push(list(deferred)+' 未收盘，未纳入盘中值')
+  if (deferred.length) warnings.push(list(deferred)+' 收盘待核实，未纳入末次观测')
   return warnings.join(' · ')
 }

@@ -125,3 +125,135 @@ test('D04: no advancing a stale intraday row, no relaxing stock contracts, calen
   assert.equal(compare(undefined).issue,'MU · 快照未收录')
   assert.equal(Object.keys(stocks).length,8)
 })
+
+// The existing frozen Yahoo fixture contains these dates and raw prices.
+// Cboe's index CSV confirms a release on all three cash-equity holidays,
+// not that Yahoo exactly matches the official close on every other date.
+// https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv
+test('D03: VIX holiday releases stay in the Yahoo history and not in cash-stock comparability',()=>{
+  const cashHolidays=[
+    ['2026-05-25',16.59000015],['2026-09-07',15.30000019],['2026-11-26',26.79999924]
+  ]
+  const vix=observation('vix',m.vix,clock)
+  const long=common([vix],365)
+  for (const [date,value] of cashHolidays) {
+    assert.deepEqual(vix.points.find(row=>row[0]===date),[date,value])
+    assert.equal(long.values[0][long.dates.indexOf(date)],value)
+    assert(!m.nasdaq.points.some(row=>row[0]===date))
+  }
+  const pair=common([vix,observation('nasdaq',m.nasdaq,clock)],365)
+  assert(!cashHolidays.some(([date])=>pair.dates.includes(date)))
+  const invalid=observation('vix',{...m.vix,source:'Cboe'},clock)
+  assert.equal(invalid.issue,'来源或口径待核实')
+  assert.deepEqual(invalid.points,[])
+})
+
+test('D03: VIX and US equities do not promote an unconfirmed early-close or UTC date rollover',()=>{
+  const date='2026-11-27'
+  const rightAfter='2026-11-28T03:00:00Z'
+  const now=Date.parse(rightAfter)
+  for (const key of ['vix','nasdaq']) {
+    for (const [source,issue] of [[key==='vix'?'2026-11-27T18:15:00Z':'2026-11-27T17:59:59Z',''],['2026-11-28T00:15:00Z','时点待核实']]) {
+      const series={...m[key],asOf:source,retrievedAt:rightAfter,snapshotAt:rightAfter,
+        points:m[key].points.filter(([d])=>d<=date)}
+      const actual=observation(key,series,now)
+      assert.equal(actual.date,date)
+      assert.equal(actual.issue,issue)
+      assert.equal(actual.usable,false)
+      assert.equal(actual.delta,'—')
+      assert(actual.points.at(-1)[0]<date)
+    }
+  }
+  const holiday='2026-11-26'
+  const holidayClose={...m.vix,asOf:holiday+'T21:15:00Z',retrievedAt:rightAfter,snapshotAt:rightAfter,
+    points:m.vix.points.filter(([d])=>d<=holiday)}
+  const actual=observation('vix',holidayClose,Date.parse('2026-11-28T04:00:00Z'))
+  assert.match(actual.label,/特殊交易日.*收盘待核实/)
+  assert.equal(actual.usable,false)
+  assert.equal(actual.delta,'—')
+  assert(actual.points.at(-1)[0]<holiday)
+})
+
+test('D01–D04: official 13:00 ET cash close and conservative 17:00 publication are separate',()=>{
+  const end='2026-11-27'
+  const batch='2026-11-27T18:00:12Z'
+  const earlyTime=Date.parse('2026-11-27T18:02:00Z')
+  const afterPublish=Date.parse('2026-11-27T22:00:00Z')
+  const options={...selection,days:7}
+  const cash=asOf=>Object.fromEntries(Object.keys(stocks).map(k=>[k,{
+    ...m[k],cached:false,asOf,retrievedAt:'2026-11-27T18:00:08Z',snapshotAt:batch,
+    points:m[k].points.filter(([d])=>d<=end)
+  }]))
+  const verified=cash('2026-11-27T18:00:01Z')
+  const premature=cash('2026-11-27T17:59:59Z')
+  for (const key of Object.keys(stocks)) {
+    const preview=boardStatus(key,verified[key],earlyTime)
+    assert.equal(preview.usable,false)
+    assert.equal(preview.delta,observation(key,verified[key],afterPublish).delta)
+    assert.notEqual(preview.delta,'—')
+    assert.equal(preview.points.at(-1)[0],end)
+    assert.equal(observation(key,verified[key],afterPublish).usable,true)
+    assert.equal(plot(verified,[key],earlyTime).dates.at(-1),end)
+    assert.equal(observation(key,premature[key],afterPublish+86400000).delta,'—')
+    assert.equal(plot(premature,[key],afterPublish+86400000).dates.at(-1),'2026-11-25')
+  }
+  const history=sectorComparison(verified,earlyTime,options)
+  assert(history.historyOnly)
+  assert.equal(history.dates.at(-1),end)
+  assert(!sectorComparison(verified,afterPublish,options).historyOnly)
+  assert.equal(sectorComparison(premature,afterPublish,options).dates.at(-1),'2026-11-25')
+})
+
+test('D01–D03: source on previous UTC date and date-only Yahoo observations never claim a final close',()=>{
+  const date='2026-12-15'
+  const source='2026-12-15T23:55:00Z'
+  const capture='2026-12-16T00:05:00Z'
+  const batch='2026-12-16T00:05:05Z'
+  const now=Date.parse('2026-12-16T00:06:00Z')
+  for (const key of ['btc','eth','usd','gold']) {
+    const s={...m[key],asOf:source,retrievedAt:capture,snapshotAt:batch,
+      points: key==='eth' && m.eth.points.at(-1)[0]<date
+        ? [...m.eth.points,[date,1377.88000488]] : m[key].points.filter(([d])=>d<=date)}
+    const timed=observation(key,s,now)
+    assert(timed.provisional)
+    assert.equal(timed.date,date)
+    assert.equal(timed.points.at(-1)[0],date)
+    assert.match(plot({[key]:s},[key],now).note,/盘中参考，非收盘/)
+    const dayRecord={...s,asOf:date}
+    const dayOnly=observation(key,dayRecord,now)
+    assert(dayOnly.dateOnly && dayOnly.provisional)
+    assert.equal(dayOnly.issue,'')
+    assert.equal(dayOnly.usable,false)
+    assert.equal(dayOnly.delta,'—')
+    assert.equal(dayOnly.points.at(-1)[0],date)
+    assert.match(dayOnly.label,/源端时刻未收录，收盘未确认/)
+    assert.match(plot({[key]:dayRecord},[key],now).note,/源端时刻未收录，收盘未确认/)
+  }
+})
+
+test('D01–D04: a future or malformed append does not erase a validated 12/15 MU endpoint',()=>{
+  const date='2026-12-15'
+  const mu=current.mu
+  for (const tail of [['2026-12-17',800],[null,null],['bad-date',null]]) {
+    const patched={...mu,points:[...mu.points,tail]}
+    const result=observation('mu',patched,clock)
+    assert.equal(result.delta,'—')
+    assert(result.issue)
+    assert(!result.usable)
+    assert.deepEqual(result.points,mu.points)
+    assert.equal(plot({...current,mu:patched},['mu','qqq']).dates.at(-1),date)
+    const history=sectorComparison({...current,mu:patched},clock,selection)
+    assert.equal(history.dates.at(-1),date)
+    assert(history.historyOnly)
+  }
+  const patched=(points)=>observation('mu',{...mu,points},clock)
+  const missing=patched([...mu.points.slice(0,-1),[date,null]])
+  assert(missing.missing)
+  assert.equal(missing.points.at(-1)[0],'2026-12-14')
+  const duplicate=patched([...mu.points,[date,800]])
+  assert(duplicate.unverified)
+  assert.equal(duplicate.points.at(-1)[0],'2026-12-14')
+  const backwards=patched([...mu.points,['2026-12-13',800]])
+  assert.equal(backwards.issue,'序列待核实')
+  assert.deepEqual(backwards.points,[])
+})

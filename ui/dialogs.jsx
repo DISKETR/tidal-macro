@@ -17,23 +17,41 @@ function firstAfter(groups,offset) {
   }
 }
 
-function watchMoreInput(doc,dialog,trigger) {
+function watchMoreInput(doc,dialog,trigger,root=doc,onMoved) {
   const events=['pointerdown','touchstart','keydown','wheel','input']
   let moved=false
   const cancel=event=>{
     // A held Enter is suppressed on the controls, not a fresh focus choice.
-    if (event?.type!=='keydown' || event.key!=='Enter' || !event.repeat) moved=true
+    if (event?.type==='keydown' && event.key==='Enter' && event.repeat) return
+    moved=true
+    onMoved?.()
   }
   const focus=event=>{
     // Losing the old button may naturally leave BODY or the dialog active.
     if (![doc.body,dialog,trigger].includes(event.target)) cancel()
   }
-  for (const event of events) doc.addEventListener(event,cancel,{capture:true,passive:true})
-  doc.addEventListener('focusin',focus,true)
+  for (const event of events) root.addEventListener(event,cancel,{capture:true,passive:true})
+  root.addEventListener('focusin',focus,true)
   return {get moved(){return moved},stop(){
-    for (const event of events) doc.removeEventListener(event,cancel,true)
-    doc.removeEventListener('focusin',focus,true)
+    for (const event of events) root.removeEventListener(event,cancel,true)
+    root.removeEventListener('focusin',focus,true)
   }}
+}
+
+function revealSearchResult(box,dialog,target) {
+  const doc=box.ownerDocument
+  const bounds=dialog.getBoundingClientRect()
+  const start=bounds.top+dialog.clientTop
+  const toolbar=box.querySelector('.row')
+  const visual=doc.defaultView.visualViewport
+  const visualTop=visual?.offsetTop ?? 0
+  const top=Math.max(start,toolbar?.getBoundingClientRect().bottom ?? start,visualTop)+4
+  const bottom=Math.min(start+dialog.clientHeight,visualTop+(visual?.height ?? doc.defaultView.innerHeight))-4
+  const result=target.getBoundingClientRect()
+  if (bottom<=top) return
+  // Move only the dialog, not the page or its original search trigger.
+  const dy=result.top<top ? result.top-top : Math.max(0,result.bottom-bottom)
+  if (dy) dialog.scrollBy({top:dy,behavior:'instant'})
 }
 
 function focusNewResult(box,request,hasMore) {
@@ -50,18 +68,30 @@ function focusNewResult(box,request,hasMore) {
   const target=exact ? row : useInput ? box.querySelector('input') : request.trigger
   target?.focus({preventScroll:true})
   if (!target || useInput || doc.activeElement!==target) return
-  const bounds=dialog.getBoundingClientRect()
-  const start=bounds.top+dialog.clientTop
-  const toolbar=box.querySelector('.row')
-  const visual=doc.defaultView.visualViewport
-  const visualTop=visual?.offsetTop ?? 0
-  const top=Math.max(start,toolbar?.getBoundingClientRect().bottom ?? start,visualTop)+4
-  const bottom=Math.min(start+dialog.clientHeight,visualTop+(visual?.height ?? doc.defaultView.innerHeight))-4
-  const result=target.getBoundingClientRect()
-  if (bottom<=top) return
-  // Move only the dialog, not the page or its original search trigger.
-  const dy=result.top<top ? result.top-top : Math.max(0,result.bottom-bottom)
-  if (dy) dialog.scrollBy({top:dy,behavior:'instant'})
+  revealSearchResult(box,dialog,target)
+  return exact ? row : undefined
+}
+
+// A later feed can move the same focused button below the sticky viewport.
+// Keep only a local, unclaimed scroll position; never refocus on refresh.
+function watchRevealedResult(box,dialog,row,release) {
+  const doc=box.ownerDocument
+  let ownScroll=dialog.scrollTop
+  const atOurScroll=()=>Math.abs(dialog.scrollTop-ownScroll)<1
+  const guard=watchMoreInput(doc,dialog,row,dialog,release)
+  const scrolled=event=>{if (event.target===dialog && !atOurScroll()) release()}
+  dialog.addEventListener('scroll',scrolled,{passive:true})
+  return {
+    reveal(){
+      if (!dialog.open || !row.isConnected || doc.activeElement!==row || !atOurScroll()) {release();return}
+      revealSearchResult(box,dialog,row)
+      ownScroll=dialog.scrollTop
+    },
+    stop(){
+      guard.stop()
+      dialog.removeEventListener('scroll',scrolled)
+    },
+  }
 }
 
 export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
@@ -145,6 +175,7 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
 
   function Search({query,setQuery,results,choose,close}) {
     const choosing=React.useRef(false), box=React.useRef(null), pendingMore=React.useRef(null)
+    const revealed=React.useRef(null)
     const [more,setMore]=React.useState(null)
     const limit=more?.query===query ? more.limit : 30
     const count=results.reduce((n,group)=>n+group.matches.length,0)
@@ -152,27 +183,34 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
       pendingMore.current?.guard.stop()
       pendingMore.current=null
     }
+    function releaseRevealed() {
+      revealed.current?.stop()
+      revealed.current=null
+    }
     function expand(event) {
       const item=firstAfter(results,limit)
       const trigger=event.currentTarget, dialog=trigger.closest('dialog')
       if (!item || !dialog?.open) return
       cancelMore()
+      releaseRevealed()
       const next={query,limit:limit+30}, doc=trigger.ownerDocument
       pendingMore.current={next,offset:limit,target:searchTarget(item),trigger,dialog,
         owner:doc.activeElement,guard:watchMoreInput(doc,dialog,trigger)}
       setMore(next)
     }
-    React.useLayoutEffect(()=>cancelMore,[])
+    React.useLayoutEffect(()=>()=>{cancelMore();releaseRevealed()},[])
     React.useLayoutEffect(()=>{
       // Pagination belongs to one uninterrupted query, not a cache of terms.
-      if (more && more.query!==query) {cancelMore();setMore(null);return}
+      if (more && more.query!==query) {cancelMore();releaseRevealed();setMore(null);return}
       const request=pendingMore.current
-      if (!request) return
+      if (!request) {revealed.current?.reveal();return}
       if (request.next.query!==query) {cancelMore();return}
       if (request.next!==more) return
-      try {if (box.current) focusNewResult(box.current,request,count>limit)}
+      let row
+      try {if (box.current) row=focusNewResult(box.current,request,count>limit)}
       finally {cancelMore()}
-    },[more,query])
+      if (row) revealed.current=watchRevealedResult(box.current,request.dialog,row,releaseRevealed)
+    },[more,query,results])
     const pick=item=>{
       if (!item || choosing.current) return
       choosing.current=true

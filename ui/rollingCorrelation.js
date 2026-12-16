@@ -34,10 +34,45 @@ export function isolatedRollingPoints(rolling) {
   return isolated
 }
 
+// The engine shows its new content at the previous/initial chart position
+// before confining it. A stable box of at most half the chart fits from its
+// initial center without stretching the mobile document. Wrap text, not data.
+const rollingTooltip={
+  transitionDuration:0,
+  extraCssText:'inline-size:min(50%,11rem);box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;',
+  formatter(params) {
+    const point=Array.isArray(params) ? params[0] : params
+    const date=point?.axisValue
+    if(typeof date!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return ''
+    return '<div>'+date+'</div><div>滚动相关系数</div><div style="font-weight:600;font-variant-numeric:tabular-nums">'+
+      numericTick(point.value)+'</div>'
+  },
+  position(point,params,el,rect,{viewSize,contentSize}) {
+    const [x,y]=point,[width,height]=viewSize,[tipWidth,tipHeight]=contentSize
+    const viewport=globalThis.visualViewport
+    const host=el.parentElement?.getBoundingClientRect()
+    // Layout viewport coordinates can differ from the physical viewport
+    // when the browser is scrolled or magnified. Prefer their intersection.
+    let left=0,right=width,top=0,bottom=height
+    if(viewport && host) {
+      const l=Math.max(0,viewport.offsetLeft-host.left)
+      const r=Math.min(width,viewport.offsetLeft+viewport.width-host.left)
+      const t=Math.max(0,viewport.offsetTop-host.top)
+      const b=Math.min(height,viewport.offsetTop+viewport.height-host.top)
+      if(r-l>=tipWidth) {left=l;right=r}
+      if(b-t>=tipHeight) {top=t;bottom=b}
+    }
+    const gap=12
+    const px=x+gap+tipWidth<=right ? x+gap : x-gap-tipWidth
+    const py=y+gap+tipHeight<=bottom ? y+gap : y-gap-tipHeight
+    return [Math.max(left,Math.min(right-tipWidth,px)),Math.max(top,Math.min(bottom-tipHeight,py))]
+  },
+}
+
 export function rollingCorrelationAxes(xAxis,yAxis,{min,max}) {
   // The bundled engine rounds tick arithmetic to 20 decimal places. Below
   // that resolution it can generate a bogus zero tick inside a same-sign
   // domain. Preserve the exact extent and pixel mapping; let the renderer
   // use the two real bounds when no intermediate tick is representable.
-  return historyAxes(xAxis,{...yAxis,min,max,minInterval:1e-20})
+  return {...historyAxes(xAxis,{...yAxis,min,max,minInterval:1e-20}),tooltip:rollingTooltip}
 }

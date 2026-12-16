@@ -368,3 +368,41 @@ test('C05 renderer-safe minimum tick spacing retains the hard bounds and exact v
     }
   }
 })
+
+test('C05 compiled rolling tooltip gives the exact value its own stable wrapping line',()=>{
+  const {plot}=actualRollingProps()
+  library ||= legacyChart()
+  const tip=library.render(plot).props.option.tooltip
+  assert(tip)
+  assert.equal(tip.transitionDuration,0)
+  assert.match(tip.extraCssText,/inline-size:min\(50%,11rem\)/)
+  assert.match(tip.extraCssText,/white-space:normal;overflow-wrap:anywhere/)
+  const date='2026-09-23'
+  for(const value of [-0.31756220366254073,-1+Number.EPSILON/2,1-Number.EPSILON/2,Number.MIN_VALUE]){
+    const content=tip.formatter([{axisValue:date,value}])
+    const lines=[...content.matchAll(/<div(?: [^>]+)?>([^<]+)<\/div>/g)].map(m=>m[1])
+    assert.deepEqual(lines,[date,'滚动相关系数',String(value)])
+  }
+  assert.equal(tip.formatter([{axisValue:date,value:null}]).endsWith('—</div>'),true)
+  assert.equal(tip.formatter([{axisValue:'<svg>',value:0}]),'')
+  const ordinary=library.render({...plot,axes:(xAxis,yAxis)=>({xAxis,yAxis})}).props.option
+  assert.equal(ordinary.tooltip,undefined)
+})
+
+test('C05 tooltip placement remains inside both chart and the visible part of a mobile viewport',()=>{
+  const tooltip=rollingCorrelationAxes({data:['2026-12-15','2026-12-16']},{},rollingExtent([.4,.5])).tooltip
+  const layout={viewSize:[342,170],contentSize:[171,78]}
+  const div={parentElement:{getBoundingClientRect:()=>({left:24,top:723})}}
+  assert.deepEqual(tooltip.position([3,5],null,div,null,layout),[15,17])
+  assert.deepEqual(tooltip.position([339,161],null,div,null,layout),[156,71])
+  const backup=globalThis.visualViewport
+  globalThis.visualViewport={offsetLeft:0,offsetTop:100,width:390,height:740}
+  try {
+    const newPoint=tooltip.position([339,109],null,div,null,layout)
+    assert(newPoint[0]+171<=342)
+    assert(newPoint[1]>=0 && newPoint[1]+78<=117,'full content remains above the visible viewport bottom')
+  } finally {
+    if(backup===undefined) delete globalThis.visualViewport
+    else globalThis.visualViewport=backup
+  }
+})

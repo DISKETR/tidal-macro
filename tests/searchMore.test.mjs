@@ -18,7 +18,7 @@ function fixture(total) {
 }
 
 function setup(results,query='') {
-  const hooks=[], callbacks=[], listeners=new Map(), selected=[], positions=[]
+  const hooks=[], callbacks=[], listeners=new Map(), dialogListeners=new Map(), selected=[], positions=[]
   const body={}, input={focus(options){
     assert.equal(options.preventScroll,true)
     doc.activeElement=this
@@ -42,7 +42,9 @@ function setup(results,query='') {
     addEventListener(event,callback){listeners.set(event,callback)},
     removeEventListener(event,callback){assert.equal(listeners.get(event),callback);listeners.delete(event)}}
   const dialog={open:true,clientHeight:450,clientTop:0,scrollTop:0,getBoundingClientRect:()=>({top:60}),
-    scrollBy({top}){this.scrollTop+=top;positions.push(top)}}
+    scrollBy({top}){this.scrollTop+=top;positions.push(top)},
+    addEventListener(event,callback){dialogListeners.set(event,callback)},
+    removeEventListener(event,callback){assert.equal(dialogListeners.get(event),callback);dialogListeners.delete(event)}}
   const trigger={ownerDocument:doc,closest:()=>dialog,
     get isConnected(){return Boolean(more)},
     focus(options){assert.equal(options.preventScroll,true);doc.activeElement=this},
@@ -66,8 +68,9 @@ function setup(results,query='') {
     if (!more && doc.activeElement===trigger) doc.activeElement=body
     rows=buttons.map((button,i)=>{
       const key=button.props['data-search-target']
-      if (!nodes.has(key)) nodes.set(key,{dataset:{searchTarget:key},
-        focus(options){assert.equal(options.preventScroll,true);doc.activeElement=this},
+      if (!nodes.has(key)) nodes.set(key,{dataset:{searchTarget:key},focusCalls:0,
+        get isConnected(){return rows.includes(this)},
+        focus(options){assert.equal(options.preventScroll,true);this.focusCalls++;doc.activeElement=this},
         getBoundingClientRect(){
           const top=190+this.number*44-dialog.scrollTop
           return {top,bottom:top+44}
@@ -77,13 +80,13 @@ function setup(results,query='') {
       dom.button=button
       return dom
     })
-    box={ownerDocument:doc,closest:()=>dialog,querySelector:selector=>selector==='input' ? input : toolbar,
+    box??={ownerDocument:doc,closest:()=>dialog,querySelector:selector=>selector==='input' ? input : toolbar,
       querySelectorAll:()=>rows}
     if (container.props.ref) container.props.ref.current=box
     for(const callback of callbacks.splice(0))callback()
   }
   render()
-  return {body,input,doc,dialog,listeners,selected,positions,render,rows:()=>rows,more:()=>more,trigger,
+  return {body,input,doc,dialog,listeners,dialogListeners,selected,positions,render,rows:()=>rows,more:()=>more,trigger,
     expand(){
       assert(more,'can only expand with the real button rendered')
       // Like native Tab, the button activation takes place at the current tail.
@@ -92,6 +95,7 @@ function setup(results,query='') {
       more.props.onClick({currentTarget:trigger})
     },
     event:(event,detail)=>listeners.get(event)?.(detail),
+    dialogEvent:(event,detail)=>dialogListeners.get(event)?.({type:event,target:dialog,...detail}),
     inputRepeat(){
       let prevented=false
       textbox.props.onKeyDown({key:'Enter',repeat:true,nativeEvent:{},preventDefault(){prevented=true},stopPropagation(){}})
@@ -239,4 +243,80 @@ test('S01: a live insertion at 29 recovers the safe control, not a changed resul
   assert.equal(reader.doc.activeElement,other,'another intentional focus wins over fallback')
   assert.equal(reader.positions.length,0)
   assert.equal(reader.listeners.size,0)
+})
+
+
+function laterResults(total,index=29) {
+  const next=fixture(total)
+  next[0].matches.splice(index,0,{page:'story',id:'late-verified',label:'story',name:'actual later news'})
+  return next
+}
+
+test('S01: later news keeps the same unclaimed More landing fully visible without a second focus',()=>{
+  for (const total of [58,174]) {
+    const view=setup(fixture(total),total===58?'CoinDesk':'https')
+    view.expand()
+    view.render()
+    const row=view.rows()[30], before=view.dialog.scrollTop
+    assert.equal(view.doc.activeElement,row)
+    assert(view.fullyVisible(row))
+    assert.equal(row.focusCalls,1)
+    view.dialogEvent('scroll') // the app's first, queued scroll event is not reader input
+    view.dialogEvent('keydown',{key:'Enter',repeat:true,target:row})
+    view.render({results:laterResults(total)})
+    assert.equal(view.rows()[31],row)
+    assert.equal(view.doc.activeElement,row)
+    assert(view.fullyVisible(row),'the retained button must fit after an insertion above it')
+    assert.equal(view.dialog.scrollTop-before,44,'only compensate the displaced dialog row')
+    assert.equal(row.focusCalls,1,'a feed must never call focus again')
+    const after=view.dialog.scrollTop, moves=view.positions.length
+    view.dialogEvent('scroll')
+    view.render({results:laterResults(total)})
+    assert.equal(view.dialog.scrollTop,after)
+    assert.equal(view.positions.length,moves,'identical content refreshes do not scroll again')
+    assert.equal(view.selected.length,0)
+    view.unmount()
+    assert.equal(view.dialogListeners.size,0)
+  }
+})
+
+test('S01: after More, real input, chosen focus and manually changed dialog scroll win over later news',()=>{
+  for (const intent of ['pointerdown','touchstart','wheel','keydown','input','focusin','scroll','unreported scroll']) {
+    const view=setup(fixture(58),'CoinDesk')
+    view.expand()
+    view.render()
+    const row=view.rows()[30]
+    if (intent==='focusin') view.doc.activeElement=view.input
+    if (intent==='scroll' || intent==='unreported scroll' || intent==='wheel' || intent==='touchstart') view.dialog.scrollTop+=130
+    if (intent!=='unreported scroll') view.dialogEvent(intent,{target:intent==='focusin'||intent==='input'?view.input:view.dialog,key:'Tab'})
+    const before=view.dialog.scrollTop, focus=view.doc.activeElement, moves=view.positions.length
+    view.render({results:laterResults(58)})
+    assert.equal(view.dialog.scrollTop,before,intent)
+    assert.equal(view.positions.length,moves,intent)
+    assert.equal(view.doc.activeElement,focus,intent)
+    assert.equal(row.focusCalls,1,intent)
+    assert.equal(view.dialogListeners.size,0,intent)
+    view.unmount()
+  }
+})
+
+test('S01: removed exact result or closed dialog must not obtain a replacement focus or scroll',()=>{
+  for (const change of ['replacement','close','query']) {
+    const view=setup(fixture(58),'CoinDesk')
+    view.expand()
+    view.render()
+    const row=view.rows()[30], before=view.dialog.scrollTop
+    const newer=laterResults(58)
+    if (change==='replacement') {
+      newer[0].matches[31]={...newer[0].matches[31],id:'different-story-same-title'}
+      view.doc.activeElement=view.body
+    }
+    if (change==='close') view.dialog.open=false
+    view.render({results:newer,...(change==='query'?{query:'BEA'}:{})})
+    assert.equal(view.dialog.scrollTop,before,change)
+    assert.equal(view.rows().slice(0,31).reduce((n,item)=>n+item.focusCalls,0),0,change)
+    assert.equal(row.focusCalls,1,change)
+    assert.equal(view.dialogListeners.size,0,change)
+    view.unmount()
+  }
 })

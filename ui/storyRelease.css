@@ -1,0 +1,6 @@
+/* Keep the first lesson's complete official source labels reachable at
+   narrow widths. The older learning navigation uses nowrap on its links. */
+.learning .cpiLessonFacts { min-width:0; overflow-wrap:anywhere }
+.learning .cpiLessonSource { display:inline-block; max-width:100%; min-height:44px; padding:8px 0;
+  white-space:normal; overflow-wrap:anywhere; vertical-align:middle; scroll-margin-block:84px 8px }
+.storyRelease { min-width:0; overflow-wrap:anywhere }

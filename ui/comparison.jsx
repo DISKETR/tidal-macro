@@ -2,6 +2,7 @@ import {createSectors} from './sectorView.jsx'
 import {comparisonInputs,comparisonNote} from './observation.js'
 import {createObservationView} from './observationView.jsx'
 import {detailAxes} from './chartWindow.js'
+import {createHomeChart} from './homeChart.jsx'
 import {revealFocus} from './focus.js'
 import {common, pct, fmt, signed, names, palette} from '../lib/research.ts'
 import {ranges, windows, visibleAssets, paired, rangeSuggestion, metricMode, removeAsset} from './state.js'
@@ -13,7 +14,8 @@ const standardize = (values) => {
   return values.map(v => sd ? +((v-mean)/sd).toFixed(3) : 0)
 }
 
-export function createComparison({React, Chart, ChartDialog, Source, CompareIcon}) {
+export function createComparison({React, Chart, ChartDialog, Source, CompareIcon, events}) {
+  const HomeChart=createHomeChart({React,events})
   const {Provenance}=createObservationView(React)
   function Correlation({series, records, pair, name, state, update}) {
     const {window, lag} = state
@@ -109,6 +111,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     const choose = keys => update({assets:keys, hidden:[], through:null})
     const pair = visible.slice(0,2)
     const plotted={values:chart,dates,labels:visible.map(name),colors:visible.map(k=>palette[assets.indexOf(k)])}
+    const PlotChart=full ? Chart : HomeChart
     function remove(key,index) {
       const next=removeAsset(state,key)
       update(next)
@@ -173,7 +176,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
             </select>
           </label>}
         </div>
-        <Chart {...plotted} unit={mixed ? 'σ' : '%'} h={full ? 320 : 'clamp(208px,21vw,312px)'} marks={marks}
+        <PlotChart {...plotted} kind={mixed?'sigma':'percent'} unit={mixed ? 'σ' : '%'} h={full ? 320 : 'clamp(208px,21vw,312px)'} marks={marks}
           axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={v=>signed(v,mixed?3:4,mixed?'σ':'%')}/>
         {detail && <ChartDialog data={detail} close={()=>setDetail(null)}/>}
         <div className="row foot matchLinks">

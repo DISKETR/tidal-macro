@@ -13,8 +13,12 @@ import {createRouter, replayAxis} from './state.js'
 import {createDialogs} from './dialogs.jsx'
 import {createComparison} from './comparison.jsx'
 import {createCalendar} from './calendar.jsx'
+import {storyRelease} from './eventContext.js'
+import {createStoryRelease} from './storyRelease.jsx'
+import {createStoryMarket} from './storyMarket.jsx'
 import {createReplay} from './replay.jsx'
 export {events} from '../lib/events.ts'
+export {expandFrozenMarket} from './frozenMarket.js'
 
 // Adapter for the existing single-file dashboard. Reuse its React instance,
 // chart renderer, source links and the exact calendar / replay catalog.
@@ -113,6 +117,8 @@ export function createViews(api) {
   const {Search,ChartDialog,Modal} = createDialogs(api)
   const Comparison = createComparison({...api,ChartDialog})
   const Calendar = createCalendar(api)
+  const StoryMarket = createStoryMarket(api)
+  const StoryRelease = createStoryRelease(React)
   const Home=createHome({...api,Comparison,Calendar})
   const Navigation=createNavigation({...api,Modal})
   const evidence=createEvidence(api)
@@ -149,6 +155,6 @@ export function createViews(api) {
     </section>
   }
 
-  return {Search, Navigation, Home, useMarketSeries, useRoute, Comparison, Calendar, Headline,
+  return {Search, Navigation, Home, useMarketSeries, useRoute, Comparison, Calendar, Headline, StoryMarket, StoryRelease, storyRelease,
     ...createStudy(React),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

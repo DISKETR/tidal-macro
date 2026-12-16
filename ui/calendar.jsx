@@ -1,76 +1,146 @@
 import {bj} from '../lib/events.ts'
 import {isCpiCase,priorFacts,releaseFacts} from './cpi.js'
+import {calendarSource,cpiLabel,scheduleDetail,scheduleOrder} from './eventContext.js'
+import {sourceUrl} from './evidence.js'
+import {rememberLink} from './evidenceView.jsx'
+import {revealFocus} from './focus.js'
 import {calendarValues} from './state.js'
+import {createPractice} from './practice.jsx'
 
-export function createCalendar({React, events, replay, Countdown, CalendarIcon, ReleaseTable}) {
-  return function Calendar({now, go, calendar, compact, focus}) {
-    const selected=events.some(e=>e.id===focus && Date.parse(e.iso)<=now)
-    const [future, setFuture] = React.useState(!selected)
-    const [disclosed,setDisclosed]=React.useState('')
+function saveEntry(view) {
+  try { history.replaceState({...history.state,calendarView:view},'') }
+  catch { /* Local-file tabs can deny history writes. State still works in this view. */ }
+}
+
+export function createCalendar(api) {
+  const {React,events,replay,Countdown,CalendarIcon}=api
+  const Practice=createPractice(api)
+  function ScheduleDetail({event,go,future}) {
+    const {scope,related,release}=scheduleDetail(event)
+    return <section className="scheduleDetail" aria-label={event.title+' · 日程详情'}>
+      <h3>{event.title}</h3>
+      <small>{bj(event.iso)} 北京时间 · {event.source} {future?'计划发布，尚未公布':'计划时间已过，结果以原文为准'}</small>
+      <p>{scope}</p>
+      {!future && release && <a className="textlink" href={release} target="_blank" rel="noreferrer">
+        {event.source} 公告正文 ↗</a>}
+      {related.length>0 && <div className="wrap">
+        <small>相关情景 · 仅供对照，并非本次结果</small>
+        {related.map(([topic,label])=><button key={topic} className="textlink"
+          onClick={()=>go('graph',topic)}>{label} ↗</button>)}
+      </div>}
+    </section>
+  }
+
+  function Calendar({now,go,calendar,compact,focus=''}) {
+    const items=[...events,...calendar].filter(e=>Number.isFinite(Date.parse(e.iso)))
+    const target=!compact && focus && items.find(e=>e.id===focus)
+    const entry=history.state?.calendarView
+    const [view,setView]=React.useState(()=>!compact && entry?.focus===focus ? entry : {focus})
+    const {minScore=0,disclosed='',closed=false}=view
+    const targetFuture=target ? Date.parse(target.iso)>now : true
+    const future=view.future ?? targetFuture
+    const rows=items.filter(event=>event.score>=minScore && (Date.parse(event.iso)>now)===future)
+      .sort((a,b)=>scheduleOrder(a,b,future))
+    const filtered=target && !rows.includes(target)
     const current=React.useRef(null)
-    React.useEffect(()=>{
-      if (selected && !future) current.current?.scrollIntoView({block:'center'})
-    },[focus,future,selected])
-    const [minScore, setMinScore] = React.useState(0)
-    const rows = [...events,...calendar]
-      .filter(event => event.score >= minScore && (Date.parse(event.iso) > now) === future)
-      .sort((a,b) => (future ? 1 : -1) * (Date.parse(a.iso)-Date.parse(b.iso)))
+    const pending=React.useRef(!compact && !!focus)
+    const update=patch=>{
+      const next={...view,...patch}
+      saveEntry(next)
+      setView(next)
+    }
+    // Run once per route (including a late-arriving schedule), or on an
+    // explicit request. A clock tick or sync must not steal the user's focus.
+    React.useLayoutEffect(()=>{
+      const heading=current.current
+      if (!pending.current || !heading) return
+      pending.current=false
+      heading.focus({preventScroll:true})
+      heading.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+    },[focus,!!target,filtered])
     return <>
-      {!compact && <ReleaseTable go={go}/>}
-      <section className="panel agenda">
+      <section className="panel agenda" onFocus={e=>revealFocus(e.target)}>
         <div className="head row">
           <h2><CalendarIcon/>{compact ? '重要日历' : '事件时间表'}</h2>
           {compact ? <button className="textlink" onClick={()=>go('calendar')}>全部 ↗</button>
             : <div className="seg">
-              <button onClick={()=>{setDisclosed('');setFuture(true)}} aria-pressed={future}>即将公布</button>
-              <button onClick={()=>setFuture(false)} aria-pressed={!future}>历史回放</button>
+              <button onClick={()=>update({disclosed:'',future:true})} aria-pressed={future}>即将公布</button>
+              <button onClick={()=>update({future:false})} aria-pressed={!future}>历史回放</button>
             </div>}
         </div>
         {!compact && <div className="row">
-          <small>北京时间 · 未公布指尚未到计划时间，未收录指缺少记录。没有可比预期时，预期差不适用。</small>
-          <select aria-label="重要程度" value={minScore} onChange={event=>setMinScore(+event.target.value)}>
+          <small>北京时间 · 未公布指尚未到计划时间，未收录指缺少记录。没有可比预期时，预期差不适用。BEA 日程按美东发布年份归类，不是统计年份。</small>
+          <select aria-label="重要程度" value={minScore} onChange={event=>update({minScore:+event.target.value})}>
             {[0,3,4,5].map(score=><option key={score} value={score}>{score ? score+' 星及以上' : '全部等级'}</option>)}
           </select>
         </div>}
+        {!compact && focus && !target && <p role="status">当前日历未收录指定事件，请核对日程或稍后同步。</p>}
+        {filtered && <p role="status">当前筛选隐藏了「{target.title}」。
+          <button className="textlink" onClick={()=>{
+            pending.current=true
+            update({future:targetFuture,minScore:0,closed:false})
+          }}>恢复并定位</button></p>}
         {rows.slice(0,compact ? 3 : rows.length).map((event,index)=>{
-          const date = bj(event.iso)
-          const year = date.slice(0,4)
-          const yearBreak = index===0 || bj(rows[index-1].iso).slice(0,4)!==year
-          const hasReplay = Object.hasOwn(replay,event.id) && !future
-          const open = () => hasReplay ? go('replay',event.id) : go('graph',event.topic)
-          const {forecast,result,delta} = calendarValues(event, now)
+          const date=bj(event.iso)
+          const year=date.slice(0,4)
+          const yearBreak=index===0 || bj(rows[index-1].iso).slice(0,4)!==year
+          const hasReplay=Object.hasOwn(replay,event.id) && replay[event.id].iso===event.iso && !future
+          const selected=target===event
+          const expanded=selected && !hasReplay && !closed
+          function open(trigger) {
+            if (hasReplay) return go('replay',event.id)
+            if (selected) return update({closed:!closed})
+            if (compact) rememberLink(trigger)
+            go('calendar',event.id)
+            // Carry an existing list filter to this new history entry, but
+            // never carry over revealed CPI results from a different row.
+            if (!compact) saveEntry({focus:event.id,minScore})
+          }
+          const official=calendarSource(event,now,hasReplay)
+          const {forecast,result,delta}=calendarValues(event,now)
           const cpi=isCpiCase(event)
           const visible=!cpi || (!future && disclosed===event.id)
           const prior=cpi && priorFacts(event,now)
           const release=cpi && visible && releaseFacts(event,now)
           return <React.Fragment key={event.id}>
             {!compact && yearBreak && <h3 className="year">{year} 年</h3>}
-            <article ref={focus===event.id ? current : null} aria-current={focus===event.id?'true':undefined}>
+            <article aria-current={selected?'true':undefined} data-event={event.id}>
               <div className="row">
                 <time className="agendaDate" dateTime={event.iso}>{date.slice(0,10)}<small>{date.slice(11)}</small></time>
-                <button className="wide" onClick={open}>
+                <button className="wide" ref={selected ? current : null}
+                  id={compact?'important-'+event.id:undefined} data-evidence={compact?'':undefined}
+                  aria-expanded={!compact && !hasReplay ? expanded : undefined} onClick={open}>
                   <b>{event.title}</b>
                   <small className="stars">{'★'.repeat(event.score)}<span>{event.source}</span></small>
                 </button>
-                <button className="num" onClick={open}>{hasReplay ? '行情复盘 ↗'
-                  : future ? <Countdown iso={event.iso} initial={now}/> : '查看情景 ↗'}</button>
+                <button className="num" onClick={open}
+                  id={compact?'timing-'+event.id:undefined} data-evidence={compact?'':undefined}
+                  aria-label={future ? event.title+' · '+(expanded?'收起日程详情':'查看日程详情') : undefined}
+                  aria-expanded={!compact && !hasReplay ? expanded : undefined}>
+                  {future ? <><span role="timer" aria-live="off"><Countdown iso={event.iso} initial={now}/></span>
+                    <small>{expanded?'收起':'详情'}{compact?' ↗':''}</small></>
+                    : hasReplay ? '行情复盘 ↗' : expanded?'收起详情':'查看详情'}
+                </button>
               </div>
               {!compact && <>
-                <p>{cpi && !visible ? prior.profile.measure : event.before}</p>
+                <p>{cpi ? cpiLabel(event) : event.before}</p>
                 <div className="wrap">
                   <small>预期　{cpi ? prior.forecast || '未核实' : forecast}</small>
                   {cpi && !future && <button className="textlink" aria-expanded={visible}
-                    onClick={()=>setDisclosed(visible?'':event.id)}>{visible?'隐藏公布值':'揭晓公布值'}</button>}
+                    onClick={()=>update({disclosed:visible?'':event.id})}>{visible?'隐藏公布值':'揭晓公布值'}</button>}
                   {visible && <>
-                    <small>实际　{cpi ? release?.result || '未核实' : result}</small>
-                    <small>预期差　{!cpi || Number.isFinite(release?.surprise) ? delta : '未核实'}</small>
-                    {(!cpi || release) && <a className="textlink" href={event.url} target="_blank" rel="noreferrer">发布机构 ↗</a>}
+                    <small>实际　{future ? '未公布' : cpi ? release?.result || '未核实' : result}</small>
+                    <small>预期差　{future ? (forecast==='未收录' || !forecast ? '不适用' : '未公布') : !cpi || Number.isFinite(release?.surprise) ? delta : '未核实'}</small>
+                    {(!cpi || release) && (official ?
+                      <a className="textlink" href={official.href} target="_blank" rel="noreferrer">
+                        {official.label} ↗</a> : <small>来源链接待核实</small>)}
                   </>}
                   {cpi && future && <small>实际　未公布</small>}
-                  {event.forecastUrl && (!cpi || prior.forecast) && <a className="textlink" href={event.forecastUrl} target="_blank" rel="noreferrer">预期来源 ↗</a>}
+                  {sourceUrl(event.forecastUrl) && (!cpi || prior.forecast) && <a className="textlink" href={event.forecastUrl} target="_blank" rel="noreferrer">预期来源 ↗</a>}
                   {hasReplay && cpi && <button className="textlink"
                     onClick={()=>go('graph','cpi:'+event.id)}>传导图 ↗</button>}
                 </div>
+                {expanded && <ScheduleDetail {...{event,go,future}}/>}
               </>}
             </article>
           </React.Fragment>
@@ -79,4 +149,8 @@ export function createCalendar({React, events, replay, Countdown, CalendarIcon, 
       </section>
     </>
   }
+  return props=><>
+    {!props.compact && <Practice go={props.go}/>}
+    <Calendar key={props.focus} {...props}/>
+  </>
 }

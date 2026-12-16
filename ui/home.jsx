@@ -5,9 +5,11 @@ import {ranges} from './state.js'
 import {bj} from '../lib/events.ts'
 import {fmt, last, signed, change, names} from '../lib/research.ts'
 import {createDashboard} from './dashboardView.jsx'
+import {createHomeChart} from './homeChart.jsx'
 import {createGoldView} from './goldView.jsx'
 import {freshness,bjTime} from './freshness.js'
 import {createConditions} from './conditionCards.jsx'
+import {calendarSource,scheduleOrder} from './eventContext.js'
 import {observations, riskContext, nextEvent} from './insights.js'
 
 const labels={nasdaq:'纳指',vix:'VIX',us10y:'10Y 美债',real:'10Y 实际利率',
@@ -17,7 +19,8 @@ const evidenceKeys = ['nasdaq','vix','real','etf','us10y','btc','eth','usd','gol
   'oi','longliq','fear','liquidity','m2','cpi']
 
 export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, CalendarIcon, LiveSpot,
-  Comparison, Calendar, News, FedWatch, FlowIcon, Chart, DerivativesIcon, Stats, Scenario}) {
+  Comparison, Calendar, News, FedWatch, FlowIcon, DerivativesIcon, Stats, Scenario}) {
+  const HomeChart=createHomeChart({React})
   const GoldPair=createGoldView(React)
   const Conditions=createConditions(React)
   const Dashboard=createDashboard({React,Sparkline,BitcoinIcon})
@@ -131,7 +134,11 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
   }
 
   function Event({now,calendar,go}) {
-    const scheduled=[...events,...calendar]
+    const link=event=>({
+      id:'schedule-'+event.id, 'data-evidence':'',
+      onClick:trigger=>{rememberLink(trigger);go('calendar',event.id)}
+    })
+    const scheduled=[...events,...calendar].sort(scheduleOrder)
     const next=nextEvent(scheduled,now)
     const later=[]
     // Reuse the same importance threshold and chronology as the lead event.
@@ -146,14 +153,16 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       }
     }
     const when=next && bj(next.iso)
+    const official=next && calendarSource(next,now)
     const today=when && when.slice(0,10)===bj(now).slice(0,10)
     return <section className="panel nextEvent">
       <div className="row head">
         <h2><CalendarIcon/>{today?'今日重要日程':'下一项重要日程'}</h2>
-        {next && sourceUrl(next.url) && <a href={next.url} className="textlink" target="_blank" rel="noreferrer">{next.source} 排期 ↗</a>}
+        {official && <a href={official.href} className="textlink" target="_blank" rel="noreferrer">
+          {next.source==='BEA' ? official.label : next.source+' 排期'} ↗</a>}
       </div>
       {next ? <>
-        <button className="eventLink" onClick={()=>go('calendar')}>
+        <button className="eventLink" {...link(next)}>
           <time dateTime={next.iso}>{when.slice(11)}</time>
           <b>{next.title} ↗</b>
           <small>{when.slice(0,10)} 北京时间 · 未公布</small>
@@ -161,7 +170,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
         {next.before && <p>{next.before}</p>}
         {later.length>0 && <div className="following">
           <small>后续重要日程 · 北京时间</small>
-          {later.map(e=><button key={e.iso+e.title} onClick={()=>go('calendar')}>
+          {later.map(e=><button key={e.id} {...link(e)}>
             <time dateTime={e.iso}>{bj(e.iso).slice(5)}</time><span>{e.title}</span>
           </button>)}
         </div>}
@@ -294,8 +303,8 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
           <strong className={'big '+(value>0?'pos':value<0?'neg':'')}>{signed(value,1,' M')}</strong>
           <small>{status.period} · {status.label} · 百万美元</small>
         </div>
-        <Chart dates={points.map(row=>row[0])} values={[points.map(row=>row[1])]}
-          labels={['ETF 日净流量']} bar h={152}/>
+        <HomeChart dates={points.map(row=>row[0])} values={[points.map(row=>row[1])]}
+          labels={['ETF 日净流量']} kind="flow" h={152}/>
         <small>{complete ? '近 5 个观测日合计　'+signed(recent.reduce((sum,row)=>sum+row[1],0),1,' 百万美元')
           : '近 5 个观测日数据不足'}</small>
       </>}

@@ -1,7 +1,7 @@
 import {change, names, tickers} from '../lib/research.ts'
 import {cachedAt, stocks} from './market.js'
 import {stamp} from './closed.js'
-import {day, freshness, validDay, weekday, cashSession, utcDate, newYork, closeMinutes, confirmedClose, flowIssue} from './freshness.js'
+import {day, freshness, validDay, dayTime, weekday, cashSession, utcDate, newYork, closeMinutes, confirmedClose, flowIssue} from './freshness.js'
 
 // Contracts for the daily instruments on the board. An alias, similarly
 // named page or another currency cannot stand in for the requested series.
@@ -108,7 +108,7 @@ export function observation(key,s,now) {
   const usableRows=rows.filter(row=>{
     if (!Array.isArray(row)) return false
     const [d,v]=row
-    return validDay(d) && Date.parse(d)<=historyLimit && !duplicates.has(d) &&
+    return dayTime(d)<=historyLimit && !duplicates.has(d) &&
       Number.isFinite(v) && (!price || v>0) && (!close || session(d)) &&
       (key!=='sndk' || d>='2025-02-24')
   })

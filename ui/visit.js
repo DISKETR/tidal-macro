@@ -102,7 +102,8 @@ export function reportReturnOrigin(from) {
   return null
 }
 
-const trigger = key => Array.from(document.querySelectorAll('.viewport [data-return]'))
+const trigger = key => key==='global-search' ? document.getElementById('global-search')
+  : Array.from(document.querySelectorAll('.viewport [data-return]'))
   .find(el=>el.dataset.return===key)
 
 export function rememberVisit(page,key,url) {
@@ -110,11 +111,11 @@ export function rememberVisit(page,key,url) {
   if (!target) return
   const top=target.getBoundingClientRect().top
   const open=Array.from(document.querySelectorAll('details[open][data-panel]'),el=>el.dataset.panel)
-  const collection=page==='news' ? 'news' : key.startsWith('match:') ? 'matches' : undefined
+  const collection=page==='news' && key!=='global-search' ? 'news' : key.startsWith('match:') ? 'matches' : undefined
   // An origin has one latest trigger. Do not let an older evidence link
   // compete with a newer chart/search/control return for the same entry.
   if (!saveVisit({tidalSpot:{key,top,open,collection},evidenceLink:null,evidenceTop:null},url)) return
-  return {page,entry:visitIdentity(),caseId:key.startsWith('replay:') ? key.slice(7) : undefined}
+  return {page,entry:visitIdentity(),trigger:key==='global-search' ? key : undefined,caseId:key.startsWith('replay:') ? key.slice(7) : undefined}
 }
 
 // An asynchronous restore belongs to the current visit only. A real
@@ -192,6 +193,11 @@ export function restoreVisit(spot,guard) {
   const target=trigger(spot.key)
   if (!target || !mayRestore(guard,target)) return
   openPanels(document,spot.open)
+  if (spot.key==='global-search') {
+    guard.target=target
+    target.focus({preventScroll:true})
+    return document.activeElement===target
+  }
   return focusTrigger(target,spot.top,guard)
 }
 

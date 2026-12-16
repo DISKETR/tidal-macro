@@ -1,4 +1,5 @@
-import {dialogOrigin,observeVisitChanges} from './visit.js'
+import {dialogOrigin,observeVisitChanges,focusTrigger,watchRestore} from './visit.js'
+import {searchLimit} from './search.js'
 import {fmt,pct,signed} from '../lib/research.ts'
 import {createChartRange} from './chartRange.jsx'
 import {detailAxes} from './chartWindow.js'
@@ -40,22 +41,88 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
       }}>{children}</dialog>
   }
 
-  function Search({query,setQuery,results,go,close}) {
+  function useSearchLanding(page,focus) {
+    const pending=React.useRef(null), cold=React.useRef(null)
+    React.useLayoutEffect(()=>()=>cold.current?.stop(),[page,focus])
+    React.useLayoutEffect(()=>{
+      const request=pending.current
+      const title=document.querySelector('.viewport [data-page-title]')
+      if (!request) {
+        const waiting=cold.current
+        if (waiting && title && !waiting.heading.isConnected) {
+          // If a lookup opened the no-data detail, the live heading may
+          // replace it. Restore focus once, only before the reader moves.
+          focusTrigger(title,undefined,waiting.guard)
+          waiting.stop()
+        }
+        return
+      }
+      if (request.page!==page || (request.id && request.id!==focus)) return
+      pending.current=null
+      cold.current?.stop()
+      if (title) focusTrigger(title)
+      else {
+        const heading=page==='asset' && document.querySelector('.viewport h2')
+        if (!heading) {
+          document.querySelector('header.top h1')?.focus({preventScroll:true})
+          return
+        }
+        heading.tabIndex=-1
+        // The search selection explicitly moves focus; later feed updates do not.
+        focusTrigger(heading)
+        const guard=watchRestore(document)
+        guard.target=heading
+        const stop=()=>{
+          guard.stop()
+          window.removeEventListener('popstate',stop)
+          cold.current=null
+        }
+        cold.current={heading,guard,stop}
+        window.addEventListener('popstate',stop,{once:true})
+      }
+    })
+    return (page,id)=>{pending.current={page,id}}
+  }
+
+  function Search({query,setQuery,results,choose,close}) {
+    const choosing=React.useRef(false)
+    const [more,setMore]=React.useState(null)
+    const limit=more?.query===query ? more.limit : 30
+    const count=results.reduce((n,group)=>n+group.matches.length,0)
+    const pick=item=>{
+      if (!item || choosing.current) return
+      choosing.current=true
+      choose(item.page,item.id)
+    }
     return <Modal name="站内搜索" kind="searchDialog" close={close}>
       <section className="panel searchBox">
         <div className="row">
-          <SearchIcon size={18}/>
+          <SearchIcon size={18} aria-hidden="true"/>
           <input aria-label="搜索资产、指标、新闻" value={query} placeholder="输入 BTC、通胀、黄金…"
             onChange={e=>setQuery(e.target.value)}
             onKeyDown={e=>{
-              if (e.key==='Enter' && !e.nativeEvent.isComposing && results.length) go(results[0][1],results[0][2])
+              if (e.key!=='Enter' || e.nativeEvent.isComposing || e.keyCode===229) return
+              // Cancel the input's default Enter before unmounting the modal.
+              // Otherwise it can activate the restored search button again.
+              e.preventDefault()
+              e.stopPropagation()
+              if (!e.repeat) pick(results[0]?.matches[0])
             }}/>
-          <button className="icon" aria-label="关闭搜索" onClick={close}><CloseIcon size={18}/></button>
+          <button type="button" className="icon" aria-label="关闭搜索" onClick={close}><CloseIcon size={18}/></button>
         </div>
-        {results.map(([text,page,id,type])=><button key={page+id} onClick={()=>go(page,id)}>
-          <small>{type}</small>{text}
-        </button>)}
-        {!results.length && <p role="status">没有匹配的记录。</p>}
+        <p className="searchStatus" role="status">{count
+          ? (query.trim() ? '匹配 ' : '可搜索 ') + count + ' 项' + (count>limit?' · 已显示 '+limit+' 项':'')
+          : '没有匹配的记录。试试名称、代码或其他关键词。'}</p>
+        {searchLimit(results,limit).map(group=><div className="searchGroup" key={group.kind} role="group" aria-label={group.label}>
+          <h3 aria-hidden="true">{group.label}</h3>
+          {group.matches.map(item=><button type="button" className="searchResult" key={item.id||item.page}
+            data-search-target={item.page+(item.id?'/'+item.id:'')} onClick={()=>pick(item)}>
+            <small>{item.label}</small><span>{item.name}</span>
+            {item.identity && <small className="searchIdentity">{item.identity}{item.missing && ' · 本批暂无行情'}</small>}
+          </button>)}
+        </div>)}
+        {count>limit && <button type="button" className="textlink clearFilter" onClick={()=>setMore({query,limit:limit+30})}>
+          显示更多结果</button>}
       </section>
     </Modal>
   }
@@ -102,5 +169,5 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
       </section>
     </Modal>
   }
-  return {Search,ChartDialog,Modal}
+  return {Search,ChartDialog,Modal,useSearchLanding}
 }

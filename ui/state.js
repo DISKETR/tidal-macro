@@ -181,7 +181,15 @@ export function createRouter(React, pages) {
       window.scrollTo(0,0)
       setRoute(syncVisit('push'))
     }
-    return {page, focus, selection, query, update, navigate}
+    function selectIndicator(id) {
+      if (page!=='atlas' || id===focus) return
+      const {atlasGroup,atlasQuery}=history.state?.tidalView || {}
+      const hash=routeHash('atlas',id,query ? selection : null)
+      const entry=visitIdentity()
+      pushVisit({atlasChoice:id,tidalFrom:{page:'atlas',entry},tidalView:{atlasGroup,atlasQuery}},hash)
+      setRoute(syncVisit('push'))
+    }
+    return {page, focus, selection, query, update, navigate, selectIndicator}
   }
 }
 

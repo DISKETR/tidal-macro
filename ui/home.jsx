@@ -286,7 +286,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
         </button>
       })}
       <Signals m={m} go={go} now={now} goldWindow={goldWindow}/>
-      <button className="textlink" aria-label="比特币详细分析" onClick={()=>go('btc')}>查看五维归因与反证 ↗</button>
+      <button className="textlink" aria-label="查看五维归因与反证 ↗ · 比特币详细分析" onClick={()=>go('btc')}>查看五维归因与反证 ↗</button>
     </section>
   }
 

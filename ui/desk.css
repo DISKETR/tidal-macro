@@ -391,3 +391,18 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   .facts .observation[data-series=etf] { padding-inline:6px }
   .spotGroup:empty { min-height:126px }
 }
+
+/* Indicator controls scroll locally instead of pulling the detail out of view. */
+.app .atlasDetail>*+* { margin-top:var(--sp) }
+.app .atlas .ilist { overscroll-behavior:contain; box-sizing:border-box; min-height:0; max-height:var(--atlas-list-limit,none) }
+.app .atlas .ilist button { min-height:44px }
+.app .atlas .ilist .searchIdentity { display:block }
+.app .metricFilterStatus,.app .sourceFilters { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px }
+.app .metricFilterStatus p,.app .sourceFilters p { color:#a9bad0; font-size:13px; margin:0 }
+.app .atlas .filterContext,.app .atlas p.empty { margin:0; text-align:left }
+.app .sourceFilters input { flex:1 1 170px; min-width:0; font-size:16px; min-height:44px }
+.app .srcRow .searchIdentity { white-space:normal }
+@media (max-width:1130px) {
+  .app .atlas :is(.metricFilterStatus,p.empty,.filterContext) { grid-column:1/-1 }
+  .app .atlas .ilist button { width:auto; text-align:start }
+}

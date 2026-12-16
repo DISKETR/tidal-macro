@@ -1,4 +1,4 @@
-import {revisionLimit,validReport} from '../lib/reportArchive.js'
+import {archivedDays} from '../lib/reportArchive.js'
 import {createEditions} from './reportEditions.jsx'
 import {downloadReport} from './reportMarkdown.js'
 import {reportText} from './reportText.js'
@@ -6,7 +6,7 @@ import {bj} from '../lib/events.ts'
 import {fmt} from '../lib/research.ts'
 import {bjTime,validDay} from './freshness.js'
 import {stamp} from './closed.js'
-import {archiveFailure,hasPin,evidenceHref,linkedMetric,linkedRelease,reportLinks,selectArchive,sourceUrl,validMetric} from './evidence.js'
+import {archiveFailure,hasPin,evidenceHref,linkedMetric,linkedRelease,readReportArchive,reportLinks,selectArchive,sourceUrl,validMetric} from './evidence.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {visitIdentity} from './visit.js'
@@ -14,13 +14,6 @@ import {visitIdentity} from './visit.js'
 const number=index=>String(index+1).padStart(2,'0')
 const text=value=>typeof value==='string'?value:''
 const list=value=>Array.isArray(value)?value.filter(x=>x && typeof x==='object'):[]
-
-// Older archives have narrative and links but no way to retrieve the original
-// market feed. Use only their own headlines for legacy display corrections.
-function readReports(archive) {
-  return list(archive).filter(r=>validDay(r.day) && r.sections?.length===7 && Array.isArray(r.sections))
-    .sort((a,b)=>b.day.localeCompare(a.day))
-}
 
 // Validate pins against the complete stored issue before read-time
 // headline corrections or removal of unsupported source links.
@@ -47,38 +40,40 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
   const {React,events,replay,reportUrl,embeddedReports,ReportChart,
     ReportIcon,CalendarIcon,DownIcon,DownloadIcon}=api
   const Editions=createEditions(React)
+  let lastArchive
 
   function useReports() {
     const online=/^https?:$/.test(location.protocol)
-    const [state,set]=React.useState(()=>online ? {loading:true,reports:[]} :
-      {reports:readReports(embeddedReports),notice:'本地内嵌存档'})
+    const [state,set]=React.useState(()=>online ? lastArchive || {loading:true,reports:[]} :
+      {reports:archivedDays(embeddedReports),notice:'本地内嵌存档'})
     React.useEffect(()=>{
       if (!online) return
-      let active=true, busy=false
+      let active=true, busy=false,controller
       async function refresh() {
         if (busy) return
         busy=true
-        const controller=new AbortController()
+        controller=new AbortController()
         const timer=setTimeout(()=>controller.abort(),12000)
+        let received=false
         try {
           const response=await fetch(reportUrl,{cache:'no-store',signal:controller.signal})
-          const data=response.ok && await response.json()
-          if (!Array.isArray(data?.reports)) throw Error()
-          const reports=readReports(data.reports)
-          const {revisions=[],recovered=[]}=data
-          if (!reports.length || !Array.isArray(revisions) || revisions.length>revisionLimit ||
-              !Array.isArray(recovered) || recovered.length>2 || !revisions.every(validReport) ||
-              !recovered.every(validReport)) throw Error()
-          if (active) set({reports,revisions:[...revisions,...recovered],recovered,retained:data.retained===true})
+          if (!response.ok) throw Error()
+          received=true
+          const data=await response.json()
+          if (!active) return
+          if (controller.signal.aborted) throw Error()
+          lastArchive=readReportArchive(data,lastArchive)
+          set(lastArchive)
         } catch {
-          if (active) set(old=>old.loading
-            ? {reports:readReports(embeddedReports),notice:'在线存档读取失败，仅显示内嵌存档'}
-            : {...old,notice:'在线存档刷新失败，保留上次读取的存档'})
+          const invalid=received && !controller.signal.aborted
+          if (active) set(lastArchive
+            ? {...lastArchive,notice:invalid?'在线存档校验失败，保留上次读取的存档':'在线存档刷新失败，保留上次读取的存档'}
+            : {reports:archivedDays(embeddedReports),notice:invalid?'在线存档校验失败，仅显示内嵌存档':'在线存档读取失败，仅显示内嵌存档'})
         } finally { clearTimeout(timer); busy=false }
       }
       refresh()
       const interval=setInterval(refresh,300000)
-      return ()=>{active=false;clearInterval(interval)}
+      return ()=>{active=false;controller?.abort();clearInterval(interval)}
     },[online])
     return state
   }
@@ -172,7 +167,9 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
   }
 
   return function Report({selection,query,focus:day,go,now}) {
-    const {loading,reports,notice,retained,revisions=[],recovered=[]}=useReports()
+    const {loading,reports,notice,retained,revisions:ordinary=[],recovered=[]}=useReports()
+    const revisions=React.useMemo(()=>[...ordinary,...recovered],[ordinary,recovered])
+    const pinned=hasPin(query)
     const selected=React.useMemo(()=>selectArchive(reports,day,query,revisions),[reports,day,query,revisions])
     const raw=selected.report
     const original=React.useMemo(()=>raw && readIssue(raw),[raw])
@@ -200,14 +197,14 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
       {retained && <p className="rp-notice" role="status">本轮未能生成新日报，沿用已核验的存档。
         最近签发：{bjTime(reports[0]?.created)} 北京时间。其他行情可能已更新。</p>}
       {notice && <p className="rp-notice" role="status">{notice}</p>}
-      {issue && !metric && <Editions latest={reports.find(r=>r.day===raw.day)} pinned={hasPin(query)}
+      {issue && !metric && <Editions latest={reports.find(r=>r.day===raw.day)} pinned={pinned}
         {...{raw,issue,day,go,selection,revisions,recovered}}/>}
       {!!corrections?.length && !metric && <p className="rp-notice">
         重点消息中有 {corrections.length} 条旧分类或推演已按当期标题勘误。原稿及其凭据未改，原文见导出附录。</p>}
       {!report ? <Evidence title="这条日报存档不可用" back={evidenceHref('report','',selection)} label="查看现有日报">
         <p role="status">{validDay(day) && day+' 期'}{archiveFailure(reports,day,query,revisions)}可重新选择日期查看现存版本。</p>
       </Evidence> : metric ? <ArchiveEvidence report={report} metric={metric} back={origin}/> :
-        <Contents key={issue?.hash || report.day} {...{report,selection,now,origin,issue,quotes}}/>}
+        <Contents key={pinned?'pinned:'+issue.hash:'latest:'+report.day} {...{report,selection,now,origin,issue,quotes}}/>}
     </div>
   }
 }

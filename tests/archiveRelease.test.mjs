@@ -161,6 +161,15 @@ test('no-op editorial run still preserves a verified issue and creates a same-ru
   assert.deepEqual(read('report').recovered,[...recovered].reverse())
 })
 
+test('a checksum-valid archive cannot attest an issue signed after its publishing build',t=>{
+  const {raw,write,publish,run,root}=deployment(t)
+  const v=publish(),original=raw('report')
+  write('.previous',{...v,built:'2026-12-16T02:26:53.000Z'},root)
+  failed(run('report'),/Issue is later than the published build/)
+  assert.deepEqual(raw('report'),original)
+  failed(run('version'),/report-ready/)
+})
+
 test('bad incoming issue keeps the verified archive and a visible warning while valid snapshots can advance',t=>{
   const {web,root,read,write,publish,run}=deployment(t)
   publish()

@@ -3,7 +3,7 @@ import test from 'node:test'
 import {createHash} from 'node:crypto'
 import {appendIssue} from '../lib/restoreReports.js'
 import {validReport,revisionHours,revisionLimit,dailyEditions} from '../lib/reportArchive.js'
-import {archiveFailure,reportLinks,selectArchive,issueRecord} from '../ui/evidence.js'
+import {archiveFailure,readReportArchive,reportLinks,selectArchive,issueRecord} from '../ui/evidence.js'
 import legacy from './fixtures/legacy-headlines-20261214.json' with {type:'json'}
 import {reportText} from '../ui/reportText.js'
 import {reportMarkdown} from '../ui/reportMarkdown.js'
@@ -20,6 +20,65 @@ const versionAt=(minutes,source=b)=>{
 }
 const newest=versionAt(15)
 const known=appendIssue(appendIssue(appendIssue(seed,a),b),newest)
+
+test('atomic directory: bad 200 bodies cannot remove or substitute a previously verified fixed issue',()=>{
+  const previous=readReportArchive(known)
+  const original=JSON.stringify(previous)
+  const legacy={reports:known.reports}
+  const next=appendIssue(known,versionAt(20))
+  const future=versionAt(60)
+  const failures=[
+    [{...known,reports:[{...newest,sections:[]},...seed.reports]},/Invalid daily issues/],
+    [{...known,reports:[...seed.reports]},/Missing or outdated daily head/],
+    [{...known,reports:[{...newest,day:'2026-12-17'},...seed.reports]},/Invalid daily issues/],
+    [{...known,revisions:[Object.fromEntries(Object.entries(a).reverse())]},/Duplicate edition/],
+    [{...known,recovered:[b,{...a,lead:'不是恢复原稿'}]},/Unknown restored issue/],
+    [{...known,revisions:[future]},/Missing or outdated daily head/],
+    [{...known,recovered:[b]},/Missing protected original/],
+    [{reports:known.reports,recovered:known.recovered},/Incomplete versioned directory/],
+    [{...known,retained:false},/Invalid retained flag/],
+    [{...known,reports:[newest,...known.reports]},/Duplicate daily head/],
+    [{...next,reports:[next.reports[0]]},/Missing or older daily head/],
+    [{...next,revisions:[]},/Missing retained edition/],
+    [legacy,/Refusing a legacy downgrade/]
+  ]
+  // The same legacy bytes work on first read. A legacy message cannot replace
+  // a versioned manifest already in this tab, even with a syntactically valid head.
+  assert.deepEqual(readReportArchive({reports:[null,...seed.reports]}).reports,seed.reports)
+  assert.equal(readReportArchive(legacy).versioned,false)
+  assert.throws(()=>readReportArchive(failures[0][0]),/Invalid daily issues/)
+  assert.throws(()=>readReportArchive(failures[1][0]),/Missing or outdated daily head/)
+  for (const [directory,error] of failures) {
+    assert.throws(()=>readReportArchive(directory,previous),error)
+    assert.equal(JSON.stringify(previous),original)
+  }
+  const accepted=readReportArchive(next,previous)
+  const pool=[...accepted.revisions,...accepted.recovered]
+  for (const r of [a,b]) {
+    const {issue,quotes}=reportLinks(r)
+    assert.equal(selectArchive(accepted.reports,r.day,query(issue),pool).report,r)
+    assert.equal(quotes.size,8)
+  }
+})
+
+test('directory upgrades retain legitimate same-time editions, ordinary age-out and a full cap roll',()=>{
+  const first=readReportArchive(known)
+  const corrected={...newest,lead:'同一签发时刻的另一份正文'}
+  const next=appendIssue(known,corrected)
+  const accepted=readReportArchive(next,first)
+  assert.equal(accepted.reports[0],corrected)
+  assert.equal(accepted.revisions[0],newest)
+  assert.notEqual(issueRecord(corrected).hash,issueRecord(newest).hash)
+  const later=appendIssue(next,versionAt(60*revisionHours+30))
+  const aged=readReportArchive(later,accepted)
+  assert.deepEqual(aged.revisions,[])
+  assert.deepEqual(aged.recovered,[b,a])
+  const many=Array.from({length:revisionLimit},(_,i)=>versionAt(i+1))
+  const full=appendIssue({reports:[versionAt(revisionLimit+1),...seed.reports],revisions:many},versionAt(revisionLimit+2))
+  const rolled=appendIssue(full,versionAt(revisionLimit+3))
+  assert.equal(readReportArchive(rolled,readReportArchive(full)).revisions.length,revisionLimit)
+  assert.deepEqual(rolled.recovered,[b,a])
+})
 
 test('published 10:11/10:26 originals: both exact report links and all 16 frozen readings survive refresh',()=>{
   assert.equal(known.reports.length,2)

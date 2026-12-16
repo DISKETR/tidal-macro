@@ -1,5 +1,5 @@
 import {bj} from '../lib/events.ts'
-import {dailyEditions} from '../lib/reportArchive.js'
+import {archivedDays,dailyEditions,hasEditions,recoveredIssues,verifyReportAdvance,verifyReportArchive} from '../lib/reportArchive.js'
 import {stamp} from './closed.js'
 import {closeMinutes,confirmedClose,flowIssue,newYork,researchDate,validDay,utcDate,weekday} from './freshness.js'
 import {routeHash} from './state.js'
@@ -86,6 +86,26 @@ export function validIssue(report) {
 
 export function issueRecord(report) {
   if (validIssue(report)) return {issued:report.created,hash:version('report',report)}
+}
+
+function identifyRecovered(report) {
+  const original=recoveredIssues.find(r=>r.day===report.day && r.created===report.created)
+  if (original && issueRecord(report)?.hash===original.hash) return original.created
+}
+
+// The older date index stays readable, but cannot replace an already
+// validated revision directory. New manifests are accepted only as a whole.
+export function readReportArchive(data,previous) {
+  let next
+  if (hasEditions(data)) next=verifyReportArchive(data,{complete:true,identifyRecovered})
+  else {
+    if (!Array.isArray(data?.reports) || Object.keys(data).some(k=>k!=='reports')) throw new Error('Invalid legacy archive')
+    const reports=archivedDays(data.reports)
+    if (!reports.length) throw new Error('Empty legacy archive')
+    next={reports,revisions:[],recovered:[],retained:false,versioned:false}
+  }
+  verifyReportAdvance(previous,next)
+  return next
 }
 
 // feeds/market.py stamps the batch before network reads. Quotes can

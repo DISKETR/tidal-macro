@@ -17,7 +17,8 @@ function fixture(total) {
   }))}))
 }
 
-function setup(results,query='') {
+function setup(results,query='',geometry={}) {
+  const rowHeight=geometry.rowHeight ?? 44, toolbarBottom=geometry.toolbarBottom ?? 121
   const hooks=[], callbacks=[], listeners=new Map(), dialogListeners=new Map(), selected=[], positions=[]
   const body={}, input={focus(options){
     assert.equal(options.preventScroll,true)
@@ -38,21 +39,27 @@ function setup(results,query='') {
       })
     },
   }
-  const doc={body,activeElement:input,defaultView:{innerHeight:844,visualViewport:{height:844,offsetTop:0}},
+  const doc={body,activeElement:input,defaultView:{innerHeight:844,visualViewport:{height:geometry.visualHeight ?? 844,offsetTop:0}},
     addEventListener(event,callback){listeners.set(event,callback)},
     removeEventListener(event,callback){assert.equal(listeners.get(event),callback);listeners.delete(event)}}
   const dialog={open:true,clientHeight:450,clientTop:0,scrollTop:0,getBoundingClientRect:()=>({top:60}),
-    scrollBy({top}){this.scrollTop+=top;positions.push(top)},
+    get scrollHeight(){return geometry.maxScroll===undefined ? 234+rows.length*rowHeight : this.clientHeight+geometry.maxScroll},
+    scrollBy({top}){
+      const next=this.scrollTop+top
+      this.scrollTop=geometry.rounded
+        ? Math.max(0,Math.min(this.scrollHeight-this.clientHeight,Math.round(next))) : next
+      positions.push(top)
+    },
     addEventListener(event,callback){dialogListeners.set(event,callback)},
     removeEventListener(event,callback){assert.equal(dialogListeners.get(event),callback);dialogListeners.delete(event)}}
   const trigger={ownerDocument:doc,closest:()=>dialog,
     get isConnected(){return Boolean(more)},
     focus(options){assert.equal(options.preventScroll,true);doc.activeElement=this},
     getBoundingClientRect(){
-      const top=190+rows.length*44-dialog.scrollTop
+      const top=190+rows.length*rowHeight-dialog.scrollTop
       return {top,bottom:top+44}
     }}
-  const toolbar={getBoundingClientRect:()=>({bottom:121})}
+  const toolbar={getBoundingClientRect:()=>({bottom:toolbarBottom})}
   const {Search}=createDialogs({React})
   const walk=n=>Array.isArray(n)?n.flatMap(walk):(!n || typeof n!=='object')?[]:[n,...walk(n.props.children)]
   const nodes=new Map()
@@ -72,8 +79,8 @@ function setup(results,query='') {
         get isConnected(){return rows.includes(this)},
         focus(options){assert.equal(options.preventScroll,true);this.focusCalls++;doc.activeElement=this},
         getBoundingClientRect(){
-          const top=190+this.number*44-dialog.scrollTop
-          return {top,bottom:top+44}
+          const top=190+this.number*rowHeight-dialog.scrollTop
+          return {top,bottom:top+rowHeight}
         }})
       const dom=nodes.get(key)
       dom.number=i
@@ -90,7 +97,7 @@ function setup(results,query='') {
     expand(){
       assert(more,'can only expand with the real button rendered')
       // Like native Tab, the button activation takes place at the current tail.
-      dialog.scrollTop=Math.max(0,190+rows.length*44+44-510)
+      dialog.scrollTop=Math.max(0,190+rows.length*rowHeight+44-510)
       doc.activeElement=trigger
       more.props.onClick({currentTarget:trigger})
     },
@@ -317,6 +324,62 @@ test('S01: removed exact result or closed dialog must not obtain a replacement f
     assert.equal(view.rows().slice(0,31).reduce((n,item)=>n+item.focusCalls,0),0,change)
     assert.equal(row.focusCalls,1,change)
     assert.equal(view.dialogListeners.size,0,change)
+    view.unmount()
+  }
+})
+
+
+const zoomGeometry={rowHeight:55.375,toolbarBottom:111.625,visualHeight:168.8,rounded:true}
+
+test('S01: an oversized focused result keeps one leading anchor across refreshes',()=>{
+  const view=setup(fixture(58),'CoinDesk',zoomGeometry)
+  view.expand()
+  view.render()
+  const row=view.rows()[30], anchored=view.dialog.scrollTop, movements=view.positions.length
+  const top=115.625, bottom=164.8
+  assert.equal(view.doc.activeElement,row)
+  assert(row.getBoundingClientRect().bottom-row.getBoundingClientRect().top>bottom-top,'the row cannot fit')
+  for(let refresh=0;refresh<4;refresh++) {
+    view.dialogEvent('scroll')
+    view.render({results:fixture(58)})
+    assert.equal(view.dialog.scrollTop,anchored,'unchanged batches cannot toggle which edge is visible')
+    assert.equal(view.positions.length,movements,'no new scroll is requested at the anchor')
+  }
+  assert(Math.abs(row.getBoundingClientRect().top-top)<1,'the reading start is visible after More')
+  view.render({results:laterResults(58)})
+  assert.equal(view.rows()[31],row)
+  assert.equal(view.doc.activeElement,row)
+  assert.equal(row.focusCalls,1)
+  assert(Math.abs(row.getBoundingClientRect().top-top)<1,'a real displacement uses that same leading anchor')
+  assert.equal(view.positions.length,movements+1)
+  view.render({results:laterResults(58)})
+  assert.equal(view.positions.length,movements+1)
+  view.unmount()
+})
+
+test('S01: oversized leading anchor is quiet at the scroll limit and respects the reader',()=>{
+  const limited=setup(fixture(58),'CoinDesk',{...zoomGeometry,maxScroll:1700})
+  limited.expand()
+  limited.render()
+  assert.equal(limited.dialog.scrollTop,1700)
+  const moves=limited.positions.length
+  for(let refresh=0;refresh<4;refresh++) limited.render({results:fixture(58)})
+  assert.equal(limited.positions.length,moves,'do not keep requesting an unattainable scroll')
+  limited.unmount()
+  for (const intent of ['wheel','scroll','input','focusin']) {
+    const view=setup(fixture(58),'CoinDesk',zoomGeometry)
+    view.expand()
+    view.render()
+    const row=view.rows()[30], moves=view.positions.length
+    if(intent==='wheel'||intent==='scroll') view.dialog.scrollTop-=130
+    if(intent==='input'||intent==='focusin') view.doc.activeElement=view.input
+    view.dialogEvent(intent,{target:view.doc.activeElement===row?view.dialog:view.input})
+    const before=view.dialog.scrollTop, focus=view.doc.activeElement
+    view.render({results:laterResults(58)})
+    assert.equal(view.dialog.scrollTop,before,intent)
+    assert.equal(view.doc.activeElement,focus,intent)
+    assert.equal(view.positions.length,moves,intent)
+    assert.equal(row.focusCalls,1)
     view.unmount()
   }
 })

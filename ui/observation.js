@@ -1,7 +1,7 @@
 import {change, names, tickers} from '../lib/research.ts'
 import {cachedAt, stocks} from './market.js'
 import {stamp} from './closed.js'
-import {day, freshness, validDay, weekday, knownSession, utcDate, newYork, closeMinutes, marketCloseMinutes, flowIssue} from './freshness.js'
+import {day, freshness, validDay, weekday, cashSession, utcDate, newYork, closeMinutes, confirmedClose, flowIssue} from './freshness.js'
 
 // Contracts for the daily instruments on the board. An alias, similarly
 // named page or another currency cannot stand in for the requested series.
@@ -29,7 +29,6 @@ function matches(key,s) {
 
 // VIX has published observations on some cash-equity holidays. A cash
 // calendar can veto unverified current comparison, not rewrite its history.
-const cashSession=date=>date>='2024-01-01' && date<'2029-01-01' ? knownSession(date) : weekday(date)
 export function available(s) {
   const row=Array.isArray(s?.points) && s.points.at(-1)
   return Array.isArray(row) && validDay(row[0]) && Number.isFinite(row[1])
@@ -63,7 +62,7 @@ export function observation(key,s,now) {
   const session=d=>key==='vix' ? weekday(d) : cashSession(d)
   const special=key==='vix' && validDay(sourceDay) && weekday(sourceDay) && !cashSession(sourceDay)
   const closeMatches=regular && regular.date===sourceDay
-  const afterClose=closeMatches && regular.minutes>=marketCloseMinutes(marketKey,regular.date) && !special
+  const afterClose=confirmedClose(marketKey,sourceDay,regular)
   const unsettled=!!close && !afterClose
   const flow=key==='etf' || key.endsWith('Flow')
   const flowProblem=flow && flowIssue(s,now)

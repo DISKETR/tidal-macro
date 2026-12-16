@@ -60,6 +60,14 @@ export function knownSession(date) {
   return !!holidays && !holidays.includes(date.slice(5))
 }
 
+export const cashSession=date=>validDay(date) &&
+  (date>='2024-01-01' && date<'2029-01-01' ? knownSession(date) : weekday(date))
+
+// Special VIX publication sessions can supply a historical observation,
+// but a cash-market holiday is not proof of that index's closing time.
+export const confirmedClose=(key,date,quote)=>Object.hasOwn(closeMinutes,key) &&
+  cashSession(date) && quote?.date===date && quote.minutes>=marketCloseMinutes(key,date)
+
 export function flowIssue(s,now) {
   const date=s?.points?.at(-1)?.[0]
   if (!knownSession(date) || date<'2024-01-11') return '交易日待核实'
@@ -110,7 +118,8 @@ export function freshness(key, s, now) {
     if (Object.hasOwn(closeMinutes,key)) {
       if (sourceTime===null) return status('收盘时点待核实')
       const quote=newYork(sourceTime)
-      if (quote.date!==date || quote.minutes<marketCloseMinutes(key,date)) return status('盘中读数')
+      if (!cashSession(date)) return status(key==='vix' ? '特殊交易日 · 收盘待核实' : '交易日待核实')
+      if (!confirmedClose(key,date,quote)) return status('盘中读数')
     }
     return status('最近交易日',true)
   }

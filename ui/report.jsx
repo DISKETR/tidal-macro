@@ -6,7 +6,7 @@ import {bj} from '../lib/events.ts'
 import {fmt} from '../lib/research.ts'
 import {bjTime,validDay} from './freshness.js'
 import {stamp} from './closed.js'
-import {archiveFailure,decodeReportRelease,hasPin,evidenceHref,linkedMetric,linkedRelease,readReportArchive,reportLinks,reportRelease,selectArchive,sourceUrl,validMetric} from './evidence.js'
+import {archiveFailure,decodeReportRelease,hasPin,evidenceHref,linkedMetric,linkedRelease,readReportPublication,reportLinks,reportRelease,selectArchive,sourceUrl,validMetric} from './evidence.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {visitIdentity} from './visit.js'
@@ -40,11 +40,13 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
   const {React,events,replay,reportUrl,reportVersionUrl,embeddedReports,ReportChart,
     ReportIcon,CalendarIcon,DownIcon,DownloadIcon}=api
   const Editions=createEditions(React)
-  let lastArchive
+  let lastArchive,confirmedArchive,clock
+  const shown=notice=>lastArchive ? {...lastArchive,notice,provisional:!!clock?.tentative} :
+    notice?{reports:archivedDays(embeddedReports),notice}:{loading:true,reports:[]}
 
   function useReports() {
     const online=/^https?:$/.test(location.protocol)
-    const [state,set]=React.useState(()=>online ? lastArchive || {loading:true,reports:[]} :
+    const [state,set]=React.useState(()=>online ? shown() :
       {reports:archivedDays(embeddedReports),notice:'本地内嵌存档'})
     React.useEffect(()=>{
       if (!online) return
@@ -57,12 +59,13 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
         let received=false
         try {
           const options={cache:'no-store',redirect:'error',signal:controller.signal}
-          let release
+          let release,serverDate
           if (reportVersionUrl) {
             const marker=await fetch(reportVersionUrl,options)
             if (!marker.ok) throw Error()
             received=true
-            release=reportRelease(await marker.json(),marker.headers.get('Date'))
+            serverDate=marker.headers.get('Date')
+            release=reportRelease(await marker.json(),serverDate)
             if (!active) return
             if (controller.signal.aborted) throw Error()
             received=false
@@ -73,13 +76,16 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
           const {data,built}=await decodeReportRelease(await response.arrayBuffer(),release)
           if (!active) return
           if (controller.signal.aborted) throw Error()
-          lastArchive=readReportArchive(data,lastArchive,{built})
-          set(lastArchive)
+          const next=readReportPublication(data,lastArchive,confirmedArchive,clock,{built,serverDate})
+          lastArchive=next.archive
+          clock=next.clock
+          if (next.attested) confirmedArchive=lastArchive
+          set(shown())
         } catch {
           const invalid=received && !controller.signal.aborted
-          if (active) set(lastArchive
-            ? {...lastArchive,notice:invalid?'在线存档校验失败，保留上次读取的存档':'在线存档刷新失败，保留上次读取的存档'}
-            : {reports:archivedDays(embeddedReports),notice:invalid?'在线存档校验失败，仅显示内嵌存档':'在线存档读取失败，仅显示内嵌存档'})
+          if (active) set(shown(lastArchive
+            ? invalid?'在线存档校验失败，保留上次读取的存档':'在线存档刷新失败，保留上次读取的存档'
+            : invalid?'在线存档校验失败，仅显示内嵌存档':'在线存档读取失败，仅显示内嵌存档'))
         } finally { clearTimeout(timer); busy=false }
       }
       refresh()
@@ -178,7 +184,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
   }
 
   return function Report({selection,query,focus:day,go,now}) {
-    const {loading,reports,notice,retained,revisions:ordinary=[],recovered=[]}=useReports()
+    const {loading,reports,notice,provisional,retained,revisions:ordinary=[],recovered=[]}=useReports()
     const revisions=React.useMemo(()=>[...ordinary,...recovered],[ordinary,recovered])
     const pinned=hasPin(query)
     const selected=React.useMemo(()=>selectArchive(reports,day,query,revisions),[reports,day,query,revisions])
@@ -205,15 +211,16 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
         </label>
         {canExport && <button type="button" onClick={download}><DownloadIcon size={15}/>导出 Markdown</button>}
       </div>
-      {retained && <p className="rp-notice" role="status">本轮未能生成新日报，沿用已核验的存档。
+      {retained && <p className="rp-notice" role="status">本轮未能生成新日报，{provisional?'沿用现有存档。':'沿用已核验的存档。'}
         最近签发：{bjTime(reports[0]?.created)} 北京时间。其他行情可能已更新。</p>}
       {notice && <p className="rp-notice" role="status">{notice}</p>}
+      {provisional && <p className="rp-notice" role="status">存档文件已核对，发布时间尚无服务器时间佐证。</p>}
       {issue && !metric && <Editions latest={reports.find(r=>r.day===raw.day)} pinned={pinned}
         {...{raw,issue,day,go,selection,revisions,recovered}}/>}
       {!!corrections?.length && !metric && <p className="rp-notice">
         重点消息中有 {corrections.length} 条旧分类或推演已按当期标题勘误。原稿及其凭据未改，原文见导出附录。</p>}
       {!report ? <Evidence title="这条日报存档不可用" back={evidenceHref('report','',selection)} label="查看现有日报">
-        <p role="status">{validDay(day) && day+' 期'}{archiveFailure(reports,day,query,revisions)}可重新选择日期查看现存版本。</p>
+        <p role="status">{validDay(day) && day+' 期'}{archiveFailure(reports,day,query,revisions,provisional)}可重新选择日期查看现存版本。</p>
       </Evidence> : metric ? <ArchiveEvidence report={report} metric={metric} back={origin}/> :
         <Contents key={pinned?'pinned:'+issue.hash:'latest:'+report.day} {...{report,selection,now,origin,issue,quotes}}/>}
     </div>

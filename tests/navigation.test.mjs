@@ -7,6 +7,7 @@ import {common} from '../lib/research.ts'
 import {validDay} from '../ui/freshness.js'
 import {stamp} from '../ui/closed.js'
 import {isKnownMarketSeries,marketSeriesName,readMarketSeries,rememberMarketSeries,stocks} from '../ui/market.js'
+import * as fedViewHelpers from '../ui/market.js'
 import {comparisonInputs,comparisonNote} from '../ui/observation.js'
 import {backTo,collectionOutcome,dialogOrigin,mayRestore,newsSourceChoices,observeVisitChanges,
   pushVisit,reportReturnOrigin,resolveMeeting,saveVisit,syncVisit,useEntryField,useEntryState,watchRestore} from '../ui/visit.js'
@@ -480,4 +481,134 @@ test('N13: a withdrawn home pin allows returning to its location, not to another
   const refused=module.slice(module.indexOf('if (!matchesRecord(query,record))'),module.indexOf('const status=freshness(key,item,now)'))
   assert.match(refused,/returnId=\{homeEvidenceReturnId\(key,params\)\}/)
   assert.doesNotMatch(refused,/Provider|reading\(/)
+})
+
+// Exercise the shipped handwritten Fed wrapper, not just its model.
+function fedPage(initial=null) {
+  const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8')
+  const source=html.match(/\bfunction _R\([\s\S]*?(?=function iy\()/)?.[0]
+  assert(source?.includes('美元流动性指标'),'actual Fed adapter')
+  const Chart=Symbol('Chart'), Source=Symbol('Source'), jsx=(type,props)=>({type,props})
+  const nodes=node=>Array.isArray(node)?node.flatMap(nodes):node?.props?[node,...nodes(node.props.children)]:[node]
+  const text=node=>nodes(node).filter(x=>typeof x==='string'||typeof x==='number').join('')
+  let saved=initial, writes=0
+  const views={useValue:(key,fallback)=>[saved ?? fallback,id=>{assert.equal(key,'liquidity');saved=id;writes++}],
+    fedLiquidityState:fedViewHelpers.fedLiquidityState,fedRatePoints:fedViewHelpers.fedRatePoints}
+  const Fed=new Function('O','views','E6','K2','U2','Z9','h3','ry','bR',
+    source+'\nreturn _R;')({Fragment:Symbol('Fragment'),jsx,jsxs:jsx},views,Symbol('Rate icon'),
+      v=>Number.isFinite(v)?v.toFixed(2):'—',s=>s?.points.at(-1)?.[1]??NaN,Chart,Source,Symbol('FedWatch'),[])
+  return {
+    writes:()=>writes,
+    draw(batch) {
+      const m=readMarketSeries(batch), ui=nodes(Fed({m,watch:batch.fedwatch,go(){}}))
+      const kind=(type,check)=>ui.find(x=>x?.type===type && check(x.props))
+      const picker=kind('select',p=>p['aria-label']==='美元流动性指标')
+      const note=kind('p',p=>p.className==='liquidityNote')
+      const range=kind('strong',p=>p.className==='big')
+      const effr=ui.find(x=>x?.type==='p'&&text(x).startsWith('有效利率 EFFR'))
+      return {
+        id:picker.props.value,
+        options:nodes(picker).filter(x=>x?.type==='option').map(x=>[x.props.value,text(x)]),
+        change:id=>picker.props.onChange({target:{value:id}}),
+        chart:kind(Chart,p=>p.h===200)?.props,
+        upper:kind(Chart,p=>p.h===160)?.props,
+        source:kind(Source,p=>p.id!=='fed')?.props.id,
+        rateSource:kind(Source,p=>p.id==='fed')?.props.id,
+        notice:text(note), noticeRole:note?.props.role, bounds:text(range), effr:text(effr),
+      }
+    },
+  }
+}
+
+function fedBatches() {
+  const warm=process.env.TIDAL_NAV_STORE
+  return [snapshot,...(warm?[JSON.parse(readFileSync(join(warm,'market.json'),'utf8'))]:[])]
+}
+
+function editFed(batch,changes) {
+  const series={...batch.series}
+  for(const [key,change] of Object.entries(changes)) {
+    if (change===null) delete series[key]
+    else series[key]={...series[key],...change}
+  }
+  return {...batch,series}
+}
+
+test('C07 Fed accepted batches preserve the selected identity, units, formula and actual recovery',()=>{
+  const ids=['liquidity','walcl','rrp','tga','m2','globalm2']
+  for(const batch of fedBatches()){
+    const page=fedPage()
+    assert.equal(page.draw(batch).id,'liquidity')
+    for(const id of ids){
+      page.draw(batch).change(id)
+      const ready=page.draw(batch), meta=batch.series[id]
+      assert.equal(ready.id,id)
+      assert.equal(ready.chart.labels[0],meta.name)
+      assert.equal(ready.source,id)
+      for(const token of [meta.name,meta.unit,meta.frequency]) assert(ready.notice.includes(token))
+      assert.equal(ready.notice.includes('净流动性代理 ='),id==='liquidity')
+    }
+    const expected=ids.at(-1), before=page.writes()
+    const missed=editFed(batch,{globalm2:null})
+    const empty=editFed(batch,{globalm2:{points:[]}})
+    const both=editFed(batch,{globalm2:null,liquidity:null})
+    const all=editFed(batch,Object.fromEntries(ids.map(id=>[id,null])))
+    for(const unavailable of [missed,empty,both,all]){
+      const row=page.draw(unavailable)
+      assert.equal(row.id,expected,'do not silently substitute the selected series')
+      assert.deepEqual(row.options.map(([id])=>id),ids)
+      assert.match(row.options.at(-1)[1],/全球 M2 估算.*缺测/)
+      assert.equal(row.noticeRole,'status')
+      assert.match(row.notice,/全球 M2 估算.*本批缺测.*保留/)
+      assert(!row.notice.includes('净流动性代理 ='))
+      assert.equal(row.chart,undefined)
+      assert.equal(row.source,undefined)
+    }
+    assert(!page.draw(missed).notice.includes(batch.series.globalm2.unit),'missing row has no declared unit')
+    assert.match(page.draw(empty).notice,/快照标注单位：十亿美元/)
+    for(const change of [{unit:''},{unit:' 十亿美元'},{source:'\u00a0'},{frequency:''}]) {
+      const bad=page.draw(editFed(batch,{globalm2:change}))
+      assert.equal(bad.id,expected)
+      assert.equal(bad.chart,undefined)
+      assert.equal(bad.source,undefined)
+      assert.match(bad.notice,/口径待核实/)
+      assert(!bad.notice.includes('净流动性代理 ='))
+    }
+    assert.equal(page.draw(batch).source,expected)
+    assert.equal(page.writes(),before,'incoming publications never overwrite the stored selection')
+    page.draw(missed).change('m2')
+    assert.equal(page.draw(batch).source,'m2','a reader change wins over recovery')
+    const unborn=fedPage().draw(both)
+    assert.equal(unborn.id,'liquidity')
+    assert.match(unborn.notice,/默认指标本批缺测/)
+    assert.equal(unborn.chart,undefined)
+    assert.equal(fedPage('__proto__').draw(batch).id,'liquidity')
+  }
+})
+
+test('C07 Fed accepted absent rates do not invent percentages or combine observation dates',()=>{
+  for(const batch of fedBatches()){
+    const page=fedPage(), original=page.draw(batch)
+    const high=batch.series.fed.points.at(-1), low=batch.series.fedlow.points.at(-1)
+    assert.equal(high[0],low[0])
+    assert.equal(original.bounds,low[1].toFixed(2)+'% – '+high[1].toFixed(2)+'%')
+    assert.equal(original.upper.dates.at(-1),high[0])
+    for(const patch of [{fed:null,fedlow:null,effr:null},{fed:{points:[]},effr:{points:[]}},
+      {fed:{unit:'bps'},effr:{unit:'bp'}}]){
+      const incomplete=page.draw(editFed(batch,patch))
+      assert.match(incomplete.bounds,/目标区间缺测/)
+      assert.match(incomplete.effr,/缺测/)
+      assert.doesNotMatch(incomplete.bounds+incomplete.effr,/%/)
+      assert.equal(incomplete.upper,undefined)
+      assert.equal(incomplete.rateSource,undefined)
+    }
+    for(const points of [[['2001-01-01',low[1]]],[[high[0],high[1]+1]]]) {
+      const split=page.draw(editFed(batch,{fedlow:{points}}))
+      assert.match(split.bounds,/不可比/)
+      assert.doesNotMatch(split.bounds,/%/)
+      assert.equal(split.upper.dates.at(-1),high[0],'verified upper chart remains available separately')
+    }
+    const realZero=page.draw(editFed(batch,{effr:{points:[[high[0],0]]}}))
+    assert.match(realZero.effr,/0\.00%/,'an actual observed zero is still a reading')
+  }
 })

@@ -808,8 +808,11 @@ async function check(width) {
     async function nextMarket(key,shape) {
       const batch=structuredClone(market)
       batch.asOf=new Date(Date.parse(market.asOf)+500*++revision).toISOString()
-      if (shape==='absent') delete batch.series[key]
-      if (shape==='empty') batch.series[key].points=[]
+      for(const id of (Array.isArray(key)?key:[key])) {
+        if (shape==='absent') delete batch.series[id]
+        if (shape==='empty') batch.series[id].points=[]
+        if (shape==='invalid-unit') batch.series[id].unit=' '+batch.series[id].unit
+      }
       const bytes=JSON.stringify(batch)
       servedMarket=batch
       servedVersion={
@@ -829,6 +832,70 @@ async function check(width) {
       await action()
       await response
     }
+
+    await group('N04-liquidity-unavailable',async()=>{
+      await nav('美联储政策')
+      const chooser=page.getByLabel('美元流动性指标')
+      const section=loc('section.panel:has(.liquidityNote)')
+      const note=section.locator('.liquidityNote')
+      const rate=loc('section.panel').filter({has:page.getByRole('heading',{name:'联邦基金目标区间'})})
+      const chart=section.getByRole('img',{name:/走势$/})
+      const sync=async(keys,shape)=>{
+        await requestBatch(await nextMarket(keys,shape),()=>fire(button('同步缓存')))
+        await loc('.toast').filter({hasText:'已读取最新可用快照'}).waitFor()
+      }
+      const checkMissing=async(r,declared=false)=>{
+        const status=section.getByRole('status').filter({hasText:r})
+        await status.waitFor()
+        assert.equal(await chooser.inputValue(),'globalm2')
+        assert.equal(await chooser.locator('option').count(),6)
+        assert.match(await chooser.locator('option:checked').textContent(),/全球 M2 估算.*缺测|全球 M2 估算.*口径待核实/)
+        assert.equal((await status.textContent()).includes('快照标注单位：'),declared)
+        assert.doesNotMatch(await status.textContent(),/净流动性代理 =/)
+        assert.equal(await chart.count(),0)
+        assert.equal(await section.locator('a.source').count(),0)
+      }
+      const readyMetric=async id=>{
+        const item=market.series[id]
+        await section.getByRole('img',{name:item.name+' 走势'}).waitFor()
+        assert.equal(await chooser.inputValue(),id)
+        for(const word of [item.name,item.unit,item.frequency]) assert((await note.textContent()).includes(word))
+        assert.equal(await section.locator('a.source').getAttribute('href'),item.url)
+      }
+      assert.equal(await chooser.inputValue(),'liquidity')
+      await select(chooser,'globalm2')
+      await readyMetric('globalm2')
+      await sync('globalm2','absent')
+      await checkMissing(/全球 M2 估算.*本批缺测.*保留/)
+      const trigger=button(/宽松信号如何传导/)
+      await roundTrip(trigger,()=>loc('.graphTitle b').filter({hasText:'宽松'}).waitFor(),
+        async()=>{await focus(trigger);await checkMissing(/全球 M2 估算.*本批缺测.*保留/)})
+      await page.reload()
+      await ready()
+      await checkMissing(/全球 M2 估算.*本批缺测.*保留/)
+      await sync('globalm2','empty')
+      await checkMissing(/全球 M2 估算.*本批缺测.*保留/,true)
+      await sync('globalm2','invalid-unit')
+      await checkMissing(/全球 M2 估算.*口径待核实.*保留/)
+      await sync(['globalm2','liquidity','fed','fedlow','effr'],'absent')
+      await checkMissing(/全球 M2 估算.*本批缺测.*保留/)
+      await rate.getByRole('status').filter({hasText:/缺少可核验.*暂停绘图/}).waitFor()
+      assert.match(await rate.locator('.big').textContent(),/^目标区间缺测$/)
+      assert.match(await rate.getByText(/有效利率 EFFR/).textContent(),/缺测$/)
+      assert.equal(await rate.getByRole('img',{name:/走势$/}).count(),0)
+      assert.equal(await rate.locator('a.source').count(),0)
+      await sync('globalm2','restored')
+      await readyMetric('globalm2')
+      await rate.getByRole('img',{name:'区间上限 走势'}).waitFor()
+      assert.match(await rate.locator('.big').textContent(),/%.*–.*%/)
+      await sync('globalm2','absent')
+      await checkMissing(/全球 M2 估算.*本批缺测.*保留/)
+      await select(chooser,'m2')
+      await readyMetric('m2')
+      await sync('globalm2','restored')
+      await readyMetric('m2')
+      assert(!/globalm2|liquidity|m2/.test(new URL(page.url()).hash),'selection remains entry-local, not in the shared URL')
+    })
 
     await group('N-market',async()=>{
       const original=entry+'#home'+query

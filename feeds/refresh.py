@@ -88,8 +88,12 @@ def main():
     try:subprocess.run([sys.executable,str(BASE/'market.py')],timeout=240,check=True)
     except Exception:print('行情刷新失败，保留已有快照',file=sys.stderr)
    if (OUT/'market.json').exists() and (BASE.parent/'scripts/report.mjs').exists():
-    subprocess.run(['node', '--experimental-strip-types', 'scripts/report.mjs'],cwd=BASE.parent,timeout=120)
-  except Exception:traceback.print_exc()
+    node=['node']
+    if (BASE.parent/'.env.local').is_file():node.append('--env-file=.env.local')
+    subprocess.run([*node,'--experimental-strip-types','scripts/report.mjs'],cwd=BASE.parent,timeout=120,check=True)
+  except Exception:
+   traceback.print_exc()
+   if '--watch' not in sys.argv:raise SystemExit(1)
   if '--watch' not in sys.argv:break
   count+=1;time.sleep(900)
 if __name__=='__main__':main()

@@ -544,8 +544,127 @@ async function checkCommittedSearchText(width) {
   } finally {await page.close()}
 }
 
+// Start on the real audit address and traverse physical input from the
+// actual deep Home control, not from .focus() or a manually seeded history.
+async function checkReasoningReturn(width) {
+  const touch=width===390
+  const profile={viewport:{width,height:touch?844:1024},hasTouch:touch,isMobile:touch,locale:'zh-CN',timezoneId:'Asia/Shanghai'}
+  const page=await browser.newPage(profile)
+  page.setDefaultTimeout(10000)
+  await fixture(page)
+  const errors=[]
+  page.on('pageerror',error=>errors.push(error.message))
+  const click=loc=>touch?loc.tap():loc.click()
+  const cta=page.getByRole('button',{name:'查看五维归因与反证 ↗ · 比特币详细分析',exact:true})
+  const next=page.locator('.viewport .graph').getByRole('button',{name:'展开推演 ↗',exact:true})
+  const siteBack=page.getByRole('button',{name:'← 返回市场总览',exact:true})
+  const modal=page.getByRole('dialog',{name:'站内搜索'})
+  const editor=modal.getByRole('textbox',{name:'搜索资产、指标、新闻'})
+  const key='home:factor-analysis', destination=base+'#btc'+query
+  const afterPaint=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+  const here=()=>page.evaluate(()=>({
+    // A replaceState used to store the CTA changes entry.id, not the slot key.
+    slot:navigation.currentEntry.key,index:navigation.currentEntry.index,entry:history.state?.tidalEntry,
+    source:history.state?.tidalFrom?.entry,spot:history.state?.tidalSpot?.key,
+  }))
+  const sample=loc=>loc.evaluate(el=>{
+    const b=el.getBoundingClientRect(), h=document.querySelector('header.top').getBoundingClientRect().bottom
+    return {active:document.activeElement===el,y:scrollY,top:b.top,bottom:b.bottom,
+      visible:b.top>=h-1 && b.bottom<=innerHeight+1 && el.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))}
+  })
+  try {
+    const results=[]
+    for(const activation of ['pointer','keyboard'])for(const back of ['native','in-page']){
+      await page.goto('about:blank')
+      await page.goto(home)
+      await page.locator('.status:not([data-state=pending])').first().waitFor()
+      await cta.waitFor()
+      assert.equal(await cta.count(),1)
+      const original=await here()
+      const beforeWriteId=await page.evaluate(()=>navigation.currentEntry.id)
+      if(activation==='keyboard'){
+        for(let n=0;n<170 && !await cta.evaluate(el=>el===document.activeElement);n++)await page.keyboard.press('Tab')
+        assert((await sample(cta)).active,'real Tab reaches the named CTA')
+      }else await cta.scrollIntoViewIfNeeded()
+      await afterPaint()
+      const before=await sample(cta)
+      assert(before.visible&&before.y>200,'source is a readable deep Home control')
+      if(activation==='keyboard')await page.keyboard.press('Enter')
+      else await click(cta)
+      await page.waitForURL(destination)
+      assert.match(await page.locator('header.top h1').innerText(),/比特币/)
+      const arrived=await here()
+      assert.equal(arrived.index,original.index+1,'one actual history entry')
+      assert.notEqual(arrived.slot,original.slot)
+      assert.equal(arrived.source,original.entry)
+      const sourceAfterWrite=await page.evaluate(slot=>{
+        const source=navigation.entries().find(row=>row.key===slot)
+        return source && {id:source.id,index:source.index,url:source.url}
+      },original.slot)
+      assert(sourceAfterWrite?.id,'the original source slot remains in browser history')
+      assert.equal(sourceAfterWrite.index,original.index)
+      assert.equal(sourceAfterWrite.url,home)
+      await siteBack.waitFor()
+      if(back==='native')assert.equal(await page.goBack(),null)
+      else await click(siteBack)
+      await page.waitForURL(home)
+      await page.waitForFunction(anchor=>document.activeElement?.dataset.return===anchor,key)
+      await afterPaint()
+      const landed=await sample(cta)
+      const visit=await here()
+      const returnedId=await page.evaluate(()=>navigation.currentEntry.id)
+      assert.deepEqual(visit,{...original,spot:key},'return to the original Home entry, not a duplicate')
+      assert(landed.active&&landed.visible&&landed.y>200,'restore the exact visible source CTA')
+      assert(Math.abs(landed.top-before.top)<=2 && Math.abs(landed.bottom-before.bottom)<=2,
+        'preserve the CTA screen position '+JSON.stringify({before,landed}))
+
+      // The real CTA is now the keyboard shortcut's opener, not BODY.
+      const returned=await cta.elementHandle()
+      await page.keyboard.press(back==='native'?'Control+k':'Meta+k')
+      await editor.waitFor()
+      assert(await editor.evaluate(el=>document.activeElement===el))
+      await page.keyboard.type('zzzz-not-a-real-series-123')
+      assert.match(await modal.getByRole('status').innerText(),/没有匹配/)
+      await page.keyboard.press('Enter')
+      assert.equal(page.url(),home)
+      assert(await modal.isVisible(),'Enter without a result leaves search open')
+      await page.keyboard.press('Escape')
+      await modal.waitFor({state:'hidden'})
+      await afterPaint()
+      assert(await returned.evaluate(el=>el.isConnected&&document.activeElement===el),'Esc restores the same live opener')
+      const afterEscape=await sample(cta)
+      assert(afterEscape.visible&&Math.abs(afterEscape.y-landed.y)<=1,'Esc does not disturb the reader scroll')
+      assert.deepEqual(await here(),visit)
+
+      await page.keyboard.press('Tab')
+      await afterPaint()
+      const adjacent=await sample(next)
+      assert(adjacent.active&&adjacent.visible&&adjacent.y>200,'next Tab stays in reading flow at the adjacent graph')
+      await page.keyboard.press('Shift+Tab')
+      await afterPaint()
+      const previous=await sample(cta)
+      assert(previous.active&&previous.visible&&previous.y>200,'reverse Tab restores the adjacent analysis control')
+      assert.deepEqual(await here(),visit)
+      await returned.dispose()
+      const measured={activation,back,homeIndex:visit.index,scroll:[before.y,landed.y,afterEscape.y,adjacent.y,previous.y],
+        targetTop:[before.top,landed.top,afterEscape.top],returnedKey:visit.spot,slot:visit.slot,
+        objectIds:{beforeWrite:beforeWriteId,afterWrite:sourceAfterWrite.id,afterReturn:returnedId}}
+      results.push(measured)
+      console.log(width+'px · S9 true flow '+JSON.stringify(measured))
+    }
+    await page.goto('about:blank')
+    await page.goto(destination)
+    await page.locator('.status:not([data-state=pending])').first().waitFor()
+    assert.equal(await siteBack.count(),0,'direct BTC shares must not invent a Home origin')
+    assert.deepEqual(errors,[])
+    assert.equal(results.length,4)
+    console.log(width+'px · S9 four CTA routes and direct BTC control passed')
+  } finally {await page.close()}
+}
+
 try {
   for(const width of [1440,390]) {
+    if(process.argv.includes('--reasoning-only')){await checkReasoningReturn(width);continue}
     if(!process.argv.includes('--cold-only')) await check(width)
     for(const mode of ['unavailable','result-handoff','detail-handoff']) await checkCold(width,mode)
     if(!process.argv.includes('--cold-only'))
@@ -553,6 +672,7 @@ try {
     if(!process.argv.includes('--cold-only'))
       for(const same of [false,true]) await checkShortcutOwner(width,same)
     if(!process.argv.includes('--cold-only')) await checkCommittedSearchText(width)
+    if(!process.argv.includes('--cold-only')) await checkReasoningReturn(width)
   }
 }
 finally {await browser.close()}

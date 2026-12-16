@@ -189,7 +189,7 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
   landingCode??=(async()=>{
     const [{build},{fileURLToPath}]=await Promise.all([import('esbuild'),import('node:url')])
     const data=await build({stdin:{resolveDir:fileURLToPath(new URL('../',import.meta.url)),
-      contents:"export {createRouter} from './ui/state.js'; export {createDialogs} from './ui/dialogs.jsx'"},
+      contents:"export {createRouter} from './ui/state.js'; export {createDialogs} from './ui/dialogs.jsx'; export {createHome} from './ui/home.jsx'"},
       bundle:true,write:false,format:'esm',target:'es2022'})
     return 'data:text/javascript;base64,'+Buffer.from(data.outputFiles[0].text).toString('base64')
   })()
@@ -203,7 +203,7 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
   const clone=structuredClone
   const events=new Map(), docEvents=new Map(), frames=new Map(), seen=[]
   let frameId=0, at=0, mode='accept', active, missing=loading, slot=0, controls
-  let searchOpen=false, mountedModal=null, owner=null, overrideReturn=null
+  let searchOpen=false, mountedModal=null, owner=null, overrideReturn=null, routeLoading=false
   let beforeReturn=null, initialValue=''
   const rows=[{href:'https://fixture.invalid/tidal-macro/'+start,state:{tidalEntry:'source',known:'preserve'}}]
   const emit=(map,type,event)=>{for(const listener of [...(map.get(type)||[])])listener({type,...event})}
@@ -226,7 +226,14 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
       if(mode==='readonly'&&location.hash.startsWith('#asset/'))throw new Error('simulated local write denial')
       rows[at]={href:new URL(path,location.href).href,state:clone(state)}
     },
-    pushState(state,_title,path){add(new URL(path,location.href).href,state)}}
+    pushState(state,_title,path){add(new URL(path,location.href).href,state)},
+    back(){
+      if(!at)return
+      at--
+      active=body // the detail document's focused control was removed
+      emit(events,'popstate',{})
+      emit(events,'hashchange',{})
+    }}
   const body={name:'BODY'}
   const node=(name,y)=>({
     name,isConnected:true,dataset:{return:name},
@@ -238,6 +245,7 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
   })
   const button=node('launcher',20), reader=node('reader',140), top=node('top H1',20)
   const title=node('title',970), placeholder=node('missing asset H2',700)
+  const reasoning=node('five-dimension analysis',645)
   const input=Object.assign(node('search input',75),{value:''})
   const result=node('search result',127), otherInput=Object.assign(node('other input',150),{value:'MU'})
   const commit=(target=input,isTrusted=true,type='change')=>{
@@ -270,7 +278,7 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
       if(selector==='.viewport h2' && missing && location.hash===landingAsset)return placeholder
       return null
     },
-    querySelectorAll:()=>[],
+    querySelectorAll:selector=>selector==='.viewport [data-return]'&&location.hash.startsWith('#home')&&reasoning.dataset.return?[reasoning]:[],
     elementFromPoint:()=>active,
     addEventListener:(type,fn)=>on(docEvents,type,fn),removeEventListener:(type,fn)=>docEvents.get(type)?.delete(fn)}
   const window={scrollTo(){seen.push(['route-scroll',location.hash])},scrollBy(){},
@@ -280,7 +288,7 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
   const originals=Object.fromEntries(Object.keys(bindings).map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]))
   for(const [name,value] of Object.entries(bindings))Object.defineProperty(globalThis,name,{value,configurable:true,writable:true})
   const hooks=[], effects=[]
-  const React={createElement:(type,props,...children)=>({type,props,children}),useState(initial){
+  const React={Fragment:Symbol('fragment'),createElement:(type,props,...children)=>({type,props,children}),useState(initial){
     const state=hooks[slot++]??={value:typeof initial==='function'?initial():initial}
     return [state.value,x=>{state.value=typeof x==='function'?x(state.value):x}]
   },useRef(initial){return hooks[slot++]??={current:initial}},
@@ -289,7 +297,17 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
     if(deps && old?.deps?.length===deps.length&&deps.every((d,i)=>Object.is(d,old.deps[i])))return
     effects.push(()=>{old?.cleanup?.();hooks[index]={deps,cleanup:effect()}})
   }}
-  const router=api.createRouter(React,{home:true,news:true,story:true,asset:true,atlas:true,graph:true})
+  const router=api.createRouter(React,{home:true,news:true,story:true,asset:true,atlas:true,graph:true,btc:true})
+  const Home=api.createHome({React})
+  function reasoningButton(){
+    const flatten=x=>Array.isArray(x)?x.flatMap(flatten):x?.type?[x,...flatten(x.children)]:[]
+    const tree=Home({m:series,go:controls.I,loading:false,now:Date.parse('2026-12-16T02:56:02Z')})
+    const factors=flatten(tree).find(x=>x.type?.name==='Factors')
+    assert(factors,'bind the actual Home Factors instance')
+    const button=flatten(factors.type(factors.props)).find(x=>x.type==='button'&&x.props['aria-label']?.startsWith('查看五维归因与反证'))
+    assert(button,'bind the real named five-dimension CTA')
+    return button
+  }
   const {useSearchLanding,Modal,Search}=api.createDialogs({React})
   const setOpen=value=>{searchOpen=value}
   const onKey=Function('i','n','return '+shortcut)(()=>{},setOpen)
@@ -328,7 +346,7 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
   const paint=()=>{
     if(!searchOpen)unmount()
     slot=0
-    const view=router(series,false)
+    const view=router(series,routeLoading)
     const {page:e,focus:t,hash:routeAddress,entry:routeEntry}=view
     const values={e,t,routeAddress,routeEntry}
     const landSearch=useSearchLanding(...rawArgs.map(name=>values[name]))
@@ -338,7 +356,9 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
   }
   try {
     paint()
-    await run({paint,top,reader,title,placeholder,button,input,history,location,seen,
+    await run({paint,top,reader,title,placeholder,button,input,history,location,seen,reasoning,
+      reading(){const control=reasoningButton();reasoning.dataset.return=control.props['data-return'];reasoning.focus();control.props.onClick();paint()},
+      setRouteLoading(value){routeLoading=value;paint()},
       get active(){return active},
       shortcut(key){
         reader.focus()
@@ -611,5 +631,48 @@ test('S8 does not ignore a different, modified, synthetic, extra or delayed chan
     f.mode('accept');f.reader.focus();f.go('asset','mu');f.paint()
     assert.equal(f.active,f.reader,'cancel keeps the future ordinary visit independent')
     assert.equal(f.focusCount('title'),0)
+  })
+})
+
+
+test('S9 the actual five-dimension CTA records and restores its own Home visit without false sources',async()=>{
+  const entry='#home'+landingQuery, destination='#btc'+landingQuery
+  await withSearchLanding({start:entry},f=>{
+    const origin=f.history.state.tidalEntry
+    f.reading()
+    assert.equal(f.location.hash,destination)
+    assert.equal(f.history.length,2)
+    assert.deepEqual(f.history.state.tidalFrom,{page:'home',entry:origin,caseId:undefined})
+    assert(!Object.hasOwn(f.history.state.tidalFrom,'trigger'),'this is not a global-search arrival')
+    f.history.back();f.paint()
+    assert.equal(f.location.hash,entry)
+    assert.equal(f.history.state.tidalEntry,origin)
+    assert.equal(f.history.state.tidalSpot?.key,'home:factor-analysis')
+    assert.equal(f.history.state.tidalSpot?.top,645)
+    assert.equal(f.active,f.reasoning)
+    assert.equal(f.focusCount('five-dimension analysis'),2,'source interaction once and actual restoration once')
+  })
+  await withSearchLanding({start:entry},f=>{
+    f.go('btc');f.paint()
+    assert.equal(f.location.hash,destination)
+    assert.equal(f.history.state.tidalFrom,undefined,'ordinary BTC navigation does not acquire this origin')
+  })
+  await withSearchLanding({start:destination},f=>{
+    assert.equal(f.history.length,1)
+    assert.equal(f.history.state.tidalFrom,undefined,'a direct share has no invented Home source')
+  })
+})
+
+test('S9 late readiness may restore an untouched CTA but never a reading position its user moved away from',async()=>{
+  for(const interacted of [false,true])await withSearchLanding({start:'#home'+landingQuery},f=>{
+    f.reading()
+    f.setRouteLoading(true)
+    f.history.back();f.paint()
+    assert.equal(f.history.state.tidalSpot?.key,'home:factor-analysis')
+    assert.equal(f.active.name,'BODY','wait for the Home route before claiming focus')
+    if(interacted){f.key();f.reader.focus()}
+    f.setRouteLoading(false)
+    assert.equal(f.active,interacted?f.reader:f.reasoning)
+    assert.equal(f.focusCount('five-dimension analysis'),interacted?1:2)
   })
 })

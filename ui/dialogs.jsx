@@ -50,6 +50,14 @@ function revealSearchResult(box,dialog,target) {
   const result=target.getBoundingClientRect()
   if (bottom<=top) return
   // Move only the dialog, not the page or its original search trigger.
+  // A taller result cannot satisfy both edges: keep one stable leading anchor.
+  if (result.bottom-result.top>bottom-top) {
+    const maxScroll=Math.max(0,dialog.scrollHeight-dialog.clientHeight)
+    const leading=Math.max(0,Math.min(maxScroll,dialog.scrollTop+result.top-top))
+    const dy=leading-dialog.scrollTop
+    if (Math.abs(dy)>=1) dialog.scrollBy({top:dy,behavior:'instant'})
+    return
+  }
   const dy=result.top<top ? result.top-top : Math.max(0,result.bottom-bottom)
   if (dy) dialog.scrollBy({top:dy,behavior:'instant'})
 }

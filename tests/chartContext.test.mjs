@@ -315,13 +315,21 @@ const tag=(nodes,type,label)=>nodes.find(n=>n.type===type &&
 
 // Use actual JSX callbacks, links, state and filtered data, but an inert React
 // render and controlled DOM frame. The browser driver covers real Tab/touch.
-function scenario(hash,snapshot,run) {
-  const frames=[],calls=[],listeners=new Map(),hooks=new Map()
+function scenario(hash,snapshot,run,{keyboardVisible=false,delegated=false,baseTop=300,buttonHeight=26}={}) {
+  const frames=new Map(),calls=[],listeners=new Map(),hooks=new Map(),scrolls=[],measurements=[]
+  let y=0,frameId=0,brokenFocus
   const hist={state:{tidalEntry:'this-visit'}}
   const loc={get hash(){return hash},get href(){return 'https://example.invalid/tidal-macro/'+hash}}
-  const view={location:loc,requestAnimationFrame:cb=>frames.push(cb)}
+  const view={location:loc,innerHeight:844,visualViewport:{offsetTop:12,height:820},
+    requestAnimationFrame(cb) {frames.set(++frameId,cb);return frameId},
+    cancelAnimationFrame(id) {frames.delete(id)},
+  }
   let modal=false, model,scope,slot
-  const doc={defaultView:view,body:{},querySelector(selector){
+  const header={contains:()=>false,getBoundingClientRect:()=>({bottom:64})}
+  const main={querySelector:()=>header}
+  const doc={defaultView:view,body:{},elementFromPoint(x,top){
+    return x>0 && top>=64 && top<=832 ? doc.activeElement : doc.body
+  },querySelector(selector){
     if(selector==='dialog[open]')return modal ? {} : null
     if(selector==='.compare .seg button[aria-pressed=true]')
       return model.find(p=>p.type==='button'&&p.props.ref&&p.props['aria-pressed'])?.props.ref.current
@@ -331,11 +339,24 @@ function scenario(hash,snapshot,run) {
   },removeEventListener(type,listener){listeners.get(type)?.delete(listener)}}
   doc.activeElement=doc.body
   const fire=(type,target=doc.activeElement)=>[...(listeners.get(type)??[])].forEach(fn=>fn({type,target}))
-  const dom=label=>({label,isConnected:true,ownerDocument:doc,matches:()=>false,focus(options){
-    calls.push({label,options})
-    doc.activeElement=this
-    fire('focusin',this)
-  }})
+  const dom=label=>({
+    label,isConnected:true,ownerDocument:doc,tabIndex:0,matches:s=>s===':focus-visible'&&keyboardVisible,
+    closest:s=>s==='main'?main:null,contains:node=>node===doc.activeElement,
+    getBoundingClientRect() {
+      measurements.push({label,y})
+      return {top:baseTop-y,bottom:baseTop+buttonHeight-y,left:30,right:150,width:120,height:buttonHeight}
+    },
+    scrollIntoView(options){scrolls.push({label,y,options});y=0},
+    focus(options){
+      if(label===brokenFocus) throw Error('controlled focus failure')
+      calls.push({label,options})
+      doc.activeElement=this
+      fire('focusin',this)
+      if (delegated && /^([17]日|1月)$/.test(label))
+        model.find(n=>n.props.className==='panel compare').props.onFocus({target:this})
+    },
+  })
+  const step=()=>{for(const [id,cb] of [...frames])if(frames.delete(id))cb()}
   const react={
     Fragment:Symbol('Fragment'),createElement:(type,props,...children)=>({type,props:{...props,children}}),
     useMemo:f=>f(),useState:v=>[typeof v==='function'?v():v,()=>{}],useLayoutEffect:()=>{},
@@ -392,7 +413,14 @@ function scenario(hash,snapshot,run) {
       get hash(){return hash},set hash(value){hash=value},
       set modal(value){modal=value},
       nextVisit(){hist.state={tidalEntry:'another-visit'}},
-      flush(){for(const cb of frames.splice(0))cb()
+      step,scrolls,measurements,
+      get y(){return y},set y(value){y=value},
+      get pending(){return frames.size},
+      rejectFocus(label){brokenFocus=label},
+      focusPeriod(){model.find(n=>n.type==='button'&&n.props.ref&&n.props['aria-pressed']).props.ref.current.focus()},
+      flush(){
+        for(let attempts=0;frames.size&&attempts<8;attempts++) step()
+        assert.equal(frames.size,0,'no orphaned frame')
         assert.equal([...listeners.values()].reduce((n,s)=>n+s.size,0),0,'frame must clean up intent listeners')
       },
       get nodes(){return model},
@@ -487,4 +515,194 @@ test('C03 focus: unfocused touch/programmatic activation changes data but cannot
     assert.equal(f.doc.activeElement.label,'reader')
     assert.deepEqual(f.calls,[])
   })
+})
+
+
+test('C03 reveal: after a real model focus handoff later reader intent owns the scroll, not the delayed frame',()=>{
+  const later=[
+    ['wheel is already in progress',f=>f.fire('wheel')],
+    ['new touch gesture',f=>f.fire('touchstart')],
+    ['new pointer gesture',f=>f.fire('pointerdown')],
+    ['reader changes a form field',f=>f.fire('input')],
+    ['reader confirms a form change',f=>f.fire('change')],
+    ['reader starts navigation with a key',f=>f.fire('keydown')],
+    ['another control becomes active',f=>f.dom('other').focus()],
+    ['modal opens',f=>{f.modal=true}],
+    ['same URL reaches another history entry',f=>f.nextVisit()],
+    ['new route fragment',f=>{f.hash=m2+'&lag=1'}],
+    ['old chart control is disconnected',f=>{f.doc.activeElement.isConnected=false}],
+  ]
+  for(const [name,interaction] of later)for(const late of [false,true]){
+    scenario(m2+'&pairDays=1095',market,f=>{
+      f.activate('配对改回主图区间')
+      f.step()
+      assert.equal(f.doc.activeElement.label,'滚动窗口')
+      if(late)f.step()
+      interaction(f)
+      f.y=720
+      const intended=f.doc.activeElement
+      f.flush()
+      assert.equal(f.y,720,name)
+      assert.equal(f.doc.activeElement,intended,name+' must not blur the chart or the next control')
+      assert.deepEqual(f.scrolls,[],name)
+    },{keyboardVisible:true})
+  }
+})
+
+test('C01 reveal: main group delegation shares a single managed reveal and cannot restore a reader-displaced view',()=>{
+  for(const interruption of ['wheel','touchstart']){
+    scenario(m2,market,f=>{
+      f.activate(/主图扩至1月/)
+      f.step()
+      assert.equal(f.doc.activeElement.label,'1月')
+      assert.deepEqual(f.measurements,[{label:'1月',y:0}],'delegated onFocus must not schedule a second reveal')
+      f.fire(interruption)
+      assert.equal(f.pending,0,'new reader intent stops the queued animation frame immediately')
+      f.y=765
+      f.flush()
+      assert.equal(f.y,765)
+      assert.equal(f.doc.activeElement.label,'1月')
+      assert.deepEqual(f.scrolls,[])
+    },{keyboardVisible:true,delegated:true})
+  }
+})
+
+test('C01/C03 reveal: managed chart recheck still corrects late native sticky occlusion when no new intent occurs',()=>{
+  for(const settings of [
+    [m2+'&pairDays=1095','配对改回主图区间','滚动窗口',false],
+    [m2,/主图扩至1月/,'1月',true],
+  ]){
+    const [hash,action,target,delegated]=settings
+    scenario(hash,market,f=>{
+      f.activate(action)
+      f.step() // initial handoff, already in view
+      assert.equal(f.doc.activeElement.label,target)
+      assert.deepEqual(f.scrolls,[])
+      f.y=249 // native geometry drift under sticky header; no reader input
+      f.step()
+      assert.deepEqual(f.scrolls,[])
+      f.flush()
+      assert.equal(f.y,0)
+      assert.deepEqual(f.measurements,[{label:target,y:0},{label:target,y:249}])
+      assert.deepEqual(f.scrolls,[{label:target,y:249,options:{block:'center',inline:'nearest',behavior:'instant'}}])
+    },{keyboardVisible:true,delegated})
+  }
+})
+
+test('C01 reveal: a previous native-focus callback on the same live range cannot outrun the newer managed intent',()=>{
+  const missing={...market};delete missing.nasdaq
+  scenario(lock,missing,f=>{
+    f.focusPeriod()
+    f.activate('解除窗口锁定')
+    f.step()
+    assert.equal(f.doc.activeElement.label,'7日')
+    f.fire('wheel')
+    f.y=650
+    f.flush()
+    assert.equal(f.y,650)
+    assert.equal(f.doc.activeElement.label,'7日')
+    assert.deepEqual(f.scrolls,[])
+  },{keyboardVisible:true,delegated:true})
+})
+
+test('C01 reveal: ordinary native Tab still gets its delayed sticky-header correction',()=>{
+  scenario(m2,market,f=>{
+    f.focusPeriod()
+    assert.deepEqual(f.scrolls,[])
+    f.y=249
+    f.step()
+    assert.deepEqual(f.scrolls,[])
+    f.flush()
+    assert.equal(f.y,0)
+    assert.deepEqual(f.measurements,[{label:'7日',y:0},{label:'7日',y:249}])
+    assert.equal(f.scrolls.length,1)
+  },{keyboardVisible:true,delegated:true})
+})
+
+
+test('C03 reveal: an exceptional handoff still releases its watcher for the next independent reader action',()=>{
+  scenario(m2+'&pairDays=1095',market,f=>{
+    f.activate('配对改回主图区间')
+    f.rejectFocus('滚动窗口')
+    assert.throws(()=>f.step(),/controlled focus failure/)
+    assert.equal(f.pending,0)
+    f.flush()
+    const next=f.dom('new focus')
+    next.focus()
+    assert.equal(f.doc.activeElement,next)
+    assert.deepEqual(f.scrolls,[])
+  },{keyboardVisible:true})
+})
+
+test('C03 reveal: both low-frequency touch actions bring the managed active range into physical view without a focus ring',()=>{
+  const cpi='#cross/nasdaq?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd%2Ccpi'
+  const paths=[
+    [cpi,/主图扩至1年/,'1年',241,-67,365],
+    [m2,/主图扩至1月/,'1月',137,-9,30],
+  ]
+  for(const [hash,action,range,initialY,oldTop,days] of paths){
+    scenario(hash,market,f=>{
+      // The chart's active interval is hidden under the header/offscreen
+      // after a touch activation, even though it is the real focused node.
+      f.y=initialY
+      f.activate(action)
+      assert.equal(f.selection().days,days)
+      f.step()
+      assert.equal(f.doc.activeElement.label,range)
+      assert.equal(f.doc.activeElement.matches(':focus-visible'),false)
+      assert.deepEqual(f.scrolls,[
+        {label:range,y:initialY,options:{block:'center',inline:'nearest',behavior:'instant'}},
+      ])
+      assert.equal(f.y,0)
+      f.flush()
+      assert.equal(f.scrolls.length,1,'a visible target does not get moved again')
+    },{delegated:true,baseTop:initialY+oldTop,buttonHeight:44})
+  }
+})
+
+test('C03 reveal: the same managed touch target stays active but subsequent touch or wheel can leave it out of view',()=>{
+  for(const event of ['touchstart','wheel']){
+    scenario(m2,market,f=>{
+      f.y=290
+      f.activate(/主图扩至1月/)
+      f.step()
+      const intent=f.doc.activeElement
+      assert.equal(intent.label,'1月')
+      assert.equal(f.scrolls.length,1)
+      assert.equal(f.y,0)
+      f.step()
+      f.fire(event)
+      f.y=760
+      f.flush()
+      assert.equal(f.y,760)
+      assert.equal(f.doc.activeElement,intent)
+      assert.equal(f.scrolls.length,1)
+    },{delegated:true})
+  }
+})
+
+test('C03 reveal: normal pointer focus is not a managed handoff and never forces viewport alignment',()=>{
+  scenario(m2,market,f=>{
+    f.y=312
+    f.focusPeriod()
+    f.flush()
+    assert.equal(f.doc.activeElement.label,'7日')
+    assert.equal(f.doc.activeElement.matches(':focus-visible'),false)
+    assert.equal(f.y,312)
+    assert.deepEqual(f.measurements,[])
+    assert.deepEqual(f.scrolls,[])
+  },{delegated:true})
+})
+
+
+test('C03 reveal: a managed touch target that already fits the visible viewport is not moved',()=>{
+  scenario(m2,market,f=>{
+    f.y=100
+    f.activate(/主图扩至1月/)
+    f.flush()
+    assert.equal(f.doc.activeElement.label,'1月')
+    assert.equal(f.doc.activeElement.matches(':focus-visible'),false)
+    assert.equal(f.y,100)
+    assert.deepEqual(f.scrolls,[])
+  },{delegated:true,buttonHeight:44})
 })

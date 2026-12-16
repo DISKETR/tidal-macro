@@ -236,6 +236,96 @@ async function run(browser,base,width) {
         await click(button('回到本篇事件'))
         assert.equal(await choice.inputValue(),'cpi26')
         await fits()
+
+        // Two real news visits have the same full URL but separate choices.
+        // Skipping the intervening news list produces popstate without hashchange.
+        const first={url:e.url,origin:e.id,id:'nov26',asset:'gold'}
+        const second={url:e.url,origin:e.id,id:'us22',asset:'eth'}
+        const inspect=async saved=>{
+          await route(story)
+          await page.waitForFunction(({id,asset})=>
+            document.querySelector('select[aria-label="核验 CPI 事件"]')?.value===id &&
+            document.querySelector('select[aria-label="相关资产"]')?.value===asset,saved,{timeout:5000})
+          assert.deepEqual(await page.evaluate(()=>history.state?.storyCase),saved)
+          const seen=await page.locator('.historical').innerText()
+          assert.match(seen,/原报道：2026-11-10.*2026-10.*整体环比/)
+          assert.match(seen,saved.id==='nov26'
+            ? /已切换对照案例：2026-12-10.*2026-11.*整体环比/
+            : /已切换对照案例：2022-09-13.*2022-08.*整体同比/)
+          assert.equal(await page.getByRole('heading',{name:e.title,exact:true}).count(),1)
+          assert.equal(await page.locator('.storyMarket [role=status] time').getAttribute('datetime'),'2026-11-10')
+          await fits()
+        }
+        const travel=async(offset,saved)=>{
+          const href=page.url()
+          const moved=await page.evaluate(delta=>new Promise((resolve,reject)=>{
+            const from=window.navigation?.currentEntry?.index
+            let hashChanges=0
+            const hash=()=>hashChanges++
+            const onPop=event=>{
+              clearTimeout(timer)
+              // A hashchange, when present, follows popstate in the same
+              // traversal. Check after the browser has run that task.
+              setTimeout(()=>{
+                window.removeEventListener('hashchange',hash)
+                resolve({state:event.state?.storyCase,href:location.href,hashChanges,
+                  from,to:window.navigation?.currentEntry?.index})
+              },0)
+            }
+            const timer=setTimeout(()=>{
+              window.removeEventListener('popstate',onPop)
+              window.removeEventListener('hashchange',hash)
+              reject(new Error('Expected native popstate while traversing '+delta+' entries'))
+            },4000)
+            window.addEventListener('hashchange',hash)
+            window.addEventListener('popstate',onPop,{once:true})
+            history.go(delta)
+          }),offset)
+          assert.equal(moved.href,href)
+          assert.equal(moved.hashChanges,0)
+          if(Number.isInteger(moved.from) && Number.isInteger(moved.to)) assert.equal(moved.to-moved.from,offset)
+          assert.deepEqual(moved.state,saved)
+          await inspect(saved)
+        }
+        await choice.selectOption(first.id)
+        await asset.selectOption(first.asset)
+        await inspect(first)
+        await nav('财经新闻')
+        await click(page.locator('.newsline').filter({hasText:e.title}).first())
+        await route(story)
+        await choice.waitFor()
+        assert.equal(await choice.inputValue(),e.id)
+        assert.equal(await asset.inputValue(),'btc')
+        await choice.selectOption(second.id)
+        await asset.selectOption(second.asset)
+        await inspect(second)
+        await travel(-2,first)
+        // A newly delivered partial snapshot must not reset the restored
+        // asset or case, even when its restored asset is now missing.
+        variant='missing'
+        await page.route('**/store/market.json*',marketRoute)
+        try {
+          const response=page.waitForResponse(r=>r.url().includes('/store/market.json'))
+          await click(button('同步缓存'))
+          await response
+          await missing.waitFor()
+          await inspect(first)
+        } finally {
+          await page.unroute('**/store/market.json*',marketRoute)
+        }
+        await travel(2,second)
+        await travel(-2,first)
+        await page.reload()
+        await inspect(first)
+        await travel(2,second)
+        await page.reload()
+        await inspect(second)
+        if(!phone) {
+          await choice.focus()
+          await page.keyboard.press('Tab')
+          await focus(button('回到本篇事件'))
+        }
+        console.log(width,'E02: identical-URL news entries restore both directions without hashchange; reload and keyboard')
       }
     }
     console.log(width,'E02: 3 × 3 CPI entry points, alternate case/asset, reload and Back')

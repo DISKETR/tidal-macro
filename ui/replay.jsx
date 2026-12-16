@@ -33,6 +33,13 @@ export function createReplay(api) {
   function useStoryCase(story) {
     const restore=()=>storySelection(story,history.state?.storyCase)
     const [value,setValue]=React.useState(restore)
+    // Back or Forward can reach another visit to the identical article
+    // URL. That does not fire hashchange or remount these controls.
+    React.useLayoutEffect(()=>{
+      const sync=event=>setValue(storySelection(story,event.state?.storyCase))
+      window.addEventListener('popstate',sync)
+      return ()=>window.removeEventListener('popstate',sync)
+    },[story])
     const current=value.url===story?.url && value.origin===story?.id ? value : restore()
     if (current!==value) setValue(current)
     const change=patch=>{

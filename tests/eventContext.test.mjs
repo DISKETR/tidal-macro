@@ -216,13 +216,13 @@ function display(node) {
   return typeof node==='object' && node ? display(node.children) : ''
 }
 const shell=readFileSync('public/index.html','utf8')
-function bundled(now,hookValues=[]) {
+function bundled(now,hookValues=[],{globals={},hooks={}}={}) {
   const source=shell.split('/* TIDAL_UI_START */')[1]?.split('/* TIDAL_UI_END */')[0]
   assert(source)
   class Clock extends Date { static now(){return now} }
-  const ui=vm.runInNewContext(source+';TidalUI',{Date:Clock,URL,URLSearchParams,TextEncoder})
+  const ui=vm.runInNewContext(source+';TidalUI',{Date:Clock,URL,URLSearchParams,TextEncoder,...globals})
   const React={Fragment:'Fragment',createElement:(tag,props,...children)=>make(tag,{...props,children}),
-    useState:init=>[hookValues.length?hookValues.shift():typeof init==='function'?init():init,()=>{}]}
+    useState:init=>[hookValues.length?hookValues.shift():typeof init==='function'?init():init,()=>{}],...hooks}
   return ui.createViews({React,events:ui.events,pages:{},replay:Object.fromEntries(events.map(e=>[e.id,{iso:e.iso}])),indicators:atlas})
 }
 
@@ -297,4 +297,53 @@ test('E05: shipped practice prints small positive and negative differences witho
     assert.doesNotMatch(label,/[+-]0\.00 个百分点/)
     assert.equal(label.includes('撤销条件'),decision!=='neutral')
   }
+})
+
+test('E02: shipped story state follows native history entries even when visiting the exact same URL',()=>{
+  const story=event('cpi26')
+  const window=new EventTarget()
+  const history={state:{unrelated:'keep'},replaceState(next){this.state=next}}
+  let initialized=false,value,cleanup,dependency
+  const hooks={
+    useState(init) {
+      if (!initialized) {value=init();initialized=true}
+      return [value,next=>{value=next}]
+    },
+    useLayoutEffect(run,[current]) {
+      if (current!==dependency) {
+        cleanup?.()
+        cleanup=run()
+        dependency=current
+      }
+    }
+  }
+  const views=bundled(Date.parse(story.iso),[],{globals:{window,history},hooks})
+  const controls=(article=story)=>views.useStoryCase(article)
+  const current=(article=story)=>{
+    const selected=controls(article)
+    return [selected.asset,selected.id]
+  }
+  const native=state=>{
+    history.state=state
+    window.dispatchEvent(Object.assign(new Event('popstate'),{state}))
+  }
+  const a={...storySelection(story),asset:'gold',id:'nov26'}
+  const b={...storySelection(story),asset:'eth',id:'us22'}
+  assert.deepEqual(current(),['btc','cpi26'])
+  controls().change({asset:'gold',id:'nov26'})
+  assert.equal(history.state.unrelated,'keep')
+  assert.deepEqual(current(),['gold','nov26'])
+  native({storyCase:b})
+  assert.deepEqual(current(),['eth','us22'])
+  native({storyCase:a})
+  assert.deepEqual(current(),['gold','nov26'])
+  assert.deepEqual(current({...story}),['gold','nov26'])
+  for (const legacyState of [null,{}, {storyCase:{...b,id:'dec26',asset:'missing'}},
+    {storyCase:{...b,origin:'us22'}}, {storyCase:{...a,url:event('nov26').url}}]) {
+    native(legacyState)
+    assert.deepEqual(current(),['btc','cpi26'])
+  }
+  cleanup()
+  native({storyCase:a})
+  assert.deepEqual(current(),['btc','cpi26'],'unmounted listener must not update the old visit')
 })

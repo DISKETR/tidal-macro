@@ -4,6 +4,7 @@ import {isKnownMarketSeries,rememberMarketSeries} from './market.js'
 import {validDay} from './freshness.js'
 import {bj} from '../lib/events.ts'
 import {common, association} from '../lib/research.ts'
+import {chartLock} from './chartContext.js'
 
 export const ranges = new Map([[7,'7日'],[30,'1月'],[90,'3月'],[365,'1年'],[1095,'3年'],[1825,'5年']])
 export const windows = [5,10,20,30,60,90]
@@ -37,6 +38,8 @@ export function comparisonState(page, focus, query, series, observed) {
   const span = Number(q.get('span'))
   const days = Number(q.get('days'))
   const window = Number(q.get('window'))
+  const pairDays = Number(q.get('pairDays'))
+  const mainDays = ranges.has(days) ? days : page === 'cross' ? 365 : 90
   const lag = Number(q.get('lag'))
   const defaults = page === 'cross'
     ? ['btc', valid(focus) && focus !== 'btc' ? focus : 'nasdaq']
@@ -52,7 +55,9 @@ export function comparisonState(page, focus, query, series, observed) {
     ...([5,60,240,1440,10080].includes(span) ? {span} : {}),
     ...(q.get('hypothesis')==='lower' ? {lower:true} : {}),
     ...(validDay(through) ? {through} : {}),
-    days: ranges.has(days) ? days : page === 'cross' ? 365 : 90,
+    ...chartLock(q.get('chartFrom'),q.get('chartTo'),mainDays),
+    ...(ranges.has(pairDays) ? {pairDays} : {}),
+    days: mainDays,
     ...basket((q.get('assets') || '').split(','),(q.get('hidden') || '').split(','),valid,defaults),
     window: windows.includes(window) ? window : 20,
     lag: Number.isInteger(lag) && Math.abs(lag) <= 10 ? lag : 0,
@@ -68,6 +73,12 @@ export function routeHash(page, focus, state) {
     if (state.hidden.length) q.set('hidden', state.hidden.join(','))
     if (state.window !== 20) q.set('window', state.window)
     if (state.lag) q.set('lag', state.lag)
+    const lock=chartLock(state.chartFrom,state.chartTo,state.days)
+    if (lock) {
+      q.set('chartFrom',lock.chartFrom)
+      q.set('chartTo',lock.chartTo)
+    }
+    if (ranges.has(state.pairDays)) q.set('pairDays',state.pairDays)
     if (page==='cross' && focus==='sectors') {
       if (state.sectorDays) q.set('sectorDays',state.sectorDays)
       if (state.group) q.set('group',state.group)
@@ -90,6 +101,17 @@ export function routeHash(page, focus, state) {
 }
 
 export const visibleAssets = state => state.assets.filter(key => !state.hidden.includes(key))
+
+export function patchComparison(state,patch) {
+  const next={...state,...patch}
+  if (next.days!==state.days || next.assets.join()!==state.assets.join() || next.through!==state.through) {
+    if (!Object.hasOwn(patch,'chartFrom')) delete next.chartFrom
+    if (!Object.hasOwn(patch,'chartTo')) delete next.chartTo
+  }
+  if (!Object.hasOwn(patch,'pairDays') &&
+      visibleAssets(next).slice(0,2).join()!==visibleAssets(state).slice(0,2).join()) delete next.pairDays
+  return next
+}
 
 export function removeAsset({assets,hidden},key) {
   const remaining=assets.filter(k=>k!==key)
@@ -151,7 +173,7 @@ export function createRouter(React, pages) {
       }
     },[hash,entry,spot,sameAddress,loading])
     function update(patch) {
-      const next = {...selection, ...patch}
+      const next = patchComparison(selection,patch)
       Object.assign(next,basket(next.assets,next.hidden,valid,selection.assets))
       const asset = page === 'cross' && focus!=='sectors' ? visibleAssets(next)[1] || ''
         : page==='graph' && patch.scene ? patch.scene : focus
@@ -163,9 +185,9 @@ export function createRouter(React, pages) {
       let next = query || page === 'cross' || target === 'cross' ? selection : null
       const sectors=target==='cross' && id==='sectors'
       if (target === 'cross' && !sectors && id && !patch && valid(id)) {
-        next = {...selection, assets: ['btc', id === 'btc' ? 'nasdaq' : id], hidden: [], through: null}
+        next = patchComparison(selection,{assets:['btc',id==='btc'?'nasdaq':id],hidden:[],through:null})
       }
-      if (patch) next = {...selection, ...patch}
+      if (patch) next = patchComparison(selection,patch)
       if (next) next={...next,...basket(next.assets,next.hidden,valid,selection.assets)}
       if (next && target==='graph' && page==='graph') {
         // The sidebar starts a fresh scenario, not the nth node of a different one.
@@ -198,16 +220,24 @@ export function metricMode(key, series) {
   return series?.unit === '%' || series?.points?.some(([,v]) => v <= 0) ? 'diff' : 'ret'
 }
 
-export function paired(series, keys, {days, window, lag}) {
-  const {dates, values} = common(keys.map(key => series[key]), days)
+export function paired(series, keys, {days, pairDays, window, lag}) {
+  const {dates, values} = common(keys.map(key => series[key]), pairDays || days)
   const modes = keys.map(key => metricMode(key, series[key]))
-  return {...association(values[0] || [], values[1] || [], window, lag, modes[1], modes[0]), dates, modes}
+  const {positions,...result}=association(values[0] || [], values[1] || [], window, lag, modes[1], modes[0], true)
+  const first=positions[0], last=positions.at(-1)
+  // association() records transformed indices. Returns and differences
+  // use rows i and i+1; a flow uses only the observation at i+1.
+  const spans=first ? first.map((start,i)=>[
+    dates[start+(modes[i]==='level'?1:0)],dates[last[i]+1]
+  ]) : []
+  const rollingDates=dates.filter((_,i)=>Number.isFinite(result.rolling[i]))
+  return {...result,dates,modes,spans,rollingDates}
 }
 
 export function rangeSuggestion(series, keys, state) {
   for (const [days, name] of ranges) {
-    if (days <= state.days) continue
-    const result = paired(series, keys, {...state, days})
+    if (days <= (state.pairDays || state.days)) continue
+    const result = paired(series, keys, {...state, pairDays:days})
     if (result.rolling.some(Number.isFinite)) return {days, name, count: result.count}
   }
 }

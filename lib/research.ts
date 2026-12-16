@@ -21,21 +21,25 @@ export function common(series:Series[],days:number) {
 }
 export function corr(a:number[],b:number[]){
  if(a.length!==b.length||a.length<3||[...a,...b].some(n=>!Number.isFinite(n)))return NaN
+ // A constant input has exactly zero variance even if its computed mean
+ // differs by a rounding unit. Keep all accepted pairs, but r is undefined.
+ if(a.every(v=>v===a[0])||b.every(v=>v===b[0]))return NaN
  let ax=a.reduce((p,x)=>p+x,0)/a.length,bx=b.reduce((p,x)=>p+x,0)/b.length,x=0,y=0,z=0
  a.forEach((v,i)=>{x+=(v-ax)**2;y+=(b[i]-bx)**2;z+=(v-ax)*(b[i]-bx)})
  return x*y>0?z/Math.sqrt(x*y):NaN
 }
-export function association(a:number[],b:number[],window:number,lag:number,mode='ret',firstMode='ret'){
+export function association(a:number[],b:number[],window:number,lag:number,mode='ret',firstMode='ret',withPositions=false){
  const transform=(row:number[],kind:string)=>row.slice(1).map((v,i)=>
   kind==='level'?v:kind==='diff'?v-row[i]:pct(row[i],v))
  const x=transform(a,firstMode),y=transform(b,mode)
  const u:number[]=[],v:number[]=[],rolling:(number|null)[]=a.map(()=>null)
+ const positions:[number,number][]=[]
  for(let i=0;i<x.length;i++){
   const j=i-lag;if(j<0||j>=y.length||!Number.isFinite(x[i])||!Number.isFinite(y[j]))continue
-  u.push(x[i]);v.push(y[j])
+  u.push(x[i]);v.push(y[j]);if(withPositions)positions.push([i,j])
   if(u.length>=window){const r=corr(u.slice(-window),v.slice(-window));if(Number.isFinite(r))rolling[Math.max(i,j)+1]=r}
  }
- return {value:corr(u,v),rolling,count:u.length}
+ return {value:corr(u,v),rolling,count:u.length,positions}
 }
 export function diagnose(m:SeriesMap) {
  const btc=diff(m.btc), y=last(m.real)-last(m.real,1),usd=diff(m.usd),nas=diff(m.nasdaq),oi=diff(m.oi),etf=last(m.etf),stable=diff(m.stable)

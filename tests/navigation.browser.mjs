@@ -251,12 +251,32 @@ async function check(width) {
       })
       await nav('数据与来源')
       const row=loc('.srcRow button').filter({hasText:'美国 M2'})
+      assert.equal(await row.getAttribute('data-return'),'source:m2')
       await fire(row)
-      await fire(button('1800 期'))
+      // A short series groups equal requests. Move first so that choosing
+      // the largest group actually changes the requested period from 30 to 1800.
+      const count=market.series.m2.points.length
+      const periods=loc('.historyPeriods')
+      const short=button('30 期',periods)
+      await fire(short)
+      await chosen(short)
+      const longest=periods.locator('button[data-history-periods$="1800"]')
+      await fire(longest)
+      const checkPeriod=async()=>{
+        await chosen(longest)
+        assert.match(await longest.innerText(),/1800 期/)
+        const span=await loc('.historySpan').innerText()
+        assert(span.includes('实际 '+Math.min(count,1800)+' 期'),span)
+        if (count<1800) assert(span.includes('请求 1800 期'),span)
+      }
+      await checkPeriod()
+      await page.reload()
+      await ready()
+      await checkPeriod()
       const interpret=button(/指标解读/)
       await roundTrip(interpret,async()=>loc('.atlas h2').filter({hasText:'美国广义货币 M2'}).waitFor(),async()=>{
         await focus(interpret)
-        await chosen(button('1800 期'))
+        await checkPeriod()
       })
       await fire(loc('.contextReturn'))
       await focus(row)

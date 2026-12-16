@@ -20,6 +20,7 @@ import {storyRelease} from './eventContext.js'
 import {createStoryRelease} from './storyRelease.jsx'
 import {createStoryMarket} from './storyMarket.jsx'
 import {createReplay} from './replay.jsx'
+import {createHistoryChart} from './historyChart.jsx'
 export {events} from '../lib/events.ts'
 
 // Adapter for the existing single-file dashboard. Reuse its React instance,
@@ -175,5 +176,6 @@ export function createViews(api) {
   },query)
   return {Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
+    ...createHistoryChart(React,api.Chart),
     ...createStudy(React),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

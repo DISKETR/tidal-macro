@@ -75,9 +75,9 @@ export async function checkDesk(browser,base,market) {
     await reader.locator('summary').tap()
     const day=reader.getByRole('slider')
     await day.press('Home')
-    assert.equal(await day.getAttribute('aria-valuetext'),dates[0])
+    assert.equal(await day.getAttribute('aria-valuetext'),dates[0]+' · 第 1 / '+dates.length+' 期')
     await day.press('ArrowRight')
-    assert.equal(await day.getAttribute('aria-valuetext'),dates[1])
+    assert.equal(await day.getAttribute('aria-valuetext'),dates[1]+' · 第 2 / '+dates.length+' 期')
     assert.deepEqual(await reader.locator('b').allTextContents(),values.map(row=>signed(pct(row[0],row[1]),4)))
     await reader.locator('summary').tap()
     await button('放大图表').tap()
@@ -97,6 +97,8 @@ export async function checkDesk(browser,base,market) {
           return el.style.background===expected.style.background
         },palette[i]))
       }
+      assert.match(await legend.locator('span').first().innerText(),new RegExp(dates[start]+' 至 '+dates.at(-1)))
+      assert.equal(await chart.locator('.curveBasis').innerText(),'相对 '+dates[0])
       // The chart and its table keep the original baseline on zoom.
       assert.deepEqual(await chart.locator('td').allTextContents(),
         values.flatMap(row=>[start,row.length-1].map(i=>fmt(pct(row[0],row[i]),4)+'%')))

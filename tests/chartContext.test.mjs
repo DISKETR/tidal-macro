@@ -1,0 +1,223 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {corr,pct} from '../lib/research.ts'
+import {readMarketSeries} from '../ui/market.js'
+import {comparisonInputs,comparisonNote} from '../ui/observation.js'
+import {chartLock,dateIndexText,mainRecovery,lowFrequencySubset,plotValues,plotWindow} from '../ui/chartContext.js'
+import {comparisonState,metricMode,paired,patchComparison,rangeSuggestion,ranges,readRoute,routeHash,visibleAssets} from '../ui/state.js'
+import {clock,sample} from './observationFixtures.mjs'
+
+const four=['btc','nasdaq','gold','usd']
+const query='days=7&assets='+encodeURIComponent(four.join())
+const market=readMarketSeries(sample(false))
+const {series,records}=comparisonInputs(market,[...four,'cpi','m2','us10y','walcl'],clock)
+const original=comparisonState('home','',query,market)
+const plot=(state,m=series)=>plotWindow(m,state.assets,visibleAssets(state),state)
+
+test('C01: the original and rebased 7-day windows use real same-date readings',()=>{
+  const result=plot(original)
+  assert.deepEqual(result.dates,['2026-12-08','2026-12-09','2026-12-10','2026-12-11','2026-12-14','2026-12-15'])
+  assert.equal(plotValues(result.values,false)[0].at(-1),-6.4238)
+  const hidden=patchComparison(original,{hidden:['nasdaq']})
+  const rebased=plot(hidden)
+  assert.deepEqual([rebased.dates[0],rebased.dates.at(-1),rebased.dates.length],['2026-12-09','2026-12-16',6])
+  assert.equal(plotValues(rebased.values,false)[0].at(-1),-11.1929)
+  const locked=patchComparison(hidden,{chartFrom:result.dates[0],chartTo:result.dates.at(-1)})
+  const retained=plot(locked)
+  assert.deepEqual(retained.dates,result.dates)
+  assert.deepEqual(retained.values,result.values.filter((_,i)=>i!==1))
+  assert.equal(plotValues(retained.values,false)[0].at(-1),-6.4238)
+  const restore=patchComparison(locked,{hidden:[]})
+  assert.deepEqual(plot(restore),result)
+  const missing={...series,nasdaq:{...series.nasdaq,points:series.nasdaq.points.filter(([date])=>date!==locked.chartFrom)}}
+  assert.deepEqual(plot(locked,missing),{dates:[],values:[],lockMissing:true})
+  assert.match(comparisonNote(records,visibleAssets(hidden),rebased.dates),/盘中参考/)
+  const stale=comparisonInputs(market,four,clock+3*86400000)
+  assert.match(comparisonNote(stale.records,four,plot(original,stale.series).dates),/过期快照，截止 2026-12-15/)
+})
+
+test('C01: share, refresh and separate range/asset choices retain only the applicable assumptions',()=>{
+  const fixed={...original,chartFrom:'2026-12-08',chartTo:'2026-12-15',pairDays:30}
+  const hash=routeHash('cross','nasdaq',fixed)
+  assert.deepEqual(comparisonState(...readRoute(hash),market),fixed)
+  assert.equal(patchComparison(fixed,{days:90}).chartFrom,undefined)
+  assert.equal(patchComparison(fixed,{days:90}).pairDays,30)
+  assert.equal(patchComparison(fixed,{assets:[...four,'cpi']}).chartFrom,undefined)
+  assert.equal(patchComparison(fixed,{assets:['btc','m2']}).pairDays,undefined)
+  assert.equal(patchComparison(fixed,{hidden:['nasdaq']}).chartFrom,fixed.chartFrom)
+  assert.equal(patchComparison(fixed,{hidden:['nasdaq']}).pairDays,undefined)
+  for (const [from,to] of [['2026-02-30','2026-03-01'],['2026-12-15','2026-12-14'],
+    ['2026-12-07','2026-12-15'],['2026-12-15','2026-12-15']]) assert.equal(chartLock(from,to,7),null)
+})
+
+test('C02: selected return and original curve use distinct endpoints and both recompute',()=>{
+  const {dates,values}=plot(original)
+  const chart=plotValues(values,false)
+  const from=dates.indexOf('2026-12-11')
+  const end=dates.indexOf('2026-12-15')
+  assert.equal(pct(values[0][from],values[0][end]).toFixed(2),'-5.69')
+  assert.equal(chart[0][end],-6.4238)
+  assert.equal(dateIndexText(dates[from],from,dates.length),'2026-12-11 · 第 4 / 6 期')
+  assert.equal(dateIndexText(dates[end],end,dates.length),'2026-12-15 · 第 6 / 6 期')
+})
+
+test('C03: zero/one-point main plots and rolling pairs get separately sufficient remedies',()=>{
+  const cpi=[...four,'cpi']
+  assert.deepEqual([7,30,90,365].map(days=>plotWindow(series,cpi,cpi,{days}).dates.length),[0,0,1,6])
+  assert.deepEqual(mainRecovery(series,cpi,7,ranges),{days:365,name:'1年',count:6})
+  assert.deepEqual(lowFrequencySubset(series,cpi,7),['cpi'])
+  const m2=['btc','m2']
+  assert.equal(plotWindow(series,m2,m2,{days:7}).dates.length,1)
+  assert.deepEqual(mainRecovery(series,m2,7,ranges),{days:30,name:'1月',count:2})
+  const state={days:7,lag:0,window:20}
+  const pair=paired(series,m2,state)
+  assert.equal(pair.count,0)
+  const longer=rangeSuggestion(series,m2,state)
+  assert.deepEqual(longer,{days:1095,name:'3年',count:35})
+  const expanded=paired(series,m2,{...state,pairDays:longer.days})
+  assert.equal(expanded.count,35)
+  assert.equal(expanded.rollingDates.length,16)
+  assert.equal(plotWindow(series,m2,m2,state).dates.length,1,'an independent pair window must not extend the plot')
+  assert.equal(mainRecovery(series,['missing'],7,ranges),undefined)
+  assert.deepEqual(lowFrequencySubset(series,['m2','cpi'],7),[])
+})
+
+test('C04: denominators and lagged endpoints follow the actual accepted change pairs',()=>{
+  const state={days:7,window:20,lag:1}
+  const forward=paired(series,four.slice(0,2),state)
+  assert.equal(forward.dates.length,6)
+  assert.equal(forward.count,4)
+  assert.deepEqual(forward.spans,[['2026-12-09','2026-12-15'],['2026-12-08','2026-12-14']])
+  assert.deepEqual(paired(series,four.slice(0,2),{...state,lag:-1}).spans,[...forward.spans].reverse())
+  const separate=plotWindow(series,[...four,'walcl'],[...four,'walcl'],state)
+  assert.deepEqual(separate.dates,['2026-12-02','2026-12-09'])
+  assert.deepEqual(paired(series,four.slice(0,2),{...state,lag:0}).spans,
+    [['2026-12-08','2026-12-15'],['2026-12-08','2026-12-15']])
+  assert.equal(metricMode('us10y',series.us10y),'diff')
+  assert.deepEqual(plotValues([[1,2,3],[4,4,4]],true),[[-1.225,0,1.225],[0,0,0]])
+})
+
+test('C04: the first net flow is not a denominator, but the first BTC close is',()=>{
+  const row=(unit,values)=>({unit,points:values.map((v,i)=>['2026-12-0'+(i+1),v])})
+  const run=(first,second=1,base=100)=>paired({
+    btc:row('USD',[base,101,103,106]),etf:row('百万美元',[first,second,2,3])
+  },['btc','etf'],{days:7,window:3,lag:0})
+  const result=run(9999)
+  assert.deepEqual(result,run(-9999))
+  assert.notEqual(result.value,run(9999,4).value)
+  assert.notEqual(result.value,run(9999,1,90).value)
+  assert.equal(result.value,0.9998960274750024)
+  assert.equal(result.count,3)
+  assert.deepEqual(result.rolling,[null,null,null,result.value])
+  assert.deepEqual(result.rollingDates,['2026-12-04'])
+  assert.deepEqual(result.spans,[['2026-12-01','2026-12-04'],['2026-12-02','2026-12-04']])
+})
+
+test('C04: each leg reports its own input dates, while lagged rolling r stays on the later endpoint',()=>{
+  const {series:pairSeries}=comparisonInputs(market,['btc','us10y','etf','ibitFlow'],clock)
+  const date=d=>'2026-12-'+String(d).padStart(2,'0')
+  const dates=[4,7,8,9,10,11].map(date)
+  for(const [keys,lag,startA,endA,startB,endB] of [
+    [['btc','etf'],1,7,11,7,10], [['btc','etf'],-1,4,10,8,11],
+    [['etf','btc'],1,8,11,4,10], [['etf','btc'],-1,7,10,7,11],
+    [['us10y','etf'],1,7,11,7,10], [['etf','us10y'],-1,7,10,7,11],
+    [['etf','ibitFlow'],0,7,11,7,11],
+    [['etf','ibitFlow'],1,8,11,7,10], [['etf','ibitFlow'],-1,7,10,8,11],
+  ]) {
+    const actual=paired(pairSeries,keys,{days:7,window:3,lag})
+    const label=keys.join('/')+' lag='+lag
+    assert.deepEqual(actual.dates,dates,label)
+    assert.deepEqual(actual.spans,[[date(startA),date(endA)],[date(startB),date(endB)]],label)
+    // Independent calendar alignment over the six known common dates; do not
+    // derive the input rows or endpoints from paired().spans or positions.
+    const [a,b]=keys.map(key=>{
+      const map=new Map(pairSeries[key].points)
+      return dates.slice(1).map((day,i)=>{
+        const v=map.get(day), prev=map.get(dates[i])
+        return key==='btc'?pct(prev,v):key==='us10y'?v-prev:v
+      })
+    })
+    const n=5-Math.abs(lag)
+    const left=a.slice(lag>0?1:0).slice(0,n),right=b.slice(lag<0?1:0).slice(0,n)
+    assert.equal(actual.count,n,label)
+    assert.equal(actual.value,corr(left,right),label)
+    const trailing=Array.from({length:n-2},(_,i)=>corr(left.slice(i,i+3),right.slice(i,i+3)))
+    assert.deepEqual(actual.rolling,[...Array(dates.length-trailing.length).fill(null),...trailing],label)
+    assert.deepEqual(actual.rollingDates,dates.slice(-trailing.length),label)
+  }
+})
+
+test('C04: zero, one and two accepted pairs do not imply a correlation or an extra flow input',()=>{
+  const {series:pairSeries}=comparisonInputs(market,['btc','etf'],clock)
+  for(const [lag,count,spans] of [
+    [5,0,[]],[-5,0,[]],
+    [4,1,[['10','11'],['07','07']]],[-4,1,[['04','07'],['11','11']]],
+    [3,2,[['09','11'],['07','08']]],[-3,2,[['04','08'],['10','11']]],
+  ]) {
+    const result=paired(pairSeries,['btc','etf'],{days:7,window:5,lag})
+    assert.equal(result.count,count)
+    assert.deepEqual(result.spans,spans.map(leg=>leg.map(day=>'2026-12-'+day)))
+    assert(Number.isNaN(result.value))
+    assert.deepEqual(result.rolling,[null,null,null,null,null,null])
+    assert.deepEqual(result.rollingDates,[])
+  }
+})
+
+test('C04 precision: real 11/18–25 constant EFFR is exactly zero σ after route cutoff and alignment',()=>{
+  // Exact readings and source metadata from the public 10:56:02 Beijing
+  // snapshot, SHA-256 6d055f01c866269d4e60a12f7c4986645ca336cbca3dfc5517ed0c7f011190db.
+  const dates=[18,19,20,23,24,25].map(day=>'2026-11-'+day)
+  const btc=[62987.265625,61901.8203125,58798.98046875,61210.984375,59747.765625,60378.19921875]
+  const snapshot=readMarketSeries({asOf:'2026-12-16T02:56:02Z',series:{
+    btc:{...market.btc,asOf:'2026-12-16T02:40:57Z',retrievedAt:'2026-12-16T02:41:04Z',
+      points:[...dates.map((date,i)=>[date,btc[i]]),['2026-12-16',44776.6484375]]},
+    effr:{...market.effr,asOf:'2026-12-14',retrievedAt:'2026-12-16T01:41:03Z',
+      points:[...dates.map(date=>[date,3.88]),['2026-12-14',4.14]]},
+  }})
+  const selection=comparisonState(...readRoute('#cross/effr?days=7&assets=btc%2Ceffr&through=2026-11-25'),snapshot)
+  const {series}=comparisonInputs(snapshot,selection.assets,Date.parse('2026-12-16T03:10:00Z'),selection.through)
+  const chart=plotWindow(series,selection.assets,visibleAssets(selection),selection)
+  assert.deepEqual(chart.dates,dates)
+  assert.deepEqual(chart.values[1],Array(6).fill(3.88))
+  const [price,rate]=plotValues(chart.values,true)
+  assert.deepEqual(rate,[0,0,0,0,0,0])
+  assert.deepEqual(price,[1.556,0.771,-1.476,0.270,-0.789,-0.333])
+  const pair=paired(series,selection.assets,selection)
+  assert.equal(pair.count,5)
+  assert(Number.isNaN(pair.value))
+  assert.deepEqual(pair.rollingDates,[])
+})
+
+test('C04 precision: exact constants, real one-ULP movement, subnormals and extreme finite values',()=>{
+  const adjacent=3.8800000000000003
+  assert(adjacent>3.88)
+  const cases=[
+    [[],[]], [[0,-0,0],[0,0,0]], [Array(6).fill(-3.88),Array(6).fill(0)],
+    [Array(6).fill(Number.MAX_VALUE),Array(6).fill(0)],
+    [[3.88,adjacent],[-1,1]], [[0,Number.MIN_VALUE],[-1,1]],
+    [[-Number.MIN_VALUE,0,Number.MIN_VALUE],[-1.225,0,1.225]],
+    [[Number.MAX_VALUE,-Number.MAX_VALUE,0],[1.225,-1.225,0]],
+    [[Number.MAX_VALUE*(1-Number.EPSILON),Number.MAX_VALUE],[-1,1]],
+    [[-4,-3,-2],[-1.225,0,1.225]], [[-2,0,2],[-1.225,0,1.225]],
+    [[1,2,3],[-1.225,0,1.225]],
+  ]
+  for (const [raw,expected] of cases) assert.deepEqual(plotValues([raw],true)[0],expected,JSON.stringify(raw))
+  assert.deepEqual(plotValues([[100,100,110]],false),[[0,0,10]],'percentage return must stay untouched')
+})
+
+test('C04 precision: constant flow levels yield no r without removing valid pairs',()=>{
+  const row=values=>({unit:'百万美元',points:values.map((value,i)=>['2026-12-0'+(i+1),value])})
+  const flat=Array(7).fill(3.88)
+  const state={days:7,window:5,lag:0}
+  const result=paired({etf:row(flat),ibitFlow:row(flat)},['etf','ibitFlow'],state)
+  assert(Number.isNaN(result.value))
+  assert.equal(result.count,6)
+  assert.deepEqual(result.rollingDates,[])
+  assert.deepEqual(result.rolling,Array(7).fill(null))
+  assert.deepEqual(result.spans,[['2026-12-02','2026-12-07'],['2026-12-02','2026-12-07']])
+  const moving=[...flat.slice(0,-1),3.8800000000000003]
+  const changed=paired({etf:row(moving),ibitFlow:row(moving)},['etf','ibitFlow'],state)
+  assert.equal(changed.count,6)
+  assert.equal(changed.value,1)
+  assert.deepEqual(changed.rollingDates,['2026-12-07'])
+})

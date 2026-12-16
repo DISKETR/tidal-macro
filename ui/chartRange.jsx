@@ -22,12 +22,12 @@ export function createChartRange(React) {
     </div>
   }
 
-  function RangeInputs({start,end,length,change,labels}) {
+  function RangeInputs({start,end,length,change,labels,describe}) {
     return <div className="chartBounds">
       {['start','end'].map((action,i)=><label key={action}>
         {i?'终点':'起点'}
         <input type="range" min={0} max={length-1} value={i?end:start}
-          aria-valuetext={labels[i?end:start]} onChange={e=>change(action,Number(e.target.value))}/>
+          aria-valuetext={describe ? describe(labels[i?end:start],i?end:start,length) : labels[i?end:start]} onChange={e=>change(action,Number(e.target.value))}/>
       </label>)}
     </div>
   }

@@ -5,7 +5,7 @@ import {detailAxes} from './chartWindow.js'
 import {revealFocus} from './focus.js'
 import {isKnownMarketSeries} from './market.js'
 import {comparisonIssues,comparisonIssueText,comparisonDeclaredUnit,pausedPair} from './compareReadiness.js'
-import {dateIndexText,dateSpan,lowFrequencySubset,mainRecovery,plotValues,plotWindow} from './chartContext.js'
+import {calendarDependencyNote,chartRebaseNote,dateIndexText,dateSpan,lowFrequencySubset,mainRecovery,plotValues,plotWindow} from './chartContext.js'
 import {common, fmt, signed, names, palette} from '../lib/research.ts'
 import {ranges, windows, visibleAssets, paired, rangeSuggestion, metricMode, removeAsset} from './state.js'
 
@@ -138,6 +138,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     const originalSpan=locked ? [chartFrom,chartTo] : dateSpan(all)
     const changed=!locked && hidden.length>0 && !!originalSpan && dates.length>=2 && dates.join()!==all.join()
     const note=comparisonNote(records,visible,dates)
+    const calendarNote=calendarDependencyNote(records,hidden,dates,locked,name)
     const mixed = !hold && !lockMissing && visible.some(key => metricMode(key,series[key]) !== 'ret')
     const chart=plotValues(values,mixed)
     const shortage=dates.length<2 && !locked && !hold
@@ -177,7 +178,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           {backToBrief && query && <button className="textlink backToBrief" onClick={backToBrief}>回到研判 ↑</button>}
           {dates.length>=2 && <button className="expandChart" aria-haspopup="dialog" onClick={e=>{
             e.currentTarget.focus({preventScroll:true})
-            setDetail({...plotted,mixed,marks,raw:values,note,batch:records[visible[0]].snapshotAt})
+            setDetail({...plotted,mixed,marks,raw:values,note:[note,calendarNote].filter(Boolean).join(' · '),batch:records[visible[0]].snapshotAt})
           }}>放大图表</button>}
           <div className="seg">
             {[...ranges].map(([n,label]) => (full || n <= 365 || days === n) &&
@@ -191,11 +192,12 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
             {dates.length>1 && <> · {dates[0]} 至 {dates.at(-1)} · {mixed?'全段标准化':'首日为基准'}</>}</span>
         </div>
         {note && <p className="trustNote">{note}</p>}
+        {calendarNote && <p className="trustNote" data-calendar-dependency="locked">{calendarNote}</p>}
         {mixed && <p className="chartUnitNote">不同口径用标准分同图：（原值 − 各自区间均值）÷ 各自标准差。σ 不是涨跌幅；全段相同记 0。</p>}
         {originalSpan && <div className="chartLock">
           {locked ? <small>已锁定 {chartFrom} 至 {chartTo} · {lockMissing
             ? '原资产组共同日待核实' : '仍按原资产组共同日，显隐不改日期'}</small>
-            : changed ? <small>已按可见资产重算：{mixed?'起点':'基准'} {all[0]} → {dates[0]}，末日 {all.at(-1)} → {dates.at(-1)}。不是报价更新。</small>
+            : changed ? <small>已按可见资产重算：{chartRebaseNote(all,dates,mixed)}。不是报价更新。</small>
             : null}
           <button className="textlink" data-locked={locked} onClick={()=>update(locked
             ? {chartFrom:null,chartTo:null} : {chartFrom:originalSpan[0],chartTo:originalSpan[1]})}>
@@ -263,9 +265,10 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
         <details className="quoteAudit">
           <summary>数据来源与频率</summary>
           <small>普通联动按共同观测日截取，未必是收盘；行业快照只用收盘序列。下列为各源末次标记，不代表图中每一点的采集时刻。</small>
-          {(locked && hold ? assets : visible).map(key=>{
+          {(locked ? assets : visible).map(key=>{
             const unit=!series[key]?.points?.length && comparisonDeclaredUnit(market[key])
             return <div key={key}>
+              {locked && hidden.includes(key) && <small>未绘制 · 仅约束锁定日历</small>}
               <Provenance record={records[key]}/>
               {unit && <small>快照标注单位：{unit} · 暂无有效读数，不参与计算</small>}
               {market[key] && <Source m={market} id={key}/>}

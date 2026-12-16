@@ -1,5 +1,6 @@
 import {common, pct} from '../lib/research.ts'
 import {day,validDay} from './freshness.js'
+import {comparisonNote} from './observation.js'
 
 export function chartLock(from,to,days) {
   return validDay(from) && validDay(to) && from<to && (Date.parse(to)-Date.parse(from))/day<=days
@@ -8,6 +9,21 @@ export function chartLock(from,to,days) {
 
 export const dateSpan=dates=>dates.length>=2 ? [dates[0],dates.at(-1)] : null
 export const dateIndexText=(date,index,length)=>date+' · 第 '+(index+1)+' / '+length+' 期'
+
+export function calendarDependencyNote(records,hidden,dates,locked,name) {
+  if (!locked || !hidden.length) return ''
+  const status=comparisonNote(records,hidden,dates)
+  return '未绘制的 '+hidden.map(name).join('、')+' 仅约束锁定日历'+(status?' · '+status:'')
+}
+
+export function chartRebaseNote(all,dates,mixed) {
+  const changes=[]
+  if (all[0]!==dates[0]) changes.push((mixed?'起点':'基准')+' '+all[0]+' → '+dates[0])
+  if (all.at(-1)!==dates.at(-1)) changes.push('末日 '+all.at(-1)+' → '+dates.at(-1))
+  if (!changes.length) changes.push('首末日不变，中间共同观测日有变')
+  changes.push('共同观测 '+all.length+' → '+dates.length+' 期')
+  return changes.join('；')
+}
 
 export function plotWindow(series,assets,visible,{days,chartFrom,chartTo}) {
   const lock=chartLock(chartFrom,chartTo,days)

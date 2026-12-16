@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {corr,pct} from '../lib/research.ts'
 import {readMarketSeries} from '../ui/market.js'
 import {comparisonInputs,comparisonNote} from '../ui/observation.js'
-import {chartLock,dateIndexText,mainRecovery,lowFrequencySubset,plotValues,plotWindow} from '../ui/chartContext.js'
+import {calendarDependencyNote,chartRebaseNote,chartLock,dateIndexText,mainRecovery,lowFrequencySubset,plotValues,plotWindow} from '../ui/chartContext.js'
 import {comparisonState,metricMode,paired,patchComparison,rangeSuggestion,ranges,readRoute,routeHash,visibleAssets} from '../ui/state.js'
 import {clock,sample} from './observationFixtures.mjs'
 
@@ -221,3 +221,77 @@ test('C04 precision: constant flow levels yield no r without removing valid pair
   assert.equal(changed.value,1)
   assert.deepEqual(changed.rollingDates,['2026-12-07'])
 })
+
+test('C04 Pearson: one-ULP movement remains correlated with no spurious sign reversal',()=>{
+  const high=3.8800000000000003
+  const near=[...Array(5).fill(3.88),high]
+  assert.equal(corr(near,[2,2,2,2,2,3]),1)
+  // Only one high entry per leg, at different dates. Centered covariance
+  // is -1/n and each centered sum of squares is 1-1/n.
+  assert(Math.abs(corr(near,[...near].reverse())+1/5)<1e-15)
+  for (const magnitude of [.25,.24999999999999956])
+    assert.equal(corr([0,0,magnitude,0],[-4,1,-1,0]),0)
+})
+
+test('C04 Pearson: finite extreme and subnormal amplitudes do not change r or admit constant input',()=>{
+  const big=Number.MAX_VALUE, small=Number.MIN_VALUE
+  for(const [leg,other,expected] of [
+    [[1e80,2e80,3e80],[1,2,3],1],
+    [[1e-90,2e-90,3e-90],[1,2,3],1],
+    [[-small,0,small],[1,2,3],1],
+    [[big,-big,0],[2,-2,0],1],
+    [[big/2,0,-big/2],[1,2,3],-1],
+  ]) assert(Math.abs(corr(leg,other)-expected)<1e-15,JSON.stringify(leg))
+  for(const leg of [[big,big,big],[small,small,small],[0,-0,0],[0,Infinity,1],[0,NaN,1]])
+    assert(Number.isNaN(corr(leg,[1,2,3])))
+  assert(Number.isNaN(corr([1,2],[3,4])))
+  assert(Number.isNaN(corr([1,2,3],[3,4])))
+})
+
+test('C04 Pearson: stable full and last rolling windows retain their actual endpoints and counts',()=>{
+  const row=values=>({unit:'百万美元',points:values.map((value,i)=>['2026-12-0'+(i+1),value])})
+  const state={days:7,window:5,lag:0}
+  const near=[...Array(5).fill(3.88),3.8800000000000003]
+  const run=other=>paired({etf:row([0,...near]),ibitFlow:row([0,...other])},['etf','ibitFlow'],state)
+  const same=run([2,2,2,2,2,3])
+  assert.equal(same.count,6)
+  assert.equal(same.value,1)
+  assert.deepEqual(same.rolling,[null,null,null,null,null,null,1])
+  assert.deepEqual(same.rollingDates,['2026-12-07'])
+  assert.deepEqual(same.spans,[['2026-12-02','2026-12-07'],['2026-12-02','2026-12-07']])
+  const separated=run([2,2,3,2,2,2])
+  assert.equal(separated.count,same.count)
+  assert.deepEqual(separated.spans,same.spans)
+  assert.deepEqual(separated.rollingDates,same.rollingDates)
+  assert(Math.abs(separated.value+1/5)<1e-15)
+  assert(Math.abs(separated.rolling.at(-1)+1/4)<1e-15)
+})
+
+test('C01a: locked hidden dates disclose cache and expiry without changing visible quote trust',()=>{
+  const input=sample(false)
+  input.series.gold.points=input.series.gold.points.filter(([date])=>date!=='2026-12-09')
+  input.series.gold.cached=true
+  const market=readMarketSeries(input)
+  const route='#home?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd&hidden=gold&chartFrom=2026-12-08&chartTo=2026-12-10'
+  const state=comparisonState(...readRoute(route),market)
+  const {series,records}=comparisonInputs(market,state.assets,clock)
+  const visible=visibleAssets(state)
+  const locked=plotWindow(series,state.assets,visible,state)
+  assert.deepEqual(locked.dates,['2026-12-08','2026-12-10'])
+  assert(!comparisonNote(records,visible,locked.dates).includes('缓存历史'))
+  const label=()=> '黄金'
+  assert.match(calendarDependencyNote(records,state.hidden,locked.dates,true,label),/未绘制的 黄金 仅约束锁定日历.*缓存历史/)
+  assert.equal(calendarDependencyNote(records,state.hidden,locked.dates,false,label),'')
+  assert.match(calendarDependencyNote({...records,gold:{...records.gold,expired:true}},state.hidden,locked.dates,true,label),/过期快照，截止 2026-12-10/)
+  const before=commonForDates(series,state,state.assets), after=commonForDates(series,state,visible)
+  assert.equal(before[0],after[0])
+  assert.equal(before.at(-1),after.at(-1))
+  const description=chartRebaseNote(before,after,false)
+  assert.match(description,/首末日不变，中间共同观测日有变；共同观测 5 → 6 期/)
+  assert.doesNotMatch(description,/基准 .*→|末日 .*→/)
+})
+
+function commonForDates(series,state,keys) {
+  const reset={...state,chartFrom:undefined,chartTo:undefined}
+  return plotWindow(series,keys,keys,reset).dates
+}

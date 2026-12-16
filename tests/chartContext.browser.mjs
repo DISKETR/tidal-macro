@@ -267,8 +267,9 @@ try {
   assert.equal(await goldLegend.getAttribute('aria-pressed'),'false')
   const paused=compare.locator('.mainEmpty').getByRole('status')
   const expandAction=compare.getByRole('button',{name:'放大图表'})
-  async function publish(mode,release) {
+  async function publish(mode,release,prepare) {
     const batch=cohortMarket(mode,release)
+    prepare?.(batch)
     fixture.set('market',batch)
     const incoming=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/store/market.json'))
     await click('同步缓存')
@@ -317,6 +318,49 @@ try {
   assert.equal(await goldLegend.getAttribute('aria-pressed'),'false')
   assert.equal(await legend('比特币').innerText(),initialBtc)
   assert.equal(new URL(page.url()).hash,lockedCohort)
+  await publish('complete',6,batch=>{batch.series.gold.cached=true})
+  await range(cohortFrom,cohortTo,7,2).waitFor()
+  const dependency=compare.locator('[data-calendar-dependency="locked"]')
+  await dependency.filter({hasText:/黄金 仅约束锁定日历.*缓存历史/}).waitFor()
+  const audit=compare.locator('.quoteAudit')
+  if (!await audit.evaluate(el=>el.open)) await press(audit.locator('summary'))
+  await audit.getByText('未绘制 · 仅约束锁定日历',{exact:true}).waitFor()
+  await press(expandAction)
+  const sheet=page.getByRole('dialog',{name:'多资产联动大图'})
+  await sheet.locator('.trustNote').filter({hasText:/黄金 仅约束锁定日历.*缓存历史/}).waitFor()
+  await press(sheet.getByRole('button',{name:'关闭大图'}))
+  await click('解除窗口锁定',compare)
+  assert.equal(await dependency.count(),0)
+  assert.equal(await audit.getByText('未绘制 · 仅约束锁定日历',{exact:true}).count(),0)
+  await compare.locator('.chartLock').filter({hasText:/首末日不变，中间共同观测日有变；共同观测 5 → 6 期/}).waitFor()
+
+  // C04: accepted synthetic ETF levels preserve one-ULP movement. The
+  // first rolling window is truly constant; the last five pairs are not.
+  const flowRoute='#cross/ibitFlow?days=30&assets=etf%2CibitFlow&window=5'
+  const flowDays=[7,8,9,10,11,14,15].map(day=>'2026-12-'+String(day).padStart(2,'0'))
+  const flowA=[0,...Array(5).fill(3.88),3.8800000000000003]
+  await open(flowRoute)
+  for(const [release,flowB,fullR,rollingR] of [
+    [7,[0,2,2,2,2,2,3],'1.000','1.000'],
+    [8,[0,2,2,3,2,2,2],'-0.200','-0.250'],
+  ]) {
+    const exact=cohortMarket('complete',release)
+    for(const [key,row] of [['etf',flowA],['ibitFlow',flowB]]) {
+      exact.series[key]={...exact.series[key],asOf:flowDays.at(-1),retrievedAt:'2026-12-16T02:41:04Z',
+        points:flowDays.map((date,i)=>[date,row[i]])}
+    }
+    fixture.set('market',exact)
+    const incoming=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/store/market.json'))
+    await page.reload()
+    const response=await incoming
+    assert(response.ok())
+    assert.deepEqual(await response.body(),fixture.body('market'))
+    const coefficient=correlation.locator('.coefficient').filter({hasText:'全段 r = '+fullR})
+    await coefficient.waitFor()
+    assert.match(await coefficient.innerText(),/有效配对 6 组/)
+    await correlation.getByText('仅一个有效窗口，r = '+rollingR+'，无法形成趋势。',{exact:true}).waitFor()
+    await correlation.getByText(/1 个有效滚动值.*2026-12-15.*每窗 5 组/).waitFor()
+  }
   assert.deepEqual(errors,[])
   console.log(width+'px: lock/share/refresh, seven-day rebase, zoom dual endpoints and keyboard, independent CPI/M2 recovery, Fed and four asset axes/units, BTC & ETH destinations, expiry')
   await page.close()

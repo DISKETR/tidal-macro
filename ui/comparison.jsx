@@ -2,11 +2,13 @@ import {createSectors} from './sectorView.jsx'
 import {comparisonInputs,comparisonNote} from './observation.js'
 import {createObservationView} from './observationView.jsx'
 import {detailAxes} from './chartWindow.js'
+import {closelySpacedYears,historyYearMarks,numericTick} from './historyAxes.js'
+import {correlationText,isolatedRollingPoints,rollingCorrelationAxes,rollingExtent} from './rollingCorrelation.js'
 import {revealFocus} from './focus.js'
 import {isKnownMarketSeries} from './market.js'
 import {comparisonIssues,comparisonIssueText,comparisonDeclaredUnit,pausedPair} from './compareReadiness.js'
 import {calendarDependencyNote,chartRebaseNote,dateIndexText,dateSpan,lowFrequencySubset,mainRecovery,plotValues,plotWindow} from './chartContext.js'
-import {common, fmt, signed, names, palette} from '../lib/research.ts'
+import {common, signed, names, palette} from '../lib/research.ts'
 import {ranges, windows, visibleAssets, paired, rangeSuggestion, metricMode, removeAsset} from './state.js'
 
 const modeText=(mode,unit)=>{
@@ -24,6 +26,8 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
       [series,pair.join(),days,pairDays,window,lag,hold])
     const {count,value,dates,rolling,spans,rollingDates}=result
     const rollingCount=rollingDates.length
+    const years=rollingCount>1 ? historyYearMarks(dates) : []
+    const extent=rollingCount>1 ? rollingExtent(rolling) : null
     const note=comparisonNote(records,pair,dates)
     const small=count<20
     const rollingControl=React.useRef(null)
@@ -45,7 +49,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
       <div className="row head">
         <h2>相关性 · {name(pair[0])} / {name(pair[1])}</h2>
         <span className={'coefficient' + (small ? ' limited' : '')}>
-          全段 r = {fmt(value,3)} · 有效配对 {count} 组
+          全段 r = {correlationText(value)} · 有效配对 {count} 组
           {hold ? ' · 暂停，口径待核实' : count < 3 ? ' · 数据不足' : !Number.isFinite(value) ? ' · 序列无变动，无法计算'
             : small ? ' · 小样本，结果易波动' : ' · 仅作区间描述'}
         </span>
@@ -82,8 +86,18 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           {shorter && <button className="textlink" onClick={()=>recover({window:shorter})}>配对改用 {shorter} 期窗口</button>}
           {!suggestion && !shorter && <small>现有区间和窗口没有可用的滚动值。</small>}
         </div>
-      </div> : rollingCount>1 ? <Chart dates={dates} labels={['滚动相关系数']} values={[rolling]} h={170}/>
-        : <p>仅一个有效窗口，r = {fmt(rolling.find(Number.isFinite),3)}，无法形成趋势。</p>)}
+      </div> : rollingCount>1 ? (extent ? <div className="historyChart rollingPlot">
+        <p className="chartUnitNote">纵轴随当前滚动值缩放，范围不超过 −1 至 +1。
+          {extent.flat ? '有效窗口的系数相同，轴留白不代表波动。' : '悬停或触碰图表可查看原值。'}</p>
+        <Chart dates={dates} labels={['滚动相关系数']} values={[rolling]}
+          axes={(x,y)=>rollingCorrelationAxes(x,y,extent)} formatValue={numericTick}
+          isolatedPointIndices={isolatedRollingPoints(rolling)} h={170}/>
+        {years.length>0 && <div className="historyYearAxis" data-dense={closelySpacedYears(years,dates.length)}>
+          <span aria-hidden="true">横轴观测年份：</span>
+          <ol aria-label="滚动图横轴观测年份" role="list">{years.map(({year})=><li key={year}>{year}</li>)}</ol>
+        </div>}
+      </div> : <p className="rollNotice" role="status">滚动系数超出可绘制的理论范围，待核实。</p>)
+        : <p>仅一个有效窗口，r = {correlationText(rolling.find(Number.isFinite))}，无法形成趋势。</p>)}
       <small>正数代表第二项先发生，负数相反。每期为一个共同观测间隔，跨休市日可能包含多天。
         观测日和首次披露时刻可能不同，相关性不能证明因果或预测收益。</small>
     </section>

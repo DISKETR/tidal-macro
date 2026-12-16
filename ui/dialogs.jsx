@@ -6,6 +6,64 @@ import {detailAxes} from './chartWindow.js'
 import {bjTime} from './freshness.js'
 import {dateIndexText} from './chartContext.js'
 
+const searchTarget=item=>item.page+(item.id?'/'+item.id:'')
+// Holding the key that expanded the list must not activate the new focus.
+const ignoreRepeatedEnter=event=>{if (event.key==='Enter' && event.repeat) event.preventDefault()}
+
+function firstAfter(groups,offset) {
+  for (const group of groups) {
+    if (offset<group.matches.length) return group.matches[offset]
+    offset-=group.matches.length
+  }
+}
+
+function watchMoreInput(doc,dialog,trigger) {
+  const events=['pointerdown','touchstart','keydown','wheel','input']
+  let moved=false
+  const cancel=event=>{
+    // A held Enter is suppressed on the controls, not a fresh focus choice.
+    if (event?.type!=='keydown' || event.key!=='Enter' || !event.repeat) moved=true
+  }
+  const focus=event=>{
+    // Losing the old button may naturally leave BODY or the dialog active.
+    if (![doc.body,dialog,trigger].includes(event.target)) cancel()
+  }
+  for (const event of events) doc.addEventListener(event,cancel,{capture:true,passive:true})
+  doc.addEventListener('focusin',focus,true)
+  return {get moved(){return moved},stop(){
+    for (const event of events) doc.removeEventListener(event,cancel,true)
+    doc.removeEventListener('focusin',focus,true)
+  }}
+}
+
+function focusNewResult(box,request,hasMore) {
+  const doc=box.ownerDocument
+  const dialog=box.closest('dialog')
+  if (!dialog?.open || dialog!==request.dialog || request.guard.moved ||
+      ![request.owner,request.trigger,dialog,doc.body].includes(doc.activeElement)) return
+
+  const row=box.querySelectorAll('button[data-search-target]')[request.offset]
+  const exact=row?.dataset.searchTarget===request.target
+  // A live reorder does not license focusing a different result. Preserve
+  // the expansion, but land on a safe control if the original slot changed.
+  const useInput=!exact && (!hasMore || !request.trigger.isConnected)
+  const target=exact ? row : useInput ? box.querySelector('input') : request.trigger
+  target?.focus({preventScroll:true})
+  if (!target || useInput || doc.activeElement!==target) return
+  const bounds=dialog.getBoundingClientRect()
+  const start=bounds.top+dialog.clientTop
+  const toolbar=box.querySelector('.row')
+  const visual=doc.defaultView.visualViewport
+  const visualTop=visual?.offsetTop ?? 0
+  const top=Math.max(start,toolbar?.getBoundingClientRect().bottom ?? start,visualTop)+4
+  const bottom=Math.min(start+dialog.clientHeight,visualTop+(visual?.height ?? doc.defaultView.innerHeight))-4
+  const result=target.getBoundingClientRect()
+  if (bottom<=top) return
+  // Move only the dialog, not the page or its original search trigger.
+  const dy=result.top<top ? result.top-top : Math.max(0,result.bottom-bottom)
+  if (dy) dialog.scrollBy({top:dy,behavior:'instant'})
+}
+
 export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
   const {useRange,RangeButtons,RangeInputs}=createChartRange(React)
   function Modal({name,kind,close,children}) {
@@ -86,17 +144,42 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
   }
 
   function Search({query,setQuery,results,choose,close}) {
-    const choosing=React.useRef(false)
+    const choosing=React.useRef(false), box=React.useRef(null), pendingMore=React.useRef(null)
     const [more,setMore]=React.useState(null)
     const limit=more?.query===query ? more.limit : 30
     const count=results.reduce((n,group)=>n+group.matches.length,0)
+    function cancelMore() {
+      pendingMore.current?.guard.stop()
+      pendingMore.current=null
+    }
+    function expand(event) {
+      const item=firstAfter(results,limit)
+      const trigger=event.currentTarget, dialog=trigger.closest('dialog')
+      if (!item || !dialog?.open) return
+      cancelMore()
+      const next={query,limit:limit+30}, doc=trigger.ownerDocument
+      pendingMore.current={next,offset:limit,target:searchTarget(item),trigger,dialog,
+        owner:doc.activeElement,guard:watchMoreInput(doc,dialog,trigger)}
+      setMore(next)
+    }
+    React.useLayoutEffect(()=>cancelMore,[])
+    React.useLayoutEffect(()=>{
+      // Pagination belongs to one uninterrupted query, not a cache of terms.
+      if (more && more.query!==query) {cancelMore();setMore(null);return}
+      const request=pendingMore.current
+      if (!request) return
+      if (request.next.query!==query) {cancelMore();return}
+      if (request.next!==more) return
+      try {if (box.current) focusNewResult(box.current,request,count>limit)}
+      finally {cancelMore()}
+    },[more,query])
     const pick=item=>{
       if (!item || choosing.current) return
       choosing.current=true
       choose(item.page,item.id)
     }
     return <Modal name="站内搜索" kind="searchDialog" close={close}>
-      <section className="panel searchBox">
+      <section className="panel searchBox" ref={box}>
         <div className="row">
           <SearchIcon size={18} aria-hidden="true"/>
           <input aria-label="搜索资产、指标、新闻" value={query} placeholder="输入 BTC、通胀、黄金…"
@@ -117,12 +200,12 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
         {searchLimit(results,limit).map(group=><div className="searchGroup" key={group.kind} role="group" aria-label={group.label}>
           <h3 aria-hidden="true">{group.label}</h3>
           {group.matches.map(item=><button type="button" className="searchResult" key={item.id||item.page}
-            data-search-target={item.page+(item.id?'/'+item.id:'')} onClick={()=>pick(item)}>
+            data-search-target={searchTarget(item)} onKeyDown={ignoreRepeatedEnter} onClick={()=>pick(item)}>
             <small>{item.label}</small><span>{item.name}</span>
             {item.identity && <small className="searchIdentity">{item.identity}{item.missing && ' · 本批暂无行情'}</small>}
           </button>)}
         </div>)}
-        {count>limit && <button type="button" className="textlink clearFilter" onClick={()=>setMore({query,limit:limit+30})}>
+        {count>limit && <button type="button" className="textlink clearFilter" onKeyDown={ignoreRepeatedEnter} onClick={expand}>
           显示更多结果</button>}
       </section>
     </Modal>

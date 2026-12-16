@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {atlas} from '../content/atlas.ts'
 import study from '../content/study-cases.json' with {type:'json'}
 
 export async function checkStudy(browser,base) {
@@ -82,22 +83,48 @@ export async function checkStudy(browser,base) {
     const destinations=checks.locator('.lr-step').getByRole('button',{name:/^查看/})
     assert.equal(await destinations.count(),12)
     assert.equal(new Set(await destinations.allTextContents()).size,12)
-    await destinations.first().tap()
-    await page.locator('.agenda').waitFor()
-    await page.goBack()
-    // Generic Back reopens the learning workspace; selecting the checklist
-    // again is deliberate if no originating study subtab is in the URL.
-    await tab('观察清单').tap()
-    await destinations.last().tap()
-    await page.locator('.lr-saved').filter({hasText:'2026-01-02'}).waitFor()
+    const targetsForStudy=['calendar','us2y','oi','crowded','liquidity','claims','etf','expiry',
+      'corepce','jobs','fedwatch','notes']
+    for(const width of [1440,390]) {
+      await page.setViewportSize({width,height:width===390?844:936})
+      for(const [i,id] of targetsForStudy.entries()) {
+        const isCalendar=id==='calendar',isNotes=id==='notes'
+        const label=isCalendar?'查看经济日历':isNotes?'查看历史研究笔记':'查看'+atlas.find(metric=>metric.id===id).name
+        assert.equal((await destinations.nth(i).innerText()).trim(),label+' ↗')
+        await destinations.nth(i).tap()
+        const target=isCalendar?'calendar':isNotes?'learn/notes':'atlas/'+id
+        await page.waitForURL(base+'#'+target+query)
+        if (isCalendar) await page.locator('.agenda').waitFor()
+        else if (isNotes) await page.locator('.lr-saved').filter({hasText:'2026-01-02'}).waitFor()
+        else await page.locator('.atlas section').getByRole('heading',{name:atlas.find(metric=>metric.id===id).name,exact:true}).first().waitFor()
+        if (isNotes && width===390) break
+        await page.goBack()
+        await tab('观察清单').tap()
+      }
+    }
     await tab('反常行情').tap()
     await page.getByText('当价格没有按预想走').waitFor()
     const firstFaq=page.locator('.learning .lr-faq').first()
     assert.equal(await firstFaq.locator('[aria-expanded]').getAttribute('aria-expanded'),'false')
     assert.equal(await firstFaq.locator('.lr-explanation').count(),0)
-    assert(await firstFaq.getByRole('button',{name:'写下我的解释'}).isVisible())
+    const writeReason=firstFaq.getByRole('button',{name:'写下我的解释'})
+    assert(await writeReason.isVisible())
+    const question=await firstFaq.locator('[aria-expanded]').evaluate(el=>
+      [...el.childNodes].filter(node=>node.nodeType===3).map(node=>node.textContent.trim()).join(''))
+    assert(question)
+    await writeReason.tap()
+    await page.waitForURL(base+'#learn/notes'+query)
+    await page.locator('.learning textarea').waitFor()
+    assert((await page.locator('.learning h3').last().innerText()).includes(question))
+    await page.goBack()
+    await tab('反常行情').tap()
+    assert.equal(await firstFaq.locator('[aria-expanded]').getAttribute('aria-expanded'),'false')
     await firstFaq.locator('[aria-expanded]').tap()
     assert.match(await firstFaq.locator('.lr-explanation').innerText(),/信用危机/)
+    await firstFaq.locator('.lr-explanation').getByRole('button',{name:/^查看/}).tap()
+    await page.waitForURL(base+'#atlas/fed'+query)
+    await page.locator('.atlas').waitFor()
+    await page.goBack()
     await tab('学习路径').tap()
     await page.locator('.lr-lesson[aria-pressed=true]').filter({hasText:'02'}).waitFor()
     assert.deepEqual(await stored(),{...progress,notes:{'2026-01-02':'edited fixture'}})

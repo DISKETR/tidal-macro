@@ -119,9 +119,9 @@ async function checkTrainingChains(browser,base,clock,width) {
     await page.goto(base+'#home'+query)
     const click=target=>phone?target.tap():target.click()
     const button=(name,root=page)=>root.getByRole('button',{name})
-    const nav=async title=>{
-      if (phone) await click(button('打开菜单'))
-      await click(button(title,page.locator('nav:visible')))
+    const nav=async (title,on=page)=>{
+      if (phone) await click(button('打开菜单',on))
+      await click(button(title,on.locator('nav:visible')))
     }
     const area=page.locator('.casePage')
     const tag=area.locator('.caseHeader .tag')
@@ -134,6 +134,10 @@ async function checkTrainingChains(browser,base,clock,width) {
       assert.equal(await on.locator('.casePage .outcome,.casePage .audit').count(),0)
       assert.doesNotMatch(await on.locator('.casePage').innerText(),/8\.3%|21,913\.52/)
     }
+    const noChoice=async(on=page)=>{
+      assert.equal(await on.locator('.conditional .seg [aria-pressed=true]').count(),0)
+      assert.equal(await button('提交盲测并核验',on).isDisabled(),true)
+    }
     const entry=()=>page.evaluate(()=>({key:history.state?.tidalEntry,saved:history.state?.trainingReveal}))
     const sameEntry=key=>page.waitForFunction(key=>history.state?.tidalEntry===key,key)
     const notes=page.getByLabel('预判和失效条件')
@@ -145,6 +149,7 @@ async function checkTrainingChains(browser,base,clock,width) {
     await blind()
     await click(button('7 天',area))
     await click(button('符合预期',area))
+    assert.doesNotMatch(page.url(),/hypothesis=/)
     await notes.fill(guidance)
     await area.getByLabel('美元指数',{exact:true}).check()
     await area.getByLabel('BTC/USDT',{exact:true}).check()
@@ -181,6 +186,7 @@ async function checkTrainingChains(browser,base,clock,width) {
     await click(button(/返回事件回放/))
     await sameEntry(original)
     await show('trained')
+    assert.equal(await button('符合预期',area).getAttribute('aria-pressed'),'true')
     assert.equal(await replay().inputValue(),'us22')
     assert.equal(await button('7 天',area).getAttribute('aria-pressed'),'true')
     assert.equal(await notes.inputValue(),guidance)
@@ -207,6 +213,34 @@ async function checkTrainingChains(browser,base,clock,width) {
     await blind(copy)
     assert.equal(await copy.getByLabel('预判和失效条件').inputValue(),guidance)
     assert.equal(await copy.evaluate(()=>history.state?.trainingReveal ?? null),null)
+    await noChoice(copy)
+    // Legacy bookmarks may display a reference, never apply it. This tab
+    // genuinely shares the note and both picks with the source page.
+    await copy.goto('about:blank')
+    await copy.goto(page.url()+'&hypothesis=lower')
+    await blind(copy)
+    assert.equal(await copy.getByLabel('预判和失效条件').inputValue(),guidance)
+    assert.equal(await copy.locator('.casePage input:checked').count(),2)
+    assert.match(await copy.locator('.legacyPracticeReference').innerText(),/链接参考情景：低于预期/)
+    await noChoice(copy)
+    assert.equal(await copy.evaluate(()=>history.state?.trainingReveal ?? null),null)
+    await click(button('低于预期',copy))
+    assert.equal(await button('提交盲测并核验',copy).isEnabled(),true)
+    await copy.reload()
+    await blind(copy)
+    await noChoice(copy)
+
+    // Exact cpi26 legacy URL → main navigation (not Case.next).
+    await copy.goto(base+'#graph/cpi%3Acpi26'+query+'&hypothesis=lower')
+    await blind(copy)
+    assert.match(await copy.locator('.legacyPracticeReference').innerText(),/低于预期/)
+    await noChoice(copy)
+    await nav('历史复盘',copy)
+    await copy.getByLabel('选择历史事件').waitFor()
+    assert.equal(await copy.getByLabel('选择历史事件').inputValue(),'cpi26')
+    assert.doesNotMatch(copy.url(),/hypothesis=/)
+    await blind(copy)
+    await noChoice(copy)
     await copy.close()
 
     await page.goBack()
@@ -222,9 +256,11 @@ async function checkTrainingChains(browser,base,clock,width) {
     await page.goBack()
     await sameEntry(original)
     await blind()
+    await noChoice()
     await page.goForward()
     await sameEntry(linked.key)
     await blind()
+    await noChoice()
 
     // Reverse direction: after redoing the graph, only its explicit
     // same-case replay link inherits the new "browse" disclosure.
@@ -342,10 +378,13 @@ export async function checkReplayControls(browser,base,clock) {
     const url=base+'#replay/us22?span=5&hypothesis=lower'
     await page.goto(url)
     await blind()
+    assert.match(await page.locator('.legacyPracticeReference').innerText(),/低于预期/)
+    assert.equal(await page.locator('.conditional .seg [aria-pressed=true]').count(),0)
     assert.match(await chart.locator('.candleInfo').innerText(),/事件固定窗口 5 分钟/)
     assert.match(await chart.locator('.candleReadout').innerText(),/可见区间.*20:11 至 20:30/)
     await tap('放大')
     await check(10,19,20)
+    assert.equal(await page.locator('.conditional .seg [aria-pressed=true]').count(),0)
     await open(false)
     await check(10,19,20)
     await page.keyboard.press('Control+k')

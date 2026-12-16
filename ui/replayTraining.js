@@ -59,14 +59,18 @@ export function createTrainingChains(documentId) {
     active.set(chain.id,chain)
     return chain
   }
-  function capture(chain,reveal=null) {
-    return {chainId:chain.id,eventId:chain.eventId,documentId,attempt:chain.attempt,reveal}
+  function capture(chain,reveal=null,choice=null) {
+    return {chainId:chain.id,eventId:chain.eventId,documentId,attempt:chain.attempt,reveal,choice:hypothesis(choice)}
+  }
+  function matches(chain,saved) {
+    return active.get(chain.id)===chain && saved?.chainId===chain.id &&
+      saved.documentId===documentId && saved.eventId===chain.eventId && saved.attempt===chain.attempt
   }
   function restore(chain,saved) {
-    return saved?.chainId===chain.id
-      ? restoreTraining(saved,chain.eventId,chain.attempt,documentId) : null
+    return matches(chain,saved) ? restoreTraining(saved,chain.eventId,chain.attempt,documentId) : null
   }
-  return {enter,capture,restore,restart:chain=>{chain.attempt++}}
+  const restoreChoice=(chain,saved)=>matches(chain,saved) ? hypothesis(saved.choice) : null
+  return {enter,capture,restore,restoreChoice,restart:chain=>{chain.attempt++}}
 }
 
 // Fixed study windows are time around the event; the chart range is a

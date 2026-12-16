@@ -439,6 +439,7 @@ try {
     assert.equal(await currentCase.locator('.conditional [aria-pressed=true]').count(),0)
     await button('低于预期',currentCase).click()
     const originatingHypothesis=page.url()
+    assert.doesNotMatch(originatingHypothesis,/hypothesis=/)
     await button(/返回日历/,currentCase).click()
     await usRow.waitFor()
     assert.doesNotMatch(page.url(),/hypothesis/)

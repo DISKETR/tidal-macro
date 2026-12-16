@@ -26,10 +26,13 @@ function cpiCaseOn(page,focus) {
   return Object.hasOwn(cpiProfiles,id) ? id : ''
 }
 
-export function carryHypothesis(page,focus,target,id) {
-  if (page===target) return false
+// Share only a legacy reference on the explicit same-case control. The
+// router never stores or transfers the user's actual practice choice.
+export function carryHypothesis(page,focus,target,id,key) {
   const event=cpiCaseOn(page,focus)
-  return !!event && event===cpiCaseOn(target,id)
+  if (!event || key!=='case-next:'+event) return false
+  return page==='graph' && target==='replay' && id===event ||
+    page==='replay' && target==='graph' && id==='cpi:'+event
 }
 
 function basket(assets,hidden,valid,fallback) {
@@ -186,7 +189,7 @@ export function createRouter(React, pages) {
         // The sidebar starts a fresh scenario, not the nth node of a different one.
         next={...next,node:0,reverse:false}
       }
-      if (next && !carryHypothesis(page,focus,target,id)) next={...next,hypothesis:null,lower:false}
+      if (next && !carryHypothesis(page,focus,target,id,key)) next={...next,hypothesis:null,lower:false}
       if (target === 'cross' && !sectors) id = visibleAssets(next)[1] || ''
       const hash = routeHash(target, id, next)
       // Freeze an implicit latest analog date only when inspecting a case.

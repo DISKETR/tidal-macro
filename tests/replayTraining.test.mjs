@@ -66,23 +66,36 @@ test('T01/T02: unstated or neutral comparison never assigns asset direction',()=
   assert.equal(comparisonState(...readRoute(hash),{}).hypothesis,'same')
 })
 
-test('T01/T03: only same-event graph and replay may carry an interactive hypothesis',()=>{
+test('T01/T03: old-link reference travels only through the explicit same-case control',()=>{
   const assets={btc:{points:[['2026-11-10',12]]}}
   const pages={home:0,replay:1,graph:2,calendar:3,atlas:4}
   const react={useState:f=>[f(),()=>{}],useRef:current=>({current}),useEffect(){},useLayoutEffect(){}}
-  assert.equal(carryHypothesis('graph','cpi:us22','replay','us22'),true)
-  assert.equal(carryHypothesis('replay','us22','graph','cpi:us22'),true)
+  assert.equal(carryHypothesis('graph','cpi:us22','replay','us22','case-next:us22'),true)
+  assert.equal(carryHypothesis('replay','us22','graph','cpi:us22','case-next:us22'),true)
+  assert.equal(carryHypothesis('replay','','graph','cpi:cpi26','case-next:cpi26'),true)
+  assert.equal(carryHypothesis('graph','cpi:us22','replay','us22'),false)
+  assert.equal(carryHypothesis('graph','cpi:cpi26','replay',''),false)
+  assert.equal(carryHypothesis('graph','cpi:cpi26','replay','','case-next:cpi26'),false)
+  assert.equal(carryHypothesis('graph','cpi:cpi26','replay','cpi26','global-search'),false)
+  assert.equal(carryHypothesis('graph','cpi:cpi26','replay','cpi26','case-next:us22'),false)
   assert.equal(carryHypothesis('graph','cpi:us22','replay','cpi26'),false)
   assert.equal(carryHypothesis('graph','cpi:us22','calendar','us22'),false)
-  const backup={...Object.fromEntries(['location','history','window'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]))}
+  const backup={...Object.fromEntries(['location','history','window','document'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]))}
   const source='#graph/cpi%3Aus22?days=7&assets=btc&hypothesis=lower'
-  const locals={location:{hash:source},history:{state:null},window:{scrollTo(){}}}
+  const locals={location:{hash:source},history:{state:null},window:{scrollTo(){}},document:{querySelectorAll:()=>[]}}
   try {
     for (const key of Object.keys(locals)) Object.defineProperty(globalThis,key,{value:locals[key],configurable:true})
     const route=()=>createRouter(react,pages)(assets)
     assert.equal(route().selection.hypothesis,'lower')
     route().navigate('replay','us22')
+    assert.doesNotMatch(location.hash,/hypothesis/)
+    location.hash=source
+    route().navigate('replay','us22',undefined,'case-next:us22')
     assert.match(location.hash,/hypothesis=lower/)
+    location.hash='#graph/cpi%3Acpi26?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd&hypothesis=lower'
+    route().navigate('replay')
+    assert.match(location.hash,/^#replay\?/)
+    assert.doesNotMatch(location.hash,/hypothesis/)
     location.hash=source
     route().navigate('calendar','us22')
     assert.doesNotMatch(location.hash,/hypothesis/)
@@ -135,7 +148,7 @@ test('T05: all twelve checked-in labels identify their actual destination',()=>{
   assert.equal(checklistDestination(1,0,'bogus',atlas),undefined)
 })
 
-test('T03 + N01: crossing an event only carries the matching hypothesis, not the graph node or disclosure',()=>{
+test('T03 + N01: ordinary navigation carries neither legacy reference nor private choice or disclosure',()=>{
   const assets=Object.fromEntries(['btc','nasdaq','gold'].map(key=>[key,{points:[['2026-12-15',1]]}]))
   const pages={home:0,replay:1,graph:2,calendar:3,cross:4}
   const react={useState:f=>[f(),()=>{}],useRef:current=>({current}),useEffect(){},useLayoutEffect(){}}
@@ -186,7 +199,7 @@ test('T03 + N01: crossing an event only carries the matching hypothesis, not the
       return entry
     }
     navigate('replay','us22')
-    assert.equal(location.hash,'#replay/us22?'+stamp+'&span=60&hypothesis=same')
+    assert.equal(location.hash,'#replay/us22?'+stamp+'&span=60')
     navigate('graph','cpi:nov26')
     assert.equal(location.hash,'#graph/cpi%3Anov26?'+stamp+'&span=60')
     const fed=navigate('graph','fed')
@@ -265,4 +278,35 @@ test('T03: explicit linked entries share a chain, not stale answers or any other
     assert.equal(other.restore(isolated,secondAttempt),null)
     assert.equal(other.capture(isolated).attempt,0)
   }
+})
+
+test('T03: a parsed old link is not training-ready with saved notes and two signals until a user chooses',()=>{
+  const event='cpi26'
+  const text='先核对公开数据与美元。'
+  const signals=cpiSignals.slice(0,2)
+  const address='#graph/cpi%3Acpi26?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd&hypothesis=lower'
+  const reference=comparisonState(...readRoute(address),{}).hypothesis
+  assert.equal(reference,'lower')
+  const machine=createTrainingChains('document-A')
+  const origin=machine.enter(event)
+  const candidate=()=>machine.restoreChoice(origin,undefined)
+  assert.equal(candidate(),null)
+  assert.equal(trainingReadiness(candidate(),text,signals).ready,false)
+  assert.equal(openTraining('trained',candidate(),text,signals,true),null)
+  const selected=machine.capture(origin,null,'same')
+  const chosen=machine.restoreChoice(origin,selected)
+  assert.equal(chosen,'same')
+  assert.equal(trainingReadiness(chosen,text,signals).ready,true)
+  const result=machine.capture(origin,openTraining('trained',chosen,text,signals,true),chosen)
+  assert.equal(machine.restoreChoice(machine.enter(event,result),result),'same')
+  assert.equal(machine.restoreChoice(machine.enter(event),result),null)
+  assert.equal(machine.restoreChoice(machine.enter('us22',result),result),null)
+  const reopened=createTrainingChains('fresh-document')
+  const another=reopened.enter(event,result)
+  assert.equal(reopened.restoreChoice(another,result),null)
+  assert.equal(reopened.restore(another,result),null)
+  machine.restart(origin)
+  assert.equal(machine.restoreChoice(origin,result),null)
+  assert.equal(machine.restore(origin,result),null)
+  assert.equal(machine.restoreChoice(origin,machine.capture(origin,null,'invalid')),null)
 })

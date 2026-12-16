@@ -26,7 +26,7 @@ export function createReplay(api) {
   const cases=catalog.filter(isCpiCase).reverse()
   const documentId=globalThis.crypto?.randomUUID?.() || String(Date.now())+':'+Math.random()
   const training=createTrainingChains(documentId)
-  const revealEntry=(chain,reveal)=>saveVisit({trainingReveal:training.capture(chain,reveal)})
+  const revealEntry=(chain,reveal,choice)=>saveVisit({trainingReveal:training.capture(chain,reveal,choice)})
 
   function ReplayAnalogy({caseId,go}) {
     const event=catalog.find(e=>e.id===caseId)
@@ -212,7 +212,7 @@ export function createReplay(api) {
   }
 
   function Case({event,graph,now,selection,update,go,calendar}) {
-    const saved=history.state?.trainingReveal
+    const [saved,save]=useEntryField(React,'trainingReveal',null)
     const [chain]=React.useState(()=>training.enter(event.id,saved))
     const [local,setLocal]=React.useState({})
     const [text,setText]=React.useState(()=>readNote('hypo'+event.id))
@@ -220,7 +220,9 @@ export function createReplay(api) {
     const cpi=isCpiCase(event)
     const record=replay[event.id]
     const minutes=selection.span || (cpi ? 5 : 240)
-    const choice=hypothesis(selection.hypothesis) || (selection.lower?'lower':null)
+    const reference=hypothesis(selection.hypothesis)
+    const choice=training.restoreChoice(chain,saved)
+    const choose=id=>save(training.capture(chain,null,id))
     const released=Date.parse(event.iso)<=now
     const show=training.restore(chain,saved) || training.restore(chain,local.saved)
     const opened=!!show && released
@@ -240,14 +242,13 @@ export function createReplay(api) {
       actionFocus.current=true
       // A reveal by itself does not propagate through arbitrary navigation.
       // Only a deliberate same-event drill-down captures an entry.
-      setLocal({saved:training.capture(chain,reveal)})
+      setLocal({saved:training.capture(chain,reveal,choice)})
     }
     function conceal() {
       training.restart(chain)
-      revealEntry(chain,null)
+      save(training.capture(chain))
       actionFocus.current=true
       setLocal({})
-      if (cpi) update({hypothesis:null,lower:false})
     }
     const audit=opened && cpi && cpiAudit(event,record,minutes,now,show.mode==='trained'?show.direction:null)
     const topic=event.id==='tariff'?'oi':['hike26','dec26'].includes(event.id)?'hike':event.topic
@@ -257,20 +258,20 @@ export function createReplay(api) {
     function similar() {
       // Similarity keeps the exact originating visit, never a disclosure of
       // its own. A different route to the same case starts a separate chain.
-      revealEntry(chain,opened?show:null)
+      revealEntry(chain,opened?show:null,choice)
       go('replay','similar',undefined,'replay:'+event.id)
     }
     function next() {
       if (!cpi) return go('graph',topic,{hypothesis:null,lower:false})
       const target=graph?'replay':'graph', id=graph?event.id:graphId(event.id)
       const path='#'+target+'/'+encodeURIComponent(id)
-      const from=location.hash
+      const from=visitIdentity()
       const reveal=opened?show:null
-      revealEntry(chain,reveal)
+      revealEntry(chain,reveal,choice)
       go(target,id,undefined,'case-next:'+event.id)
       // Only this explicit same-case control shares the practice chain.
-      // The router does not copy this disclosure to independent entries.
-      if (from!==location.hash && location.hash.split('?')[0]===path) revealEntry(chain,reveal)
+      // Require a genuine new entry, not a same-address update.
+      if (from!==visitIdentity() && location.hash.split('?')[0]===path) revealEntry(chain,reveal,choice)
     }
     return <div className={'casePage'+(graph?' historical graph':'')} onFocus={e=>revealFocus(e.target)}>
       <section className="panel caseHeader">
@@ -292,10 +293,13 @@ export function createReplay(api) {
         {cpi && <div className="conditional">
           <div className="wrap"><b>待验证假设</b>
             <div className="seg">{Object.entries(hypotheses).map(([id,label])=><button key={id}
-              aria-pressed={choice===id} disabled={opened} onClick={()=>update({hypothesis:id,lower:id==='lower'})}>
+              aria-pressed={choice===id} disabled={opened} onClick={()=>choose(id)}>
               {label}</button>)}</div>
             <small>{choice ? '已选预判，不是公布结果。' : '未选择预判；不会根据历史结果预选。'}</small>
           </div>
+          {reference && <p className="desc legacyPracticeReference">
+            链接参考情景：{hypotheses[reference]}。此提示不计入本次预判，可用上方按钮手动选择。
+          </p>}
           {graph && <ol className="hypPath">{pathFor(audit ? (show.mode==='trained'?show.direction:null) : choice).map(({name,expect},i)=>
             <li key={name}><small>0{i+1} · {expect}</small><b>{name}</b>
               {audit && <button className={resultClass(audit.cards[i].status)}

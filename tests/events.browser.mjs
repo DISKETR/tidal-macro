@@ -105,7 +105,29 @@ async function run(browser,base,width) {
     assert.match(await fact.innerText(),/2022-09-13.*2022-08.*整体同比.*未季调.*8.3%/)
     assert.equal(await fact.locator('a').first().getAttribute('href'),'https://www.bls.gov/news.release/archives/cpi_09132022.htm')
     assert.equal(await fact.locator('a').last().getAttribute('href'),cpiProfiles.us22.surveyUrl)
-    await fits()
+    const renderLesson=page.getByRole('button',{name:/回放这次 CPI/})
+    const progress=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('macro-study.v1') || '{}').passed || [])
+    const priorProgress=await progress()
+    for(const screen of phone?[390,320]:[1440]) {
+      await page.setViewportSize({width:screen,height:phone?844:936})
+      await fits()
+      assert(await fact.locator('.cpiLessonSource').last().evaluate(el=>{
+        const box=el.getBoundingClientRect()
+        return box.left>=0 && box.right<=document.documentElement.clientWidth
+      }))
+      await renderLesson.scrollIntoViewIfNeeded()
+      assert(await renderLesson.evaluate(el=>{
+        const box=el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2))
+      }))
+      await click(renderLesson)
+      await route('replay/us22')
+      assert.deepEqual(await progress(),priorProgress)
+      await page.goBack()
+      await route('learn')
+      await fact.waitFor()
+    }
+    await page.setViewportSize({width,height:phone?844:936})
     await click(button('拆解 CPI 传导图'))
     await route('graph/cpi%3Aus22')
     await page.locator('.caseHeader').waitFor()
@@ -135,11 +157,19 @@ async function run(browser,base,width) {
       await verify('在历史 K 线上验证',false,e.id)
       await verify('进入历史传导图',true,e.id)
       if (e.id==='cpi26') {
-        const caption=page.locator('main .viewport').getByRole('link',{name:/IMF 当日报告第 2 页/})
+        const release=page.locator('.storyRelease')
+        assert.match(await release.locator('[data-release-value=prior]').innerText(),/上期正式读数.*\+0.6%/s)
+        assert.match(await release.locator('[data-release-value=consensus]').innerText(),/公布前一致预期.*\+0.3%/s)
+        assert.equal(await release.locator('[data-release-value=consensus] a').getAttribute('href'),e.forecastUrl)
+        assert.match(await release.locator('[data-release-value=actual]').innerText(),/正式公布读数.*\+0.4%/s)
+        assert.match(await release.locator('[data-release-fact]').innerText(),/^发布事实.*核心 CPI 季调环比上涨 0.3%/s)
+        assert.match(await release.locator('[data-release-core]').innerText(),/Bloomberg.*\+0.2%.*\+0.3%.*高出 0.1 个百分点/s)
+        const marketAfter=release.locator('[data-market-phase=after]')
+        const caption=marketAfter.getByRole('link',{name:/IMF 当日报告第 2 页/})
         assert.match(await caption.getAttribute('href'),/GMM%20November%2010%2C%202026\.pdf#page=2$/)
-        assert.match(await caption.locator('xpath=..').innerText(),/市场定价.*80%.*98%.*不是 IMF 的加息预测/)
-        assert.match(await page.locator('main .viewport').getByText(/核心 CPI 季调环比上涨 0.3%/).innerText(),
-          /转引的 Bloomberg 核心月率共识 0.2%/)
+        assert.match(await marketAfter.innerText(),/^公布后市场变化.*前一交易日（11 月 9 日）为 80%.*公布后升至 98%.*不是公布前的 CPI 共识.*不能证明/s)
+        assert.doesNotMatch(await marketAfter.innerText(),/提前定价/)
+        assert.match(await page.locator('.storyHypothesis h2').innerText(),/条件推演.*非发布事实/)
         await choice.selectOption('nov26')
         await asset.selectOption('gold')
         const labels=await page.locator('.historical').innerText()
@@ -233,6 +263,19 @@ async function run(browser,base,width) {
       assert.equal(new Set(results).size,3)
       await fits()
     }
+    await select.selectOption('fed')
+    await page.getByLabel('前值（可选）').fill('3.1')
+    await page.getByLabel('事前共识').fill('3.1')
+    for(const [actual,expected] of [
+      ['3.101',/3\.101 %.*较前值 \+0\.001 个百分点.*高于预期.*\+0\.001 个百分点/],
+      ['3.099',/3\.099 %.*较前值 -0\.001 个百分点.*低于预期.*-0\.001 个百分点/],
+      ['3.1',/3\.10 %.*较前值 0\.00 个百分点.*符合预期/]
+    ]) {
+      await page.getByLabel('实际公布').fill(actual)
+      const displayed=await page.locator('.practiceResult b').innerText()
+      assert.match(displayed,expected)
+      assert.doesNotMatch(displayed,/[+-]0\.00 个百分点/)
+    }
     console.log(width,'E05: 10 × 3 direction-specific results')
 
     const filter=page.getByLabel('重要程度')
@@ -279,6 +322,17 @@ async function run(browser,base,width) {
     await page.goBack()
     await route('home')
     await focus(switchYear)
+    const justBefore=events.find(e=>e.id==='cpi26')
+    await page.goto('about:blank')
+    await page.clock.setFixedTime(new Date(Date.parse(justBefore.iso)-1))
+    await page.goto(base+'#story/'+encodeURIComponent(justBefore.url)+query)
+    const reading=page.locator('.storyRelease')
+    await reading.locator('[data-release-value=actual]').waitFor()
+    assert.match(await reading.locator('[data-release-value=actual]').innerText(),/尚未公布/)
+    assert.match(await reading.locator('[data-release-value=consensus]').innerText(),/\+0.3%/)
+    assert.equal(await reading.locator('[data-release-fact],[data-market-phase=after]').count(),0)
+    assert.equal(await page.locator('.storyHypothesis,.historical').count(),0)
+    assert.doesNotMatch(await reading.innerText(),/0\.4%|80%|98%/)
     assert.deepEqual(errors,[])
     console.log(width,'E04:',upcoming.length,'titles + countdowns, filter recovery, analogy, PPI archive')
   } finally {

@@ -14,21 +14,51 @@ export function cpiLabel(event) {
   return period+' · '+measure
 }
 
-export function cpiIdentity(story) {
-  const source=events.find(e=>e.id===story?.id)
-  if (!isCpiCase(source) || story.source!==source.source || story.url!==source.url ||
-      story.iso!==source.iso || story.topic!==source.topic || !priorFacts(source)?.aligned) return
-  return source
+function eventIdentity(story) {
+  if (!story) return
+  return events.find(event=>event.id===story.id && event.topic===story.topic &&
+    event.iso===story.iso && event.source===story.source && event.url===story.url)
 }
 
-export function pricingContext(event,now) {
-  const source=cpiIdentity(event)
-  if (source?.id!=='cpi26' || !releaseFacts(source,now)) return null
+export function cpiIdentity(story) {
+  const source=eventIdentity(story)
+  if (isCpiCase(source) && priorFacts(source)?.aligned) return source
+}
+
+export function pricingContext(story,now) {
+  const source=cpiIdentity(story)
+  // The IMF report documents a post-release move but not the exact tick
+  // times. Make the same-day retrospect available only after that ET day.
+  if (source?.id!=='cpi26' || story.result!==source.result || !releaseFacts(story,now) ||
+      !(now>=Date.parse('2026-11-11T05:00Z'))) return null
   return {
     url:'https://www.imfconnect.org/content/dam/imf/News%20and%20Generic%20Content/GMM/archive/GMM%20November%2010%2C%202026.pdf#page=2',
-    text:'IMF 11 月 10 日记录：12 月加息的市场定价概率从前一日的 80% 升至 98%。这是当时市场定价，不是 IMF 的加息预测。',
-    label:'IMF 当日报告第 2 页 · 市场定价与 CPI 共识（转引 Bloomberg）'
+    text:'IMF 11 月 10 日报告记录：12 月美联储加息的市场定价概率，前一交易日（11 月 9 日）为 80%，CPI 公布后升至 98%。这是当时的市场定价，不是公布前的 CPI 共识，也不是 IMF 或美联储的预测。时间先后不能证明这一变化完全由 CPI 引起。',
+    label:'IMF 当日报告第 2 页 · 市场定价与 CPI 共识（转引 Bloomberg）',
+    coreComparison:'同页转引的 Bloomberg 核心 CPI 环比一致预期为 +0.2%；BLS 公布的季调值为 +0.3%，高出 0.1 个百分点。整体 CPI 共识另列于上方的 TD 调查。'
   }
+}
+
+export function storyRelease(story,now) {
+  const source=eventIdentity(story)
+  const time=stamp(source?.iso)
+  const validTime=Number.isFinite(time) && Number.isFinite(now)
+  const cpi=isCpiCase(source)
+  const comparison=source && {...story,forecast:story.forecast===source.forecast ? story.forecast : undefined}
+  const prior=cpi && validTime ? priorFacts(comparison,now) : null
+  const priorAmount=prior?.aligned && stamp(prior.profile.priorIso)<=now ? prior.profile.prior : null
+  const proof=validTime && time<=now && source?.result && story.result===source.result
+  const released=proof && (cpi ? releaseFacts(comparison,now) : {result:source.result})
+  const phase=!validTime ? 'unknown' : time>now ? 'pending' : released ? 'published' : 'missing'
+  const status={
+    unknown:'发布时点待核实',pending:'尚未公布',published:'已公布',missing:'缺少可核实的公布读数'
+  }[phase]
+  return {phase,status,cpi,period:prior?.aligned ? cpiLabel(source) : '',
+    prior:priorAmount && {value:priorAmount,url:prior.profile.priorUrl,date:prior.profile.priorIso.slice(0,10)},
+    consensus:prior?.forecast && {value:prior.forecast,url:prior.profile.surveyUrl,date:prior.profile.date,source:prior.profile.survey},
+    released:released || null, actual:released ? source.actual : '',
+    before:released && !cpi ? source.before : '',
+    market:released ? pricingContext(story,now) : null}
 }
 export const storyAssets=['btc','eth','nasdaq','gold','usd','us2y','mstr']
 

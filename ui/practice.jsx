@@ -1,5 +1,3 @@
-import {fmt,signed} from '../lib/research.ts'
-
 // Invalidation belongs to the hypothesis being tested, not to an indicator
 // in isolation. A surprise is relative to consensus, not an absolute level.
 const rows=[
@@ -35,7 +33,12 @@ const rows=[
     '若仍是净流入或赎回被吸收，撤销新增现货抛压的判断。']
 ]
 
-const direction=value=>Math.abs(value)<1e-9 ? 0 : Math.sign(value)
+const limit=1e-9
+const direction=value=>Math.abs(value)<limit ? 0 : Math.sign(value)
+// Keep the existing comparison threshold. Display additional places when
+// the user enters a small difference rather than printing a signed zero.
+const numeric=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:12})
+const format=value=>numeric.format(value)
 
 export function createPractice({React,PracticeIcon,indicators}) {
   return function Practice({go}) {
@@ -47,7 +50,11 @@ export function createPractice({React,PracticeIcon,indicators}) {
     const surprise=actual-expected
     const change=actual-prior
     const sign=direction(surprise)
-    const difference=value=>signed(direction(value)===0?0:value,2,unit==='%'?' 个百分点':' '+unit)
+    const units=unit==='%'?' 个百分点':' '+unit
+    const showDifference=value=>{
+      const dir=direction(value)
+      return (dir>0?'+':'')+format(dir===0?0:value)+units
+    }
     const scenario=id==='fed' && sign>0 ? 'hike' : id==='cpi' && sign<0 ? 'cool' : id
     return <section className="panel surprise">
       <div className="head row">
@@ -67,10 +74,11 @@ export function createPractice({React,PracticeIcon,indicators}) {
         </label>)}
       </div>
       {Number.isFinite(surprise) ? <div className="practiceResult" aria-live="polite">
-        <b>{name} {fmt(actual)} {unit}　{Number.isFinite(change) && '较前值 '+difference(change)+'　'}
-          {sign===0 ? '符合预期' : (sign>0?'高于预期':'低于预期')+' · 预期差 '+difference(surprise)}</b>
+        <b>{name} {format(actual)} {unit}　{Number.isFinite(change) && '较前值 '+showDifference(change)+'　'}
+          {sign===0 ? '符合预期' : (sign>0?'高于预期':'低于预期')+' · 预期差 '+showDifference(surprise)}</b>
         <p>{Number.isFinite(change) && sign*direction(change)<0 && '和上次比、和市场预期比分别得出相反方向。先看市场事前交易的是哪一种变化。'}
-          {sign===0?'读数符合共识，不作单边判断。':sign>0?indicator.high:indicator.low}</p>
+          {sign===0 ? (surprise===0?'读数符合共识，不作单边判断。':'差值小于 10⁻⁹（输入单位），按零差处理，不作单边判断。')
+            : sign>0?indicator.high:indicator.low}</p>
         <p>待验证　{indicator.verify}。
           {sign===0?'先核对修订、分项或同期消息，不能仅凭符合预期推断方向。'
             :'撤销条件　'+(sign>0?high:low)}</p>

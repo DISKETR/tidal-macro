@@ -74,13 +74,13 @@ export function createReplay(api) {
     const prior=priorFacts(event,now)
     const release=releaseFacts(event,now)
     if (!release) return <>本课的 CPI 发布记录待核实。</>
-    return <>
-      {releaseDescription(event)}。前值 {prior.profile.prior}，实际 {release.result}。
-      <a href={event.url} target="_blank" rel="noreferrer">核对来源 · BLS 公告 ↗</a>
-      <br/>公布前一致预期 {prior.forecast || '未核实'}，不是 BLS 预测。
-      {prior.forecast && <a href={event.forecastUrl} target="_blank" rel="noreferrer">
-        {prior.profile.date} 调查 · {prior.profile.survey} ↗</a>}
-    </>
+    return <div className="cpiLessonFacts">
+      <div>{releaseDescription(event)}。前值 {prior.profile.prior}，实际 {release.result}。
+        <a className="cpiLessonSource" href={event.url} target="_blank" rel="noreferrer">核对来源 · BLS 公告 ↗</a></div>
+      <div>公布前一致预期 {prior.forecast || '未核实'}，不是 BLS 预测。
+        {prior.forecast && <a className="cpiLessonSource" href={event.forecastUrl} target="_blank" rel="noreferrer">
+          {prior.profile.date} 调查 · {prior.profile.survey} ↗</a>}</div>
+    </div>
   }
 
   function Sources({links}) {

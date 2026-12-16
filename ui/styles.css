@@ -1,5 +1,6 @@
 @import "./desk.css";
 @import "./observation.css";
+@import "./storyRelease.css";
 
 :root { --mt:#adbed1 }
 

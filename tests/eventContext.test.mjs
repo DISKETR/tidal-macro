@@ -3,7 +3,8 @@ import test from 'node:test'
 import vm from 'node:vm'
 import {readFileSync} from 'node:fs'
 import {bj,events,cpiProfiles} from '../lib/events.ts'
-import {cpiIdentity,cpiLabel,releaseDescription,storyAssets,storySelection,storyWindow,storyObservation,pricingContext,calendarSource,scheduleDetail,scheduleOrder} from '../ui/eventContext.js'
+import {atlas} from '../content/atlas.ts'
+import {cpiIdentity,cpiLabel,releaseDescription,storyAssets,storySelection,storyWindow,storyObservation,storyRelease,pricingContext,calendarSource,scheduleDetail,scheduleOrder} from '../ui/eventContext.js'
 import {releaseFacts} from '../ui/cpi.js'
 
 const event=id=>events.find(e=>e.id===id)
@@ -161,52 +162,139 @@ test('E04: all 38 BEA records retain their original data while reader links targ
   assert.deepEqual(counts,{'2026':2,'2027':36})
 })
 
-test('E02: headlines distinguish official actual rates from comparably sourced estimates',()=>{
+test('E02: prior, release and later market evidence have separate matching sources and time gates',()=>{
   const october=event('cpi26')
-  assert.equal(october.forecast,'+0.3%')
-  assert.match(october.actual,/整体 CPI 季调环比上涨 0.4%.*高 0.1 个百分点/)
-  assert.match(october.actual,/BLS.*核心 CPI 季调环比上涨 0.3%.*Bloomberg 核心月率共识 0.2%.*高 0.1 个百分点/)
-  assert.doesNotMatch(october.actual,/都比预期|核心.*超出预期/)
   const released=Date.parse(october.iso)
-  const memo=pricingContext(october,released)
+  const before=storyRelease(october,released-1)
+  assert.equal(before.phase,'pending')
+  assert.equal(before.prior.value,'+0.6%')
+  assert.equal(before.prior.url,cpiProfiles.cpi26.priorUrl)
+  assert.equal(before.consensus.value,'+0.3%')
+  assert.equal(before.consensus.date,'2026-11-06')
+  assert.equal(before.consensus.url,cpiProfiles.cpi26.surveyUrl)
+  assert.equal(before.released,null)
+  assert.equal(before.actual,'')
+  assert.equal(before.market,null)
+  assert.equal(storyRelease(october,Date.parse('2026-10-13T00:00Z')).prior,null)
+  const onRelease=storyRelease(october,released)
+  assert.equal(onRelease.released.result,'+0.4%')
+  assert.equal(onRelease.released.surprise,0.1)
+  assert.match(onRelease.actual,/整体 CPI 季调环比上涨 0.4%.*核心 CPI 季调环比上涨 0.3%/)
+  assert.doesNotMatch(onRelease.actual,/IMF|共识|80%|98%|条件/)
+  assert.equal(onRelease.market,null)
+  const recapAt=Date.parse('2026-11-11T05:00Z')
+  const memo=pricingContext(october,recapAt)
+  assert.equal(pricingContext(october,recapAt-1),null)
   assert.match(memo.url,/GMM%20November%2010%2C%202026\.pdf#page=2$/)
-  assert.match(memo.text,/市场定价概率.*前一日的 80%.*98%.*不是 IMF 的加息预测/)
+  assert.match(memo.text,/前一交易日（11 月 9 日）为 80%.*CPI 公布后升至 98%.*不是公布前.*不能证明/)
+  assert.match(memo.coreComparison,/Bloomberg.*\+0\.2%.*\+0\.3%.*0\.1 个百分点/)
   assert.match(memo.label,/共识.*转引 Bloomberg/)
-  assert.equal(pricingContext(october,released-1),null)
   assert.equal(pricingContext(event('nov26'),Date.parse(event('nov26').iso)),null)
-  assert.equal(pricingContext({...october,iso:event('nov26').iso},Date.parse(event('nov26').iso)),null)
+  assert.equal(pricingContext({...october,iso:event('nov26').iso},recapAt),null)
+  for(const removed of [{result:''},{result:'+9.1%'}]) {
+    const missing=storyRelease({...october,...removed},recapAt)
+    assert.equal(missing.phase,'missing')
+    assert.equal(missing.released,null)
+    assert.equal(missing.market,null)
+    assert.equal(missing.actual,'')
+  }
+  const noSurvey=storyRelease({...october,forecastUrl:'https://example.org/after'},recapAt)
+  assert.equal(noSurvey.released.result,'+0.4%')
+  assert.equal(noSurvey.consensus,null)
+  assert(Number.isNaN(noSurvey.released.surprise))
+  assert.equal(storyRelease({...october,source:'not BLS'},recapAt).phase,'unknown')
 })
 
-test('E02: the shipped story adapter exposes the IMF body independently of a missing related series',()=>{
-  const html=readFileSync('public/index.html','utf8')
-  const from=html.indexOf('function SR('), through=html.indexOf('var v9=',from)
+const make=(tag,props)=>({tag,...props})
+function tree(node) {
+  if(Array.isArray(node)) return node.flatMap(tree)
+  return typeof node==='object' && node ? [node,...tree(node.children)] : []
+}
+function display(node) {
+  if (Array.isArray(node)) return node.map(display).join('')
+  if (typeof node==='string' || typeof node==='number') return String(node)
+  return typeof node==='object' && node ? display(node.children) : ''
+}
+const shell=readFileSync('public/index.html','utf8')
+function bundled(now,hookValues=[]) {
+  const source=shell.split('/* TIDAL_UI_START */')[1]?.split('/* TIDAL_UI_END */')[0]
+  assert(source)
+  class Clock extends Date { static now(){return now} }
+  const ui=vm.runInNewContext(source+';TidalUI',{Date:Clock,URL,URLSearchParams,TextEncoder})
+  const React={Fragment:'Fragment',createElement:(tag,props,...children)=>make(tag,{...props,children}),
+    useState:init=>[hookValues.length?hookValues.shift():typeof init==='function'?init():init,()=>{}]}
+  return ui.createViews({React,events:ui.events,pages:{},replay:Object.fromEntries(events.map(e=>[e.id,{iso:e.iso}])),indicators:atlas})
+}
+
+test('E02: shipped story adapter keeps the release, survey and later IMF evidence apart, even without the selected asset',()=>{
+  const from=shell.indexOf('function SR('), through=shell.indexOf('var v9=',from)
   assert(from>=0 && through>from)
-  const story=event('cpi26')
-  const selection=storySelection(story,{...storySelection(story),id:'nov26',asset:'gold'})
-  const make=(tag,props)=>({tag,...props})
-  const views={
-    useStoryCase:current=>({...selection,story:current,assets:storyAssets,change(){}}),
-    StoryMarket:'StoryMarket',pricingContext
-  }
-  const render=vm.runInNewContext(html.slice(from,through)+';SR',{
-    views,e2:{jsx:make,jsxs:make,Fragment:'Fragment'},
-    ot(){return {}},Qg(){return {}},i0:bj,nt:'Scenario'
-  })
+  const october=event('cpi26')
   const now=Date.parse('2026-12-16T03:00:00Z')
-  const doc=render({go(){},stories:[story],m:{btc:{}},focus:story.url,now})
-  function flatten(node) {
-    if (Array.isArray(node)) return node.flatMap(flatten)
-    return node && typeof node==='object' ? [node,...flatten(node.children)] : []
+  const release=Date.parse(october.iso)
+  const actualViews=bundled(now)
+  const chosen=storySelection(october,{...storySelection(october),id:'nov26',asset:'gold'})
+  const views={...actualViews,useStoryCase:current=>({...chosen,story:current,assets:storyAssets,change(){}})}
+  const render=vm.runInNewContext(shell.slice(from,through)+';SR',{
+    views,e2:{jsx:make,jsxs:make,Fragment:'Fragment'},
+    ot(){return {}},Qg(){return {}},i0:bj,nt:'Scenario',xR:{}
+  })
+  const build=(story,shownAt)=>{
+    const outer=tree(render({go(){},stories:[story],m:{btc:{}},focus:story.url,now:shownAt}))
+    const props=outer.find(n=>n.tag===views.StoryRelease)
+    return {outer,inner:props ? tree(views.StoryRelease(props)) : []}
   }
-  const nodes=flatten(doc), section=nodes.find(n=>n.tag==='StoryMarket')
+  const lesson=tree(views.CpiLesson({id:'us22'}))
+  const lessonLinks=lesson.filter(n=>n.tag==='a')
+  assert.equal(lessonLinks.length,2)
+  assert(lessonLinks.every(n=>n.className==='cpiLessonSource'))
+  assert.deepEqual(lessonLinks.map(n=>n.href),[event('us22').url,cpiProfiles.us22.surveyUrl])
+  const rendered=build(october,now)
+  const section=rendered.outer.find(n=>n.tag===views.StoryMarket)
   assert.equal(section.context.asset,'gold')
   assert.equal(section.context.id,'nov26')
-  assert.equal(section.story.url,story.url)
-  const links=nodes.filter(n=>n.tag==='a')
-  const report=pricingContext(story,now)
-  const link=links.find(n=>n.href===report.url)
-  assert.equal(link?.target,'_blank')
+  assert.equal(section.story.url,october.url)
+  assert(rendered.outer.some(n=>n.className==='storyHypothesis'))
+  assert.match(display(rendered.inner.find(n=>Object.hasOwn(n,'data-release-fact'))),/^发布事实.*核心 CPI.*0.3%/)
+  assert.match(display(rendered.inner.find(n=>n['data-release-value']==='surprise')),/公布前一致预期之差：\+0.1 个百分点/)
+  const market=rendered.inner.find(n=>n['data-market-phase']==='after')
+  assert.match(display(market),/^公布后市场变化.*80%.*公布后升至 98%/)
+  const report=pricingContext(october,now)
+  const links=[...rendered.outer,...rendered.inner].filter(n=>n.tag==='a')
+  assert.equal(links.find(n=>n.href===report.url)?.target,'_blank')
   assert.equal(links.filter(n=>n.href===report.url).length,1)
-  assert(links.some(n=>n.href===story.url))
-  assert(links.some(n=>n.href===story.forecastUrl))
+  assert(links.some(n=>n.href===october.url))
+  assert(links.some(n=>n.href===october.forecastUrl))
+  const early=build(october,release-1)
+  assert.match(display(early.inner.find(n=>n['data-release-value']==='actual')),/尚未公布/)
+  assert(!early.outer.some(n=>n.tag==='Scenario' || n.className==='storyHypothesis' || n.href===october.url))
+  assert(!early.inner.some(n=>n['data-market-phase']==='after' || 'data-release-fact' in n))
+  assert.doesNotMatch(display(early.inner[0]),/0\.4%|98%|80%/)
+  const unverified=build({...october,result:''},now)
+  assert.match(display(unverified.inner.find(n=>n['data-release-value']==='actual')),/缺少可核实的公布读数/)
+  assert(!unverified.outer.some(n=>n.tag==='Scenario'))
+  assert(!unverified.inner.some(n=>n['data-market-phase']==='after' || 'data-release-fact' in n))
+  const headline=build({title:'未核实标题',raw:'Title',url:october.url,source:'BLS',topic:'cpi'},now)
+  assert.equal(headline.outer[0].tag,views.Headline)
+  assert.equal(headline.inner.length,0)
+  const november=build(event('nov26'),now)
+  assert.match(display(november.inner.find(n=>n['data-release-value']==='surprise')),/0.0 个百分点.*符合预期/)
+  assert(november.inner.some(n=>n['data-market-phase']==='missing'))
+  assert(!november.inner.some(n=>n.href===report.url))
+})
+
+test('E05: shipped practice prints small positive and negative differences without changing direction math',()=>{
+  for(const [actual,prior,re,decision] of [
+    ['3.101','3.1',/3\.101 %.*较前值 \+0\.001 个百分点.*高于预期.*\+0\.001 个百分点/,'high'],
+    ['3.099','3.1',/3\.099 %.*较前值 -0\.001 个百分点.*低于预期.*-0\.001 个百分点/,'low'],
+    ['3.1','3.1',/3\.10 %.*较前值 0\.00 个百分点.*符合预期/,'neutral'],
+    ['3.1000000001','3.1',/差值小于 10⁻⁹.*按零差处理/,'neutral']
+  ]) {
+    const views=bundled(Date.parse('2026-12-16T03:00:00Z'),['fed',[prior,'3.1',actual]])
+    const practice=views.Calendar({go(){}}).children[0]
+    const label=display(practice.tag(practice))
+    assert.match(label,re)
+    assert.doesNotMatch(label,/[+-]0\.00 个百分点/)
+    assert.equal(label.includes('撤销条件'),decision!=='neutral')
+  }
 })

@@ -120,16 +120,38 @@ export function rememberVisit(page,key,url) {
 // An asynchronous restore belongs to the current visit only. A real
 // interaction, or focus moving into another control, makes it the user's turn.
 const interactions=['keydown','pointerdown','focusin','wheel']
-export function watchRestore(root) {
-  const state={target:null,interacted:false}
+let routeHeadingFocus=null
+
+// Mark only the router's synchronous fallback, never other focus on this
+// heading. A delayed view may replace this interim focus if still untouched.
+export function focusRouteHeading(heading,guard) {
+  const previous=routeHeadingFocus
+  routeHeadingFocus={target:heading,entry:visitIdentity()}
+  try {
+    guard.target=heading
+    heading.tabIndex=-1
+    heading.focus({preventScroll:true})
+  } finally {
+    routeHeadingFocus=previous
+  }
+}
+
+export function watchRestore(root,{routeHeading=false,formInput=false}={}) {
+  const state={target:null,routeFallback:null,interacted:false}
+  const types=formInput ? [...interactions,'touchstart','input','change'] : interactions
   const cancel=event=>{
+    if (routeHeading && event.type==='focusin' && routeHeadingFocus?.target===event.target &&
+        routeHeadingFocus.entry===visitIdentity()) {
+      if (!state.interacted) state.routeFallback=event.target
+      return
+    }
     if (event.type!=='focusin' || (event.target!==state.target && event.target!==root.body))
       state.interacted=true
   }
-  for (const type of interactions) root.addEventListener(type,cancel,{capture:true,passive:true})
+  for (const type of types) root.addEventListener(type,cancel,{capture:true,passive:true})
   state.stop=()=>{
     state.interacted=true
-    for (const type of interactions) root.removeEventListener(type,cancel,true)
+    for (const type of types) root.removeEventListener(type,cancel,true)
   }
   return state
 }
@@ -137,7 +159,7 @@ export function watchRestore(root) {
 export function mayRestore(state,target,root=document) {
   if (!state || state.interacted || root.querySelector('dialog[open]')) return false
   const active=root.activeElement
-  if (active && active!==root.body && active!==target && active!==state.target) {
+  if (active && active!==root.body && active!==target && active!==state.target && active!==state.routeFallback) {
     state.interacted=true
     return false
   }

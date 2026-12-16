@@ -1,4 +1,4 @@
-import {mayRestore,pushVisit,rememberVisit,restoreVisit,saveVisit,syncVisit,useRestoreGuard,visitIdentity} from './visit.js'
+import {focusRouteHeading,mayRestore,pushVisit,rememberVisit,restoreVisit,saveVisit,syncVisit,useRestoreGuard,visitIdentity} from './visit.js'
 import {sectorOptions} from './sectors.js'
 import {isKnownMarketSeries,rememberMarketSeries} from './market.js'
 import {validDay} from './freshness.js'
@@ -143,11 +143,7 @@ export function createRouter(React, pages) {
       if (revisit && restoreVisit(latest,guard.current)) return
       if ((revisit || (sameAddress && !spot)) && !history.state?.evidenceLink && document.activeElement===document.body) {
         const heading=document.querySelector('header.top h1')
-        if (heading && mayRestore(guard.current,heading)) {
-          guard.current.target=heading
-          heading.tabIndex=-1
-          heading.focus({preventScroll:true})
-        }
+        if (heading && mayRestore(guard.current,heading)) focusRouteHeading(heading,guard.current)
       }
     },[hash,entry,spot,sameAddress,loading])
     function update(patch) {

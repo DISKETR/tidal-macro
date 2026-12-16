@@ -593,6 +593,13 @@ test('C07 Fed accepted absent rates do not invent percentages or combine observa
     assert.equal(high[0],low[0])
     assert.equal(original.bounds,low[1].toFixed(2)+'% – '+high[1].toFixed(2)+'%')
     assert.equal(original.upper.dates.at(-1),high[0])
+    assert(original.effr.includes('观测日 '+batch.series.effr.points.at(-1)[0]))
+    const olderEffr='2026-11-30', actualEffr=batch.series.effr.points.at(-1)[1]
+    const asynchronous=page.draw(editFed(batch,{effr:{points:[[olderEffr,actualEffr]]}}))
+    assert.equal(asynchronous.bounds,original.bounds)
+    assert.equal(asynchronous.upper.dates.at(-1),high[0])
+    assert(asynchronous.effr.includes(actualEffr.toFixed(2)+'% · 观测日 '+olderEffr))
+    assert(!asynchronous.effr.includes(high[0]),'EFFR cannot borrow the target upper observation date')
     for(const patch of [{fed:null,fedlow:null,effr:null},{fed:{points:[]},effr:{points:[]}},
       {fed:{unit:'bps'},effr:{unit:'bp'}}]){
       const incomplete=page.draw(editFed(batch,patch))
@@ -608,7 +615,168 @@ test('C07 Fed accepted absent rates do not invent percentages or combine observa
       assert.doesNotMatch(split.bounds,/%/)
       assert.equal(split.upper.dates.at(-1),high[0],'verified upper chart remains available separately')
     }
+    const missingDay=page.draw(editFed(batch,{effr:{points:[[undefined,actualEffr]]}}))
+    assert.match(missingDay.effr,/缺测$/)
+    assert.doesNotMatch(missingDay.effr,/%|观测日/)
     const realZero=page.draw(editFed(batch,{effr:{points:[[high[0],0]]}}))
     assert.match(realZero.effr,/0\.00%/,'an actual observed zero is still a reading')
   }
+})
+
+async function calendarVisitHarness() {
+  const [{build},{fileURLToPath}]=await Promise.all([import('esbuild'),import('node:url')])
+  const dir=fileURLToPath(new URL('../',import.meta.url))
+  const payload=await build({stdin:{resolveDir:dir,contents:
+    "export {createCalendar} from './ui/calendar.jsx'; export * from './ui/visit.js'"},
+    format:'esm',bundle:true,write:false,target:'es2022'})
+  return import('data:text/javascript;base64,'+Buffer.from(payload.outputFiles[0].text).toString('base64'))
+}
+
+function testCalendarVisit(api,event,run) {
+  const original=Object.fromEntries(['document','location','history'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]))
+  const state={spotted:[],scrolled:[],listeners:new Map(),modal:false}
+  const body={}, defaultHash='#calendar/'+event.id+'?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+  const location={hash:defaultHash,href:'https://example.invalid/'+defaultHash}
+  const history={state:{tidalEntry:'B'},replaceState(next){this.state=next}}
+  const doc={
+    body,activeElement:body,
+    querySelector(selector){return selector==='header.top h1'?heading:selector==='dialog[open]'&&state.modal?{}:null},
+    addEventListener(type,handler){const handlers=state.listeners.get(type)||new Set();handlers.add(handler);state.listeners.set(type,handlers)},
+    removeEventListener(type,handler){state.listeners.get(type)?.delete(handler)},
+  }
+  function dispatch(type,target=doc.activeElement,extra={}) {
+    for(const handler of [...(state.listeners.get(type)||[])]) handler({type,target,...extra})
+  }
+  function element(name) {
+    const el={name,focus(){doc.activeElement=el;state.spotted.push(name);dispatch('focusin',el)},
+      scrollIntoView(){state.scrolled.push(name)}}
+    return el
+  }
+  const heading=element('automatic heading'), chooser=element('重要程度'), selected=element('scheduled event')
+  const hooks=[], effects=[]
+  let offset=0, activeRef=null, tree
+  const React={
+    Fragment:Symbol('fragment'),createElement:(type,props,...children)=>({type,props:{...props,children}}),
+    useRef(initial){const i=offset++;return hooks[i]??={current:initial}},
+    useState(initial){
+      const i=offset++,slot=hooks[i]??={value:typeof initial==='function'?initial():initial}
+      return [slot.value,next=>{slot.value=typeof next==='function'?next(slot.value):next}]
+    },
+    useLayoutEffect(effect,deps){
+      const index=offset++, old=hooks[index]
+      if(old && old.deps.length===deps.length && deps.every((d,i)=>Object.is(d,old.deps[i])))return
+      effects.push(()=>{old?.clean?.();hooks[index]={deps,clean:effect()}})
+    },
+  }
+  const flatten=x=>Array.isArray(x)?x.flatMap(flatten):x?.props?[x,...flatten(x.props.children)]:[x]
+  const Wrap=api.createCalendar({React,events:[],replay:{},Countdown:()=>null,CalendarIcon:()=>null})
+  function paint(events,focus=event.id,compact=false){
+    offset=0
+    if(activeRef)activeRef.current=null
+    const props={now:Date.parse('2026-12-16T02:56:02Z'),go(){},calendar:events,focus,compact}
+    const node=Wrap(props).props.children.at(-1)
+    tree=flatten(node.type(node.props))
+    activeRef=tree.find(x=>x?.type==='button'&&x.props.ref&&x.props.className==='wide')?.props.ref
+    if(activeRef)activeRef.current=selected
+    for(const effect of effects.splice(0))effect()
+  }
+  for(const [key,value] of Object.entries({document:doc,location,history}))
+    Object.defineProperty(globalThis,key,{configurable:true,writable:true,value})
+  try {
+    run({doc,state,chooser,selected,heading,paint,dispatch,
+      routeHeading(){
+        const stub={target:null,interacted:false}
+        if(api.focusRouteHeading)api.focusRouteHeading(heading,stub)
+        else {stub.target=heading;heading.focus({preventScroll:true})}
+      },
+      visit(id,view,hash=defaultHash){
+        doc.activeElement=body
+        location.hash=hash
+        history.state={tidalEntry:id,calendarView:view}
+      },
+      changeHash(hash){location.hash=hash},
+      filteredReset(){
+        const btn=tree.find(x=>x?.type==='button'&&flatten(x).includes('恢复并定位'))
+        assert(btn,'the actual filter relaxation button exists')
+        btn.props.onClick({currentTarget:chooser})
+      },
+    })
+  } finally {
+    hooks.forEach(x=>x?.clean?.())
+    for(const [key,desc] of Object.entries(original)){
+      if(desc)Object.defineProperty(globalThis,key,desc)
+      else delete globalThis[key]
+    }
+  }
+}
+
+// Exact dynamic record retained from the audited 68-series calendar snapshot
+// (calendar SHA256 64455533f99fc79546e7707cc9608c7b114ea2edaa84d60d9646fa04d2c0b7e8).
+// Future collector updates must not silently change these historical tests.
+const calendarTarget=Object.freeze({"id":"auto-pce-2026-12-23","iso":"2026-12-23T13:30Z","topic":"pce","title":"美国 2026 年 11 月个人收入与 PCE","score":5,"before":"分开看核心 PCE 月率与实际支出，判断需求和物价是否同步降温。","source":"BEA","url":"https://www.bea.gov/news/schedule"})
+
+test('N calendar late BEA event never takes over an already used same-address visit',async()=>{
+  assert.equal(calendarTarget.score,5)
+  const api=await calendarVisitHarness()
+  for(const action of ['Tab','Enter','pointerdown','touchstart','wheel','input','change','choose','manual H1','manual H1 after fallback']){
+    testCalendarVisit(api,calendarTarget,v=>{
+      v.paint([calendarTarget]) // B: same address, different actual visit
+      v.visit('A')
+      v.paint([]) // A: the exact auto event is temporarily missing
+      if(action==='manual H1')v.heading.focus()
+      else {
+        v.routeHeading()
+        if(action==='Tab'||action==='Enter')v.dispatch('keydown',v.heading,{key:action})
+        else if(action==='choose')v.chooser.focus()
+        else if(action==='manual H1 after fallback')v.heading.focus()
+        else v.dispatch(action)
+        if(action==='Tab')v.chooser.focus()
+      }
+      const focus=v.doc.activeElement, movements=v.state.scrolled.length
+      v.paint([calendarTarget])
+      assert.equal(v.doc.activeElement,focus,action)
+      assert.equal(v.state.scrolled.length,movements,'no late scroll after '+action)
+    })
+  }
+})
+
+test('N calendar late BEA event restores one untouched visit and a new explicit filter intent only',async()=>{
+  const api=await calendarVisitHarness()
+  testCalendarVisit(api,calendarTarget,v=>{
+    v.paint([calendarTarget])
+    v.visit('A')
+    v.paint([])
+    v.routeHeading()
+    const moves=v.state.scrolled.length
+    v.paint([calendarTarget])
+    assert.equal(v.doc.activeElement,v.selected,'only the router-generated heading is neutral')
+    assert.equal(v.state.scrolled.length,moves+1)
+    v.paint([calendarTarget])
+    assert.equal(v.state.scrolled.length,moves+1,'not on ordinary subsequent renders')
+
+    v.visit('C',{focus:calendarTarget.id,future:false})
+    v.paint([calendarTarget])
+    v.chooser.focus()
+    v.dispatch('keydown',v.chooser,{key:'Enter'})
+    v.filteredReset()
+    v.paint([calendarTarget])
+    assert.equal(v.doc.activeElement,v.selected,'real restore-and-locate action grants fresh intent')
+
+    v.visit('D')
+    v.paint([])
+    v.changeHash('#calendar/'+calendarTarget.id+'?days=30')
+    v.paint([calendarTarget])
+    assert.equal(v.doc.activeElement,v.doc.body,'a changed canonical address cannot consume a prior pending claim')
+    v.visit('E')
+    v.paint([])
+    v.visit('F')
+    v.paint([calendarTarget],'')
+    assert.equal(v.doc.activeElement,v.doc.body,'leaving the addressed event cancels its pending claim')
+    v.visit('G')
+    v.paint([])
+    v.routeHeading()
+    v.state.modal=true
+    v.paint([calendarTarget])
+    assert.equal(v.doc.activeElement,v.heading,'a late record must not steal focus behind a dialog')
+  })
 })

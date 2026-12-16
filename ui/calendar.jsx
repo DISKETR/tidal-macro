@@ -6,7 +6,7 @@ import {rememberLink} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {calendarValues} from './state.js'
 import {createPractice} from './practice.jsx'
-import {saveVisit,useEntryField,visitIdentity} from './visit.js'
+import {mayRestore,saveVisit,useEntryField,visitIdentity,watchRestore} from './visit.js'
 
 
 export function createCalendar(api) {
@@ -31,7 +31,7 @@ export function createCalendar(api) {
   function Calendar({now,go,calendar,compact,focus=''}) {
     const items=[...events,...calendar].filter(e=>Number.isFinite(Date.parse(e.iso)))
     const target=!compact && focus && items.find(e=>e.id===focus)
-    const entry=visitIdentity()
+    const entry=visitIdentity(), hash=location.hash
     const [stored,save]=useEntryField(React,'calendarView',null)
     const view=!compact && stored?.focus===focus ? stored : {focus}
     const {minScore=0,disclosed='',closed=false}=view
@@ -41,20 +41,40 @@ export function createCalendar(api) {
       .sort((a,b)=>scheduleOrder(a,b,future))
     const filtered=target && !rows.includes(target)
     const current=React.useRef(null)
-    const pending=React.useRef(false)
+    const pending=React.useRef(null)
     const update=patch=>save({...view,...patch})
+    function clearLocate() {
+      pending.current?.guard.stop()
+      pending.current=null
+    }
+    function requestLocate(explicit=false) {
+      clearLocate()
+      const guard=watchRestore(document,{routeHeading:!explicit,formInput:true})
+      if (explicit) guard.target=document.activeElement
+      pending.current={entry,hash,focus,guard}
+    }
     React.useLayoutEffect(()=>{
-      pending.current=!compact && !!focus
+      if (!compact && focus) requestLocate()
+      return clearLocate
     },[entry,focus,compact])
-    // Run once per route (including a late-arriving schedule), or on an
-    // explicit request. A clock tick or sync must not steal the user's focus.
+    // The feed may arrive after this history entry, including an equal URL.
+    // A reader's next action wins; a refresh does not create a new request.
     React.useLayoutEffect(()=>{
+      const request=pending.current
+      if (!request) return
+      const {guard}=request
+      if (request.entry!==entry || entry!==visitIdentity() || request.hash!==hash ||
+          hash!==location.hash || request.focus!==focus || guard.interacted) {clearLocate();return}
       const heading=current.current
-      if (!pending.current || !heading) return
-      pending.current=false
-      heading.focus({preventScroll:true})
-      heading.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
-    },[entry,focus,!!target,filtered])
+      if (!heading) return
+      if (mayRestore(guard,heading)) {
+        guard.target=heading
+        heading.focus({preventScroll:true})
+        if (document.activeElement===heading && !guard.interacted)
+          heading.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+      }
+      clearLocate()
+    },[entry,hash,focus,!!target,filtered])
     return <>
       <section className="panel agenda" onFocus={e=>revealFocus(e.target)}>
         <div className="head row">
@@ -74,7 +94,7 @@ export function createCalendar(api) {
         {!compact && focus && !target && <p role="status">当前日历未收录指定事件，请核对日程或稍后同步。</p>}
         {filtered && <p role="status">当前筛选隐藏了「{target.title}」。
           <button className="textlink" onClick={()=>{
-            pending.current=true
+            requestLocate(true)
             update({future:targetFuture,minScore:0,closed:false})
           }}>恢复并定位</button></p>}
         {rows.slice(0,compact ? 3 : rows.length).map((event,index)=>{

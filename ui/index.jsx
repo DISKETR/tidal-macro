@@ -6,6 +6,7 @@ import {headlineTerms} from '../lib/headlines.js'
 import {revealFocus} from './focus.js'
 import {bj} from '../lib/events.ts'
 import {readMarketSeries} from './market.js'
+import {createLiveSpot} from './spotView.jsx'
 import {createHome} from './home.jsx'
 import {createNavigation} from './navigation.jsx'
 import {createStudy} from './study.jsx'
@@ -119,7 +120,8 @@ export function createViews(api) {
   const Calendar = createCalendar(api)
   const StoryMarket = createStoryMarket(api)
   const StoryRelease = createStoryRelease(React)
-  const Home=createHome({...api,Comparison,Calendar})
+  const LiveSpot=createLiveSpot({React,Modal})
+  const Home=createHome({...api,Comparison,Calendar,LiveSpot})
   const Navigation=createNavigation({...api,Modal})
   const evidence=createEvidence(api)
   const Report=createReport(api,evidence)

@@ -1,6 +1,7 @@
 @import "./desk.css";
 @import "./observation.css";
 @import "./storyRelease.css";
+@import "./spot.css";
 
 :root { --mt:#adbed1 }
 
@@ -132,13 +133,13 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 }
 
 .panel p, .panel p.desc, .factor, .panel .factor small:first-of-type, .factor b, .agenda b, .newsline b,
-.liveSpot .liveSpotLabel b, .liveSpot a>span, .tileName, .tile .num, .panel details { font-size:14px }
+.liveSpot .liveSpotLabel b, .liveSpot .spotButton>span, .tileName, .tile .num, .panel details { font-size:14px }
 .panel p.desc, .source, .tileName { color:var(--mt) }
 .marketHint small, .liveSpot small, .newsline small, .agendaDate small, .agenda .wide small,
 .statGrid small, .source, .foot small, .panel small, .wrap.legend, .legend em, .seg button, .tile small { font-size:13px }
 .newsline small span { color:#9ebfe5 }
 .newsline time small { font-size:12px }
-.story, .daily-report .rp-entry, .liveSpot a, .factor, .audit li { overflow-wrap:anywhere }
+.story, .daily-report .rp-entry, .liveSpot .spotButton, .factor, .audit li { overflow-wrap:anywhere }
 .story h1 { line-height:1.55 }
 .newsline b { overflow-wrap:anywhere }
 .story :is(summary,a,button) { scroll-margin-block:84px 10px }

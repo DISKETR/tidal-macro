@@ -220,7 +220,11 @@ function bundled(now,hookValues=[],{globals={},hooks={},pages={}}={}) {
   const source=shell.split('/* TIDAL_UI_START */')[1]?.split('/* TIDAL_UI_END */')[0]
   assert(source)
   class Clock extends Date { static now(){return now} }
-  const ui=vm.runInNewContext(source+';TidalUI',{Date:Clock,URL,URLSearchParams,TextEncoder,...globals})
+  // createLiveSpot reads location.protocol when createViews initializes.
+  const ui=vm.runInNewContext(source+';TidalUI',{Date:Clock,URL,URLSearchParams,TextEncoder,
+    location:new URL('https://example.org/tidal-macro/'),
+    ...globals,
+    fetch(){throw new Error('The isolated view test must not fetch.')}})
   const React={Fragment:'Fragment',createElement:(tag,props,...children)=>make(tag,{...props,children}),
     useState:init=>[hookValues.length?hookValues.shift():typeof init==='function'?init():init,()=>{}],...hooks}
   return ui.createViews({React,events:ui.events,pages,replay:Object.fromEntries(events.map(e=>[e.id,{iso:e.iso}])),indicators:atlas})

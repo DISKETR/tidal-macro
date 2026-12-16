@@ -1,6 +1,7 @@
 import {change, names, tickers} from '../lib/research.ts'
-import {cachedAt, stocks} from './market.js'
+import {cachedAt,marketSeriesName,stocks} from './market.js'
 import {stamp} from './closed.js'
+import {isCpiMonthStart} from './compareReadiness.js'
 import {day, freshness, validDay, dayTime, weekday, cashSession, utcDate, newYork, closeMinutes, confirmedClose, flowIssue} from './freshness.js'
 
 // Contracts for the daily instruments on the board. An alias, similarly
@@ -38,15 +39,19 @@ export function available(s) {
 // clock tick cannot promote an old partial quote to a close. Keep a readable
 // history separate from eligibility for a current two-point comparison.
 export function observation(key,s,now) {
-  const rows=Array.isArray(s?.points) ? s.points : []
+  const hasRows=Array.isArray(s?.points)
+  const rows=hasRows ? s.points : []
   const last=rows.at(-1), prior=rows.at(-2)
-  const date=last?.[0], from=prior?.[0]
+  const date=Array.isArray(last) ? last[0] : undefined
+  const from=Array.isArray(prior) ? prior[0] : undefined
   const stock=Object.hasOwn(stocks,key)
   const marketKey=stock ? 'nasdaq' : key
   const close=Object.hasOwn(closeMinutes,marketKey) && closeMinutes[marketKey]
   const price=Object.hasOwn(quotes,key)
+  const cpi=key==='cpi'
+  const cpiDateIssue=cpi && typeof date==='string' && !isCpiMonthStart(date) ? '统计月时点待核实' : ''
   const missing=!available(s)
-  const status=missing ? {period:validDay(date)?date:'观测日未收录',label:'缺测'}
+  const status=cpiDateIssue ? {period:cpiDateIssue} : missing ? {period:validDay(date)?date:'观测日未收录',label:'缺测'}
     : freshness(marketKey,s,now)
   const cached=cachedAt(s,date), previous=cachedAt(s,from)
   const collected=stamp(s?.retrievedAt), batch=stamp(s?.snapshotAt), source=stamp(s?.asOf)
@@ -65,7 +70,7 @@ export function observation(key,s,now) {
   const afterClose=confirmedClose(marketKey,sourceDay,regular)
   const unsettled=!!close && !afterClose
   const flow=key==='etf' || key.endsWith('Flow')
-  const flowProblem=flow && flowIssue(s,now)
+  const flowProblem=flow && (hasRows ? flowIssue(s,now) : '交易日待核实')
   // Daily feeds may intentionally omit the time when a source tick and
   // the observation date disagree. The day is still a usable historical
   // observation, not evidence the latest reading is a final close.
@@ -73,14 +78,16 @@ export function observation(key,s,now) {
   const seen=new Set(), duplicates=new Set()
   let unordered=false, before
   for (const row of rows) {
-    const date=row?.[0]
-    if (!validDay(date)) continue
+    // A malformed append is not an observation or a duplicate of a real row.
+    if (!Array.isArray(row) || !validDay(row[0]) || (cpi && !isCpiMonthStart(row[0]))) continue
+    const date=row[0]
     if (before>date) unordered=true
     if (seen.has(date)) duplicates.add(date)
     seen.add(date)
     before=date
   }
   const issue=!s ? '快照暂缺' : !origin ? '来源或口径待核实'
+    : cpiDateIssue ? cpiDateIssue
     : missing ? '缺测'
     : unordered || duplicates.has(date) ? '序列待核实'
     : !order || !sourceOK || Date.parse(date)>collected || sourceDay!==date ||
@@ -108,7 +115,7 @@ export function observation(key,s,now) {
   const usableRows=rows.filter(row=>{
     if (!Array.isArray(row)) return false
     const [d,v]=row
-    return dayTime(d)<=historyLimit && !duplicates.has(d) &&
+    return dayTime(d)<=historyLimit && !duplicates.has(d) && (!cpi || isCpiMonthStart(d)) &&
       Number.isFinite(v) && (!price || v>0) && (!close || session(d)) &&
       (key!=='sndk' || d>='2025-02-24')
   })
@@ -122,7 +129,7 @@ export function observation(key,s,now) {
   return {key,date,period:status.period,from,label,issue,reason,cached,previous,expired,
     provisional,dateOnly,missing,unverified,usable,points:usableRows,delta,
     asOf:s?.asOf,retrievedAt:s?.retrievedAt,snapshotAt:s?.snapshotAt,
-    failedYears:s?.failedYears, name:stocks[key] || tickers[key] || names[key] || s?.name || key}
+    failedYears:s?.failedYears, name:stocks[key] || tickers[key] || names[key] || s?.name || marketSeriesName(key) || key}
 }
 
 // Use the exact same filtered inputs for plotting and pair calculations.

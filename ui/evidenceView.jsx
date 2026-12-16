@@ -1,10 +1,12 @@
 import {change,fmt,last,signed} from '../lib/research.ts'
 import {bjTime,freshness,validDay} from './freshness.js'
+import {stamp} from './closed.js'
 import {evidenceHref,hasPin,matchesRecord,snapshotRecord} from './evidence.js'
+import {backTo,focusTrigger,saveVisit,useRestoreGuard,visitIdentity} from './visit.js'
 import {revealFocus} from './focus.js'
 import {observation} from './observation.js'
 import {createObservationView} from './observationView.jsx'
-import {stocks} from './market.js'
+import {isKnownMarketSeries,marketSeriesName} from './market.js'
 
 export function openAtTop(event) {
   if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false
@@ -12,26 +14,79 @@ export function openAtTop(event) {
   return true
 }
 
-// Keep only the trigger id with the history entry for keyboard Back.
-export function rememberLink(event,origin) {
-  if (!openAtTop(event)) return
-  try {
-    history.replaceState({...history.state,evidenceLink:event.currentTarget.id},'',origin || location.href)
-  } catch { /* The link still works if the offline browser denies history writes. */ }
+// Pin the source edition before following a citation. Store the instance, not
+// just its metric: the same VIX may occur in several sections of one issue.
+export function rememberLink(event,origin,{preserveScroll=false}={}) {
+  if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  const link=event.currentTarget
+  const saved=saveVisit({tidalSpot:null,evidenceLink:link.id,evidenceTop:link.getBoundingClientRect().top},origin)
+  if (!origin) {
+    // Router-driven buttons reset the destination, not the source position
+    // that the browser should restore on Back.
+    if (!preserveScroll) window.scrollTo(0,0)
+    return
+  }
+  if (!saved) return
+  event.preventDefault()
+  const entry=visitIdentity(), start=location.hash, target=link.hash
+  if (!target || start===target) return
+  try {location.hash=target} catch {return}
+  // A native fragment can be active before it has an entry stamp.
+  if (location.hash!==target || visitIdentity()===entry) return
+  saveVisit({tidalFrom:{page:'report',origin,entry}})
+  window.scrollTo(0,0)
+}
+
+// A withdrawn pin can still identify a reading location, never evidence.
+function homeEvidenceReturnId(key,params) {
+  const fields=['observed','snapshot','hash']
+  const date=params.get('observed'), snapshot=stamp(params.get('snapshot'))
+  if (!['nasdaq','vix','real','etf'].includes(key) ||
+      !fields.every(field=>params.getAll(field).length===1) ||
+      [...params.keys()].some(field=>{
+        const lower=field.toLowerCase()
+        return lower==='issued' || lower==='metric' || (fields.includes(lower) && lower!==field)
+      }) ||
+      !validDay(date) || !Number.isFinite(snapshot) || Date.parse(date)>snapshot ||
+      !/^[a-f0-9]{64}$/.test(params.get('hash'))) return
+  return 'brief-'+key
 }
 
 // Explicit return links also work on direct entry without a previous page.
 let pendingReturn
-export function useReturnFocus(React,ready) {
+export function useReturnFocus(React,ready,revision,context) {
+  const hash=location.hash, entry=visitIdentity()
+  const candidate=pendingReturn
+  const pending=candidate?.hash===hash && candidate.source!==entry &&
+    (!candidate.destination || candidate.destination===entry) ? candidate : null
+  const id=pending?.id ?? history.state?.evidenceLink
+  const guard=useRestoreGuard(React,id ? entry+' '+id : null)
   React.useLayoutEffect(()=>{
+    if (!id || hash!==location.hash || entry!==visitIdentity() || !guard.current) return
+    if (pending && !pending.destination) pending.destination=entry
+    const state=guard.current
+    if (state.interacted) {
+      if (pending && pendingReturn===pending) pendingReturn=null
+      return
+    }
     if (!ready) return
-    const id=pendingReturn?.hash===location.hash ? pendingReturn.id : history.state?.evidenceLink
-    pendingReturn=null
-    const target=id && document.getElementById(id)
-    if (!target?.hasAttribute('data-evidence')) return
-    target.focus({preventScroll:true})
-    target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
-  },[ready])
+    const original=document.getElementById(id)
+    const link=Boolean(original?.hasAttribute('data-evidence'))
+    const target=link ? original : document.getElementById('unavailable-'+id)
+    if (!target || (!link && target.getAttribute('data-evidence-fallback')!==id)) return
+    const previous=state.evidenceRestored
+    if (previous?.node===target && previous.link===link) return
+    // Link ↔ missing keeps the same focus whenever possible. Only an
+    // untouched return that fell back to BODY can reacquire a lost target.
+    const kept=previous && document.activeElement===target
+    if (!kept) {
+      if (previous && (document.activeElement!==document.body ||
+          (previous.node!==target && previous.node.isConnected))) return
+      if (!focusTrigger(target,pending ? undefined : history.state?.evidenceTop,state)) return
+    }
+    state.evidenceRestored={node:target,link}
+    if (link && pending && pendingReturn===pending) pendingReturn=null
+  },[ready,hash,id,entry,revision,context,pending])
 }
 
 export function createEvidence({React,OriginalAsset}) {
@@ -46,7 +101,9 @@ export function createEvidence({React,OriginalAsset}) {
       <h2 ref={heading} tabIndex={-1}>{title}</h2>
       {children}
       <a className="textlink" href={back} onClick={e=>{
-        if (openAtTop(e) && returnId) pendingReturn={hash:back,id:returnId}
+        if (!openAtTop(e) || !returnId) return
+        if (history.state?.tidalFrom?.origin===back && backTo('report')) e.preventDefault()
+        else pendingReturn={hash:back,id:returnId,source:visitIdentity()}
       }}>← {label}</a>
     </section>
   }
@@ -84,10 +141,10 @@ export function createEvidence({React,OriginalAsset}) {
     const {m,focus:key,now,query,selection}=props
     const params=new URLSearchParams(query)
     const item=Object.hasOwn(m,key) && m[key]
-    if (!hasPin(query) && (item || Object.hasOwn(stocks,key))) {
-      if (!Array.isArray(item?.points)) return <section className="panel">
-        <h2>{stocks[key] || item?.name || key} · 快照暂缺</h2>
-        <p>本批未收录此标的，暂无可核对的读数或变化。</p>
+    if (!hasPin(query) && isKnownMarketSeries(key,m)) {
+      if (!Array.isArray(item?.points) || !item.points.length) return <section className="panel">
+        <h2>{marketSeriesName(key) || item?.name || key} · 快照暂缺</h2>
+        <p>{item ? '本批未收录此标的的有效观测' : '本批未收录此标的'}，暂无可核对的读数或变化。</p>
         <button className="textlink" onClick={props.syncMarket}>重新同步行情</button>
       </section>
       const record=observation(key,item,now)
@@ -98,7 +155,7 @@ export function createEvidence({React,OriginalAsset}) {
     const record=snapshotRecord(key,item,now)
     if (!matchesRecord(query,record)) {
       const date=params.get('observed')
-      return <Evidence title="这条快照依据不可用" back={back} label="返回首页研判">
+      return <Evidence title="这条快照依据不可用" back={back} returnId={homeEvidenceReturnId(key,params)} label="返回首页研判">
         <p role="status">{validDay(date) && '请求的观测日为 '+date+'。'}未找到匹配的观测内容。快照仍在加载、缺少版本标识或原始读数已修订时，请回首页核对。</p>
       </Evidence>
     }

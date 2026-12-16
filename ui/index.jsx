@@ -1,10 +1,11 @@
+import {createVisitControls,backTo} from './visit.js'
 import {createEvidence} from './evidenceView.jsx'
 import {createReport} from './report.jsx'
 import {reviewStory} from '../lib/news.js'
 import {headlineTerms} from '../lib/headlines.js'
 import {revealFocus} from './focus.js'
 import {bj} from '../lib/events.ts'
-import {readMarketSeries} from './market.js'
+import {fedLiquidityState,fedRatePoints,readMarketSeries} from './market.js'
 import {createHome} from './home.jsx'
 import {createNavigation} from './navigation.jsx'
 import {createStudy} from './study.jsx'
@@ -135,11 +136,22 @@ export function createViews(api) {
     return [now,setNow]
   }
 
+  const labels={graph:'传导图',atlas:'原指标',fed:'联储政策',asset:'行情详情',
+    btc:'比特币分析',replay:'相似案例',sources:'数据与来源',story:'新闻详情',home:'市场总览'}
+  function ReturnLink({page,focus}) {
+    const from=history.state?.tidalFrom?.page
+    const label=labels[from]
+    // The news, replay, sector and archived-evidence views already provide
+    // contextual return controls with safe fallbacks for direct entry.
+    if (!label || (page==='replay' && focus==='similar') ||
+        (page==='cross' && focus==='sectors')) return null
+    return <button className="textlink contextReturn" onClick={()=>backTo(from)}>← 返回{label}</button>
+  }
   function Headline({story, go, label}) {
     const terms=headlineTerms(story)
     return <section className="panel story" onFocus={e=>revealFocus(e.target)}>
       <div className="head row">
-        <button className="textlink" onClick={()=>go('news')}>← 新闻中心</button>
+        <button className="textlink" onClick={()=>backTo('news') || go('news')}>← 新闻中心</button>
         <span className="stars">{'★'.repeat(story.score)}</span>
       </div>
       <h1>{story.title}</h1>
@@ -155,6 +167,6 @@ export function createViews(api) {
     </section>
   }
 
-  return {Search, Navigation, Home, useMarketSeries, useRoute, Comparison, Calendar, Headline, StoryMarket, StoryRelease, storyRelease,
+  return {Search, Navigation, Home, ReturnLink, fedLiquidityState,fedRatePoints,...createVisitControls(React), useMarketSeries, useRoute, Comparison, Calendar, Headline, StoryMarket, StoryRelease, storyRelease,
     ...createStudy(React),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

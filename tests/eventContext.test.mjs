@@ -216,14 +216,14 @@ function display(node) {
   return typeof node==='object' && node ? display(node.children) : ''
 }
 const shell=readFileSync('public/index.html','utf8')
-function bundled(now,hookValues=[],{globals={},hooks={}}={}) {
+function bundled(now,hookValues=[],{globals={},hooks={},pages={}}={}) {
   const source=shell.split('/* TIDAL_UI_START */')[1]?.split('/* TIDAL_UI_END */')[0]
   assert(source)
   class Clock extends Date { static now(){return now} }
   const ui=vm.runInNewContext(source+';TidalUI',{Date:Clock,URL,URLSearchParams,TextEncoder,...globals})
   const React={Fragment:'Fragment',createElement:(tag,props,...children)=>make(tag,{...props,children}),
     useState:init=>[hookValues.length?hookValues.shift():typeof init==='function'?init():init,()=>{}],...hooks}
-  return ui.createViews({React,events:ui.events,pages:{},replay:Object.fromEntries(events.map(e=>[e.id,{iso:e.iso}])),indicators:atlas})
+  return ui.createViews({React,events:ui.events,pages,replay:Object.fromEntries(events.map(e=>[e.id,{iso:e.iso}])),indicators:atlas})
 }
 
 test('E02: shipped story adapter keeps the release, survey and later IMF evidence apart, even without the selected asset',()=>{
@@ -301,49 +301,142 @@ test('E05: shipped practice prints small positive and negative differences witho
 
 test('E02: shipped story state follows native history entries even when visiting the exact same URL',()=>{
   const story=event('cpi26')
-  const window=new EventTarget()
-  const history={state:{unrelated:'keep'},replaceState(next){this.state=next}}
-  let initialized=false,value,cleanup,dependency
-  const hooks={
-    useState(init) {
-      if (!initialized) {value=init();initialized=true}
-      return [value,next=>{value=next}]
-    },
-    useLayoutEffect(run,[current]) {
-      if (current!==dependency) {
-        cleanup?.()
-        cleanup=run()
-        dependency=current
-      }
+  const hash='#story/'+encodeURIComponent(story.url)
+  const location={hash,href:'https://example.invalid/'+hash}
+  const initial=storySelection(story)
+  const a={...initial,asset:'gold',id:'nov26'}
+  const b={...initial,asset:'eth',id:'us22'}
+  const legacy=[null,{}, {storyCase:{...b,id:'dec26',asset:'missing'}},
+    {storyCase:{...b,origin:'us22'}}, {storyCase:{...a,url:event('nov26').url}}]
+  // Native traversal changes the state but does not change the address. Use
+  // the actual app-level route listener to schedule a render, as in the page.
+  const entries=[{unrelated:'keep'},{unrelated:'other'},...legacy]
+  let position=0,replacements=0
+  const history={
+    get state(){return entries[position]},
+    replaceState(state,_title,url) {
+      assert.equal(url,location.href,'the story selection must stay out of the address')
+      entries[position]=state
+      replacements++
     }
   }
-  const views=bundled(Date.parse(story.iso),[],{globals:{window,history},hooks})
-  const controls=(article=story)=>views.useStoryCase(article)
-  const current=(article=story)=>{
-    const selected=controls(article)
-    return [selected.asset,selected.id]
+  const listeners=new Map()
+  class BrowserWindow extends EventTarget {
+    addEventListener(type,listener) {
+      assert(!listeners.has(type),'only the router should subscribe to '+type)
+      listeners.set(type,listener)
+      super.addEventListener(type,listener)
+    }
+    removeEventListener(type,listener) {
+      assert.equal(listeners.get(type),listener)
+      listeners.delete(type)
+      super.removeEventListener(type,listener)
+    }
   }
-  const native=state=>{
-    history.state=state
-    window.dispatchEvent(Object.assign(new Event('popstate'),{state}))
+  const window=new BrowserWindow()
+  const body={}
+  const document=Object.assign(new EventTarget(),{body,activeElement:body,querySelector:()=>null})
+  // Keep hook state by slot and run effects after render. Do not call either
+  // hook when reading assertions: otherwise history.state alone hides a
+  // missing popstate subscription or an incorrect same-address bailout.
+  const slots=[],effects=[]
+  let slot=0,dirty=false,renders=0,controls,article=story
+  const hooks={
+    useState(init) {
+      const i=slot++
+      if (!(i in slots)) slots[i]=typeof init==='function'?init():init
+      return [slots[i],next=>{
+        const value=typeof next==='function'?next(slots[i]):next
+        if (!Object.is(value,slots[i])) {slots[i]=value;dirty=true}
+      }]
+    },
+    useRef(initial) {
+      const i=slot++
+      return slots[i] ??= {current:initial}
+    },
+    useLayoutEffect(run,deps) {
+      const i=slot++,previous=slots[i]
+      if (previous && deps?.length===previous.deps?.length && deps.every((d,i)=>Object.is(d,previous.deps[i]))) return
+      effects.push(()=>{
+        previous?.cleanup?.()
+        slots[i]={deps,cleanup:run()}
+      })
+    },
   }
-  const a={...storySelection(story),asset:'gold',id:'nov26'}
-  const b={...storySelection(story),asset:'eth',id:'us22'}
+  const views=bundled(Date.parse(story.iso),[],{globals:{window,history,location,document},hooks,pages:{story:true}})
+  function render() {
+    slot=0;dirty=false;renders++
+    const route=views.useRoute({},false)
+    assert.equal(route.page,'story')
+    assert.equal(route.focus,story.url)
+    assert.equal(route.query,'')
+    controls=views.useStoryCase(article)
+    for (const effect of effects.splice(0)) effect()
+  }
+  const flush=()=>{if(dirty)render()}
+  const current=()=>[controls.asset,controls.id]
+  function pop(index) {
+    position=index
+    window.dispatchEvent(Object.assign(new Event('popstate'),{state:history.state}))
+  }
+  function traverse(index) {
+    const count=renders
+    pop(index)
+    flush()
+    assert.equal(renders,count+1,'native popstate must render even when the address is unchanged')
+  }
+  function change(asset,id) {
+    controls.change({asset,id})
+    flush()
+    assert.deepEqual(current(),[asset,id])
+  }
+  assert.equal(replacements,0,'creating views must not read or stamp a browser entry')
+  render()
+  const first=history.state.tidalEntry
+  assert(first)
+  assert.deepEqual([...listeners.keys()],['popstate','hashchange'])
   assert.deepEqual(current(),['btc','cpi26'])
-  controls().change({asset:'gold',id:'nov26'})
+  change('gold','nov26')
   assert.equal(history.state.unrelated,'keep')
+  assert.deepEqual({...history.state.storyCase},a)
+  assert.equal(history.state.tidalEntry,first)
+  const stale=controls.change
+  traverse(1)
+  const second=history.state.tidalEntry
+  assert(second)
+  assert.notEqual(second,first)
+  assert.deepEqual(current(),['btc','cpi26'])
+  const untouched=history.state
+  stale({asset:'usd',id:'us22'})
+  assert.equal(history.state,untouched,'an old callback must not write to a new visit')
+  assert.equal(dirty,false)
+  change('eth','us22')
+  assert.equal(history.state.unrelated,'other')
+  assert.deepEqual({...history.state.storyCase},b)
+  assert.equal(history.state.tidalEntry,second)
+  traverse(0)
+  assert.equal(history.state.tidalEntry,first)
   assert.deepEqual(current(),['gold','nov26'])
-  native({storyCase:b})
+  article={...story}
+  render()
+  assert.equal(controls.story,article)
+  assert.deepEqual(current(),['gold','nov26'])
+  traverse(1)
+  assert.equal(history.state.tidalEntry,second)
   assert.deepEqual(current(),['eth','us22'])
-  native({storyCase:a})
-  assert.deepEqual(current(),['gold','nov26'])
-  assert.deepEqual(current({...story}),['gold','nov26'])
-  for (const legacyState of [null,{}, {storyCase:{...b,id:'dec26',asset:'missing'}},
-    {storyCase:{...b,origin:'us22'}}, {storyCase:{...a,url:event('nov26').url}}]) {
-    native(legacyState)
+  for (const i of legacy.keys()) {
+    traverse(i+2)
     assert.deepEqual(current(),['btc','cpi26'])
+    assert.notEqual(history.state.tidalEntry,first)
+    assert.notEqual(history.state.tidalEntry,second)
   }
-  cleanup()
-  native({storyCase:a})
-  assert.deepEqual(current(),['btc','cpi26'],'unmounted listener must not update the old visit')
+  const count=renders,writes=replacements
+  for (const entry of slots) entry?.cleanup?.()
+  assert.equal(listeners.size,0)
+  pop(0)
+  assert.equal(dirty,false,'unmounted route must not schedule work for the old visit')
+  assert.equal(replacements,writes)
+  assert.equal(renders,count)
+  assert.deepEqual(current(),['btc','cpi26'])
+  assert.equal(location.hash,hash)
 })

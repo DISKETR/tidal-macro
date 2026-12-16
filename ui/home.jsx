@@ -128,15 +128,21 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
         <span className={!record || status.label.includes('缓存') || (!flow && !status.usable) ? 'attention':''}>{status.label}</span>
       </small>}
     </>
-    if (!record) return <div className="observation" data-series={id}>{body}</div>
-    return <a className="observation" data-series={id} id={'brief-'+id} data-evidence=""
-      href={evidenceHref('asset',id,selection,record)} onClick={e=>rememberLink(e)}>{body}</a>
+    // Keeping the same node also keeps focus when a refresh withdraws the
+    // evidence. Without href this is a readable card, not a tab-stop or link.
+    const evidenceId='brief-'+id
+    return <a className="observation" data-series={id} id={record ? evidenceId : 'unavailable-'+evidenceId}
+      tabIndex={record ? 0 : -1} role={record ? undefined : 'group'}
+      aria-label={record ? undefined : keyName(id)+(missing?'：缺测':'：待核实')}
+      data-evidence={record ? '' : undefined} data-evidence-fallback={record ? undefined : evidenceId}
+      href={record ? evidenceHref('asset',id,selection,record) : undefined}
+      onClick={record ? e=>rememberLink(e) : undefined}>{body}</a>
   }
 
   function Event({now,calendar,go}) {
     const link=event=>({
       id:'schedule-'+event.id, 'data-evidence':'',
-      onClick:trigger=>{rememberLink(trigger);go('calendar',event.id)}
+      onClick:trigger=>{rememberLink(trigger,undefined,{preserveScroll:true});go('calendar',event.id)}
     })
     const scheduled=[...events,...calendar].sort(scheduleOrder)
     const next=nextEvent(scheduled,now)
@@ -180,7 +186,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
 
   function Brief(props) {
     const {m,now,calendar,go,selection,loading}=props
-    useReturnFocus(React,!loading)
+    useReturnFocus(React,!loading,m,calendar)
     const root=useChartLanding(!loading,selection)
     const backToBrief=()=>{
       root.current.focus({preventScroll:true})

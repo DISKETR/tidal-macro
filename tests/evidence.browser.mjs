@@ -78,7 +78,15 @@ export async function checkEvidence(browser,base,market,reports,clock) {
     await page.goForward()
     await focused(heading)
     await detail.locator('a[href^="#report/"]').press('Enter')
-    await focused(page.locator('#quote-2'))
+    await focused(ref)
+    // An independently shared citation has no source occurrence to restore.
+    const direct=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true})
+    try {
+      await direct.route('**/store/report.json',r=>r.fulfill({json:{reports:editions}}))
+      await direct.goto(saved)
+      await direct.locator('.evidence a[href^="#report/"]').press('Enter')
+      await focused(direct.locator('#quote-2'))
+    } finally {await direct.close()}
     const cpi=page.locator('.rp-links [href^="#replay/nov26"]')
     await cpi.press('Enter')
     await page.getByRole('button',{name:'揭晓实际结果与行情'}).waitFor()

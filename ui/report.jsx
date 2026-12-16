@@ -6,6 +6,7 @@ import {stamp} from './closed.js'
 import {evidenceHref,linkedMetric,linkedRelease,reportLinks,selectArchive,sourceUrl,validMetric} from './evidence.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
+import {visitIdentity} from './visit.js'
 
 const number=index=>String(index+1).padStart(2,'0')
 const text=value=>typeof value==='string'?value:''
@@ -111,13 +112,16 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
   }
 
   function Contents({report,selection,now,origin,issue,quotes}) {
-    const [current,setCurrent]=React.useState(0)
+    const entry=visitIdentity()
+    const [selected,setSelected]=React.useState(null)
+    const section=/^ref-(\d+)-/.exec(history.state?.evidenceLink)?.[1]
+    const current=selected?.entry===entry ? selected.index : Number(section || 0)
     const linkProps=(metric,id)=>({
       href:evidenceHref('report',report.day,selection,quotes.get(metric.key)),
       id,'data-evidence':'',onClick:event=>rememberLink(event,origin),
     })
     function jump(index) {
-      setCurrent(index)
+      setSelected({entry,index})
       const heading=document.querySelector('#rp-block-'+index+' h3')
       heading.focus({preventScroll:true})
       heading.scrollIntoView({block:'start',behavior:'instant'})

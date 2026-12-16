@@ -1,5 +1,6 @@
+import {focusRouteHeading,mayRestore,pushVisit,rememberVisit,restoreVisit,saveVisit,syncVisit,useRestoreGuard,visitIdentity,writingNativeFragment} from './visit.js'
 import {sectorOptions} from './sectors.js'
-import {stocks} from './market.js'
+import {isKnownMarketSeries,rememberMarketSeries} from './market.js'
 import {validDay} from './freshness.js'
 import {bj} from '../lib/events.ts'
 import {common, association} from '../lib/research.ts'
@@ -18,23 +19,33 @@ export function readRoute(hash) {
   }
 }
 
-export function comparisonState(page, focus, query, series) {
-  // A missing stock must not implicitly remove one leg of a shared basket.
-  const valid = key => Object.hasOwn(stocks,key) || (Object.hasOwn(series, key) && series[key]?.points?.length > 0)
+function basket(assets,hidden,valid,fallback) {
+  const selected=unique(assets.filter(valid)).slice(0,6)
+  const kept=selected.length ? selected : fallback
+  const obscured=unique(hidden.filter(key=>kept.includes(key)))
+  return {assets:kept,hidden:obscured.length<kept.length ? obscured : []}
+}
+
+export function comparisonState(page, focus, query, series, observed) {
+  // A batch can change observations but not a shared basket's identity.
+  const valid=key=>isKnownMarketSeries(key,series,observed)
   const q = new URLSearchParams(query)
   const through = q.get('through')
+  const sectorDays=Number(q.get('sectorDays'))
+  const node=Number(q.get('node'))
+  const scenario=page==='graph' && !focus?.startsWith('cpi:')
   const span = Number(q.get('span'))
   const days = Number(q.get('days'))
   const window = Number(q.get('window'))
   const lag = Number(q.get('lag'))
-  const selected = unique((q.get('assets') || '').split(',').filter(valid)).slice(0,6)
   const defaults = page === 'cross'
     ? ['btc', valid(focus) && focus !== 'btc' ? focus : 'nasdaq']
     : ['btc','nasdaq','gold','usd']
-  const assets = selected.length ? selected : defaults.filter(valid)
-  const hidden = unique((q.get('hidden') || '').split(',').filter(key => assets.includes(key)))
   return {
     ...(page==='cross' && focus==='sectors' ? sectorOptions(q) : {}),
+    ...(page==='cross' && focus==='sectors' && ranges.has(sectorDays) ? {sectorDays} : {}),
+    ...(scenario && Number.isSafeInteger(node) && node>0 ? {node} : {}),
+    ...(scenario && q.get('direction')==='reverse' ? {reverse:true} : {}),
     ...(page==='replay' && focus==='similar' && q.has('date') ? {matchDate:q.get('date')} : {}),
     ...(page==='replay' && focus==='similar' && q.get('mode')==='btc' ? {btcOnly:true} : {}),
     ...(page==='replay' && focus==='similar' && q.get('mode')==='relative' ? {relative:true} : {}),
@@ -42,8 +53,7 @@ export function comparisonState(page, focus, query, series) {
     ...(q.get('hypothesis')==='lower' ? {lower:true} : {}),
     ...(validDay(through) ? {through} : {}),
     days: ranges.has(days) ? days : page === 'cross' ? 365 : 90,
-    assets,
-    hidden: hidden.length < assets.length ? hidden : [],
+    ...basket((q.get('assets') || '').split(','),(q.get('hidden') || '').split(','),valid,defaults),
     window: windows.includes(window) ? window : 20,
     lag: Number.isInteger(lag) && Math.abs(lag) <= 10 ? lag : 0,
   }
@@ -59,6 +69,7 @@ export function routeHash(page, focus, state) {
     if (state.window !== 20) q.set('window', state.window)
     if (state.lag) q.set('lag', state.lag)
     if (page==='cross' && focus==='sectors') {
+      if (state.sectorDays) q.set('sectorDays',state.sectorDays)
       if (state.group) q.set('group',state.group)
       if (state.basis) q.set('basis',state.basis)
       if (state.sessions) q.set('sessions',state.sessions)
@@ -67,6 +78,10 @@ export function routeHash(page, focus, state) {
       if (state.btcOnly) q.set('mode','btc')
       else if (state.relative) q.set('mode','relative')
     } else if (['graph','replay','calendar'].includes(page)) {
+      if (page==='graph' && !focus?.startsWith('cpi:')) {
+        if (state.node) q.set('node',state.node)
+        if (state.reverse) q.set('direction','reverse')
+      }
       if (state.span) q.set('span',state.span)
       if (state.lower) q.set('hypothesis','lower')
     }
@@ -87,8 +102,8 @@ export function throughDate(series,keys,date) {
   if (!date) return series
   const selected={...series}
   for (const key of keys) {
-    const s=series[key]
-    selected[key]={...s,points:s.points.filter(([stamp])=>stamp<=date)}
+    const s=Object.hasOwn(series,key) && series[key]
+    if (Array.isArray(s?.points)) selected[key]={...s,points:s.points.filter(([stamp])=>stamp<=date)}
   }
   return selected
 }
@@ -96,33 +111,79 @@ export function throughDate(series,keys,date) {
 // Keep the comparison in the URL, including on intervening routes. Range changes
 // replace the current entry. Page changes keep native Back/Forward semantics.
 export function createRouter(React, pages) {
-  return function useRoute(series) {
-    const [[name, focus, query], setRoute] = React.useState(() => readRoute(location.hash))
+  return function useRoute(series,loading) {
+    // Stamp the current entry when the router mounts, not when views are created.
+    const [{hash,entry,spot,sameAddress},setRoute]=React.useState(()=>syncVisit('init'))
+    const [name,focus,query]=readRoute(hash)
     const page = Object.hasOwn(pages, name) ? name : 'home'
-    const selection = comparisonState(page, focus, query, series)
-    React.useEffect(() => {
-      const sync = () => setRoute(readRoute(location.hash))
-      window.addEventListener('hashchange', sync)
-      return () => window.removeEventListener('hashchange', sync)
+    const known=React.useRef(new Set())
+    const valid=key=>isKnownMarketSeries(key,series,known.current)
+    const selection=comparisonState(page,focus,query,series,known.current)
+    React.useLayoutEffect(()=>rememberMarketSeries(known.current,series),[series])
+    React.useLayoutEffect(() => {
+      const sync = event => {
+        // navigate() publishes this synchronous fragment visit after the new
+        // entry has its state. Later native Back/Forward remains observable.
+        if (writingNativeFragment()) return
+        const next=syncVisit(event.type)
+        setRoute(current=>current.entry===next.entry && current.hash===next.hash ? current : next)
+      }
+      // popstate also fires for two visits to the same metric URL.
+      window.addEventListener('popstate',sync)
+      window.addEventListener('hashchange',sync)
+      return () => {
+        window.removeEventListener('popstate',sync)
+        window.removeEventListener('hashchange',sync)
+      }
     }, [])
+    const anchor=spot && !spot.collection ? entry+' '+spot.key : sameAddress && !spot ? entry+' heading' : null
+    const guard=useRestoreGuard(React,anchor)
+    React.useLayoutEffect(()=>{
+      if (hash!==location.hash || entry!==visitIdentity()) return
+      const latest=history.state?.tidalSpot
+      const revisit=spot && !spot.collection && !loading && latest?.key===spot.key
+      // A filter/selection can clear the anchor during startup.
+      if (revisit && restoreVisit(latest,guard.current)) return
+      if ((revisit || (sameAddress && !spot)) && !history.state?.evidenceLink && document.activeElement===document.body) {
+        const heading=document.querySelector('header.top h1')
+        if (heading && mayRestore(guard.current,heading)) focusRouteHeading(heading,guard.current)
+      }
+    },[hash,entry,spot,sameAddress,loading])
     function update(patch) {
       const next = {...selection, ...patch}
-      const asset = page === 'cross' && focus!=='sectors' ? visibleAssets(next)[1] || '' : focus
+      Object.assign(next,basket(next.assets,next.hidden,valid,selection.assets))
+      const asset = page === 'cross' && focus!=='sectors' ? visibleAssets(next)[1] || ''
+        : page==='graph' && patch.scene ? patch.scene : focus
       const hash = routeHash(page, asset, next)
-      history.replaceState(history.state, '', hash)
-      setRoute(readRoute(hash))
+      if (!saveVisit({tidalSpot:null},hash)) location.hash=hash
+      setRoute(syncVisit('replace'))
     }
-    function navigate(target, id = '', patch) {
+    function navigate(target, id = '', patch, key) {
       let next = query || page === 'cross' || target === 'cross' ? selection : null
       const sectors=target==='cross' && id==='sectors'
-      if (target === 'cross' && !sectors && id && !patch) {
+      if (target === 'cross' && !sectors && id && !patch && valid(id)) {
         next = {...selection, assets: ['btc', id === 'btc' ? 'nasdaq' : id], hidden: [], through: null}
       }
       if (patch) next = {...selection, ...patch}
+      if (next) next={...next,...basket(next.assets,next.hidden,valid,selection.assets)}
+      if (next && target==='graph' && page==='graph') {
+        // The sidebar starts a fresh scenario, not the nth node of a different one.
+        next={...next,node:0,reverse:false}
+      }
       if (target === 'cross' && !sectors) id = visibleAssets(next)[1] || ''
       const hash = routeHash(target, id, next)
-      if (location.hash !== hash) location.hash = hash
-      setRoute(readRoute(hash))
+      // Freeze an implicit latest analog date only when inspecting a case.
+      const source=key?.startsWith('match:') && !selection.matchDate
+        ? routeHash(page,focus,{...selection,matchDate:key.split(':')[1]}) : undefined
+      const from=key && rememberVisit(page,key,source)
+      const start=location.hash, currentEntry=visitIdentity()
+      const newVisit=start!==hash || !!from
+      if (newVisit) pushVisit(from ? {tidalFrom:from} : null,hash)
+      // Leave native restoration a readable source position. A navigation
+      // that was canceled or diverted must not reset that page's scroll.
+      if (!newVisit || (location.hash===hash && (start!==hash || visitIdentity()!==currentEntry)))
+        window.scrollTo(0,0)
+      setRoute(syncVisit('push'))
     }
     return {page, focus, selection, query, update, navigate}
   }
@@ -130,7 +191,7 @@ export function createRouter(React, pages) {
 
 export function metricMode(key, series) {
   if (key === 'etf' || key.endsWith('Flow')) return 'level'
-  return series.unit === '%' || series.points.some(([,v]) => v <= 0) ? 'diff' : 'ret'
+  return series?.unit === '%' || series?.points?.some(([,v]) => v <= 0) ? 'diff' : 'ret'
 }
 
 export function paired(series, keys, {days, window, lag}) {

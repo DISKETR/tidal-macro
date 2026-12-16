@@ -1,3 +1,4 @@
+import {dialogOrigin,observeVisitChanges} from './visit.js'
 import {fmt,pct,signed} from '../lib/research.ts'
 import {createChartRange} from './chartRange.jsx'
 import {detailAxes} from './chartWindow.js'
@@ -7,20 +8,28 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
   const {useRange,RangeButtons,RangeInputs}=createChartRange(React)
   function Modal({name,kind,close,children}) {
     const ref=React.useRef(null)
+    const dismissing=React.useRef(false)
+    const closeCurrent=React.useRef(close)
+    closeCurrent.current=close
     React.useLayoutEffect(()=>{
       const dialog=ref.current
+      const openedAt=dialogOrigin()
+      dismissing.current=false
       dialog.showModal()
-      // A route renders before its queued hashchange. Opening search from
-      // that new page must not let the previous navigation close it again.
-      const openedAt=location.hash
-      const dismiss=()=>{if (location.hash!==openedAt) dialog.close()}
-      window.addEventListener('hashchange',dismiss)
+      const stop=observeVisitChanges(entry=>{
+        if (entry===openedAt.entry || !dialog.open) return
+        dismissing.current=true
+        dialog.close()
+        closeCurrent.current()
+      })
       return ()=>{
-        window.removeEventListener('hashchange',dismiss)
+        stop()
+        dismissing.current=true
         dialog.close()
       }
     },[])
-    return <dialog ref={ref} className={kind} aria-label={name} onClose={close}
+    return <dialog ref={ref} className={kind} aria-label={name}
+      onClose={event=>{if(!dismissing.current && !event.currentTarget.open) closeCurrent.current()}}
       onClick={e=>{if(e.target===e.currentTarget) e.currentTarget.close()}}
       onKeyDown={e=>{
         if (e.key==='Escape') e.stopPropagation()

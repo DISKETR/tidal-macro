@@ -1,8 +1,7 @@
 import {names,tickers} from '../lib/research.ts'
 import {stocks} from './market.js'
 import {ranges} from './state.js'
-import {day,freshness,validDay} from './freshness.js'
-import {stamp} from './closed.js'
+export {available,observation as boardStatus} from './observation.js'
 
 export const boardKey='tidal-macro:dashboard'
 export const defaultCards=Object.keys(tickers)
@@ -86,25 +85,4 @@ export function editBoard(layout,id,action) {
     next.splice(index+step,0,id)
   } else return layout
   return {...layout,cards:next,pinned:next.slice(0,count)}
-}
-
-export function available(s) {
-  const row=Array.isArray(s?.points) && s.points.at(-1)
-  return Array.isArray(row) && validDay(row[0]) && Number.isFinite(row[1])
-}
-
-export function boardStatus(id,s,now) {
-  // The supported US stocks share Nasdaq's 16:00 cutoff.
-  const stock=Object.hasOwn(stocks,id)
-  const key=stock ? 'nasdaq' : id
-  const status=freshness(key,s,now)
-  const collected=stamp(s.retrievedAt), snapshot=stamp(s.snapshotAt)
-  const pending=label=>({...status,label,usable:false,unverified:true})
-  if (stock && (s.source!=='Yahoo Finance · '+stocks[id] || s.unit!=='USD' || s.frequency!=='日线'))
-    return pending('来源或口径待核实')
-  if (!(collected<=snapshot && snapshot<=now) || Date.parse(status.date)>collected ||
-      (s.frequency==='日线' ? !(stamp(s.asOf)<=collected) : s.asOf!==status.date))
-    return pending('时点待核实')
-  if (now-collected>2*day) return {...status,label:'采集已过期',usable:false}
-  return status
 }

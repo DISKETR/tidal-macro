@@ -1,25 +1,26 @@
 import {fmt,signed,palette} from '../lib/research.ts'
 import {bj} from '../lib/events.ts'
-import {bjTime} from './freshness.js'
+import {createObservationView} from './observationView.jsx'
 import {stocks} from './market.js'
 import {ranges} from './state.js'
-import {compareStocks,industryGroups,stockNames,releases,horizons,checked} from './sectors.js'
+import {sectorComparison,industryGroups,stockNames,releases,horizons,checked} from './sectors.js'
 
 const tone=n=>n>0?'pos':n<0?'neg':''
 const gap=n=>signed(n,2,' 个百分点')
 
 export function createSectors({React,Chart}) {
+  const {Provenance}=createObservationView(React)
   function Evidence({result}) {
     const {inputs,fixed}=result
     return <details className="sectorSources" open={!!result.issue}>
       <summary>数据来源、交易日覆盖与拆股口径</summary>
       <p>{fixed ? '独立历史档案 · '+checked+' 核验，截止 2026-12-14，不随快照更新。'
-        : '当前行情快照。下列时间为北京时间，覆盖日期按纽约交易日。末次报价、采集、快照时间和当前时刻均须达到纽约 16:00 才纳入当日。'}
+        : '行情快照的历史序列。覆盖日期按纽约交易日。末次报价、采集、快照时间和当前时刻均须达到纽约收盘时点才纳入当日（通常 16:00，按已核验的提前收盘日调整）。'}
         只比较美元日线，来源为 Yahoo Finance 的 Close，已按拆股调整，不重复折算，不含分红再投资。</p>
       <ul>{inputs.map(s=><li key={s.key}>
         <a href={s.url+'history/'} className="textlink" target="_blank" rel="noreferrer">{s.symbol} 历史日线 ↗</a>
         <span>{s.issue || (s.dates.length ? s.first+' 至 '+s.last+' · '+s.dates.length+' 日' : '暂无完整日线')}</span>
-        {!fixed && !s.issue && <small>源端 {bjTime(s.asOf)} · 采集 {bjTime(s.retrieved)}</small>}
+        {!fixed && <Provenance record={s.status}/>}
       </li>)}</ul>
       <p>以 QQQ 为基准，列出的是区间收益率之差。两项收益率相减得到百分点，无法单独识别个股、行业或事件的影响。
         相邻价格较大值达到较小值的 1.5 倍时暂停，可能排除真实大幅波动。拆股提示按截至核验日已查到的记录列示。
@@ -64,9 +65,9 @@ export function createSectors({React,Chart}) {
     </>
   }
 
-  return function Sectors({m,now,selection,update,go}) {
+  return function Sectors({m,now,selection,update,go,syncMarket}) {
     const {group,basis,sessions,days,through}=selection
-    const result=React.useMemo(()=>compareStocks(m,now,selection),[m,now,group,basis,sessions,days,through])
+    const result=React.useMemo(()=>sectorComparison(m,now,selection),[m,now,group,basis,sessions,days,through])
     const {fixed,issue,dates,rows,event,baseline}=result
     return <section className="panel sectors">
       <div className="row head">
@@ -98,13 +99,21 @@ export function createSectors({React,Chart}) {
         <p>纽约 08:30 公布（北京 {bj(event.iso)}）。以 {baseline} 收盘为基准，公布日计第 1 个交易日。
           区间含隔夜和其他消息，不能据此归因于 CPI。档案截至 2026-12-14。</p>
       </div> : <p className="sectorNote">行情快照 · 仅比较已结束的纽约交易日。旧快照可能缺少新增标的，不用历史档案补价。</p>}
+      {!fixed && result.historyOnly && <div className="trustNote">
+        <b>{result.cached?'缓存历史':'历史观测'}{dates && ' · 截止 '+dates.at(-1)}</b> · 当前比较暂停。
+        {result.inputs.filter(s=>!s.status.usable).map(s=>s.symbol+' '+s.status.label).join('，')}。
+        仅展示符合收盘筛查的历史价格，不代表本次更新。
+      </div>}
       {issue ? <div className="sectorWarning" role="status">
         <b>暂无可比区间</b><p>{issue}</p>
         {fixed && sessions!==1 && <button className="textlink" onClick={()=>update({sessions:1})}>查看公布日</button>}
-        {!fixed && <button className="textlink" onClick={()=>update({basis:'cpi26',sessions:5})}>查看固定 CPI 档案</button>}
+        {!fixed && <div className="wrap">
+          <button className="textlink" onClick={syncMarket}>重新同步行情</button>
+          <button className="textlink" onClick={()=>update({basis:'cpi26',sessions:5})}>查看固定 CPI 档案</button>
+        </div>}
       </div> : <>
         <div className="row sectorPeriod">
-          <b>{dates[0]} → {dates.at(-1)}</b><small>纽约收盘 · {dates.length} 个共同交易日（含基准日） · 已调整拆股，未计股息</small>
+          <b>{!fixed && result.historyOnly && '历史 · '}{dates[0]} → {dates.at(-1)}</b><small>纽约收盘 · {dates.length} 个共同交易日（含基准日） · 已调整拆股，未计股息</small>
         </div>
         {result.staggered && <p className="sectorWarning">各标的末日不同，统一截到 {dates.at(-1)}。</p>}
         {result.older && <p className="sectorWarning">较早观测 · 距截止日已超过 4 天。</p>}

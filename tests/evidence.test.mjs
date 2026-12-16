@@ -254,3 +254,26 @@ test('ETF finality follows the original New York collection, not the time of vie
     if (s.cached) assert.match(status.label,/缓存/)
   }
 })
+
+test('D01: pinned Nasdaq evidence and the dashboard agree on the verified early close without promoting VIX',()=>{
+  const date='2026-11-27'
+  const snapshot='2026-11-27T18:00:12Z'
+  const at13=Date.parse('2026-11-27T18:02:00Z')
+  const at17=Date.parse('2026-11-27T22:00:00Z')
+  const quote=(key,source)=>({...series[key],asOf:source,retrievedAt:snapshot,snapshotAt:snapshot,
+    points:series[key].points.filter(([d])=>d<=date)})
+  const good=quote('nasdaq','2026-11-27T18:00:01Z')
+  assert.equal(snapshotRecord('nasdaq',good,at13),undefined)
+  assert.equal(snapshotRecord('nasdaq',good,at17).observed,date)
+  for (const bad of [
+    quote('nasdaq','2026-11-27T17:59:59Z'),
+    quote('nasdaq','2026-11-27T18:00:13Z'),
+    {...good,source:'Cboe'},
+    {...good,unit:'USD'},
+    {...good,asOf:date},
+  ]) assert.equal(snapshotRecord('nasdaq',bad,at17),undefined)
+  assert.equal(snapshotRecord('vix',quote('vix','2026-11-27T18:00:01Z'),at17),undefined)
+  const holiday={...series.vix,asOf:'2026-11-26T21:15:00Z',retrievedAt:snapshot,snapshotAt:snapshot,
+    points:series.vix.points.filter(([d])=>d<='2026-11-26')}
+  assert.equal(snapshotRecord('vix',holiday,at17),undefined)
+})

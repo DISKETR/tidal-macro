@@ -2,6 +2,9 @@ import {change,fmt,last,signed} from '../lib/research.ts'
 import {bjTime,freshness,validDay} from './freshness.js'
 import {evidenceHref,hasPin,matchesRecord,snapshotRecord} from './evidence.js'
 import {revealFocus} from './focus.js'
+import {observation} from './observation.js'
+import {createObservationView} from './observationView.jsx'
+import {stocks} from './market.js'
 
 export function openAtTop(event) {
   if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false
@@ -32,6 +35,7 @@ export function useReturnFocus(React,ready) {
 }
 
 export function createEvidence({React,OriginalAsset}) {
+  const {Reading}=createObservationView(React)
   function Evidence({title,children,back,label,returnId}) {
     const heading=React.useRef(null)
     React.useLayoutEffect(()=>{
@@ -80,8 +84,15 @@ export function createEvidence({React,OriginalAsset}) {
     const {m,focus:key,now,query,selection}=props
     const params=new URLSearchParams(query)
     const item=Object.hasOwn(m,key) && m[key]
-    if (item && !hasPin(query)) {
-      return <OriginalAsset {...props}/>
+    if (!hasPin(query) && (item || Object.hasOwn(stocks,key))) {
+      if (!Array.isArray(item?.points)) return <section className="panel">
+        <h2>{stocks[key] || item?.name || key} · 快照暂缺</h2>
+        <p>本批未收录此标的，暂无可核对的读数或变化。</p>
+        <button className="textlink" onClick={props.syncMarket}>重新同步行情</button>
+      </section>
+      const record=observation(key,item,now)
+      return <OriginalAsset {...props} historyPoints={record.points}
+        reading={<Reading record={record} item={item}/>}/>
     }
     const back=evidenceHref('home','',selection)
     const record=snapshotRecord(key,item,now)

@@ -1,6 +1,6 @@
 import {bj} from '../lib/events.ts'
 import {stamp} from './closed.js'
-import {closeMinutes,flowIssue,newYork,researchDate,validDay,utcDate,weekday} from './freshness.js'
+import {closeMinutes,confirmedClose,flowIssue,newYork,researchDate,validDay,utcDate,weekday} from './freshness.js'
 import {routeHash} from './state.js'
 import {version} from './version.js'
 
@@ -68,7 +68,7 @@ export function snapshotRecord(key,s,now) {
   if (key==='etf' && (s.asOf!==date || flowIssue(s,now))) return
   if (Object.hasOwn(closeMinutes,key)) {
     const time=stamp(s.asOf)
-    if (!Number.isFinite(time) || !weekday(date) || newYork(time).minutes<closeMinutes[key]) return
+    if (!Number.isFinite(time) || date>researchDate(now) || !confirmedClose(key,date,newYork(time))) return
   }
   const [start,prior]=points.at(-2) || []
   if (key!=='etf' && (!validDay(start) || start>=date || !Number.isFinite(prior))) return

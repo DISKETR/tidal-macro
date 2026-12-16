@@ -1,4 +1,5 @@
 @import "./desk.css";
+@import "./observation.css";
 
 :root { --mt:#adbed1 }
 
@@ -546,4 +547,12 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
   .learning .lr-tabs button { grid-column:span 3; padding:5px 1px; gap:4px; justify-content:center }
   .learning .lr-tabs button:nth-child(-n+3) { grid-column:span 2 }
   .learning .lr-tabs svg { display:none }
+}
+
+/* MacroHan is the embedded Noto Sans SC subset. Where the complete
+   family is installed, avoid decoding both embedded weights on startup.
+   Keep the original embedded fonts and offline fallbacks intact. */
+:root {
+  --ui-font:"Noto Sans SC","Noto Sans CJK SC",MacroHan,"PingFang SC",
+    "Hiragino Sans GB","Microsoft YaHei","Heiti SC",system-ui,sans-serif;
 }

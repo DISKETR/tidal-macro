@@ -1,5 +1,8 @@
 import {fmt,last} from '../lib/research.ts'
 import {localIndicatorMatch,searchIdentity} from './search.js'
+import {createHistoryChart} from './historyChart.jsx'
+
+const maxHistory=80
 
 export const atlasListLimit=(top,bottom)=>Math.max(0,Math.floor(bottom-top-8))
 
@@ -110,9 +113,10 @@ function watchAtlasList(list) {
 export function createAtlas({React,indicators,AtlasIcon,ExternalIcon,Source,Chart,Scenario,useValue}) {
   const groups=['全部',...new Set(indicators.map(item=>item.group))]
   const byId=new Map(indicators.map(item=>[item.id,item]))
+  const {HistoryChart}=createHistoryChart(React,Chart)
   function Detail({metric,series,go}) {
-    const points=series[metric.id]?.points.slice(-80) ?? []
     const item=series[metric.id]
+    const points=item?.points.slice(-maxHistory) ?? []
     return <section className="atlasDetail" aria-labelledby="metric-heading">
       <section className="panel">
         <div className="row head">
@@ -124,7 +128,7 @@ export function createAtlas({React,indicators,AtlasIcon,ExternalIcon,Source,Char
         <p>{metric.why}</p>
         {item ? <>
           <strong className="big">{fmt(last(item),item.unit==='%'?3:2)} {item.unit}</strong>
-          {points.length>1 && <Chart values={[points.map(point=>point[1])]} dates={points.map(point=>point[0])} labels={[metric.name]} h={155}/>}
+          <HistoryChart points={points} period={maxHistory} label={metric.name} unit={item.unit} h={155}/>
           <Source m={series} id={metric.id}/>
         </> : <p className="notice">当前未接入该项数值，点击来源查看原始披露。</p>}
         <div className="two guard">

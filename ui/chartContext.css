@@ -1,0 +1,22 @@
+.historyChart { min-width:0; overflow-wrap:anywhere; container:history-plot / inline-size }
+.historyYearAxis,.historyYearAxis ol { display:flex; flex-wrap:wrap; gap:2px 9px }
+.historyYearAxis { color:var(--mt); line-height:1.45; font-size:12px; margin:0 0 5px; font-variant-numeric:tabular-nums }
+.historyYearAxis ol { margin:0; padding:0; list-style:none }
+@container history-plot (min-width:420px) {
+  .historyYearAxis:not([data-dense=true]) { display:none }
+}
+.historySpan { color:var(--mt); line-height:1.5; font-size:13px; margin:8px 0 2px; font-variant-numeric:tabular-nums }
+.historySpan b { color:var(--text) }
+.historyPeriods { flex-wrap:wrap; max-width:100% }
+.historyPeriods button { white-space:normal }
+.chartLock,.chartUnitNote,.pairCoverage { color:var(--mt); font-size:13px; line-height:1.55; overflow-wrap:anywhere }
+.chartUnitNote { margin:4px 0 }
+.chartLock { display:flex; flex-wrap:wrap; align-items:center; gap:2px 12px; margin-block:0 3px }
+.compare .chartLock button { margin:0; min-height:44px; text-align:left }
+.chartLock button[data-locked=true] { color:var(--teal) }
+.compare .mainEmpty { min-height:88px; height:auto; padding:12px 8px }
+.mainEmpty .wrap { justify-content:center; gap:0 12px }
+.mainEmpty button,.correlation .textlink { white-space:normal; overflow-wrap:anywhere; text-align:left }
+.pairCoverage { display:flex; flex-direction:column; align-items:flex-start; gap:3px; margin:6px 0 }
+.pairCoverage button { min-height:44px }
+.curveBasis { display:block; font-size:12px; color:var(--mt) }

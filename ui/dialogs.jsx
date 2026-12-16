@@ -4,6 +4,7 @@ import {fmt,pct,signed} from '../lib/research.ts'
 import {createChartRange} from './chartRange.jsx'
 import {detailAxes} from './chartWindow.js'
 import {bjTime} from './freshness.js'
+import {dateIndexText} from './chartContext.js'
 
 const searchTarget=item=>item.page+(item.id?'/'+item.id:'')
 // Holding the key that expanded the list must not activate the new focus.
@@ -324,13 +325,13 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
           <h2>多资产联动</h2>
           <button onClick={close} aria-label="关闭大图">关闭</button>
         </div>
-        <p className="chartOrigin">{mixed ? '标准分 · 按原区间计算' : '累计涨跌幅 · 基准日 '+dates[0]}
+        <p className="chartOrigin">{mixed ? '曲线按原区间 '+dates[0]+' 至 '+dates.at(-1)+' 标准化' : '曲线累计涨跌幅 · 基准日 '+dates[0]}
           {marks && ' · 大图省略事件线'} · 开图批次 {bjTime(data.batch)}（北京时间）</p>
         {data.note && <p className="trustNote">{data.note}</p>}
         <RangeButtons {...range}/>
         <p className="chartPeriod" role="status">{dates[start]} 至 {dates[end]} · {end-start+1} 个观测日</p>
         <div className="windowKey">
-          <span>{mixed?'终点标准分':'所选区间涨跌'}</span>
+          <span>{mixed?'选区终点标准分':'所选区间涨跌'} · {dates[start]} 至 {dates[end]}</span>
           {labels.map((label,i)=><span key={i}>
             <i style={{background:colors[i]}}/>{label}
             <b style={{color:colors[i]}}>{mixed ? reading(values[i][end])
@@ -340,9 +341,9 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
         <Chart values={values.map(row=>row.slice(start,end+1))} dates={dates.slice(start,end+1)}
           colors={colors} labels={labels} axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={reading}
           h="clamp(220px,100dvh - 290px,740px)"/>
-        <RangeInputs {...range} labels={dates}/>
+        <RangeInputs {...range} labels={dates} describe={dateIndexText}/>
         <table>
-          <thead><tr><th scope="col">图上读数</th><th scope="col">起点<time>{dates[start]}</time></th>
+          <thead><tr><th scope="col">曲线读数<small className="curveBasis">{mixed ? "按开图全段" : "相对 "+dates[0]}</small></th><th scope="col">起点<time>{dates[start]}</time></th>
             <th scope="col">终点<time>{dates[end]}</time></th></tr></thead>
           <tbody>{labels.map((label,i)=><tr key={i}>
             <th scope="row"><i style={{background:colors[i]}}/>{label}</th>

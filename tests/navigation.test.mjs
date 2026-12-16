@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {runInNewContext} from 'node:vm'
+import {buildSync} from 'esbuild'
 import {comparisonState,paired,readRoute,removeAsset,routeHash,throughDate,visibleAssets} from '../ui/state.js'
 import {common} from '../lib/research.ts'
 import {validDay} from '../ui/freshness.js'
@@ -483,20 +486,39 @@ test('N13: a withdrawn home pin allows returning to its location, not to another
   assert.doesNotMatch(refused,/Provider|reading\(/)
 })
 
-// Exercise the shipped handwritten Fed wrapper, not just its model.
+// Exercise the shipped handwritten Fed wrapper and its actual file-backed
+// HistoryChart, conserving the Chart probe and every useful old assertion.
+let fedHistoryFactory
+function createFedHistory(React,Chart) {
+  if (!fedHistoryFactory) {
+    const {outputFiles:[compiled]}=buildSync({
+      entryPoints:[fileURLToPath(new URL('../ui/historyChart.jsx',import.meta.url))],
+      write:false,bundle:true,format:'iife',globalName:'FedHistoryProbe',target:'es2022',
+    })
+    fedHistoryFactory=runInNewContext(compiled.text+';FedHistoryProbe.createHistoryChart')
+  }
+  return fedHistoryFactory(React,Chart).HistoryChart
+}
 function fedPage(initial=null) {
   const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8')
   const source=html.match(/\bfunction _R\([\s\S]*?(?=function iy\()/)?.[0]
   assert(source?.includes('美元流动性指标'),'actual Fed adapter')
-  const Chart=Symbol('Chart'), Source=Symbol('Source'), jsx=(type,props)=>({type,props})
+  const Chart=Symbol('Chart'), LegacyZ9=Symbol('Legacy Z9 must not render Fed history'), Source=Symbol('Source')
+  const Fragment=Symbol('Fragment')
+  const jsx=(type,props)=>{
+    assert.notEqual(type,LegacyZ9,'Fed charts must use the real HistoryChart adapter')
+    return {type,props}
+  }
+  const React={Fragment,createElement:(type,props,...children)=>jsx(type,{...props,children})}
+  const HistoryChart=createFedHistory(React,Chart)
   const nodes=node=>Array.isArray(node)?node.flatMap(nodes):node?.props?[node,...nodes(node.props.children)]:[node]
   const text=node=>nodes(node).filter(x=>typeof x==='string'||typeof x==='number').join('')
   let saved=initial, writes=0
   const views={useValue:(key,fallback)=>[saved ?? fallback,id=>{assert.equal(key,'liquidity');saved=id;writes++}],
-    fedLiquidityState:fedViewHelpers.fedLiquidityState,fedRatePoints:fedViewHelpers.fedRatePoints}
+    fedLiquidityState:fedViewHelpers.fedLiquidityState,fedRatePoints:fedViewHelpers.fedRatePoints,HistoryChart}
   const Fed=new Function('O','views','E6','K2','U2','Z9','h3','ry','bR',
-    source+'\nreturn _R;')({Fragment:Symbol('Fragment'),jsx,jsxs:jsx},views,Symbol('Rate icon'),
-      v=>Number.isFinite(v)?v.toFixed(2):'—',s=>s?.points.at(-1)?.[1]??NaN,Chart,Source,Symbol('FedWatch'),[])
+    source+'\nreturn _R;')({Fragment,jsx,jsxs:jsx},views,Symbol('Rate icon'),
+      v=>Number.isFinite(v)?v.toFixed(2):'—',s=>s?.points.at(-1)?.[1]??NaN,LegacyZ9,Source,Symbol('FedWatch'),[])
   return {
     writes:()=>writes,
     draw(batch) {
@@ -506,12 +528,28 @@ function fedPage(initial=null) {
       const note=kind('p',p=>p.className==='liquidityNote')
       const range=kind('strong',p=>p.className==='big')
       const effr=ui.find(x=>x?.type==='p'&&text(x).startsWith('有效利率 EFFR'))
+      const history=(h)=>{
+        const hosted=kind(HistoryChart,p=>p.h===h)
+        if (!hosted) return {}
+        const shape=hosted.props, representation=HistoryChart(shape)
+        const plot=nodes(representation).find(x=>x?.type===Chart)?.props
+        assert.equal(!!plot,shape.points.length>1,'never draw a fictitious continuous plot for zero or one observation')
+        if (plot) {
+          assert.equal(plot.h,h)
+          assert.equal(plot.unit,shape.unit)
+          assert.deepEqual(Array.from(plot.dates),shape.points.map(([date])=>date))
+          assert.deepEqual(Array.from(plot.values[0]),shape.points.map(([,value])=>value))
+        }
+        return {view:shape,plot,caption:text(representation)}
+      }
+      const liquidity=history(200),rates=history(160)
       return {
         id:picker.props.value,
         options:nodes(picker).filter(x=>x?.type==='option').map(x=>[x.props.value,text(x)]),
         change:id=>picker.props.onChange({target:{value:id}}),
-        chart:kind(Chart,p=>p.h===200)?.props,
-        upper:kind(Chart,p=>p.h===160)?.props,
+        chart:liquidity.plot, upper:rates.plot,
+        liquidityHistory:liquidity.view, rateHistory:rates.view,
+        rateCaption:rates.caption,
         source:kind(Source,p=>p.id!=='fed')?.props.id,
         rateSource:kind(Source,p=>p.id==='fed')?.props.id,
         notice:text(note), noticeRole:note?.props.role, bounds:text(range), effr:text(effr),
@@ -544,6 +582,8 @@ test('C07 Fed accepted batches preserve the selected identity, units, formula an
       const ready=page.draw(batch), meta=batch.series[id]
       assert.equal(ready.id,id)
       assert.equal(ready.chart.labels[0],meta.name)
+      assert.equal(ready.liquidityHistory.period,90)
+      assert.equal(ready.liquidityHistory.unit,meta.unit)
       assert.equal(ready.source,id)
       for(const token of [meta.name,meta.unit,meta.frequency]) assert(ready.notice.includes(token))
       assert.equal(ready.notice.includes('净流动性代理 ='),id==='liquidity')
@@ -593,6 +633,8 @@ test('C07 Fed accepted absent rates do not invent percentages or combine observa
     assert.equal(high[0],low[0])
     assert.equal(original.bounds,low[1].toFixed(2)+'% – '+high[1].toFixed(2)+'%')
     assert.equal(original.upper.dates.at(-1),high[0])
+    assert.equal(original.rateHistory.period,680)
+    assert.equal(original.rateHistory.unit,'%')
     assert(original.effr.includes('观测日 '+batch.series.effr.points.at(-1)[0]))
     const olderEffr='2026-11-30', actualEffr=batch.series.effr.points.at(-1)[1]
     const asynchronous=page.draw(editFed(batch,{effr:{points:[[olderEffr,actualEffr]]}}))
@@ -615,6 +657,11 @@ test('C07 Fed accepted absent rates do not invent percentages or combine observa
       assert.doesNotMatch(split.bounds,/%/)
       assert.equal(split.upper.dates.at(-1),high[0],'verified upper chart remains available separately')
     }
+    const oneUpper=page.draw(editFed(batch,{fed:{points:[high]}}))
+    assert.equal(oneUpper.upper,undefined)
+    assert.equal(oneUpper.rateSource,'fed','a single valid upper reading still identifies its source')
+    assert.match(oneUpper.rateCaption,/仅有一次观测/)
+    assert(oneUpper.rateCaption.includes(high[0]))
     const missingDay=page.draw(editFed(batch,{effr:{points:[[undefined,actualEffr]]}}))
     assert.match(missingDay.effr,/缺测$/)
     assert.doesNotMatch(missingDay.effr,/%|观测日/)

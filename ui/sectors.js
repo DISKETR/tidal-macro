@@ -2,7 +2,8 @@ import archive from '../content/sector-closes.json' with {type:'json'}
 import {events} from '../lib/events.ts'
 import {pct} from '../lib/research.ts'
 import {stocks} from './market.js'
-import {dailyPrices,stockDay} from './closed.js'
+import {dailyPrices,stockDay,stamp} from './closed.js'
+import {observation} from './observation.js'
 import {day,utcDate,weekday,validDay,newYork} from './freshness.js'
 
 export const industryGroups={
@@ -82,14 +83,44 @@ function aligned(inputs,dates) {
     industry:Number.isFinite(soxx)?row.change-soxx:null}))}
 }
 
+// The strict current quote API still rejects caches outright. The separately
+// labelled historical view uses only eligible observations, and independently
+// bounds the last close by ALL FOUR clocks. A pin never blesses a live price.
+function stockHistory(key,s,now) {
+  const status=observation(key,s,now)
+  const symbol=stocks[key]
+  const input={key,symbol,url:url(symbol),status,prices:new Map()}
+  if (!s) return {...input,issue:'快照未收录'}
+  const limit=Math.min(now,stamp(s.asOf),stamp(s.retrievedAt),stamp(s.snapshotAt))
+  if (!Number.isFinite(limit) || !status.points.length) return {...input,issue:status.issue || '没有可核对的收盘日'}
+  const last=stockDay(limit)
+  for (const [date,value] of status.points) {
+    if (date<=last) input.prices.set(time(date),value)
+  }
+  return input
+}
+
 export function compareStocks(m,now,selection,record=archive) {
+  return evaluate(m,now,selection,record,dailyPrices)
+}
+
+export function sectorComparison(m,now,selection) {
+  const result=evaluate(m,now,selection,archive,stockHistory)
+  if (result.fixed) return result
+  const inputs=result.inputs
+  const historyOnly=inputs.some(input=>!input.status.usable)
+  const cached=inputs.some(({status})=>status.cached || status.previous)
+  return {...result,historyOnly,cached}
+}
+
+function evaluate(m,now,selection,record,prices) {
   const {group,basis,sessions,days,through}=selection
   const basket=Object.hasOwn(industryGroups,group) && industryGroups[group]
   if (!basket || !Number.isFinite(now) || (through && !validDay(through))) return {issue:'组合或日期无效',inputs:[]}
   const today=stockDay(now)
   const limit=through && through<today ? through : today
   const fixed=basis!=='snapshot'
-  const inputs=basket.keys.map(key=>coverage(fixed ? fixedSeries(key,record) : dailyPrices(key,m[key],now),limit))
+  const inputs=basket.keys.map(key=>coverage(fixed ? fixedSeries(key,record) : prices(key,m[key],now),limit))
   const result={inputs,limit,fixed}
   const problems=inputs.filter(s=>s.issue).map(s=>s.symbol+' · '+s.issue)
   if (problems.length) return {...result,issue:problems.join('，')}

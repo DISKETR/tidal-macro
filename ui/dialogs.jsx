@@ -1,6 +1,7 @@
 import {fmt,pct,signed} from '../lib/research.ts'
 import {createChartRange} from './chartRange.jsx'
 import {detailAxes} from './chartWindow.js'
+import {bjTime} from './freshness.js'
 
 export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
   const {useRange,RangeButtons,RangeInputs}=createChartRange(React)
@@ -62,7 +63,8 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
           <button onClick={close} aria-label="关闭大图">关闭</button>
         </div>
         <p className="chartOrigin">{mixed ? '标准分 · 按原区间计算' : '累计涨跌幅 · 基准日 '+dates[0]}
-          {marks && ' · 大图省略事件线'}</p>
+          {marks && ' · 大图省略事件线'} · 开图批次 {bjTime(data.batch)}（北京时间）</p>
+        {data.note && <p className="trustNote">{data.note}</p>}
         <RangeButtons {...range}/>
         <p className="chartPeriod" role="status">{dates[start]} 至 {dates[end]} · {end-start+1} 个观测日</p>
         <div className="windowKey">

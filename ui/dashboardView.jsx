@@ -1,7 +1,7 @@
-import {change,fmt,last,tickers} from '../lib/research.ts'
+import {fmt,last,tickers} from '../lib/research.ts'
 import {ranges,dailyQuote} from './state.js'
 import {stocks} from './market.js'
-import {bjTime} from './freshness.js'
+import {createObservationView} from './observationView.jsx'
 import {available,boardStatus,boardStore,canMove,cardIds,cardName,defaultCards,defaults,editBoard} from './dashboard.js'
 
 const symbols={eth:'♦',nasdaq:'N',spx:'S',gold:'Au',usd:'$',us10y:'10',us2y:'2',vix:'V',real:'R'}
@@ -16,6 +16,7 @@ function revealControl(el) {
 
 export function createDashboard({React,Sparkline,BitcoinIcon}) {
   const store=boardStore()
+  const {Times}=createObservationView(React)
 
   function Editor({initial,m,onSave,onCancel}) {
     const [draft,setDraft]=React.useState(initial)
@@ -107,7 +108,7 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
     </div>
   }
 
-  function Tile({id,s,pinned,go,now}) {
+  function Tile({id,s,pinned,go,status}) {
     const index=defaultCards.indexOf(id)
     const coin=id==='btc' || id==='eth'
     const name=coin ? tickers[id]+'/USD' : cardName(id)
@@ -118,17 +119,18 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
     if (!available(s)) return <div className="tile" data-asset={id}>{label}
       <strong>—</strong><span className="move" aria-hidden="true"/>
       <small className="delayed">快照暂缺 · 保留位置</small>
+      {s && <><small>{status.period} · {status.label}</small><Times record={status}/></>}
     </div>
-    const status=boardStatus(id,s,now)
     if (status.unverified) return <div className="tile" data-asset={id}>{label}
       <strong>—</strong><span className="move" aria-hidden="true"/>
       <small>{status.period}</small><small className="delayed">{status.label}</small>
+      <Times record={status}/>
     </div>
     const quote=coin && dailyQuote(s)
     const color=last(s)>last(s,1) ? '#46dbad' : last(s)<last(s,1) ? '#ff8292' : '#b1c2d3'
     const unit=s.unit==='%' ? '%' : Object.hasOwn(stocks,id) ? ' USD' : ''
-    const prior=s.points.at(-2)?.[0]
-    const delta=status.usable && s.points.length>1
+    const prior=status.from
+    const delta=status.usable
     const title=[s.source, s.asOf, s.delay].filter(Boolean).join(' · ')
     return <div className="tile">
       <button className="tileOpen" data-asset={id} onClick={()=>go('asset',id)} title={title}>
@@ -136,8 +138,8 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
         <strong>{fmt(last(s))}{unit}</strong>
         <span className="move">
           {delta ? <>
-            <span className="num" style={{color}}>{change(s)}</span>
-            <Sparkline color={color} values={s.points.slice(-32).map(p=>p[1])}/>
+            <span className="num" style={{color}}>{status.delta}</span>
+            <Sparkline color={color} values={status.points.slice(-32).map(p=>p[1])}/>
           </> : <span className="movePlaceholder" aria-hidden="true">—</span>}
         </span>
         <small className="observed">{status.period}{coin && ' UTC'}</small>
@@ -148,9 +150,9 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
           {coin ? <span>{quote.time}</span> : '来源与比较基准'}
         </summary>
         <small>{s.source || '来源待核实'} · {coin?'日线快照':s.frequency}</small>
-        <small>采集 {bjTime(s.retrievedAt)} 北京时间</small>
-        {!coin && s.asOf?.includes('T') && <small>报价 {bjTime(s.asOf)} 北京时间</small>}
-        <small>{!delta ? '暂无可比较的涨跌数据' : '较 '+prior+' 日线'}</small>
+        <Times record={status}/>
+        <small>{!delta ? '暂无可比较的涨跌数据 · '+(status.reason || status.label)
+          : '相邻观测 '+prior+' → '+status.date}</small>
         {!delta && prior && <small>上次观测 {prior}</small>}
         {s.delay && <small>{s.delay}</small>}
       </details>
@@ -164,7 +166,8 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
     const toggle=React.useRef(null)
     const {cards,pinned,days}=prefs.layout
     const first=cards.slice(0,6)
-    const missing=first.filter(id=>!available(m[id]) || m[id].points.length<2 || boardStatus(id,m[id],now).unverified)
+    const records=React.useMemo(()=>Object.fromEntries(cards.map(id=>[id,boardStatus(id,m[id],now)])),[cards,m,now])
+    const missing=first.filter(id=>records[id].points.length<2 || records[id].unverified)
     const standard=cards.join()===defaultCards.join()
     function close(next) {
       if (next) {
@@ -199,7 +202,7 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
                 前 {first.length} 项 · {ranges.get(days)}历史联动 ↗</button>)}
           </div>
           <div className={'marketCards'+(standard ? '' : ' customGrid')}>
-            {cards.map(id=><Tile key={id} id={id} s={m[id]} pinned={pinned.includes(id)} go={go} now={now}/>)}
+            {cards.map(id=><Tile key={id} id={id} s={m[id]} pinned={pinned.includes(id)} go={go} status={records[id]}/>)}
           </div>
         </>}
     </section>

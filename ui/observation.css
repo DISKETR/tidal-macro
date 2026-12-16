@@ -1,0 +1,12 @@
+.assetReading,.quoteProvenance,.trustNote { overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+.assetReading .quoteCondition { display:flex; flex-wrap:wrap; gap:3px 12px; font-size:14px; color:var(--mt) }
+.app .trustWarning,.app .trustNote { color:var(--attention) }
+.assetReading .big { display:block; margin:6px 0 }
+.assetReading p { margin:5px 0; line-height:1.5 }
+.observationTimes { display:block; color:var(--mt); line-height:1.6 }
+.quoteProvenance { margin-top:8px; font-size:14px; line-height:1.5 }
+.quoteProvenance span { display:block }
+.compare .quoteAudit { margin-top:4px; font-size:13px; color:var(--mt) }
+.quoteAudit summary,.assetReading .observationTimes { line-height:1.6 }
+.trustNote { font-size:13px; line-height:1.45; margin:4px 0 }
+.sectorSources li .quoteProvenance { flex-basis:100%; margin-top:2px }

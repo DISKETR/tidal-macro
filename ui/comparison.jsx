@@ -1,8 +1,10 @@
 import {createSectors} from './sectorView.jsx'
+import {comparisonInputs,comparisonNote} from './observation.js'
+import {createObservationView} from './observationView.jsx'
 import {detailAxes} from './chartWindow.js'
 import {revealFocus} from './focus.js'
 import {common, pct, fmt, signed, names, palette} from '../lib/research.ts'
-import {ranges, windows, visibleAssets, paired, rangeSuggestion, metricMode, removeAsset, throughDate} from './state.js'
+import {ranges, windows, visibleAssets, paired, rangeSuggestion, metricMode, removeAsset} from './state.js'
 
 const modes = {level:'当期净流量', diff:'一阶差分', ret:'收益率'}
 const standardize = (values) => {
@@ -12,10 +14,12 @@ const standardize = (values) => {
 }
 
 export function createComparison({React, Chart, ChartDialog, Source, CompareIcon}) {
-  function Correlation({series, pair, name, state, update}) {
+  const {Provenance}=createObservationView(React)
+  function Correlation({series, records, pair, name, state, update}) {
     const {window, lag} = state
     const result = React.useMemo(() => paired(series, pair, state), [series, pair.join(), state.days, window, lag])
     const {count, value, dates, rolling} = result
+    const note=comparisonNote(records,pair,dates)
     const points = rolling.filter(Number.isFinite)
     const small = count < 20
     const suggestion = React.useMemo(() => count < window && rangeSuggestion(series, pair, state),
@@ -30,6 +34,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
             : small ? ' · 小样本，结果易波动' : ' · 仅作区间描述'}
         </span>
       </div>
+      {note && <p className="trustNote">{note}</p>}
       <p className="desc">仅比较前两条可见序列，独立按这两项的共同观测日配对。
         {pair.map((key,i) => name(key) + '用' + modes[result.modes[i]]).join('，')}。
         {dates.length > 0 && <>观测区间 {dates[0]} 至 {dates.at(-1)}。</>}
@@ -82,15 +87,17 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     </details>
   }
 
-  function Regular({m:market, full, go, selection:state, update, backToBrief, query}) {
+  function Regular({m:market, now, full, go, selection:state, update, backToBrief, query}) {
     const [marks, setMarks] = React.useState(!!full)
     const [detail,setDetail]=React.useState(null)
     const activePeriod=React.useRef(null)
     const wasOpen=React.useRef(false)
     const {assets, hidden, days, through} = state
-    const series=React.useMemo(()=>throughDate(market,assets,through),[market,assets.join(),through])
+    const {series,records}=React.useMemo(()=>comparisonInputs(market,assets,now,through),
+      [market,assets.join(),now,through])
     const visible = visibleAssets(state)
     const {dates, values} = React.useMemo(() => common(visible.map(k=>series[k]), days), [series, days, visible.join()])
+    const note=comparisonNote(records,visible,dates)
     const mixed = visible.some(key => metricMode(key,series[key]) !== 'ret')
     const chart = values.map(row => mixed ? standardize(row) : row.map(v => +pct(row[0],v).toFixed(4)))
     // A background refresh may have removed the original dialog trigger.
@@ -120,7 +127,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           {backToBrief && query && <button className="textlink backToBrief" onClick={backToBrief}>回到研判 ↑</button>}
           {dates.length>=2 && <button className="expandChart" aria-haspopup="dialog" onClick={e=>{
             e.currentTarget.focus({preventScroll:true})
-            setDetail({...plotted,mixed,marks,raw:values})
+            setDetail({...plotted,mixed,marks,raw:values,note,batch:records[visible[0]].snapshotAt})
           }}>放大图表</button>}
           <div className="seg">
             {[...ranges].map(([n,label]) => (full || n <= 365 || days === n) &&
@@ -131,6 +138,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           <span>{mixed ? '区间标准分（σ）' : '区间累计涨跌幅'} · {dates.length} 个共同观测日</span>
           {dates.length>1 && <span>{dates[0]} 至 {dates.at(-1)} · {mixed?'全段标准化':'首日为基准'}</span>}
         </div>
+        {note && <p className="trustNote">{note}</p>}
         {through && <div className="wrap cutoff">
           <small>比较截止日 {through} · 只使用当日及以前的观测</small>
           <button className="textlink" onClick={()=>update({through:null})}>恢复最新</button>
@@ -175,9 +183,16 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
             : <button className="textlink" onClick={()=>go('cross')}>相关性分析 ↗</button>}
         </div>
         {dates.length>1 && <DailyReader data={plotted} mixed={mixed}/>}
-        {full && <details><summary>数据来源与频率</summary>{through && <small>下列时间为数据源最近更新，图表按上方截止日截取。</small>}{visible.map(key=><Source key={key} m={market} id={key}/>)}</details>}
+        <details className="quoteAudit">
+          <summary>数据来源与频率</summary>
+          <small>普通联动按共同观测日截取，未必是收盘；行业快照只用收盘序列。下列为各源末次标记，不代表图中每一点的采集时刻。</small>
+          {visible.map(key=><div key={key}>
+            <Provenance record={records[key]}/>
+            {market[key] && <Source m={market} id={key}/>}
+          </div>)}
+        </details>
       </section>
-      {full && (pair.length===2 ? <Correlation pair={pair} series={series} name={name} state={state} update={update}/>
+      {full && (pair.length===2 ? <Correlation pair={pair} series={series} records={records} name={name} state={state} update={update}/>
         : <p className="notice">至少显示两个指标才能计算相关性。</p>)}
     </>
   }

@@ -1,4 +1,5 @@
 import {sectorOptions} from './sectors.js'
+import {stocks} from './market.js'
 import {validDay} from './freshness.js'
 import {bj} from '../lib/events.ts'
 import {common, association} from '../lib/research.ts'
@@ -18,7 +19,8 @@ export function readRoute(hash) {
 }
 
 export function comparisonState(page, focus, query, series) {
-  const valid = key => Object.hasOwn(series, key) && series[key]?.points?.length > 0
+  // A missing stock must not implicitly remove one leg of a shared basket.
+  const valid = key => Object.hasOwn(stocks,key) || (Object.hasOwn(series, key) && series[key]?.points?.length > 0)
   const q = new URLSearchParams(query)
   const through = q.get('through')
   const span = Number(q.get('span'))

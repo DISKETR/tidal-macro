@@ -1,3 +1,4 @@
+import {cpiIdentity,cpiLabel,releaseDescription,storyAssets,storySelection} from './eventContext.js'
 import {revealFocus} from './focus.js'
 import {createSimilar} from './similar.jsx'
 import {bj} from '../lib/events.ts'
@@ -29,20 +30,57 @@ export function createReplay(api) {
     </select>
   }
 
-  // The generic scenario view has present-day context. Only route from it
-  // to a dedicated historical page, never merge those observations.
-  function GraphAudit({go}) {
-    const [id,setId]=React.useState('us22')
+  function useStoryCase(story) {
+    const restore=()=>storySelection(story,history.state?.storyCase)
+    const [value,setValue]=React.useState(restore)
+    const current=value.url===story?.url && value.origin===story?.id ? value : restore()
+    if (current!==value) setValue(current)
+    const change=patch=>{
+      const next=storySelection(story,{...current,...patch})
+      setValue(next)
+      try { history.replaceState({...history.state,storyCase:next},'') }
+      catch { /* Entry persistence can be unavailable in a local-file tab. */ }
+    }
+    return {story,asset:current.asset,assets:storyAssets,id:current.id,change}
+  }
+
+  // For a curated CPI article these controls belong to the story, not to
+  // the current generic scenario (which can be changed independently).
+  function GraphAudit({go,context}) {
+    const [sample,setSample]=React.useState('us22')
+    const origin=cpiIdentity(context?.story)
+    const id=context ? context.id : sample
     const event=cases.find(e=>e.id===id)
-    if (!event) return null
+    if (!event || (context && !origin)) return <p>该报道没有可核验的对应 CPI 案例。</p>
+    const switched=origin && origin.id!==id
     return <div className="historical">
       <h3>CPI 历史核验</h3>
+      <div aria-live="polite">
+        {switched && <p>原报道：{releaseDescription(origin)}</p>}
+        <p>{switched?'已切换对照案例':origin?'本篇报道':'历史示例'}：{releaseDescription(event)}</p>
+      </div>
       <div className="wrap">
-        <CaseSelect graph event={event} change={setId}/>
+        <CaseSelect graph event={event} change={context?next=>context.change({id:next}):setSample}/>
+        {switched && <button className="textlink" onClick={()=>context.change({id:origin.id})}>回到本篇事件</button>}
         <button className="primary" onClick={()=>go('graph','cpi:'+id)}>进入历史传导图 →</button>
         <button className="textlink" onClick={()=>go('replay',id)}>在历史 K 线上验证 →</button>
       </div>
     </div>
+  }
+
+  function CpiLesson({id}) {
+    const event=cases.find(e=>e.id===id)
+    const now=Date.now()
+    const prior=priorFacts(event,now)
+    const release=releaseFacts(event,now)
+    if (!release) return <>本课的 CPI 发布记录待核实。</>
+    return <>
+      {releaseDescription(event)}。前值 {prior.profile.prior}，实际 {release.result}。
+      <a href={event.url} target="_blank" rel="noreferrer">核对来源 · BLS 公告 ↗</a>
+      <br/>公布前一致预期 {prior.forecast || '未核实'}，不是 BLS 预测。
+      {prior.forecast && <a href={event.forecastUrl} target="_blank" rel="noreferrer">
+        {prior.profile.date} 调查 · {prior.profile.survey} ↗</a>}
+    </>
   }
 
   function Sources({links}) {
@@ -60,7 +98,7 @@ export function createReplay(api) {
     const {profile,forecast,aligned}=known
     if (!aligned || Date.parse(event.iso)>now) return <p>尚无可核实的历史时点。</p>
     return <div className="prior">
-      <div><b>{profile.measure}</b><p>{event.before}</p>
+      <div><b>{cpiLabel(event)}</b><p>{event.before}</p>
         <Sources links={[[ 'BLS 前值 '+profile.prior,profile.priorUrl ]]}/></div>
       <div><small>公布前一致预期 · {profile.date}</small>
         <strong>{forecast || '未核实'}</strong>
@@ -231,5 +269,5 @@ export function createReplay(api) {
       <button className="textlink" onClick={()=>go('calendar')}>返回日历</button></section>
     return <Case {...props} key={event.id} event={event} graph/>
   }
-  return {Replay,Graph,GraphAudit}
+  return {Replay,Graph,GraphAudit,CpiLesson,useStoryCase}
 }

@@ -206,6 +206,11 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .agenda .row .wide { min-width:125px }
 .agenda .stars { white-space:normal }
 .agenda .num { margin-left:auto }
+.agenda [role=timer] { display:block; font-variant-numeric:tabular-nums }
+.agenda .scheduleDetail { padding:12px; border-radius:8px; margin-top:8px; background:var(--panel); overflow-wrap:anywhere }
+.agenda .scheduleDetail h3 { margin:0 0 4px }
+.agenda .scheduleDetail .textlink { min-height:44px; white-space:normal; text-align:left }
+.agenda .scheduleDetail .wrap small { width:100% }
 @media (max-width:920px){
   .marketCards { grid-template-columns:repeat(3,minmax(0,1fr)) }
 }

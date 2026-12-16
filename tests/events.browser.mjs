@@ -1,0 +1,302 @@
+// Standalone browser regression: node --experimental-strip-types tests/events.browser.mjs
+// Optional TIDAL_SNAPSHOT=<full SHA fetched from mac-snapshots>, --webkit.
+// Use only the test copy of public/. The real collector and deployment are not run.
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {chromium,webkit} from 'playwright'
+import {site} from './site.mjs'
+import {events,bj,cpiProfiles} from '../lib/events.ts'
+
+const {root,read,clock,cleanup}=site(process.env.TIDAL_SNAPSHOT)
+const calendar=read('calendar').items
+// For the audit fixture use the Dec 16 morning clock. For a newer same-day
+// snapshot its acquisition must also be earlier than the viewing clock.
+const at=Math.max(Date.parse('2026-12-16T03:00:00Z'),clock+300000)
+const all=[...events,...calendar]
+const upcoming=all.filter(e=>Date.parse(e.iso)>at)
+const past=all.filter(e=>Date.parse(e.iso)<=at)
+const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+const prefix='/tidal-macro/'
+const beaCalendar='https://www.bea.gov/news/schedule'
+const nyYear=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric'})
+function expectedSchedule(e,clock=at) {
+  if (e.source!=='BEA' || e.url!==beaCalendar || Date.parse(e.iso)<=clock) return e.url
+  const delta=Number(nyYear.format(new Date(e.iso)))-Number(nyYear.format(clock))
+  return delta===1?beaCalendar+'/next-year':beaCalendar
+}
+const server=http.createServer((req,res)=>{
+  const path=req.url.slice(prefix.length) || 'index.html'
+  if (!req.url.startsWith(prefix) || !/^(index\.html|store\/(market|news|calendar|version|report)\.json)$/.test(path))
+    return res.writeHead(404).end()
+  res.setHeader('Content-Type',path==='index.html'?'text/html; charset=utf-8':'application/json')
+  res.end(readFileSync(join(root,'public',path)))
+})
+
+async function run(browser,base,width) {
+  const phone=width===390
+  const page=await browser.newPage({viewport:{width,height:phone?844:936},isMobile:phone,hasTouch:phone})
+  page.setDefaultTimeout(20000)
+  const errors=[]
+  page.on('pageerror',error=>errors.push(error.message))
+  await page.route('https://**/*',r=>r.abort())
+  await page.clock.setFixedTime(new Date(at))
+  const click=control=>phone?control.tap():control.click()
+  const button=name=>page.getByRole('button',{name})
+  const nav=async name=>{
+    if (phone) await click(button('打开菜单'))
+    await click(page.locator('nav:visible').getByRole('button',{name}))
+  }
+  const route=async dest=>{
+    await page.waitForURL(base+'#'+dest+query)
+    assert.equal(page.url(),base+'#'+dest+query)
+  }
+  const fits=async()=>{
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'page has horizontal overflow')
+  }
+  const focus=async locator=>{
+    const state=await locator.evaluate(el=>{
+      const box=el.getBoundingClientRect()
+      return {active:el===document.activeElement,visible:box.top>=document.querySelector('header.top').getBoundingClientRect().bottom-1 &&
+        box.bottom<=innerHeight+1 && el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2))}
+    })
+    assert.deepEqual(state,{active:true,visible:true},String(locator))
+  }
+  const row=id=>page.locator('.agenda [data-event="'+id+'"]')
+  const target=async e=>{
+    await route('calendar/'+e.id)
+    const current=row(e.id)
+    await current.locator('.scheduleDetail').waitFor()
+    assert.equal(await current.getAttribute('aria-current'),'true')
+    assert.equal(await current.locator('.scheduleDetail h3').innerText(),e.title)
+    assert((await current.locator('.scheduleDetail').innerText()).includes(bj(e.iso)))
+    const source=current.locator('a').first()
+    assert.equal(await source.getAttribute('href'),expectedSchedule(e))
+    assert.equal(await source.getAttribute('target'),'_blank')
+    if(e.source==='BEA') assert.match(await source.innerText(),new RegExp('BEA '+nyYear.format(new Date(e.iso))+' 年发布日程'))
+    await focus(current.locator('.wide'))
+    await fits()
+  }
+  try {
+    await page.goto(base+'#home'+query)
+    await page.locator('.nextEvent button').first().waitFor()
+    await page.evaluate(()=>document.fonts.ready)
+    const lead=await page.locator('.nextEvent button').evaluateAll(els=>els.map(el=>el.id))
+    assert.equal(lead.length,3)
+    const compact=await page.locator('.agenda article button').evaluateAll(els=>els.map(el=>el.id))
+    assert.equal(compact.length,6)
+    for(const id of [...lead,...compact]) {
+      const trigger=page.locator('#'+id)
+      const e=all.find(item=>item.id===id.slice(id.indexOf('-')+1))
+      assert(e)
+      if (id===lead[0] && !phone) await trigger.press('Enter')
+      else await click(trigger)
+      await target(e)
+      await page.goBack()
+      await route('home')
+      await trigger.waitFor()
+      await focus(trigger)
+    }
+    console.log(width,'E03: 3 home releases and 6 compact calendar triggers, with keyboard/Back')
+
+    await nav('交易学习')
+    const fact=page.locator('.lr-copy .lr-block').first()
+    assert.match(await fact.innerText(),/2022-09-13.*2022-08.*整体同比.*未季调.*8.3%/)
+    assert.equal(await fact.locator('a').first().getAttribute('href'),'https://www.bls.gov/news.release/archives/cpi_09132022.htm')
+    assert.equal(await fact.locator('a').last().getAttribute('href'),cpiProfiles.us22.surveyUrl)
+    await fits()
+    await click(button('拆解 CPI 传导图'))
+    await route('graph/cpi%3Aus22')
+    await page.locator('.caseHeader').waitFor()
+    assert.equal(await page.getByLabel('核验 CPI 事件').inputValue(),'us22')
+    console.log(width,'E01: original release, prior survey, graph')
+
+    const choice=page.getByLabel('核验 CPI 事件')
+    const asset=page.getByLabel('相关资产',{exact:true})
+    for (const e of events.filter(e=>Object.hasOwn(cpiProfiles,e.id))) {
+      await nav('财经新闻')
+      await click(page.locator('.newsline').filter({hasText:e.title}).first())
+      const story='story/'+encodeURIComponent(e.url)
+      await route(story)
+      assert.equal(await choice.inputValue(),e.id)
+      assert.equal(await asset.inputValue(),'btc')
+      const verify=async (name,graph,id)=>{
+        await click(button(name))
+        await route(graph?'graph/cpi%3A'+id:'replay/'+id)
+        await page.locator('.caseHeader').waitFor()
+        assert.equal(await page.getByLabel(graph?'核验 CPI 事件':'选择历史事件').inputValue(),id)
+        assert((await page.locator('.prior').innerText()).includes(cpiProfiles[id].measure))
+        await page.goBack()
+        await route(story)
+        await asset.waitFor()
+      }
+      await verify('事件复盘',false,e.id)
+      await verify('在历史 K 线上验证',false,e.id)
+      await verify('进入历史传导图',true,e.id)
+      if (e.id==='cpi26') {
+        const caption=page.locator('main .viewport').getByRole('link',{name:/IMF 当日报告第 2 页/})
+        assert.match(await caption.getAttribute('href'),/GMM%20November%2010%2C%202026\.pdf#page=2$/)
+        assert.match(await caption.locator('xpath=..').innerText(),/市场定价.*80%.*98%.*不是 IMF 的加息预测/)
+        assert.match(await page.locator('main .viewport').getByText(/核心 CPI 季调环比上涨 0.3%/).innerText(),
+          /转引的 Bloomberg 核心月率共识 0.2%/)
+        await choice.selectOption('nov26')
+        await asset.selectOption('gold')
+        const labels=await page.locator('.historical').innerText()
+        assert.match(labels,/原报道：2026-11-10.*2026-10.*整体环比/)
+        assert.match(labels,/已切换对照案例：2026-12-10.*2026-11.*整体环比/)
+        await verify('进入历史传导图',true,'nov26')
+        assert.equal(await choice.inputValue(),'nov26')
+        assert.equal(await asset.inputValue(),'gold')
+        await page.reload()
+        assert.equal(await choice.inputValue(),'nov26')
+        assert.equal(await asset.inputValue(),'gold')
+        await verify('在历史 K 线上验证',false,'nov26')
+        // An older or partial snapshot may omit an asset independently
+        // of the story. A failed section must not replace the history entry.
+        const original=read('market')
+        let variant='missing'
+        let readCount=0
+        const marketRoute=async r=>{
+          const next=structuredClone(original)
+          next.asOf=new Date(at-(200-readCount++)*1000).toISOString()
+          if (variant==='missing') delete next.series.gold
+          else if (variant==='unpopulated') delete next.series.gold.points
+          else if (variant==='empty') next.series.gold.points=[]
+          else if (variant==='sparse') next.series.gold.points=next.series.gold.points
+            .filter(([date],index,all)=>date==='2026-11-10' || index===0 || index===all.length-1)
+          await r.fulfill({json:next})
+        }
+        await page.route('**/store/market.json*',marketRoute)
+        const status=page.locator('.storyMarket').getByRole('status')
+        const snapshotState=page.locator('.storyMarket').getByText(/当前来源快照状态/)
+        const missing=status.filter({hasText:/黄金.*缺少该事件附近可核实的日线/})
+        await page.reload()
+        await missing.waitFor()
+        const checkSelection=async ()=>{
+          assert.equal(await choice.inputValue(),'nov26')
+          assert.equal(await asset.inputValue(),'gold')
+          assert.match(await status.innerText(),/UTC 日期 2026-11-10/)
+        }
+        await checkSelection()
+        assert.match(await snapshotState.innerText(),/快照暂缺/)
+        await click(button('进入历史传导图'))
+        await page.locator('.caseHeader').waitFor()
+        assert.equal(await page.getByLabel('核验 CPI 事件').inputValue(),'nov26')
+        await page.goBack()
+        await missing.waitFor()
+        await checkSelection()
+        for (const test of ['recover','unpopulated','recover','empty','recover','sparse','recover']) {
+          variant=test
+          const response=page.waitForResponse(r=>r.url().includes('/store/market.json'))
+          await click(button('同步缓存'))
+          await response
+          if (test==='recover') {
+            await page.locator('.storyMarket [data-story-plot]').waitFor()
+          } else if (test==='sparse') {
+            await status.filter({hasText:/仅 1 个邻近观测.*2026-11-10.*不连线/}).waitFor()
+            assert.equal(await page.locator('.storyMarket [data-story-plot]').count(),0)
+          } else {
+            await missing.waitFor()
+            assert.match(await snapshotState.innerText(),/缺测/)
+          }
+          await checkSelection()
+        }
+        await page.unroute('**/store/market.json*',marketRoute)
+        await click(button('回到本篇事件'))
+        assert.equal(await choice.inputValue(),'cpi26')
+        await fits()
+      }
+    }
+    console.log(width,'E02: 3 × 3 CPI entry points, alternate case/asset, reload and Back')
+
+    await nav('经济日历')
+    await page.locator('.agenda .seg').waitFor()
+    const select=page.getByLabel('练习指标')
+    const keys=await select.locator('option').evaluateAll(els=>els.map(e=>e.value))
+    assert.equal(keys.length,10)
+    for(const key of keys) {
+      await select.selectOption(key)
+      assert.equal(await page.getByLabel('实际公布').inputValue(),'')
+      await page.getByLabel('前值（可选）').fill('3.5')
+      await page.getByLabel('事前共识').fill('3.1')
+      const results=[]
+      for(const [input,direction] of [['3.3','高于预期'],['3.1','符合预期'],['2.9','低于预期']]) {
+        await page.getByLabel('实际公布').fill(input)
+        const box=page.locator('.practiceResult')
+        assert((await box.locator('b').innerText()).includes(direction))
+        const note=await box.locator('p').last().innerText()
+        assert.equal(note.includes('撤销条件'),input!=='3.1')
+        results.push(note)
+        if (key==='cpi' && input==='2.9') assert.match(await box.innerText(),/-0\.60 个百分点.*-0\.20 个百分点/)
+      }
+      assert.equal(new Set(results).size,3)
+      await fits()
+    }
+    console.log(width,'E05: 10 × 3 direction-specific results')
+
+    const filter=page.getByLabel('重要程度')
+    await click(row('xm').locator('.wide'))
+    await target(all.find(e=>e.id==='xm'))
+    await filter.selectOption('5')
+    await click(button('恢复并定位'))
+    await focus(row('xm').locator('.wide'))
+    await page.reload()
+    await target(all.find(e=>e.id==='xm'))
+    await click(row('xm').locator('.scheduleDetail button').first())
+    await route('graph/ppi')
+    await page.goBack()
+    await target(all.find(e=>e.id==='xm'))
+    await page.goBack()
+    await route('calendar')
+    assert.equal(await page.locator('.agenda article').count(),upcoming.length)
+    for (const selector of ['.wide','.num']) {
+      for(const e of upcoming) {
+        await click(row(e.id).locator(selector))
+        await target(e)
+        assert.match(await row(e.id).innerText(),/尚未公布/)
+        assert.equal(await row(e.id).locator('[role=timer]').count(),1)
+      }
+    }
+    await click(button('历史回放'))
+    assert.equal(await page.locator('.agenda article').count(),past.length)
+    await click(row('ppi12').locator('.num'))
+    await target(all.find(e=>e.id==='ppi12'))
+    assert.match(await row('ppi12').locator('.scheduleDetail a').getAttribute('href'),/ppi_12152026.htm$/)
+    // The next BEA lead crosses into the following publication year although
+    // the headline's reference quarter can still belong to December's year.
+    await page.goto('about:blank')
+    const dec24=new Date('2026-12-24T15:00:00Z')
+    await page.clock.setFixedTime(dec24)
+    await page.goto(base+'#home'+query)
+    const beaLead=page.locator('.nextEvent .head a')
+    await beaLead.waitFor()
+    assert.equal(await beaLead.getAttribute('href'),beaCalendar+'/next-year')
+    assert.match(await beaLead.innerText(),/BEA 2027 年发布日程/)
+    const switchYear=page.locator('.nextEvent .eventLink')
+    await click(switchYear)
+    await page.locator('.agenda article[aria-current=true] .scheduleDetail').waitFor()
+    await page.goBack()
+    await route('home')
+    await focus(switchYear)
+    assert.deepEqual(errors,[])
+    console.log(width,'E04:',upcoming.length,'titles + countdowns, filter recovery, analogy, PPI archive')
+  } finally {
+    await page.close()
+  }
+}
+
+let browser
+try {
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  const url='http://127.0.0.1:'+server.address().port+prefix
+  browser=process.argv.includes('--webkit')
+    ? await webkit.launch({executablePath:process.env.WEBKIT_PATH || undefined})
+    : await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
+  console.log(browser.browserType().name(),browser.version())
+  for (const width of [1440,390]) await run(browser,url,width)
+} finally {
+  if (browser) await browser.close()
+  server.close()
+  cleanup()
+}

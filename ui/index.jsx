@@ -13,6 +13,8 @@ import {createRouter, replayAxis} from './state.js'
 import {createDialogs} from './dialogs.jsx'
 import {createComparison} from './comparison.jsx'
 import {createCalendar} from './calendar.jsx'
+import {pricingContext} from './eventContext.js'
+import {createStoryMarket} from './storyMarket.jsx'
 import {createReplay} from './replay.jsx'
 export {events} from '../lib/events.ts'
 
@@ -113,6 +115,7 @@ export function createViews(api) {
   const {Search,ChartDialog,Modal} = createDialogs(api)
   const Comparison = createComparison({...api,ChartDialog})
   const Calendar = createCalendar(api)
+  const StoryMarket = createStoryMarket(api)
   const Home=createHome({...api,Comparison,Calendar})
   const Navigation=createNavigation({...api,Modal})
   const evidence=createEvidence(api)
@@ -149,6 +152,6 @@ export function createViews(api) {
     </section>
   }
 
-  return {Search, Navigation, Home, useMarketSeries, useRoute, Comparison, Calendar, Headline,
+  return {Search, Navigation, Home, useMarketSeries, useRoute, Comparison, Calendar, Headline, StoryMarket, pricingContext,
     ...createStudy(React),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

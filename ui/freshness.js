@@ -7,8 +7,21 @@ const ny = new Intl.DateTimeFormat('en-US',{
   timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23',
 })
 export const utcDate = time => new Date(time).toISOString().slice(0,10)
-export const validDay = date => /^\d{4}-\d\d-\d\d$/.test(date) &&
-  Number.isFinite(Date.parse(date)) && utcDate(Date.parse(date)) === date
+// The same UTC dates recur across charts and cards. Reuse only the
+// round-tripped day, never the quote, its session or the viewing clock.
+const dayTimes=new Map()
+export function dayTime(date) {
+  if (typeof date!=='string') return NaN
+  const hit=dayTimes.get(date)
+  if (hit!==undefined) return hit
+  if (!/^\d{4}-\d\d-\d\d$/.test(date)) return NaN
+  const time=Date.parse(date)
+  if (!Number.isFinite(time) || utcDate(time)!==date) return NaN
+  if (dayTimes.size>=4096) dayTimes.clear()
+  dayTimes.set(date,time)
+  return time
+}
+export const validDay = date => Number.isFinite(dayTime(date))
 export const weekday = date => ![0,6].includes(new Date(date).getUTCDay())
 export function previousWeekday(date) {
   let cursor = Date.parse(date)

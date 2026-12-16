@@ -16,25 +16,39 @@ function firstAfter(groups,offset) {
   }
 }
 
-function watchMoreInput(doc) {
+function watchMoreInput(doc,dialog,trigger) {
   const events=['pointerdown','touchstart','keydown','wheel','input']
   let moved=false
-  const cancel=()=>{moved=true}
+  const cancel=event=>{
+    // A held Enter is suppressed on the controls, not a fresh focus choice.
+    if (event?.type!=='keydown' || event.key!=='Enter' || !event.repeat) moved=true
+  }
+  const focus=event=>{
+    // Losing the old button may naturally leave BODY or the dialog active.
+    if (![doc.body,dialog,trigger].includes(event.target)) cancel()
+  }
   for (const event of events) doc.addEventListener(event,cancel,{capture:true,passive:true})
+  doc.addEventListener('focusin',focus,true)
   return {get moved(){return moved},stop(){
     for (const event of events) doc.removeEventListener(event,cancel,true)
+    doc.removeEventListener('focusin',focus,true)
   }}
 }
 
-function focusNewResult(box,request) {
+function focusNewResult(box,request,hasMore) {
   const doc=box.ownerDocument
   const dialog=box.closest('dialog')
-  const row=box.querySelectorAll('button[data-search-target]')[request.offset]
-  if (!dialog?.open || dialog!==request.dialog || row?.dataset.searchTarget!==request.target ||
-      request.guard.moved || ![request.owner,request.trigger,dialog,doc.body].includes(doc.activeElement)) return
+  if (!dialog?.open || dialog!==request.dialog || request.guard.moved ||
+      ![request.owner,request.trigger,dialog,doc.body].includes(doc.activeElement)) return
 
-  row.focus({preventScroll:true})
-  if (doc.activeElement!==row) return
+  const row=box.querySelectorAll('button[data-search-target]')[request.offset]
+  const exact=row?.dataset.searchTarget===request.target
+  // A live reorder does not license focusing a different result. Preserve
+  // the expansion, but land on a safe control if the original slot changed.
+  const useInput=!exact && (!hasMore || !request.trigger.isConnected)
+  const target=exact ? row : useInput ? box.querySelector('input') : request.trigger
+  target?.focus({preventScroll:true})
+  if (!target || useInput || doc.activeElement!==target) return
   const bounds=dialog.getBoundingClientRect()
   const start=bounds.top+dialog.clientTop
   const toolbar=box.querySelector('.row')
@@ -42,7 +56,7 @@ function focusNewResult(box,request) {
   const visualTop=visual?.offsetTop ?? 0
   const top=Math.max(start,toolbar?.getBoundingClientRect().bottom ?? start,visualTop)+4
   const bottom=Math.min(start+dialog.clientHeight,visualTop+(visual?.height ?? doc.defaultView.innerHeight))-4
-  const result=row.getBoundingClientRect()
+  const result=target.getBoundingClientRect()
   if (bottom<=top) return
   // Move only the dialog, not the page or its original search trigger.
   const dy=result.top<top ? result.top-top : Math.max(0,result.bottom-bottom)
@@ -144,16 +158,18 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
       cancelMore()
       const next={query,limit:limit+30}, doc=trigger.ownerDocument
       pendingMore.current={next,offset:limit,target:searchTarget(item),trigger,dialog,
-        owner:doc.activeElement,guard:watchMoreInput(doc)}
+        owner:doc.activeElement,guard:watchMoreInput(doc,dialog,trigger)}
       setMore(next)
     }
     React.useLayoutEffect(()=>cancelMore,[])
     React.useLayoutEffect(()=>{
+      // Pagination belongs to one uninterrupted query, not a cache of terms.
+      if (more && more.query!==query) {cancelMore();setMore(null);return}
       const request=pendingMore.current
       if (!request) return
       if (request.next.query!==query) {cancelMore();return}
       if (request.next!==more) return
-      try {if (box.current) focusNewResult(box.current,request)}
+      try {if (box.current) focusNewResult(box.current,request,count>limit)}
       finally {cancelMore()}
     },[more,query])
     const pick=item=>{

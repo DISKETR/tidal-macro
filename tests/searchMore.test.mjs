@@ -19,7 +19,10 @@ function fixture(total) {
 
 function setup(results,query='') {
   const hooks=[], callbacks=[], listeners=new Map(), selected=[], positions=[]
-  const body={}, input={}
+  const body={}, input={focus(options){
+    assert.equal(options.preventScroll,true)
+    doc.activeElement=this
+  }}
   let index=0, props={results,query,setQuery(){},choose:(...which)=>selected.push(which),close(){}}
   const React={
     Fragment:Symbol('fragment'),
@@ -40,12 +43,18 @@ function setup(results,query='') {
     removeEventListener(event,callback){assert.equal(listeners.get(event),callback);listeners.delete(event)}}
   const dialog={open:true,clientHeight:450,clientTop:0,scrollTop:0,getBoundingClientRect:()=>({top:60}),
     scrollBy({top}){this.scrollTop+=top;positions.push(top)}}
-  const trigger={ownerDocument:doc,closest:()=>dialog}
+  const trigger={ownerDocument:doc,closest:()=>dialog,
+    get isConnected(){return Boolean(more)},
+    focus(options){assert.equal(options.preventScroll,true);doc.activeElement=this},
+    getBoundingClientRect(){
+      const top=190+rows.length*44-dialog.scrollTop
+      return {top,bottom:top+44}
+    }}
   const toolbar={getBoundingClientRect:()=>({bottom:121})}
   const {Search}=createDialogs({React})
   const walk=n=>Array.isArray(n)?n.flatMap(walk):(!n || typeof n!=='object')?[]:[n,...walk(n.props.children)]
   const nodes=new Map()
-  let rows=[], more, box
+  let rows=[], more, box, textbox
   function render(change={}) {
     props={...props,...change}
     index=0
@@ -53,6 +62,7 @@ function setup(results,query='') {
     const buttons=view.filter(n=>n.props['data-search-target'])
     const container=view.find(n=>n.props.className==='panel searchBox')
     more=view.find(n=>n.props.children[0]==='显示更多结果')
+    textbox=view.find(n=>n.type==='input')
     if (!more && doc.activeElement===trigger) doc.activeElement=body
     rows=buttons.map((button,i)=>{
       const key=button.props['data-search-target']
@@ -67,7 +77,8 @@ function setup(results,query='') {
       dom.button=button
       return dom
     })
-    box={ownerDocument:doc,closest:()=>dialog,querySelector:()=>toolbar,querySelectorAll:()=>rows}
+    box={ownerDocument:doc,closest:()=>dialog,querySelector:selector=>selector==='input' ? input : toolbar,
+      querySelectorAll:()=>rows}
     if (container.props.ref) container.props.ref.current=box
     for(const callback of callbacks.splice(0))callback()
   }
@@ -80,7 +91,12 @@ function setup(results,query='') {
       doc.activeElement=trigger
       more.props.onClick({currentTarget:trigger})
     },
-    event:event=>listeners.get(event)?.(),
+    event:(event,detail)=>listeners.get(event)?.(detail),
+    inputRepeat(){
+      let prevented=false
+      textbox.props.onKeyDown({key:'Enter',repeat:true,nativeEvent:{},preventDefault(){prevented=true},stopPropagation(){}})
+      return prevented
+    },
     unmount(){for(const hook of hooks) hook.clean?.()},
     fullyVisible(row){
       const box=row.getBoundingClientRect()
@@ -119,7 +135,7 @@ test('S01: actual Search focus goes to the first new result in each batch, inclu
   }
 })
 
-test('S01: unrelated focus, input, stale rows and asynchronous market data never move focus',()=>{
+test('S01: unrelated focus, input and asynchronous market data do not steal focus',()=>{
   const untouched=setup(fixture(59))
   untouched.doc.activeElement=untouched.input
   untouched.render({results:fixture(342)})
@@ -150,7 +166,7 @@ test('S01: unrelated focus, input, stale rows and asynchronous market data never
   const newer=fixture(59)
   newer[0].matches.reverse()
   reordered.render({results:newer})
-  assert.equal(reordered.doc.activeElement,reordered.body,'new ranking cannot select a different result')
+  assert.equal(reordered.doc.activeElement,reordered.input,'new ranking uses the query instead of BODY or a wrong result')
   assert.equal(reordered.positions.length,0)
 
   const changed=setup(fixture(59),'CoinDesk')
@@ -167,4 +183,60 @@ test('S01: unrelated focus, input, stale rows and asynchronous market data never
   closed.unmount()
   assert.equal(closed.listeners.size,0)
   assert.equal(closed.positions.length,0)
+})
+
+
+test('S01: returning to a previously expanded query starts its first page again',()=>{
+  const view=setup(fixture(59),'CoinDesk')
+  view.expand()
+  view.render()
+  assert.equal(view.rows().length,59)
+  assert.equal(view.more(),undefined)
+  view.doc.activeElement=view.input
+  view.render({query:'BEA',results:fixture(43)})
+  assert.equal(view.rows().length,30)
+  view.render({query:'CoinDesk',results:fixture(59)})
+  assert.equal(view.rows().length,30,'CoinDesk must not reuse the previous 59-row state')
+  assert(view.more())
+  assert.equal(view.doc.activeElement,view.input)
+  assert.equal(view.selected.length,0)
+  assert(view.inputRepeat(),'held Enter never navigates through the query fallback')
+  assert.equal(view.selected.length,0)
+})
+
+test('S01: a live insertion at 29 recovers the safe control, not a changed result',()=>{
+  const insert=total=>{
+    const newer=fixture(total)
+    newer[0].matches.splice(29,0,{page:'story',id:'late-verified',label:'story',name:'new live release'})
+    return newer
+  }
+  for(const total of [59,90]){
+    const view=setup(fixture(total),'CoinDesk')
+    view.expand()
+    view.event('keydown',{type:'keydown',key:'Enter',repeat:true})
+    view.render({results:insert(total)})
+    assert.equal(view.rows().length,60,'requested pagination is preserved')
+    assert.equal(view.rows()[30].dataset.searchTarget,'story/test-29','the promised result is no longer at offset 30')
+    assert.equal(view.doc.activeElement,total===59 ? view.input : view.trigger,
+      total===59 ? 'end of results uses the query' : 'nonterminal expansion retains the existing More')
+    if(total===59) assert(view.inputRepeat())
+    else {
+      assert(view.fullyVisible(view.trigger))
+      let stopped=0
+      view.more().props.onKeyDown({key:'Enter',repeat:true,preventDefault(){stopped++}})
+      assert.equal(stopped,1)
+    }
+    assert.equal(view.selected.length,0)
+    assert.equal(view.listeners.size,0)
+  }
+
+  const reader=setup(fixture(90),'CoinDesk')
+  reader.expand()
+  const other=reader.rows()[12]
+  reader.event('focusin',{target:other})
+  reader.doc.activeElement=other
+  reader.render({results:insert(90)})
+  assert.equal(reader.doc.activeElement,other,'another intentional focus wins over fallback')
+  assert.equal(reader.positions.length,0)
+  assert.equal(reader.listeners.size,0)
 })

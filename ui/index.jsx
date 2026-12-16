@@ -167,5 +167,5 @@ export function createViews(api) {
   }
 
   return {Search, Navigation, Home, ReturnLink, ...createVisitControls(React), useMarketSeries, useRoute, Comparison, Calendar, Headline, StoryMarket, StoryRelease, storyRelease,
-    ...createStudy(React),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
+    ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

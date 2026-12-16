@@ -331,6 +331,12 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .casePage .interval, .casePage .actions { margin:14px 0 }
 .casePage .actions button { min-height:38px; margin:0 }
 .casePage .hypothesis { margin:16px 0 }
+.caseHeader .trainingGuide { display:block; margin-top:10px }
+.caseHeader .actions button:disabled { opacity:.65; cursor:not-allowed }
+.learning .lr-faq>button { flex-wrap:wrap; text-align:left; gap:6px 12px }
+.learning .lr-faq>button small { color:var(--lg) }
+.learning .lr-faq .lr-brief-actions button { min-height:44px; color:var(--lg) }
+.learning .lr-step>button:last-child { min-height:44px; text-align:left }
 .hypothesis fieldset { margin:0; border:0; padding:0 }
 .hypothesis legend { color:#c8d5e2; font-size:14px; padding:0 }
 .hypothesis label { display:inline-flex; align-items:center; padding-right:16px; min-height:36px; gap:4px }

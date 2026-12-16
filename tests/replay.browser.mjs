@@ -68,10 +68,20 @@ async function checkCpiAvailability(page,base) {
   await page.goto(base+'#graph/cpi:cpi26?span=5')
   const audit=page.locator('.audit')
   const row=i=>audit.locator('[data-node="'+i+'"]')
-  const reveal=page.getByRole('button',{name:'揭晓历史数据并逐项核验'})
+  const reveal=page.getByRole('button',{name:'仅查看 · 揭晓历史数据'})
   await reveal.waitFor()
   assert.equal(await audit.count(),0)
+  assert.equal(await page.locator('.conditional .seg [aria-pressed=true]').count(),0)
+  const train=page.getByRole('button',{name:'提交盲测并核验'})
+  assert.equal(await train.isDisabled(),true)
+  await page.getByRole('button',{name:'符合预期',exact:true}).tap()
+  await page.getByLabel('预判和失效条件').fill('公布值或与共识相同，同看美元、比特币再核对。')
+  await page.getByLabel('美元指数',{exact:true}).check()
+  assert.equal(await train.isDisabled(),true)
+  await page.getByLabel('BTC/USDT',{exact:true}).check()
+  assert.equal(await train.isEnabled(),true)
   await reveal.tap()
+  assert.match(await page.locator('.caseHeader .tag').innerText(),/未计入盲测/)
   await audit.waitFor()
   assert.match(await audit.locator('.assessment').innerText(),/2\/6 个节点有可比依据/)
   assert.match(await audit.textContent(),/2026-11-10T13:29Z → 2026-11-10T13:34Z/)
@@ -91,6 +101,151 @@ async function checkCpiAvailability(page,base) {
   await page.getByRole('button',{name:'隐藏后续行情'}).tap()
   await audit.waitFor({state:'detached'})
   assert.doesNotMatch(await page.locator('.casePage').innerText(),/目标分钟|09:30:01|73,991\.60/)
+}
+
+// Exercise both independent and explicitly linked visits of the exact
+// same event. Navigate through real controls rather than copying history.
+async function checkTrainingChains(browser,base,clock,width) {
+  const phone=width===390
+  const context=await browser.newContext({viewport:{width,height:phone?844:936},isMobile:phone,hasTouch:phone})
+  const errors=[]
+  try {
+    const page=await context.newPage()
+    page.on('pageerror',error=>errors.push(error.message))
+    page.setDefaultTimeout(12000)
+    await page.route('https://**/*',r=>r.abort())
+    await page.clock.setFixedTime(new Date(clock))
+    const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+    await page.goto(base+'#home'+query)
+    const click=target=>phone?target.tap():target.click()
+    const button=(name,root=page)=>root.getByRole('button',{name})
+    const nav=async title=>{
+      if (phone) await click(button('打开菜单'))
+      await click(button(title,page.locator('nav:visible')))
+    }
+    const area=page.locator('.casePage')
+    const tag=area.locator('.caseHeader .tag')
+    const replay=()=>page.getByLabel('选择历史事件')
+    const graph=()=>page.getByLabel('核验 CPI 事件')
+    const show=mode=>tag.filter({hasText:mode==='trained'?'已提交盲测':'仅查看 · 未计入盲测'}).waitFor()
+    const hidden=page=>page.locator('.casePage .caseHeader .tag').filter({hasText:'当时已知'})
+    const blind=async (on=page)=>{
+      await hidden(on).waitFor()
+      assert.equal(await on.locator('.casePage .outcome,.casePage .audit').count(),0)
+      assert.doesNotMatch(await on.locator('.casePage').innerText(),/8\.3%|21,913\.52/)
+    }
+    const entry=()=>page.evaluate(()=>({key:history.state?.tidalEntry,saved:history.state?.trainingReveal}))
+    const sameEntry=key=>page.waitForFunction(key=>history.state?.tidalEntry===key,key)
+    const notes=page.getByLabel('预判和失效条件')
+    const guidance='同时核对美元和 BTC；背离时先验证实际读数。'
+
+    await nav('历史复盘')
+    await replay().selectOption('us22')
+    assert.equal(await replay().inputValue(),'us22')
+    await blind()
+    await click(button('7 天',area))
+    await click(button('符合预期',area))
+    await notes.fill(guidance)
+    await area.getByLabel('美元指数',{exact:true}).check()
+    await area.getByLabel('BTC/USDT',{exact:true}).check()
+    await click(button('提交盲测并核验',area))
+    await show('trained')
+    const original=(await entry()).key
+    await click(button(/历史相似行情/,area))
+    await page.waitForURL(/#replay\/similar\?/)
+    const similar=(await entry()).key
+
+    await nav('财经新闻')
+    const news=(await entry()).key
+    const source=events.find(e=>e.id==='us22')
+    await click(page.locator('.newsline').filter({hasText:source.title}).first())
+    await page.getByRole('heading',{name:source.title,exact:true}).waitFor()
+    const story=(await entry()).key
+    await click(button(/事件复盘/))
+    await replay().waitFor()
+    assert.equal(await replay().inputValue(),'us22')
+    const independent=(await entry()).key
+    assert.notEqual(independent,original)
+    await blind()
+    assert.equal(await area.locator('.conditional .seg [aria-pressed=true]').count(),0)
+    await click(button(/仅查看 · 揭晓实际结果与行情/,area))
+    await show('browse')
+    await click(button('隐藏后续行情',area))
+    await blind()
+    const fresh=(await entry()).saved
+
+    for(const key of [story,news,similar]) {
+      await page.goBack()
+      await sameEntry(key)
+    }
+    await click(button(/返回事件回放/))
+    await sameEntry(original)
+    await show('trained')
+    assert.equal(await replay().inputValue(),'us22')
+    assert.equal(await button('7 天',area).getAttribute('aria-pressed'),'true')
+    assert.equal(await notes.inputValue(),guidance)
+    assert.equal(await area.locator('.audit .picked').count(),2)
+    const originalState=(await entry()).saved
+    assert.notEqual(originalState.chainId,fresh.chainId)
+    assert.equal(originalState.attempt,0)
+    assert.equal(fresh.attempt,1)
+
+    await click(button(/核对失效条件/,area))
+    await graph().waitFor()
+    assert.equal(await graph().inputValue(),'us22')
+    await show('trained')
+    const linked=await entry()
+    assert.equal(linked.saved.chainId,originalState.chainId)
+    assert.equal(linked.saved.attempt,originalState.attempt)
+
+    // A copied deep link in a new document has no answer despite browser-
+    // local notes being available in the same context.
+    const copy=await context.newPage()
+    await copy.route('https://**/*',r=>r.abort())
+    await copy.clock.setFixedTime(new Date(clock))
+    await copy.goto(page.url())
+    await blind(copy)
+    assert.equal(await copy.getByLabel('预判和失效条件').inputValue(),guidance)
+    assert.equal(await copy.evaluate(()=>history.state?.trainingReveal ?? null),null)
+    await copy.close()
+
+    await page.goBack()
+    await sameEntry(original)
+    await show('trained')
+    await page.goForward()
+    await sameEntry(linked.key)
+    await show('trained')
+    await click(button('隐藏后续行情',area))
+    await blind()
+    assert.equal(await area.locator('.conditional .seg [aria-pressed=true]').count(),0)
+    assert.equal(await area.locator('input:checked').count(),2)
+    await page.goBack()
+    await sameEntry(original)
+    await blind()
+    await page.goForward()
+    await sameEntry(linked.key)
+    await blind()
+
+    // Reverse direction: after redoing the graph, only its explicit
+    // same-case replay link inherits the new "browse" disclosure.
+    await click(button('仅查看 · 揭晓历史数据',area))
+    await show('browse')
+    await click(button(/在历史 K 线上验证/,area))
+    await replay().waitFor()
+    assert.equal(await replay().inputValue(),'us22')
+    await show('browse')
+    const reverse=(await entry()).saved
+    assert.equal(reverse.chainId,originalState.chainId)
+    assert.equal(reverse.attempt,originalState.attempt+1)
+    assert.equal(reverse.reveal.mode,'browse')
+    await page.reload()
+    await blind()
+    assert.deepEqual(errors,[])
+    console.log(width+'px OK · independent same-event practice, graph↔replay handoff, own-chain redo, native Back/Forward, share and reload')
+  } finally {
+    // Close both tabs even if one fails during setup or an assertion.
+    await context.close()
+  }
 }
 
 export async function checkReplayControls(browser,base,clock) {
@@ -123,7 +278,7 @@ export async function checkReplayControls(browser,base,clock) {
     const chart=page.getByRole('region',{name:'BTC/USDT 复盘 K 线'})
     const button=(name,scope=page)=>scope.getByRole('button',{name,exact:true})
     const tap=name=>button(name,chart).tap()
-    const reveal=button('揭晓实际结果与行情')
+    const reveal=button('仅查看 · 揭晓实际结果与行情')
     const hide=button('隐藏后续行情')
     const start=chart.getByRole('slider',{name:'起点'})
     const end=chart.getByRole('slider',{name:'终点'})
@@ -187,6 +342,8 @@ export async function checkReplayControls(browser,base,clock) {
     const url=base+'#replay/us22?span=5&hypothesis=lower'
     await page.goto(url)
     await blind()
+    assert.match(await chart.locator('.candleInfo').innerText(),/事件固定窗口 5 分钟/)
+    assert.match(await chart.locator('.candleReadout').innerText(),/可见区间.*20:11 至 20:30/)
     await tap('放大')
     await check(10,19,20)
     await open(false)
@@ -305,4 +462,5 @@ export async function checkReplayControls(browser,base,clock) {
   } finally {
     await page.close()
   }
+  for(const width of [1440,390]) await checkTrainingChains(browser,base,clock,width)
 }

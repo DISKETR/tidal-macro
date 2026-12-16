@@ -1,3 +1,4 @@
+import {createTrainingChains,fixedWindow,hypotheses,hypothesis,openTraining,selectedSignals,trainingReadiness} from './replayTraining.js'
 import {cpiIdentity,cpiLabel,releaseDescription,storyAssets,storySelection} from './eventContext.js'
 import {backTo,reportReturnOrigin,saveVisit,useEntryField,useEntryState,visitIdentity} from './visit.js'
 import {openAtTop} from './evidenceView.jsx'
@@ -23,6 +24,23 @@ export function createReplay(api) {
   const Candles=createReplayChart(api)
   const catalog=events.filter(e=>Object.hasOwn(replay,e.id)).reverse()
   const cases=catalog.filter(isCpiCase).reverse()
+  const documentId=globalThis.crypto?.randomUUID?.() || String(Date.now())+':'+Math.random()
+  const training=createTrainingChains(documentId)
+  const revealEntry=(chain,reveal)=>saveVisit({trainingReveal:training.capture(chain,reveal)})
+
+  function ReplayAnalogy({caseId,go}) {
+    const event=catalog.find(e=>e.id===caseId)
+    if (!event) return <small>没有可核实的历史类比。</small>
+    const title=event.id==='tariff' ? '关税消息与美股盘后观察' : event.title
+    return <div className="historical">
+      <button className="textlink" onClick={()=>go('replay',event.id)}>
+        查看 {bj(event.iso).slice(0,10)}「{title}」K 线 ↗
+      </button>
+      <p className="desc">历史类比 · 可查 BTC/USDT 现货在观察时点附近的分钟 K 线。
+        {event.id==='tariff' && '此处以盘后时点观察，不是消息首次发布时刻。'}
+        与当前情景或其中变量不是同一份证据，同向波动不能验证因果。</p>
+    </div>
+  }
 
   function CaseSelect({graph,event,change}) {
     return <select aria-label={graph?'核验 CPI 事件':'选择历史事件'} value={event.id}
@@ -117,7 +135,8 @@ export function createReplay(api) {
     return <section className="panel audit">
       <h2>传导路径核验 · 公布后 {windows[minutes]}</h2>
       <p className="assessment"><b>{supported}/{cards.length} 个节点有可比依据。</b>{summary} 价格同向变化不能证明因果，还需核对提前定价与同期消息。</p>
-      <small>除另注时区外均为北京时间。持平为待确认。口径与时段说明不代表已取得同窗行情。</small>
+      <small>除另注时区外均为北京时间。预测上行或下行时，持平不能确认方向；选择「符合预期」时，整体 CPI
+        预期差为零即命中，不预设其他资产方向。口径与时段说明不代表已取得同窗行情。</small>
       {target && <p>目标分钟（UTC）　{target.join(' → ')}<br/>
         <small>取截止前最后一个完整分钟的收盘读数，按该分钟的起始时刻标记。</small></p>}
       <ol>{cards.map(({name,expect,status,before,after,detail,span,links},i)=>
@@ -153,20 +172,20 @@ export function createReplay(api) {
         {Object.entries(windows).map(([n,label])=>{
           const {from,base,to}=marketWindow(event,record,+n,now,true)
           const move=pct(base?.value,to?.value)
+          const span=fixedWindow(event.iso,+n)
           return <div key={n} aria-current={minutes===+n?'true':undefined}>
-            <b>{label}</b><small>事件前</small>{signed(pct(from?.value,base?.value))}
-            <small>事件后</small><strong className={move>0?'pos':move<0?'neg':''}>
+            <b>{label}</b><small>事件前 · {span && bj(span.start)} → {span && bj(span.event)}</small>{signed(pct(from?.value,base?.value))}
+            <small>事件后 · {span && bj(span.event)} → {span && bj(span.end)}</small><strong className={move>0?'pos':move<0?'neg':''}>
               {Number.isFinite(move)?signed(move):'数据不足'}</strong>
           </div>
         })}
       </div>
-      <small>前后窗口等长。离事件越远，其他信息的影响可能越大。未结束或缺少端点的窗口不计算收益。</small>
+      <small>北京时间；固定窗口按各端点前最后一个完整分钟的收盘价计算，缩放上方图表不改变本表。前后窗口等长。离事件越远，其他信息的影响可能越大。未结束或缺少端点的窗口不计算收益。</small>
     </section>
   }
 
-  function Notes({event,graph,opened,signals,setSignals}) {
+  function Notes({event,graph,opened,signals,setSignals,text,setText}) {
     const note='hypo'+event.id, picks='signals:'+event.id
-    const [text,setText]=React.useState(()=>readNote(note))
     const [saved,setSaved]=React.useState(true)
     function save(key,value) {
       try { localStorage.setItem(key,value) } catch { setSaved(false) }
@@ -193,34 +212,66 @@ export function createReplay(api) {
   }
 
   function Case({event,graph,now,selection,update,go,calendar}) {
-    // A fresh replay is blind. Only the deliberate detour to similar
-    // markets captures the disclosure, separately from any notes or picks.
-    const [revealed,setRevealed]=React.useState(()=>history.state?.shownCase===event.id)
-    function similar() {
-      saveVisit({shownCase:opened ? event.id : null})
-      go('replay','similar',undefined,'replay:'+event.id)
-    }
-    function toggle() {
-      if (history.state?.shownCase) saveVisit({shownCase:null})
-      setRevealed(!opened)
-    }
-    const [signals,setSignals]=React.useState(()=>readNote('signals:'+event.id).split(',').filter(Boolean))
+    const saved=history.state?.trainingReveal
+    const [chain]=React.useState(()=>training.enter(event.id,saved))
+    const [local,setLocal]=React.useState({})
+    const [text,setText]=React.useState(()=>readNote('hypo'+event.id))
+    const [signals,setSignals]=React.useState(()=>selectedSignals(readNote('signals:'+event.id).split(',')))
     const cpi=isCpiCase(event)
     const record=replay[event.id]
     const minutes=selection.span || (cpi ? 5 : 240)
-    const lower=!!selection.lower
-    const opened=revealed && Date.parse(event.iso)<=now
+    const choice=hypothesis(selection.hypothesis) || (selection.lower?'lower':null)
+    const released=Date.parse(event.iso)<=now
+    const show=training.restore(chain,saved) || training.restore(chain,local.saved)
+    const opened=!!show && released
+    const readiness=cpi ? trainingReadiness(choice,text,signals) : null
     const disclosure=React.useRef(null)
-    // The event list can shift this button without firing another focus event.
+    const actionFocus=React.useRef(false)
     React.useLayoutEffect(()=>{
+      if (actionFocus.current) {
+        actionFocus.current=false
+        disclosure.current?.focus({preventScroll:true})
+      }
       if (disclosure.current===document.activeElement) revealFocus(disclosure.current)
     },[opened])
-    const audit=opened && cpi && cpiAudit(event,record,minutes,now,lower)
+    function showResult(mode) {
+      const reveal=openTraining(mode,choice,text,signals,released)
+      if (!reveal) return
+      actionFocus.current=true
+      // A reveal by itself does not propagate through arbitrary navigation.
+      // Only a deliberate same-event drill-down captures an entry.
+      setLocal({saved:training.capture(chain,reveal)})
+    }
+    function conceal() {
+      training.restart(chain)
+      revealEntry(chain,null)
+      actionFocus.current=true
+      setLocal({})
+      if (cpi) update({hypothesis:null,lower:false})
+    }
+    const audit=opened && cpi && cpiAudit(event,record,minutes,now,show.mode==='trained'?show.direction:null)
     const topic=event.id==='tariff'?'oi':['hike26','dec26'].includes(event.id)?'hike':event.topic
     const report=graph ? null : reportReturnOrigin(history.state?.tidalFrom)
     const graphId=id=>'cpi:'+id
-    const change=id=>go(graph?'graph':'replay',graph?graphId(id):id)
-    const next=()=>graph ? go('replay',event.id) : go('graph',cpi?graphId(event.id):topic)
+    const change=id=>go(graph?'graph':'replay',graph?graphId(id):id,{hypothesis:null,lower:false})
+    function similar() {
+      // Similarity keeps the exact originating visit, never a disclosure of
+      // its own. A different route to the same case starts a separate chain.
+      revealEntry(chain,opened?show:null)
+      go('replay','similar',undefined,'replay:'+event.id)
+    }
+    function next() {
+      if (!cpi) return go('graph',topic,{hypothesis:null,lower:false})
+      const target=graph?'replay':'graph', id=graph?event.id:graphId(event.id)
+      const path='#'+target+'/'+encodeURIComponent(id)
+      const from=location.hash
+      const reveal=opened?show:null
+      revealEntry(chain,reveal)
+      go(target,id,undefined,'case-next:'+event.id)
+      // Only this explicit same-case control shares the practice chain.
+      // The router does not copy this disclosure to independent entries.
+      if (from!==location.hash && location.hash.split('?')[0]===path) revealEntry(chain,reveal)
+    }
     return <div className={'casePage'+(graph?' historical graph':'')} onFocus={e=>revealFocus(e.target)}>
       <section className="panel caseHeader">
         <div className="row head">
@@ -230,7 +281,8 @@ export function createReplay(api) {
             onClick={similar}>历史相似行情 ↗</button>}
         </div>
         <div className="row">
-          <span className="tag">{opened?'已揭晓':'当时已知'}</span>
+          <span className="tag">{opened ? (cpi && show.mode==='trained'?'已提交盲测':cpi?'仅查看 · 未计入盲测':'已揭晓')
+            : '当时已知'}</span>
           <b>{eventTime(event)} 北京时间</b>
           {report ? <a className="textlink contextReturn" href={report} onClick={event=>{
             if (openAtTop(event) && backTo('report')) event.preventDefault()
@@ -239,12 +291,12 @@ export function createReplay(api) {
         <Prior event={event} now={now}/>
         {cpi && <div className="conditional">
           <div className="wrap"><b>待验证假设</b>
-            <div className="seg">{[false,true].map(flag=><button key={String(flag)}
-              aria-pressed={lower===flag} onClick={()=>update({lower:flag})}>
-              {flag?'低于预期':'高于预期'}</button>)}</div>
-            <small>假设由你选择，未按实际结果预选。</small>
+            <div className="seg">{Object.entries(hypotheses).map(([id,label])=><button key={id}
+              aria-pressed={choice===id} disabled={opened} onClick={()=>update({hypothesis:id,lower:id==='lower'})}>
+              {label}</button>)}</div>
+            <small>{choice ? '已选预判，不是公布结果。' : '未选择预判；不会根据历史结果预选。'}</small>
           </div>
-          {graph && <ol className="hypPath">{pathFor(lower).map(({name,expect},i)=>
+          {graph && <ol className="hypPath">{pathFor(audit ? (show.mode==='trained'?show.direction:null) : choice).map(({name,expect},i)=>
             <li key={name}><small>0{i+1} · {expect}</small><b>{name}</b>
               {audit && <button className={resultClass(audit.cards[i].status)}
                 aria-label={'查看'+name+'证据'} onClick={()=>{
@@ -259,17 +311,29 @@ export function createReplay(api) {
             <button key={n} aria-pressed={+n===minutes} onClick={()=>update({span:+n})}>{label}</button>)}</div>
         </div>
         {!graph && <Candles caseName={pickerTitle(event)} {...{event,record,minutes,now,revealed:opened,schedule:calendar}}/>}
-        <Notes {...{event,graph,opened,signals,setSignals}}/>
+        <Notes {...{event,graph,opened,signals,setSignals,text,setText}}/>
         <div className="wrap actions">
-          <button ref={disclosure} className="primary" disabled={!(Date.parse(event.iso)<=now)} aria-expanded={opened}
-            onClick={toggle}>{opened?'隐藏后续行情':graph?'揭晓历史数据并逐项核验':'揭晓实际结果与行情'}</button>
-          {(cpi || opened) && <button className="textlink" onClick={next}>
-            {graph?'在历史 K 线上验证 →':opened?'核对失效条件 →':'查看历史传导图 →'}</button>}
-          {graph && <button className="textlink" onClick={()=>go('graph',lower?'cool':'cpi')}>通用情景与反证 ↗</button>}
+          {opened ? <button ref={disclosure} className="primary" aria-expanded="true" onClick={conceal}>
+            隐藏后续行情</button> : <>
+            <button ref={disclosure} className="primary" disabled={!released} aria-expanded="false"
+              onClick={()=>showResult('browse')}>{cpi
+                ? graph?'仅查看 · 揭晓历史数据':'仅查看 · 揭晓实际结果与行情'
+                : '揭晓实际结果与行情'}</button>
+            {cpi && <button className="textlink" disabled={!released || !readiness.ready}
+              onClick={()=>showResult('trained')}>提交盲测并核验</button>}
+          </>}
+          {opened && cpi && <small>隐藏后续行情可重练；会清除本次预判方向，保留笔记与核验选项。</small>}
+          {(cpi || opened) && <button className="textlink" data-return={'case-next:'+event.id} onClick={next}>
+            {graph?'在历史 K 线上验证 →':cpi ? opened && show.mode==='trained'?'核对失效条件 →':'查看历史传导图 →':'查看通用情景 ↗'}</button>}
+          {!cpi && opened && <small>通用情景含当前市场读数，不是本次事件的历史证据。</small>}
+          {graph && <button className="textlink" onClick={()=>go('graph',choice==='lower'?'cool':'cpi',{hypothesis:null,lower:false})}>
+            通用情景与反证 ↗</button>}
         </div>
+        {cpi && !opened && <small className="trainingGuide" role="status">
+          {readiness.ready?'可提交盲测。仅查看不会核对你的预判。':'提交前还需：'+readiness.unmet.join('、')+'。可跳过并仅查看。'}</small>}
       </section>
       {opened && !graph && <Results {...{event,record,now,minutes}}/>}
-      {audit && <Audit audit={audit} minutes={minutes} signals={signals}/>}
+      {audit && <Audit audit={audit} minutes={minutes} signals={show.mode==='trained'?show.signals:[]}/>}
     </div>
   }
 
@@ -288,5 +352,5 @@ export function createReplay(api) {
       <button className="textlink" onClick={()=>go('calendar')}>返回日历</button></section>
     return <Case {...props} key={visitIdentity()+':'+event.id} event={event} graph/>
   }
-  return {Replay,Graph,GraphAudit,CpiLesson,useStoryCase}
+  return {Replay,Graph,GraphAudit,CpiLesson,ReplayAnalogy,useStoryCase}
 }

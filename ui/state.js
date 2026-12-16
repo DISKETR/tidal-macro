@@ -1,8 +1,9 @@
 import {mayRestore,pushVisit,rememberVisit,restoreVisit,saveVisit,syncVisit,useRestoreGuard,visitIdentity} from './visit.js'
+import {hypothesis} from './replayTraining.js'
 import {sectorOptions} from './sectors.js'
 import {isKnownMarketSeries,rememberMarketSeries} from './market.js'
 import {validDay} from './freshness.js'
-import {bj} from '../lib/events.ts'
+import {bj,cpiProfiles} from '../lib/events.ts'
 import {common, association} from '../lib/research.ts'
 
 export const ranges = new Map([[7,'7日'],[30,'1月'],[90,'3月'],[365,'1年'],[1095,'3年'],[1825,'5年']])
@@ -19,6 +20,18 @@ export function readRoute(hash) {
   }
 }
 
+function cpiCaseOn(page,focus) {
+  const id=page==='graph' && focus?.startsWith('cpi:') ? focus.slice(4)
+    : page==='replay' ? focus || 'cpi26' : ''
+  return Object.hasOwn(cpiProfiles,id) ? id : ''
+}
+
+export function carryHypothesis(page,focus,target,id) {
+  if (page===target) return false
+  const event=cpiCaseOn(page,focus)
+  return !!event && event===cpiCaseOn(target,id)
+}
+
 function basket(assets,hidden,valid,fallback) {
   const selected=unique(assets.filter(valid)).slice(0,6)
   const kept=selected.length ? selected : fallback
@@ -30,6 +43,7 @@ export function comparisonState(page, focus, query, series, observed) {
   // A batch can change observations but not a shared basket's identity.
   const valid=key=>isKnownMarketSeries(key,series,observed)
   const q = new URLSearchParams(query)
+  const selectedHypothesis=cpiCaseOn(page,focus) && hypothesis(q.get('hypothesis'))
   const through = q.get('through')
   const sectorDays=Number(q.get('sectorDays'))
   const node=Number(q.get('node'))
@@ -50,7 +64,7 @@ export function comparisonState(page, focus, query, series, observed) {
     ...(page==='replay' && focus==='similar' && q.get('mode')==='btc' ? {btcOnly:true} : {}),
     ...(page==='replay' && focus==='similar' && q.get('mode')==='relative' ? {relative:true} : {}),
     ...([5,60,240,1440,10080].includes(span) ? {span} : {}),
-    ...(q.get('hypothesis')==='lower' ? {lower:true} : {}),
+    ...(selectedHypothesis ? {hypothesis:selectedHypothesis,...(selectedHypothesis==='lower'?{lower:true}:{})} : {}),
     ...(validDay(through) ? {through} : {}),
     days: ranges.has(days) ? days : page === 'cross' ? 365 : 90,
     ...basket((q.get('assets') || '').split(','),(q.get('hidden') || '').split(','),valid,defaults),
@@ -83,7 +97,8 @@ export function routeHash(page, focus, state) {
         if (state.reverse) q.set('direction','reverse')
       }
       if (state.span) q.set('span',state.span)
-      if (state.lower) q.set('hypothesis','lower')
+      const chosen=hypothesis(state.hypothesis) || (state.lower?'lower':null)
+      if (chosen && cpiCaseOn(page,focus)) q.set('hypothesis',chosen)
     }
   }
   return '#' + page + (focus ? '/' + encodeURIComponent(focus) : '') + (q.size ? '?' + q : '')
@@ -171,6 +186,7 @@ export function createRouter(React, pages) {
         // The sidebar starts a fresh scenario, not the nth node of a different one.
         next={...next,node:0,reverse:false}
       }
+      if (next && !carryHypothesis(page,focus,target,id)) next={...next,hypothesis:null,lower:false}
       if (target === 'cross' && !sectors) id = visibleAssets(next)[1] || ''
       const hash = routeHash(target, id, next)
       // Freeze an implicit latest analog date only when inspecting a case.

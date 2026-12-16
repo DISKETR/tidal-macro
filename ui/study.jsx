@@ -1,3 +1,4 @@
+import {checklistDestination} from './studyPlan.js'
 import {revealFocus} from './focus.js'
 
 // Supplied by build-ui after checking all fields and the reviewed text.
@@ -5,19 +6,26 @@ import {revealFocus} from './focus.js'
 const {profile,cases}=__TIDAL_PUBLIC_STUDY__
 const casesTab=2
 
-export function createStudy(React) {
+export function createStudy({React,indicators}) {
   function useStudyTab(focus,go) {
     const [lesson,setLesson]=React.useState(0)
-    const active=focus==='cases'
+    const notesTab=4
+    const active=focus==='cases' ? casesTab : focus==='notes' ? notesTab : null
     function select(index) {
-      if (index===casesTab) {
-        if (!active) go('learn','cases')
+      if (index===casesTab || index===notesTab) {
+        if (index!==active) go('learn',index===casesTab?'cases':'notes')
       } else {
         setLesson(index)
-        if (active) go('learn')
+        if (active!==null) go('learn')
       }
     }
-    return [active?casesTab:lesson,select]
+    return [active??lesson,select]
+  }
+
+  function ChecklistTarget({go,period,index,id}) {
+    const target=checklistDestination(period,index,id,indicators)
+    return target ? <button onClick={()=>go(target.page,target.id)}>{target.label} ↗</button>
+      : <small>对应指标未收录</small>
   }
 
   function StudyTabs({tabs,index,select}) {
@@ -60,5 +68,5 @@ export function createStudy(React) {
     </section>
   }
 
-  return {useStudyTab,StudyTabs,PublicCases}
+  return {useStudyTab,StudyTabs,PublicCases,ChecklistTarget}
 }

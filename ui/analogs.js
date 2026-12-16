@@ -149,7 +149,7 @@ export function analogs(series,now,{matchDate,btcOnly=false,relative=false}={}) 
   if (btcOnly && relative) return {inputs:[],rows:[],issue:'匹配模式冲突，请重新选择'}
   const keys=btcOnly ? ['btc'] : ['btc','vix','nasdaq']
   if (relative) keys.push('eth','spx')
-  const inputs=keys.map(key=>dailyPrices(key,series[key],end))
+  const inputs=keys.map(key=>dailyPrices(key,series[key],end,now))
   const prices=Object.fromEntries(inputs.map(s=>[s.key,s.prices]))
   const standard=[...prices.btc.keys()].sort((a,b)=>a-b)
     .map(t=>featureAt(prices,t,btcOnly)).filter(Boolean)

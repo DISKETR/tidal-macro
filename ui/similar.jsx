@@ -13,7 +13,8 @@ export function createSimilar({React}) {
     return <details className="matchMethod">
       <summary>查看来源、覆盖范围和匹配规则</summary>
       <p>行情采用 Yahoo Finance 的日线 Close。观测日期按 {relative?'BTC、ETH':'BTC'} 的 UTC 日和美股当地交易日记录，两者收盘时刻不同。
-        仅用已结束的 UTC 日。{relative?'纳指、标普 500':'纳指'}与 VIX 的末次报价须分别达到纽约时间 16:00、16:15，或只取更早的交易日。
+        仅用已结束的 UTC 日。{!btcOnly && <>纽约常规收盘筛查：{relative?'纳指、标普 500':'纳指'} 16:00，VIX 16:15。
+          股指仅在已核实的提前收盘日且源端、采集、快照与当前时刻顺序成立时用当日门槛；不满足则仍按常规门槛或取更早观测。</>}
         以下时刻为这份快照的来源及采集时间（北京），旧快照无法逐日证明收盘。若来源缺行，可能沿用上次盘中尾值，供应商也可能更正历史价格。</p>
       <ul className="matchSources">
         {inputs.map(s=>{

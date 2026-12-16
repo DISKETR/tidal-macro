@@ -220,3 +220,46 @@ test('date and model stay local to the similar-history route and do not overwrit
     assert(link.includes('through=2025-12-01'))
   }
 })
+
+test('confirmed cash early closes require ordered source, collection, snapshot and viewing time',()=>{
+  const d='2026-11-27', t=at(d), now=at(d+'T18:01:00Z')
+  for (const key of ['nasdaq','spx','qqq']) {
+    const series={...market[key],points:market[key].points.filter(([date])=>date<=d),
+      asOf:d+'T18:00:01Z',retrievedAt:d+'T18:00:08Z',snapshotAt:d+'T18:00:12Z'}
+    const prior=series.points.at(-2)
+    const close=series.points.at(-1)
+    assert.equal(close[0],d)
+    const prices=patch=>dailyPrices(key,{...series,...patch},now).prices
+    assert.equal(prices({}).get(t),close[1],key)
+    for (const patch of [
+      {asOf:d+'T17:59:59Z'}, // just before the exchange's confirmed 13:00 ET close
+      {asOf:d+'T18:00:10Z'}, // quoted after acquisition marker, despite both being after 13:00
+      {snapshotAt:d+'T18:00:05Z'}, // collection after its envelope
+      {snapshotAt:d+'T18:02:00Z'}, // envelope from the future
+    ]) {
+      assert(!prices(patch).has(t),key+' '+JSON.stringify(patch))
+      assert.equal(prices(patch).get(at(prior[0])),prior[1],key+' prior observation')
+    }
+  }
+})
+
+test('a historical analog query bounds the calculation without pretending the snapshot predates the selected day',()=>{
+  const date='2026-11-27'
+  const input={...market.nasdaq,asOf:date+'T18:00:01Z',retrievedAt:date+'T18:00:08Z',
+    points:market.nasdaq.points.filter(([d])=>d<=date)}
+  const markets={...market,nasdaq:input}
+  assert(at(input.snapshotAt)>at(date)+day)
+  const result=analogs(markets,clock,{matchDate:date})
+  const prices=result.inputs.find(({key})=>key==='nasdaq').prices
+  assert.equal(prices.get(at(date)),input.points.at(-1)[1])
+  assert(!prices.has(at(date)+day))
+  // This Wednesday-to-Friday sequence has no preceding Thursday close;
+  // validating the input row should not manufacture an analog vector.
+  assert.equal(result.target,undefined)
+  const older={matchDate:'2026-10-30'}
+  const original=analogs(market,clock,older)
+  const through=analogs(markets,clock,older)
+  assert.equal(through.target.date,older.matchDate)
+  assert.deepEqual(through.target,original.target)
+  assert.deepEqual(through.rows,original.rows)
+})

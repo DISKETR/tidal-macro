@@ -1,5 +1,6 @@
+import {publicationLimit,planPublication} from './publicationClock.js'
 import {bj} from '../lib/events.ts'
-import {archivedDays,containsSourceProof,dailyEditions,hasEditions,recoveredIssues,reportInstant,verifyReportAdvance,verifyReportArchive} from '../lib/reportArchive.js'
+import {archivedDays,containsSourceProof,continuityHeads,dailyEditions,hasEditions,openReportDay,recoveredIssues,reportInstant,revisionHours,revisionLimit,sameReport,verifyReportAdvance,verifyReportArchive} from '../lib/reportArchive.js'
 import {stamp} from './closed.js'
 import {closeMinutes,confirmedClose,flowIssue,newYork,researchDate,validDay,utcDate,weekday} from './freshness.js'
 import {routeHash} from './state.js'
@@ -112,6 +113,84 @@ export function readReportArchive(data,previous,{built}={}) {
   return next
 }
 
+function requiredOrdinary(archive) {
+  const latest=archive.reports.reduce((time,r)=>Math.max(time,reportInstant(r.created)),-Infinity)
+  const cutoff=latest-revisionHours*3600000
+  const oldest=archive.revisions.length===revisionLimit
+    ? archive.revisions.reduce((time,r)=>Math.min(time,reportInstant(r.created)),Infinity) : -Infinity
+  return time=>time>=cutoff && time>oldest
+}
+
+function editionsByIssue(archive) {
+  const byIssue=new Map()
+  for (const report of [...archive.reports,...archive.revisions,...archive.recovered]) {
+    const same=byIssue.get(report.created) || []
+    same.push(report)
+    byIssue.set(report.created,same)
+  }
+  return byIssue
+}
+
+// An uncorroborated directory may legitimately roll its 48h/192 window,
+// but its clock cannot make those losses definitive. Retain only compact
+// fingerprints for issued editions that the window actually dropped.
+function stageOmissions(previous,next,pending) {
+  if (!previous) return pending
+  const required=requiredOrdinary(next), kept=editionsByIssue(next)
+  const omitted=[]
+  // Use exactly the reader's legacy-upgrade criteria. A tolerated fragment
+  // or duplicate does not become a pin; older eligible days stay unchanged.
+  const earlier=continuityHeads(previous,reportInstant(next.built))
+  const openDay=openReportDay(earlier)
+  for (const report of [earlier.find(r=>r.day===openDay),...previous.revisions]) {
+    if (!report) continue
+    const time=reportInstant(report.created)
+    if (required(time) || kept.get(report.created)?.some(r=>sameReport(r,report))) continue
+    omitted.push({time,...issueRecord(report)})
+  }
+  return omitted.length ? {omitted,previous:pending} : pending
+}
+
+function verifyOmissions(pending,next,cap) {
+  if (!pending) return
+  const required=requiredOrdinary(next), kept=editionsByIssue(next)
+  const hashed=new WeakMap()
+  const hash=record=>{
+    if (!hashed.has(record)) hashed.set(record,issueRecord(record).hash)
+    return hashed.get(record)
+  }
+  for (let group=pending;group;group=group.previous) for (const issue of group.omitted) {
+    if (issue.time>cap || !required(issue.time)) continue
+    if (!kept.get(issue.issued)?.some(r=>hash(r)===issue.hash)) throw Error('Missing retained edition')
+  }
+}
+
+// Reconcile only a disproved tentative clock and impossible prior dates.
+// This prior view is used solely for continuity; the visible archive stays
+// unchanged until the proposed complete archive independently validates.
+export function readReportPublication(data,previous,confirmed,clock,{built,serverDate}={}) {
+  const plan=planPublication(clock,built,serverDate)
+  let prior=previous
+  if (plan.correcting && prior) {
+    const possible=report=>reportInstant(report.created)<=plan.cap
+    const {reports,revisions,recovered}=prior
+    const heads=new Map()
+    for (const report of [...reports,...revisions,...recovered].filter(possible)
+      .sort((a,b)=>reportInstant(b.created)-reportInstant(a.created))) {
+      if (!heads.has(report.day)) heads.set(report.day,report)
+    }
+    prior={...prior,reports:[...heads.values()],revisions:revisions.filter(possible),
+      recovered:recovered.filter(possible),built:plan.priorBuilt}
+  }
+  const archive=readReportArchive(data,prior,{built})
+  if (plan.correcting && confirmed && confirmed!==prior) verifyReportAdvance(confirmed,archive)
+  if (plan.attested) verifyOmissions(clock?.omissions,archive,plan.cap)
+  const nextClock=plan.attested || !archive.versioned ? plan.clock : {
+    ...plan.clock,omissions:stageOmissions(previous,archive,clock?.omissions)
+  }
+  return {archive,clock:nextClock,attested:plan.attested}
+}
+
 const digest=value=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value)
 
 // A UTC build clock is a bound only for the bytes its same-origin marker
@@ -120,9 +199,8 @@ const digest=value=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value)
 export function reportRelease(meta,serverDate) {
   if (!digest(meta?.hash)) throw new Error('Invalid report publication marker')
   if (!Object.hasOwn(meta,'reportHash')) return undefined
-  const built=reportInstant(meta.built),served=Date.parse(serverDate)
-  const hasServerDate=Number.isFinite(served) && new Date(served).toUTCString()===serverDate
-  if (!digest(meta.reportHash) || !Number.isFinite(built) || (hasServerDate && built>served+120000))
+  const built=reportInstant(meta.built)
+  if (!digest(meta.reportHash) || !Number.isFinite(built) || built>publicationLimit(serverDate))
     throw new Error('Invalid report publication clock or checksum')
   return {built:meta.built,reportHash:meta.reportHash}
 }
@@ -218,7 +296,7 @@ export function selectArchive(reports,day,query,revisions=[]) {
   return found.length===1 ? found[0] : {}
 }
 
-export function archiveFailure(reports,day,query,revisions) {
+export function archiveFailure(reports,day,query,revisions,provisional=false) {
   const params=new URLSearchParams(query)
   if (!day || !validDay(day)) return '日报日期缺失或格式有误。'
   const heads=reports.filter(r=>r.day===day)
@@ -230,7 +308,8 @@ export function archiveFailure(reports,day,query,revisions) {
     return '版本或行情凭据不完整、重复或格式有误。'
   if (bj(issued).slice(0,10)!==day) return '签发时间和日报日期不符。'
   if (!dailyEditions(heads[0],revisions).some(r=>r.created===issued))
-    return '当前存档未保留这一签发时刻的版本，可能已超出保留范围。'
+    return provisional?'暂定目录未收录这个签发版本；尚不能确认已超出保留范围。':
+      '当前存档未保留这一签发时刻的版本，可能已超出保留范围。'
   return '同一签发时刻未找到唯一匹配的原稿或行情凭据。请核对链接，不能用现有版本代替。'
 }
 

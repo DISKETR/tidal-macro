@@ -10,7 +10,7 @@ import {fedOfficial,snapshotWatch,netflowInputs} from '../lib/sourceRecords.js'
 import {validReport} from '../lib/reportArchive.js'
 import {pct,signed} from '../lib/research.ts'
 import {reportMarkdown} from '../ui/reportMarkdown.js'
-import {decodeReportRelease,issueRecord,readReportArchive,reportRelease} from '../ui/evidence.js'
+import {decodeReportRelease,issueRecord,readReportArchive,readReportPublication,reportRelease} from '../ui/evidence.js'
 import {site} from './site.mjs'
 
 function render(market,issued) {
@@ -339,4 +339,51 @@ if (process.env.TIDAL_NAV_STORE) test('the unchanged 68-series archive yields it
   assert.match(find(report,3,'链上资金').body,/-7,695 BTC/)
   assert.equal(issueRecord(old).hash,'54977f602898ceb022ca06017766db9dc90b2f077af0b1445583e906f48512c0')
   assert.deepEqual(proofs(old),{},'a newer proof must never be added to the original issue')
+})
+
+// This combines the source-proof gate with V6's full, tentative
+// publication pipeline. The distant day is an in-memory fault injection,
+// never a publisher input or a substitute for recovered source evidence.
+test('V6 and source proofs: tentative age-out cannot erase an exact proof-bearing pin',async()=>{
+  const {report}=render(raw)
+  const old=issuedSeed.reports[0]
+  const revision={...report,lead:report.lead+' 同毫秒的独立核验原稿。'}
+  const revisionPin=issueRecord(revision)
+  assert.equal(revision.created,report.created)
+  assert.notEqual(revisionPin.hash,issueRecord(report).hash)
+  assert.deepEqual(Object.keys(proofs(revision)).sort(),['fedwatch','netflow','oi'])
+  const original={reports:[report,old],revisions:[revision],recovered:[]}
+  const actual=new Date(Date.parse(report.created)+5000).toISOString()
+  const warm=new Date(Date.parse(report.created)+1000).toISOString()
+  const impossible='2040-12-16T02:41:53.307Z'
+  const later={...report,day:'2040-12-16',created:impossible,lead:'受控的错误未来日头。'}
+  const farBuild=new Date(Date.parse(impossible)+1000).toISOString()
+  const take=async(doc,built,serverDate,prior)=>{
+    const bytes=new TextEncoder().encode(JSON.stringify(doc))
+    const digest=createHash('sha256').update(bytes).digest('hex')
+    const decoded=await decodeReportRelease(bytes,reportRelease({hash:digest,built,reportHash:digest},serverDate))
+    return readReportPublication(decoded.data,prior?.archive,undefined,prior?.clock,
+      {built:decoded.built,serverDate})
+  }
+  const seed=await take(original,warm,undefined)
+  const seedState=JSON.stringify(seed)
+  assert.equal(seed.attested,false)
+  const corrupt=structuredClone({...original,reports:[later,report,old],revisions:[]})
+  all(corrupt.reports[0]).flatMap(row=>row.links).find(link=>link.proof?.kind==='netflow').proof.net+=1
+  await assert.rejects(take(corrupt,farBuild,undefined,seed),/Invalid daily issues/)
+  assert.equal(JSON.stringify(seed),seedState,'an invalid proof cannot advance visible or tentative state')
+  const stage=await take({...original,reports:[later,report,old],revisions:[]},farBuild,undefined,seed)
+  assert.equal(stage.attested,false)
+  assert.equal(stage.archive.revisions.length,0)
+  assert(stage.clock.omissions.omitted.some(item=>item.issued===revisionPin.issued&&item.hash===revisionPin.hash))
+  const before=JSON.stringify(stage)
+  const date=new Date(actual).toUTCString()
+  await assert.rejects(take({...original,revisions:[]},actual,date,stage),/Missing retained edition/)
+  assert.equal(JSON.stringify(stage),before,'the failed correction cannot erase the remembered proof pin')
+  const fixed=await take(original,actual,date,stage)
+  assert(fixed.attested)
+  assert.equal(fixed.clock.confirmed,Date.parse(actual))
+  assert.equal(fixed.clock.omissions,undefined)
+  assert.deepEqual(fixed.archive.revisions.map(issueRecord),[revisionPin])
+  assert.deepEqual(proofs(fixed.archive.revisions[0]),proofs(revision))
 })

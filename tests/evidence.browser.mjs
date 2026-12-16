@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {bjTime} from '../ui/freshness.js'
 import {change,signed,last} from '../lib/research.ts'
 
@@ -36,14 +37,33 @@ export async function checkEvidence(browser,base,market,reports,clock) {
     await focused(heading)
   }
   try {
+    const bytes=async name=>{
+      const response=await fetch(new URL('store/'+name+'.json',base))
+      assert(response.ok,name)
+      return Buffer.from(await response.arrayBuffer())
+    }
+    const [originalMarket,news,calendar,versionBytes]=await Promise.all(['market','news','calendar','version'].map(bytes))
+    const marker=JSON.parse(versionBytes)
+    const sha=raw=>createHash('sha256').update(raw).digest('hex')
+    const json=value=>Buffer.from(JSON.stringify(value))
+    const response=(route,body)=>route.fulfill({contentType:'application/json; charset=utf-8',body})
+    const mockArchive=async(target,replaceMarket)=>{
+      await target.route('**/store/report.json',route=>editions?response(route,json({reports:editions})):route.abort())
+      if (replaceMarket) await target.route('**/store/market.json',route=>response(route,json(current)))
+      await target.route('**/store/version.json',route=>{
+        const parts={market:replaceMarket?json(current):originalMarket,news,calendar}
+        const report=json({reports:editions || reports})
+        return route.fulfill({json:{...marker,hash:sha(Buffer.concat([...Object.values(parts),report])),
+          files:Object.fromEntries(Object.entries(parts).map(([key,raw])=>[key,sha(raw)])),reportHash:sha(report)}})
+      })
+    }
     await page.clock.install({time:new Date(clock)})
     await page.route('https://**/*',r=>r.abort())
     // Keep tickers offline without making WebKit report CORS page errors.
     await page.route('https://www.okx.com/**',r=>r.fulfill({
       status:503,headers:{'Access-Control-Allow-Origin':'*'},body:''
     }))
-    await page.route('**/store/report.json',r=>editions?r.fulfill({json:{reports:editions}}):r.abort())
-    await page.route('**/store/market.json',r=>r.fulfill({json:current}))
+    await mockArchive(page,true)
     await page.goto(base+'#report?days=30&assets=btc,gold,vix&hidden=gold')
     await archive.selectOption(seed.day)
     await page.waitForURL('**/#report/'+seed.day+'?*')
@@ -82,7 +102,7 @@ export async function checkEvidence(browser,base,market,reports,clock) {
     // An independently shared citation has no source occurrence to restore.
     const direct=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true})
     try {
-      await direct.route('**/store/report.json',r=>r.fulfill({json:{reports:editions}}))
+      await mockArchive(direct,false)
       await direct.goto(saved)
       await direct.locator('.evidence a[href^="#report/"]').press('Enter')
       await focused(direct.locator('#quote-2'))

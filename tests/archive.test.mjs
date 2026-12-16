@@ -3,7 +3,7 @@ import test from 'node:test'
 import {createHash} from 'node:crypto'
 import {appendIssue} from '../lib/restoreReports.js'
 import {validReport,revisionHours,revisionLimit,dailyEditions} from '../lib/reportArchive.js'
-import {archiveFailure,readReportArchive,reportLinks,selectArchive,issueRecord} from '../ui/evidence.js'
+import {archiveFailure,decodeReportRelease,readReportArchive,reportLinks,reportRelease,selectArchive,issueRecord} from '../ui/evidence.js'
 import legacy from './fixtures/legacy-headlines-20261214.json' with {type:'json'}
 import {reportText} from '../ui/reportText.js'
 import {reportMarkdown} from '../ui/reportMarkdown.js'
@@ -20,9 +20,10 @@ const versionAt=(minutes,source=b)=>{
 }
 const newest=versionAt(15)
 const known=appendIssue(appendIssue(appendIssue(seed,a),b),newest)
+const atBuild=(data,previous,built='2026-12-19T09:00:00Z')=>readReportArchive(data,previous,{built})
 
 test('atomic directory: bad 200 bodies cannot remove or substitute a previously verified fixed issue',()=>{
-  const previous=readReportArchive(known)
+  const previous=atBuild(known)
   const original=JSON.stringify(previous)
   const legacy={reports:known.reports}
   const next=appendIssue(known,versionAt(20))
@@ -46,13 +47,13 @@ test('atomic directory: bad 200 bodies cannot remove or substitute a previously 
   // a versioned manifest already in this tab, even with a syntactically valid head.
   assert.deepEqual(readReportArchive({reports:[null,...seed.reports]}).reports,seed.reports)
   assert.equal(readReportArchive(legacy).versioned,false)
-  assert.throws(()=>readReportArchive(failures[0][0]),/Invalid daily issues/)
-  assert.throws(()=>readReportArchive(failures[1][0]),/Missing or outdated daily head/)
+  assert.throws(()=>atBuild(failures[0][0]),/Invalid daily issues/)
+  assert.throws(()=>atBuild(failures[1][0]),/Missing or outdated daily head/)
   for (const [directory,error] of failures) {
-    assert.throws(()=>readReportArchive(directory,previous),error)
+    assert.throws(()=>atBuild(directory,previous),error)
     assert.equal(JSON.stringify(previous),original)
   }
-  const accepted=readReportArchive(next,previous)
+  const accepted=atBuild(next,previous)
   const pool=[...accepted.revisions,...accepted.recovered]
   for (const r of [a,b]) {
     const {issue,quotes}=reportLinks(r)
@@ -62,22 +63,71 @@ test('atomic directory: bad 200 bodies cannot remove or substitute a previously 
 })
 
 test('directory upgrades retain legitimate same-time editions, ordinary age-out and a full cap roll',()=>{
-  const first=readReportArchive(known)
+  const first=atBuild(known)
   const corrected={...newest,lead:'同一签发时刻的另一份正文'}
   const next=appendIssue(known,corrected)
-  const accepted=readReportArchive(next,first)
+  const accepted=atBuild(next,first)
   assert.equal(accepted.reports[0],corrected)
   assert.equal(accepted.revisions[0],newest)
   assert.notEqual(issueRecord(corrected).hash,issueRecord(newest).hash)
   const later=appendIssue(next,versionAt(60*revisionHours+30))
-  const aged=readReportArchive(later,accepted)
+  const aged=atBuild(later,accepted)
   assert.deepEqual(aged.revisions,[])
   assert.deepEqual(aged.recovered,[b,a])
   const many=Array.from({length:revisionLimit},(_,i)=>versionAt(i+1))
   const full=appendIssue({reports:[versionAt(revisionLimit+1),...seed.reports],revisions:many},versionAt(revisionLimit+2))
   const rolled=appendIssue(full,versionAt(revisionLimit+3))
-  assert.equal(readReportArchive(rolled,readReportArchive(full)).revisions.length,revisionLimit)
+  assert.equal(atBuild(rolled,atBuild(full)).revisions.length,revisionLimit)
   assert.deepEqual(rolled.recovered,[b,a])
+})
+
+test('release metadata binds exact UTF-8 bytes, not the equivalent parsed JSON or the device clock',async()=>{
+  const sha=raw=>createHash('sha256').update(raw).digest('hex')
+  const body={...known,reports:[{...newest,lead:'A简体☃𠮷🧪e\u0301\n'},...seed.reports]}
+  const bytes=Buffer.from('\uFEFF'+JSON.stringify(body,null,2)+'\n')
+  const built='2026-12-16T09:00:00Z',server='Wed, 16 Dec 2026 09:00:01 GMT'
+  const marker={built,hash:'a'.repeat(64),reportHash:sha(bytes)}
+  const release=reportRelease(marker,server)
+  for (const crypto of [null,globalThis.crypto?.subtle,{digest(){throw new Error('disabled')}}]) {
+    const decoded=await decodeReportRelease(bytes,release,crypto)
+    assert.deepEqual(decoded,{data:body,built})
+    assert.deepEqual(readReportArchive(decoded.data,null,{built}).reports,body.reports)
+    await assert.rejects(decodeReportRelease(bytes.subarray(3),release,crypto),/checksum mismatch/)
+    await assert.rejects(decodeReportRelease(Buffer.concat([bytes,Buffer.from(' ')]),release,crypto),/checksum mismatch/)
+    for (const bad of [[0xc0,0xaf],[0xed,0xa0,0x80],[0xf0,0x9f,0xa7],[0xf4,0x90,0x80,0x80]])
+      await assert.rejects(decodeReportRelease(Uint8Array.from(bad),release,crypto),/UTF-8/)
+  }
+  assert.throws(()=>reportRelease({...marker,built:'2099-12-16T03:00:00Z'},server),/publication clock/)
+  assert.throws(()=>reportRelease({...marker,reportHash:''},server),/checksum/)
+  assert.throws(()=>reportRelease(null,server),/marker/)
+  assert.equal(reportRelease({built,hash:marker.hash},server),undefined)
+  assert.throws(()=>readReportArchive(known),/Unverified report publication/)
+  const future={...newest,day:'2099-12-16',created:'2099-12-16T03:00:00Z'}
+  const corrupt=Buffer.from(JSON.stringify({...known,reports:[future,...known.reports]}))
+  const decoded=await decodeReportRelease(corrupt,reportRelease({...marker,reportHash:sha(corrupt)},server),null)
+  assert.throws(()=>readReportArchive(decoded.data,null,{built:decoded.built}),/later than the published build/)
+})
+
+test('only a complete unique legacy head is protected on upgrade; the prior Beijing day governs finality',()=>{
+  const old=seed.reports[0]
+  const open='2026-12-16T15:59:59.999Z',midnight='2026-12-16T16:00:00.000Z'
+  const decaf={...newest,created:open}
+  const before=appendIssue(known,decaf)
+  const legacy=readReportArchive({reports:[old]})
+  assert.throws(()=>atBuild({...before,reports:[decaf]},legacy),/Missing or older daily head/)
+  assert.deepEqual(atBuild(before,legacy).reports,before.reports)
+  const future={...old,day:'2099-12-16',created:'2099-12-16T03:00:00Z'}
+  const partial=readReportArchive({reports:[old,{...old,lead:'duplicate date'},future]})
+  assert.deepEqual(atBuild({...before,reports:[decaf]},partial).reports,[decaf])
+  const close={...decaf,lead:'同一毫秒的实际日终稿'}
+  const following={...decaf,day:'2026-12-17',created:midnight}
+  const advanced=appendIssue(appendIssue(before,close),following)
+  const checked=atBuild(advanced,atBuild(before))
+  assert.equal(checked.reports[1],close)
+  assert(checked.revisions.includes(decaf))
+  const rewrite={...old,lead:'试图改写超过 48 小时的日终稿'}
+  assert.throws(()=>atBuild({...advanced,reports:[following,close,rewrite]},checked),/Changed closed daily head/)
+  assert.throws(()=>atBuild(advanced,checked,'2026-12-18T09:00:00Z'),/Older report publication/)
 })
 
 test('published 10:11/10:26 originals: both exact report links and all 16 frozen readings survive refresh',()=>{

@@ -6,7 +6,7 @@ import {bj} from '../lib/events.ts'
 import {fmt} from '../lib/research.ts'
 import {bjTime,validDay} from './freshness.js'
 import {stamp} from './closed.js'
-import {archiveFailure,hasPin,evidenceHref,linkedMetric,linkedRelease,readReportArchive,reportLinks,selectArchive,sourceUrl,validMetric} from './evidence.js'
+import {archiveFailure,decodeReportRelease,hasPin,evidenceHref,linkedMetric,linkedRelease,readReportArchive,reportLinks,reportRelease,selectArchive,sourceUrl,validMetric} from './evidence.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {visitIdentity} from './visit.js'
@@ -37,7 +37,7 @@ function chartAvailable(report) {
 }
 
 export function createReport(api,{Evidence,ArchiveEvidence}) {
-  const {React,events,replay,reportUrl,embeddedReports,ReportChart,
+  const {React,events,replay,reportUrl,reportVersionUrl,embeddedReports,ReportChart,
     ReportIcon,CalendarIcon,DownIcon,DownloadIcon}=api
   const Editions=createEditions(React)
   let lastArchive
@@ -56,13 +56,24 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
         const timer=setTimeout(()=>controller.abort(),12000)
         let received=false
         try {
-          const response=await fetch(reportUrl,{cache:'no-store',signal:controller.signal})
+          const options={cache:'no-store',redirect:'error',signal:controller.signal}
+          let release
+          if (reportVersionUrl) {
+            const marker=await fetch(reportVersionUrl,options)
+            if (!marker.ok) throw Error()
+            received=true
+            release=reportRelease(await marker.json(),marker.headers.get('Date'))
+            if (!active) return
+            if (controller.signal.aborted) throw Error()
+            received=false
+          }
+          const response=await fetch(reportUrl,options)
           if (!response.ok) throw Error()
           received=true
-          const data=await response.json()
+          const {data,built}=await decodeReportRelease(await response.arrayBuffer(),release)
           if (!active) return
           if (controller.signal.aborted) throw Error()
-          lastArchive=readReportArchive(data,lastArchive)
+          lastArchive=readReportArchive(data,lastArchive,{built})
           set(lastArchive)
         } catch {
           const invalid=received && !controller.signal.aborted

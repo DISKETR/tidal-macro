@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {chromium} from 'playwright'
 import {appendIssue} from '../lib/restoreReports.js'
@@ -8,6 +9,8 @@ import known from '../content/recovered-reports.json' with {type:'json'}
 import seed from '../public/store/report.json' with {type:'json'}
 
 const [a,b]=known
+const source=Object.fromEntries(['market','news','calendar'].map(k=>[k,readFileSync('public/store/'+k+'.json')]))
+const sha=raw=>createHash('sha256').update(raw).digest('hex')
 const base='http://127.0.0.1:37665/tidal-macro/'
 const args='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
 const exact=base+'#report/2026-12-16'+args+'&issued=2026-12-16T02%3A11%3A53.536Z&hash=23838133cbf2e463ecfbfd7c5909d30e5f6c6f26478a1e3b33c8eafd00c964b9'
@@ -25,7 +28,14 @@ try {
     await page.route('**/*',route=>{
       const url=route.request().url()
       if (url===base) return route.fulfill({contentType:'text/html; charset=utf-8',path:'public/index.html'})
-      if (url===base+'store/report.json') return route.fulfill({json:archive})
+      if (url===base+'store/report.json' || url===base+'store/version.json') {
+        const report=Buffer.from(JSON.stringify(archive))
+        if (url.endsWith('/report.json')) return route.fulfill({contentType:'application/json',body:report})
+        return route.fulfill({json:{
+          hash:sha(Buffer.concat([...Object.values(source),report])),reportHash:sha(report),built:archive.reports[0].created,
+          files:Object.fromEntries(Object.entries(source).map(([key,raw])=>[key,sha(raw)]))
+        }})
+      }
       if (url.startsWith(base+'store/') && /\/(market|news|calendar|version)\.json$/.test(url))
         return route.fulfill({contentType:'application/json',path:'public/'+url.slice(base.length)})
       return route.abort()

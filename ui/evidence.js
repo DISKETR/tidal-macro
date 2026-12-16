@@ -1,9 +1,9 @@
 import {bj} from '../lib/events.ts'
-import {archivedDays,dailyEditions,hasEditions,recoveredIssues,verifyReportAdvance,verifyReportArchive} from '../lib/reportArchive.js'
+import {archivedDays,dailyEditions,hasEditions,recoveredIssues,reportInstant,verifyReportAdvance,verifyReportArchive} from '../lib/reportArchive.js'
 import {stamp} from './closed.js'
 import {closeMinutes,confirmedClose,flowIssue,newYork,researchDate,validDay,utcDate,weekday} from './freshness.js'
 import {routeHash} from './state.js'
-import {version} from './version.js'
+import {sha256,version} from './version.js'
 
 // The Treasury links identify curves, not their individual maturities.
 // Require the full label emitted by feeds/market.py as well as the key.
@@ -95,17 +95,59 @@ function identifyRecovered(report) {
 
 // The older date index stays readable, but cannot replace an already
 // validated revision directory. New manifests are accepted only as a whole.
-export function readReportArchive(data,previous) {
+export function readReportArchive(data,previous,{built}={}) {
   let next
-  if (hasEditions(data)) next=verifyReportArchive(data,{complete:true,identifyRecovered})
-  else {
+  if (hasEditions(data)) {
+    if (!Number.isFinite(reportInstant(built))) throw new Error('Unverified report publication')
+    next=verifyReportArchive(data,{complete:true,identifyRecovered,built})
+  } else {
     if (!Array.isArray(data?.reports) || Object.keys(data).some(k=>k!=='reports')) throw new Error('Invalid legacy archive')
     const reports=archivedDays(data.reports)
     if (!reports.length) throw new Error('Empty legacy archive')
     next={reports,revisions:[],recovered:[],retained:false,versioned:false}
   }
+  if (Number.isFinite(reportInstant(built))) next.built=built
   verifyReportAdvance(previous,next)
   return next
+}
+
+const digest=value=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value)
+
+// A UTC build clock is a bound only for the bytes its same-origin marker
+// identifies. A server Date (if provided) guards against an impossible build
+// timestamp without trusting the device's time or locale.
+export function reportRelease(meta,serverDate) {
+  if (!digest(meta?.hash)) throw new Error('Invalid report publication marker')
+  if (!Object.hasOwn(meta,'reportHash')) return undefined
+  const built=reportInstant(meta.built),served=Date.parse(serverDate)
+  const hasServerDate=Number.isFinite(served) && new Date(served).toUTCString()===serverDate
+  if (!digest(meta.reportHash) || !Number.isFinite(built) || (hasServerDate && built>served+120000))
+    throw new Error('Invalid report publication clock or checksum')
+  return {built:meta.built,reportHash:meta.reportHash}
+}
+
+export async function decodeReportRelease(raw,release,subtle=globalThis.crypto?.subtle) {
+  const bytes=raw instanceof Uint8Array?raw:new Uint8Array(raw)
+  let text
+  try { text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes) }
+  catch { throw Error('Invalid report UTF-8') }
+  if (release) {
+    let hash
+    if (typeof subtle?.digest==='function') try {
+      const actual=await subtle.digest('SHA-256',bytes)
+      hash=Array.from(new Uint8Array(actual),byte=>byte.toString(16).padStart(2,'0')).join('')
+    } catch { /* Continue with the audited byte-equivalent fallback. */ }
+    if (hash===undefined) {
+      // In insecure HTTP previews Web Crypto may be unavailable. Require
+      // byte-for-byte UTF-8 roundtrip before using the existing text digest.
+      const encoded=new TextEncoder().encode(text)
+      if (encoded.length!==bytes.length || encoded.some((byte,i)=>byte!==bytes[i]))
+        throw new Error('Report is not lossless UTF-8')
+      hash=sha256(text)
+    }
+    if (hash!==release.reportHash) throw new Error('Report snapshot checksum mismatch')
+  }
+  return {data:JSON.parse(text.replace(/^\uFEFF/,'')),built:release?.built}
 }
 
 // feeds/market.py stamps the batch before network reads. Quotes can

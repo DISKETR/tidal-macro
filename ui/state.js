@@ -1,4 +1,4 @@
-import {focusRouteHeading,mayRestore,pushVisit,rememberVisit,restoreVisit,saveVisit,syncVisit,useRestoreGuard,visitIdentity} from './visit.js'
+import {focusRouteHeading,mayRestore,pushVisit,rememberVisit,restoreVisit,saveVisit,syncVisit,useRestoreGuard,visitIdentity,writingNativeFragment} from './visit.js'
 import {sectorOptions} from './sectors.js'
 import {isKnownMarketSeries,rememberMarketSeries} from './market.js'
 import {validDay} from './freshness.js'
@@ -122,6 +122,9 @@ export function createRouter(React, pages) {
     React.useLayoutEffect(()=>rememberMarketSeries(known.current,series),[series])
     React.useLayoutEffect(() => {
       const sync = event => {
+        // navigate() publishes this synchronous fragment visit after the new
+        // entry has its state. Later native Back/Forward remains observable.
+        if (writingNativeFragment()) return
         const next=syncVisit(event.type)
         setRoute(current=>current.entry===next.entry && current.hash===next.hash ? current : next)
       }
@@ -173,8 +176,13 @@ export function createRouter(React, pages) {
       const source=key?.startsWith('match:') && !selection.matchDate
         ? routeHash(page,focus,{...selection,matchDate:key.split(':')[1]}) : undefined
       const from=key && rememberVisit(page,key,source)
-      if (location.hash!==hash || from) pushVisit(from ? {tidalFrom:from} : null,hash)
-      window.scrollTo(0,0)
+      const start=location.hash, currentEntry=visitIdentity()
+      const newVisit=start!==hash || !!from
+      if (newVisit) pushVisit(from ? {tidalFrom:from} : null,hash)
+      // Leave native restoration a readable source position. A navigation
+      // that was canceled or diverted must not reset that page's scroll.
+      if (!newVisit || (location.hash===hash && (start!==hash || visitIdentity()!==currentEntry)))
+        window.scrollTo(0,0)
       setRoute(syncVisit('push'))
     }
     return {page, focus, selection, query, update, navigate}

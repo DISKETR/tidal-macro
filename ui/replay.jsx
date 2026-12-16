@@ -53,8 +53,11 @@ export function createReplay(api) {
       if (!cases.some(event=>event.id===id)) return
       saveSample(id)
     }
-    const graphAnchor=context ? undefined : 'cpi-audit:graph:'+id
-    const replayAnchor=context ? undefined : 'cpi-audit:replay:'+id
+    // The same replay can be opened by the article's main action or this
+    // contextual action; store the actual control in the originating visit.
+    const anchor=origin ? 'story-cpi-audit:'+origin.id+':' : 'cpi-audit:'
+    const graphAnchor=anchor+'graph:'+id
+    const replayAnchor=anchor+'replay:'+id
     return <div className="historical">
       <h3>CPI 历史核验</h3>
       <div aria-live="polite">

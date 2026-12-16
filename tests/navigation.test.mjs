@@ -780,3 +780,339 @@ test('N calendar late BEA event restores one untouched visit and a new explicit 
     assert.equal(v.doc.activeElement,v.heading,'a late record must not steal focus behind a dialog')
   })
 })
+
+// Exercise the actual route hook and visit helper together. The browser model
+// delivers the public events synchronously and again after the setter returns.
+const routeModelSuffix='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+const routeModelOrigin='#story/cpi'+routeModelSuffix
+const routeModelCalendar='#calendar/auto-pce-2026-12-23'+routeModelSuffix
+const routeModelGraph='#graph/cpi%3Anov26'+routeModelSuffix
+const routeModelPrimary={tidalEntry:'original-story',storyCase:{id:'nov26',asset:'gold'},opaque:'preserve'}
+let routeModelCode, routeModelRun=0
+async function withNativeRoute(options,run) {
+  routeModelCode??=(async()=>{
+    const [{build},{fileURLToPath}]=await Promise.all([import('esbuild'),import('node:url')])
+    const data=await build({stdin:{resolveDir:fileURLToPath(new URL('../',import.meta.url)),
+      contents:"export {createRouter} from './ui/state.js'; export * from './ui/visit.js'"},
+      format:'esm',bundle:true,write:false,target:'es2022'})
+    return 'data:text/javascript;base64,'+Buffer.from(data.outputFiles[0].text).toString('base64')
+  })()
+  const api=await import(await routeModelCode+'#'+(++routeModelRun))
+  const names=['document','history','location','window']
+  const originals=names.map(name=>Object.getOwnPropertyDescriptor(globalThis,name))
+  const base=options.file?'file:///offline/tidal/index.html':'https://example.invalid/tidal-macro/'
+  const rows=[{url:base+routeModelOrigin,state:structuredClone(routeModelPrimary)}]
+  const events=new Map(), operations=[], notices=[], hooks=[], effects=[]
+  const body={}, control={dataset:{return:'actual-story-control'},getBoundingClientRect:()=>({top:300})}
+  let at=0, setter=false, showControl=false, slot=0
+  const row=()=>rows[at]
+  const emit=type=>{for(const handler of events.get(type)||[])handler({type})}
+  function add(url,state) {
+    rows.splice(at+1,Infinity,{url,state:structuredClone(state)})
+    at++
+  }
+  const location={
+    get href(){return row().url},
+    get hash(){return new URL(row().url).hash},
+    set hash(value){
+      if(options.cancel)return
+      const url=new URL(row().url)
+      url.hash=value
+      if(url.href===row().url)return
+      operations.push(['fragment',value])
+      add(url.href,null)
+      setter=true
+      try {if(options.synchronous!==false){emit('popstate');emit('hashchange')}}
+      finally {setter=false}
+    },
+  }
+  const history={
+    get state(){return row().state},
+    get length(){return rows.length},
+    pushState(next,_title,path){
+      operations.push(['push',path,setter])
+      if(options.readOnly)throw new Error('simulated read-only document')
+      add(new URL(path,location.href).href,next)
+    },
+    replaceState(next,_title,path=location.href){
+      operations.push(['replace',path,setter])
+      if(options.readOnly)throw new Error('simulated read-only document')
+      rows[at]={url:new URL(path,location.href).href,state:structuredClone(next)}
+    },
+  }
+  const document={body,activeElement:body,readyState:options.ready||'complete',querySelector:()=>null,
+    querySelectorAll:selector=>selector==='.viewport [data-return]'&&showControl?[control]:[],
+    addEventListener(){},removeEventListener(){}}
+  const window={scrollTo(){},addEventListener(type,handler){
+    if(!events.has(type))events.set(type,new Set())
+    events.get(type).add(handler)
+  },removeEventListener(type,handler){events.get(type)?.delete(handler)}}
+  const React={
+    useRef(value){return hooks[slot++]??={current:value}},
+    useState(initial){
+      const cell=hooks[slot++]??={value:typeof initial==='function'?initial():initial}
+      return [cell.value,next=>{cell.value=typeof next==='function'?next(cell.value):next}]
+    },
+    useLayoutEffect(effect,deps){
+      const index=slot++,old=hooks[index]
+      if(old&&old.deps.length===deps.length&&deps.every((d,i)=>Object.is(d,old.deps[i])))return
+      effects.push(()=>{old?.cleanup?.();hooks[index]={deps,cleanup:effect()}})
+    },
+  }
+  const useRoute=api.createRouter(React,{home:true,story:true,calendar:true,graph:true})
+  const paint=()=>{
+    slot=0
+    const view=useRoute(market,false)
+    for(const effect of effects.splice(0))effect()
+    return view
+  }
+  const traverse=delta=>{at+=delta;assert(row());emit('popstate');emit('hashchange');return paint()}
+  const bindings={document,location,history,window}
+  for(const name of names)Object.defineProperty(globalThis,name,{value:bindings[name],configurable:true,writable:true})
+  const stop=api.observeVisitChanges(entry=>notices.push(entry))
+  try {
+    assert.equal(paint().page,'story')
+    assert.deepEqual(notices,[routeModelPrimary.tidalEntry])
+    await run({api,rows,location,history,operations,notices,emit,paint,traverse,
+      follow(view,page,focus,withControl=false){
+        showControl=withControl
+        try {view.navigate(page,focus,undefined,withControl?control.dataset.return:undefined)}
+        finally {showControl=false}
+      }})
+  } finally {
+    stop()
+    for(const hook of hooks)hook?.cleanup?.()
+    for(const [i,name] of names.entries()){
+      const original=originals[i]
+      if(original)Object.defineProperty(globalThis,name,original)
+      else delete globalThis[name]
+    }
+  }
+}
+
+test('N navigation defers only setter-stack notifications and saves Calendar on its new entry before later events',async()=>{
+  for(const synchronous of [true,false])await withNativeRoute({synchronous},f=>{
+    f.follow(f.paint(),'calendar','auto-pce-2026-12-23',true)
+    const calendar=f.api.visitIdentity(), origin=f.rows[0].state
+    assert.notEqual(calendar,routeModelPrimary.tidalEntry)
+    assert.deepEqual(origin.storyCase,routeModelPrimary.storyCase)
+    assert.equal(origin.opaque,routeModelPrimary.opaque)
+    assert.equal(origin.tidalSpot.key,'actual-story-control')
+    assert.deepEqual(f.operations.slice(1),[['fragment',routeModelCalendar],['replace',routeModelCalendar,false]])
+    assert.equal(f.history.length,2)
+    assert.deepEqual(f.history.state,{tidalEntry:calendar,tidalFrom:{page:'story',entry:origin.tidalEntry,caseId:undefined}})
+    const selected={future:true,minScore:4}
+    assert(f.api.saveVisit({calendarView:selected}))
+    const view=f.paint()
+    assert.equal(view.focus,'auto-pce-2026-12-23')
+    f.follow(view,'graph','cpi:nov26')
+    const graph=f.api.visitIdentity()
+    assert.notEqual(graph,calendar)
+    assert.equal(f.location.hash,routeModelGraph)
+    assert.equal(f.history.state.calendarView,undefined)
+    assert.deepEqual(f.rows[1].state.calendarView,selected)
+    f.emit('hashchange');f.emit('popstate')
+    assert.deepEqual(f.notices,[origin.tidalEntry,calendar,graph])
+    assert.equal(f.traverse(-1).page,'calendar')
+    assert.deepEqual(f.history.state.calendarView,selected)
+    assert.equal(f.traverse(-1).page,'story')
+    assert.deepEqual(f.history.state,origin)
+    assert.equal(f.traverse(2).focus,'cpi:nov26')
+    assert.equal(f.api.visitIdentity(),graph)
+  })
+})
+
+test('N navigation preserves two real same-address entries and explicit pushes outside the canonical completed case',async()=>{
+  await withNativeRoute({},f=>{
+    f.follow(f.paint(),'story','cpi',true)
+    const recent=f.api.visitIdentity()
+    assert.notEqual(recent,routeModelPrimary.tidalEntry)
+    assert.deepEqual(f.operations.slice(1),[['push',routeModelOrigin,false]])
+    assert(f.api.saveVisit({storyCase:{id:'cpi26',asset:'btc'}}))
+    assert.equal(f.traverse(-1).page,'story')
+    assert.equal(f.api.visitIdentity(),routeModelPrimary.tidalEntry)
+    assert.deepEqual(f.history.state.storyCase,routeModelPrimary.storyCase)
+    assert.equal(f.traverse(1).page,'story')
+    assert.equal(f.api.visitIdentity(),recent)
+    assert.deepEqual(f.history.state.storyCase,{id:'cpi26',asset:'btc'})
+  })
+  await withNativeRoute({ready:'interactive'},f=>{
+    f.follow(f.paint(),'graph','cpi:nov26')
+    assert.deepEqual(f.operations,[['push',routeModelGraph,false]])
+    assert.equal(f.paint().page,'graph')
+  })
+  for(const explicit of ['/tidal-macro/?edition=pinned'+routeModelGraph,'#graph/unescaped date'+routeModelSuffix])
+    await withNativeRoute({},f=>{
+      assert(f.api.pushVisit({},explicit))
+      assert.deepEqual(f.operations,[['push',explicit,false]])
+    })
+})
+
+test('N navigation cannot write destination controls to the origin when fragment navigation is canceled or file metadata is denied',async()=>{
+  const from={tidalFrom:{page:'story',entry:routeModelPrimary.tidalEntry}}
+  await withNativeRoute({cancel:true},f=>{
+    assert.equal(f.api.pushVisit(from,routeModelGraph),false)
+    assert.deepEqual(f.operations,[])
+    assert.deepEqual(f.history.state,routeModelPrimary)
+    assert.equal(f.history.length,1)
+    assert.equal(f.api.writingNativeFragment(),false)
+  })
+  await withNativeRoute({file:true,readOnly:true},f=>{
+    f.follow(f.paint(),'calendar','auto-pce-2026-12-23')
+    assert.equal(f.paint().page,'calendar')
+    const soft=f.api.visitIdentity()
+    assert.notEqual(soft,routeModelPrimary.tidalEntry)
+    assert.equal(f.history.state,null)
+    assert(f.operations.every(([action,path,active])=>action==='fragment'||(!active&&path.includes(routeModelCalendar))))
+    assert.equal(f.api.saveVisit({calendarView:{minScore:5}}),false)
+    f.emit('hashchange')
+    assert.equal(f.api.visitIdentity(),soft)
+    // An ambiguous late null-state traversal need not retain a temporary ID.
+    f.emit('popstate')
+    assert.equal(f.paint().page,'calendar')
+    assert.equal(f.traverse(-1).page,'story')
+    assert.deepEqual(f.history.state,routeModelPrimary)
+    assert.equal(f.traverse(1).page,'calendar')
+    assert.equal(f.history.state,null)
+    assert.deepEqual(f.rows[0].state,routeModelPrimary)
+  })
+})
+
+// Call the actual Calendar row, source link, and route APIs. Cancellation
+// must not let a caller save controls into an entry the reader never opened.
+let nativeCallerRun=0
+async function withNavigationCaller({kind,mode},run) {
+  const [{build},{fileURLToPath}]=await Promise.all([import('esbuild'),import('node:url')])
+  const code=await build({stdin:{resolveDir:fileURLToPath(new URL('../',import.meta.url)),contents:
+    "export {createCalendar} from './ui/calendar.jsx'; export {rememberLink} from './ui/evidenceView.jsx'; export {createRouter} from './ui/state.js'"},
+    format:'esm',bundle:true,write:false,target:'es2022'})
+  const api=await import('data:text/javascript;base64,'+Buffer.from(code.outputFiles[0].text).toString('base64')+'#caller-'+(++nativeCallerRun))
+  const origin=kind==='calendar'?'#calendar/'+calendarTarget.id+routeModelSuffix:
+    kind==='report'?'#report/2026-12-13'+routeModelSuffix:'#home'+routeModelSuffix
+  const second={...calendarTarget,id:'auto-gdp-2026-12-23',topic:'gdp',title:'GDP',score:4}
+  const graph='#graph/cpi%3Anov26'+routeModelSuffix
+  const detail='#calendar/'+second.id+routeModelSuffix
+  const state={tidalEntry:'caller-source',sentinel:'untouched',...(kind==='calendar'?{
+    calendarView:{focus:calendarTarget.id,minScore:4,future:true},
+  }:{})}
+  const rows=[{hash:origin,state:structuredClone(state)}], scrolled=[], changes=[], writes=[]
+  const active=()=>rows.at(-1)
+  const location={
+    get hash(){return active().hash},
+    get href(){return 'https://example.invalid/tidal-macro/'+active().hash},
+    set hash(value){
+      changes.push(value)
+      if(mode==='cancel')return
+      if(mode==='throw')throw new Error('simulated canceled fragment')
+      if(mode==='reenter'){rows.push({hash:'#graph/fed'+routeModelSuffix,state:{tidalEntry:'unrelated',note:'keep'}});return}
+      if(mode==='reuse'){active().hash=value;return}
+      if(value!==active().hash)rows.push({hash:value,state:null})
+    },
+  }
+  const history={
+    get state(){return active().state},
+    get length(){return rows.length},
+    replaceState(next,_title,url=location.href){
+      writes.push({where:location.hash,next:structuredClone(next)})
+      if(mode==='blocked')throw new Error('simulated read-only source')
+      active().hash=new URL(url,location.href).hash
+      active().state=structuredClone(next)
+    },
+  }
+  const body={}
+  const document={readyState:'complete',body,activeElement:body,querySelector:()=>null,querySelectorAll:()=>[]}
+  const window={scrollTo(x,y){scrolled.push([location.hash,x,y])}}
+  const names=Object.keys({location,history,document,window})
+  const globals=names.map(key=>Object.getOwnPropertyDescriptor(globalThis,key))
+  const bindings={location,history,document,window}
+  const React={Fragment:Symbol('fragment'),
+    useRef:value=>({current:value}),useState:value=>[typeof value==='function'?value():value,()=>{}],
+    useLayoutEffect(){},createElement:(type,props,...children)=>({type,props:{...props,children}})}
+  const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node?.props?[node,...flatten(node.props.children)]:[node]
+  for(const name of names)Object.defineProperty(globalThis,name,{configurable:true,writable:true,value:bindings[name]})
+  try {
+    const useRoute=api.createRouter(React,{calendar:true,home:true,report:true,graph:true})
+    const navigate=useRoute(market,false).navigate
+    // The caller must also reject a different URL that retains the old
+    // entry, even though normal successful go creates a new one.
+    const go=kind==='calendar'&&mode==='reuse' ? ()=>{location.hash=detail} : navigate
+    await run({rows,scrolled,writes,changes,origin,detail,graph,state,
+      calendar(){
+        const Wrap=api.createCalendar({React,events:[calendarTarget,second],replay:{},Countdown:()=>null,CalendarIcon:()=>null})
+        const node=Wrap({now:Date.parse('2026-12-16T02:56:02Z'),go,calendar:[],focus:calendarTarget.id,compact:false}).props.children.at(-1)
+        const article=flatten(node.type(node.props)).find(x=>x?.props?.['data-event']===second.id)
+        const button=flatten(article).find(x=>x?.type==='button'&&x.props.className==='wide')
+        assert(button,'click the real second Calendar row')
+        button.props.onClick({})
+      },
+      link(hash=graph,cover={}) {
+        let prevented=false
+        const event={button:0,currentTarget:{id:'exact-instance',hash,getBoundingClientRect:()=>({top:522})},
+          preventDefault(){prevented=true}}
+        api.rememberLink(event,kind==='report'?origin:undefined,cover)
+        return prevented
+      },
+      go,
+    })
+  } finally {
+    for(const [i,name] of names.entries()){
+      if(globals[i])Object.defineProperty(globalThis,name,globals[i])
+      else delete globalThis[name]
+    }
+  }
+}
+
+test('N Calendar carries its minimum score only to the newly reached matching event entry',async()=>{
+  for(const mode of ['cancel','reenter','reuse','accepted'])await withNavigationCaller({kind:'calendar',mode},f=>{
+    f.calendar()
+    assert.deepEqual(f.rows[0].state,f.state,'another event cannot overwrite the source filters')
+    if(mode==='accepted'){
+      assert.equal(f.rows.at(-1).hash,f.detail)
+      assert.notEqual(f.rows.at(-1).state.tidalEntry,f.state.tidalEntry)
+      assert.deepEqual(f.rows.at(-1).state.calendarView,{focus:'auto-gdp-2026-12-23',minScore:4})
+      assert.deepEqual(f.scrolled,[[f.detail,0,0]],'reset only after the new destination is current')
+    } else {
+      assert.equal(f.rows.at(-1).state.calendarView?.focus,mode==='reenter'?undefined:calendarTarget.id)
+      assert.deepEqual(f.scrolled,[],'never reset the unvisited origin or an unrelated page')
+      if(mode==='reenter')assert.equal(f.rows.at(-1).state.note,'keep')
+    }
+  })
+})
+
+test('N report records only a distinct, verified destination and never scrolls the source before navigation',async()=>{
+  for(const mode of ['cancel','throw','reenter','reuse','blocked','same','accepted'])await withNavigationCaller({kind:'report',mode},f=>{
+    assert.equal(f.link(mode==='same'?f.origin:f.graph),mode!=='blocked')
+    assert.equal(f.rows[0].state.tidalEntry,f.state.tidalEntry)
+    assert.equal(f.rows[0].state.sentinel,'untouched')
+    assert.equal(f.rows[0].state.evidenceLink,mode==='blocked'?undefined:'exact-instance')
+    assert.equal(f.rows[0].state.tidalFrom,undefined)
+    assert.equal(f.rows.length,mode==='reenter'||mode==='accepted'?2:1,'no explicit duplicate entry')
+    if(mode==='accepted'){
+      assert.deepEqual(f.rows.at(-1).state.tidalFrom,{page:'report',origin:f.origin,entry:f.state.tidalEntry})
+      assert.deepEqual(f.scrolled,[[f.graph,0,0]],'scroll applies only on the committed new citation entry')
+      assert.equal(f.writes.length,2)
+    } else {
+      assert.equal(f.rows.at(-1).state.tidalFrom,undefined,mode)
+      assert.deepEqual(f.scrolled,[],mode)
+      // The router can stamp an unrelated destination in other browsers, but
+      // this caller may make only its one legitimate source attempt.
+      assert.equal(f.writes.length,1)
+    }
+  })
+})
+
+test('N managed event buttons retain the origin scroll and a no-op same-page nav still goes to top',async()=>{
+  await withNavigationCaller({kind:'home',mode:'accepted'},f=>{
+    assert.equal(f.link(f.detail,{preserveScroll:true}),false)
+    assert.equal(f.rows[0].state.evidenceLink,'exact-instance')
+    assert.equal(f.rows[0].state.evidenceTop,522)
+    assert.deepEqual(f.scrolled,[])
+    f.go('calendar','auto-gdp-2026-12-23')
+    assert.deepEqual(f.scrolled,[[f.detail,0,0]])
+  })
+  await withNavigationCaller({kind:'home',mode:'accepted'},f=>{
+    f.go('home')
+    assert.deepEqual(f.changes,[])
+    assert.deepEqual(f.scrolled,[[f.origin,0,0]])
+  })
+})

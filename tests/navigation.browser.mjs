@@ -695,6 +695,36 @@ async function check(width) {
       await enterStory('cpi26')
       await picked('cpi26')
       assert.match(await audit.innerText(),/本篇报道/)
+
+      // Each real control belongs to this article visit, even when two
+      // different controls open the exact same public replay address.
+      const article=loc('.viewport')
+      const largeReplay=button(/^事件复盘/,article)
+      const contextReplay=button('在历史 K 线上验证 →',audit)
+      const contextGraph=button('进入历史传导图 →',audit)
+      const relatedAsset=page.getByLabel('相关资产',{exact:true})
+      const storyAddress=page.url()
+      const storyBack=loc('.contextReturn').filter({hasText:'返回新闻详情'})
+      async function articleControl(trigger,pageName,id,asset) {
+        await roundTrip(trigger,()=>checkTarget(pageName,id),async()=>{
+          await picked(id)
+          assert.equal(page.url(),storyAddress)
+          assert.equal(await relatedAsset.inputValue(),asset)
+          await focus(trigger)
+        },storyBack)
+      }
+      await articleControl(largeReplay,'replay','cpi26','btc')
+      await articleControl(contextReplay,'replay','cpi26','btc')
+      await articleControl(contextGraph,'graph','cpi26','btc')
+      await select(picker,'nov26')
+      await select(relatedAsset,'gold')
+      await articleControl(contextGraph,'graph','nov26','gold')
+      await page.reload()
+      await ready()
+      await picked('nov26')
+      assert.equal(await relatedAsset.inputValue(),'gold')
+      assert.equal(page.url(),storyAddress)
+      await focus(contextGraph)
     })
 
     await group('N-entry',async()=>{
@@ -927,6 +957,21 @@ async function check(width) {
       const gold=()=>button(/^黄金/,loc('.compare .legend'))
       const notice=loc('.compare .trustNote')
       const plotCount=()=>loc('.compare .chartBasis').innerText()
+      const detail=loc('.viewport'), goldRoute=entry+'#asset/gold?days=7&assets=gold'
+      const goldRecord=market.series.gold, [actualDay,actualValue]=goldRecord.points.at(-1)
+      assert.equal(goldRecord.name,'黄金期货')
+      assert.equal(goldRecord.unit,'USD/盎司')
+      assert.equal(goldRecord.source,'Yahoo Finance · GC=F')
+      const sourceURL='https://finance.yahoo.com/quote/GC=F/'
+      assert.equal(goldRecord.url,sourceURL)
+      assert(/^\d{4}-\d{2}-\d{2}$/.test(actualDay)&&Number.isFinite(actualValue)&&actualValue>0)
+      // Derive the exact public snapshot reading independently, not from DOM,
+      // the app's numeric formatter, or a later adapter's focus attributes.
+      const amount=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}).format(actualValue)
+      const missingHeading=detail.getByRole('heading',{name:'黄金期货 · 快照暂缺',exact:true,level:2})
+      const missingReading=detail.getByText(/暂无可核对的读数或变化/)
+      const heading=detail.getByRole('heading',{name:goldRecord.name,exact:true,level:2})
+      const reading=detail.locator('.assetReading[data-observation="gold"]')
       await page.goto(original)
       await ready()
       const baseline=await plotCount()
@@ -950,11 +995,31 @@ async function check(width) {
         await chosen(gold())
         assert.equal(await gold().isDisabled(),true,'a sole displayed leg cannot disappear via toggle')
         assert.match(await plotCount(),/0 个共同观测日/)
-        await page.goto(entry+'#asset/gold?days=7&assets=gold')
-        await loc('.viewport h2').filter({hasText:'黄金期货 · 快照暂缺'}).waitFor()
-        await loc('.viewport').getByText(/暂无可核对的读数或变化/).waitFor()
+        await page.goto(goldRoute)
+        await missingHeading.waitFor()
+        await missingReading.waitFor()
+        assert.equal(await reading.count(),0,'a missing observation cannot render a stale price')
+        assert.equal(await detail.locator('a.source').count(),0,'a missing observation has no replacement source')
+        assert.equal(page.url(),goldRoute)
         await requestBatch(await nextMarket('gold','restored'),()=>fire(button('重新同步行情')))
-        await loc('.viewport [data-page-title]').filter({hasText:/黄金/}).waitFor()
+        // A successful response is not enough: wait for the same view to
+        // replace the missing state, then check its real reading and source.
+        await missingHeading.waitFor({state:'detached'})
+        await missingReading.waitFor({state:'detached'})
+        await ready()
+        await heading.waitFor()
+        assert.equal(await heading.count(),1)
+        await reading.waitFor()
+        assert.equal(await reading.count(),1)
+        assert.equal((await reading.locator('.quoteCondition > span').textContent()).trim(),'观测 · '+actualDay)
+        assert.equal((await reading.locator('.big').textContent()).trim(),amount+' '+goldRecord.unit)
+        const source=detail.locator('section.panel:has(.assetReading[data-observation="gold"]) a.source')
+        await source.waitFor()
+        assert.equal(await source.count(),1)
+        assert.equal(await source.getAttribute('href'),sourceURL)
+        assert((await source.textContent()).includes(goldRecord.source))
+        assert.equal(page.url(),goldRoute,'restoring observations must not change the selected instrument or URL')
+        console.log('N-market gold truth',JSON.stringify({width,prior:shape,day:actualDay,amount,unit:goldRecord.unit,source:sourceURL}))
         await page.goto(original)
         await ready()
         assert.equal(await plotCount(),baseline)
@@ -1071,10 +1136,17 @@ async function check(width) {
           }else{
             const client=await page.context().newCDPSession(page)
             try {
-              await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:282,y:718}]})
-              for(let i=1;i<=8;i++)await client.send('Input.dispatchTouchEvent',{
-                type:'touchMove',touchPoints:[{x:282,y:Math.round(718-40*i)}],
-              })
+              let y=718
+              await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:282,y}]})
+              // Keep the original 320px physical swipe, but pace it like a
+              // reader's hand: eight real steps decelerate before release.
+              for(const distance of [72,66,60,50,36,22,10,4]){
+                await frame()
+                y-=distance
+                await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:282,y}]})
+              }
+              await frame()
+              await frame()
               await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
             } finally {await client.detach()}
           }

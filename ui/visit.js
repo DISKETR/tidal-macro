@@ -29,9 +29,33 @@ export function saveVisit(fields,url) {
   }
 }
 
+let nativeFragment
+export const writingNativeFragment=()=>nativeFragment!==undefined && nativeFragment===location.hash
+
 export function pushVisit(fields,url) {
+  const state={...fields,tidalEntry:entryId()}
+  // A native fragment visit during initial load can replace the old entry.
+  // Keep explicit pushes until load and for deliberate visits at the same URL.
+  if (typeof document!=='undefined' && document.readyState==='complete' &&
+      typeof url==='string' && url.startsWith('#') && url!==location.hash &&
+      new URL(url,location.href).hash===url) {
+    const before=nativeFragment
+    nativeFragment=url
+    try {
+      location.hash=url
+      if (location.hash!==url) return false
+      // Native navigation creates the entry; add its state only once the
+      // active address is the destination, never in the setter's popstate.
+      history.replaceState(state,'',url)
+      return true
+    } catch {
+      return false
+    } finally {
+      nativeFragment=before
+    }
+  }
   try {
-    history.pushState({...fields,tidalEntry:entryId()},'',url)
+    history.pushState(state,'',url)
     return true
   } catch {
     location.hash=url

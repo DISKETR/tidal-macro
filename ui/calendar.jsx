@@ -4,7 +4,7 @@ import {calendarSource,cpiLabel,scheduleDetail,scheduleOrder} from './eventConte
 import {sourceUrl} from './evidence.js'
 import {rememberLink} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
-import {calendarValues} from './state.js'
+import {calendarValues,readRoute} from './state.js'
 import {createPractice} from './practice.jsx'
 import {mayRestore,saveVisit,useEntryField,visitIdentity,watchRestore} from './visit.js'
 
@@ -108,11 +108,15 @@ export function createCalendar(api) {
             if (entry!==visitIdentity()) return
             if (hasReplay) return go('replay',event.id)
             if (selected) return update({closed:!closed})
-            if (compact) rememberLink(trigger)
+            if (compact) rememberLink(trigger,undefined,{preserveScroll:true})
             go('calendar',event.id)
-            // Carry an existing list filter to this new history entry, but
-            // never carry over revealed CPI results from a different row.
-            if (!compact) saveVisit({calendarView:{focus:event.id,minScore}})
+            // Carry the list filter only after this event's new entry exists;
+            // never overwrite the old or an interrupted destination visit.
+            if (!compact) {
+              const arrived=visitIdentity(), [page,id]=readRoute(location.hash)
+              if (arrived && arrived!==entry && page==='calendar' && id===event.id)
+                saveVisit({calendarView:{focus:event.id,minScore}})
+            }
           }
           const official=calendarSource(event,now,hasReplay)
           const {forecast,result,delta}=calendarValues(event,now)

@@ -142,7 +142,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
   function Event({now,calendar,go}) {
     const link=event=>({
       id:'schedule-'+event.id, 'data-evidence':'',
-      onClick:trigger=>{rememberLink(trigger);go('calendar',event.id)}
+      onClick:trigger=>{rememberLink(trigger,undefined,{preserveScroll:true});go('calendar',event.id)}
     })
     const scheduled=[...events,...calendar].sort(scheduleOrder)
     const next=nextEvent(scheduled,now)

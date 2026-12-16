@@ -125,3 +125,491 @@ test('S02+S03 actual market fixtures keep the same result targets when observati
   }
   console.log('real snapshots: embedded '+Object.keys(coldMarket.series).length+'; archived '+Object.keys(warm.series).length+' series')
 })
+
+test('S05 origin trigger is persisted only for an actual global search launcher',async()=>{
+  const {pushVisit,rememberVisit}=await import('../ui/visit.js')
+  const names=['document','location','history']
+  const originals=names.map(name=>Object.getOwnPropertyDescriptor(globalThis,name))
+  const base='https://fixture.invalid/tidal-macro/'
+  const from=base+'#news?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+  const cid='retained-origin'
+  const ordinaryLink='https://example.invalid/news/fed'
+  const target=(key,top)=>({dataset:{return:key},getBoundingClientRect:()=>({top})})
+  const storyRow=target(ordinaryLink,520), searchButton=target('global-search',22)
+  let href, stored, launcher=searchButton
+  const reset=()=>{href=from;stored={tidalEntry:cid,existing:'keep'}}
+  const location={get href(){return href},get hash(){return new URL(href).hash}}
+  const history={get state(){return stored},
+    replaceState(state,_title,path=href){href=new URL(path,href).href;stored=structuredClone(state)},
+    pushState(state,_title,path){href=new URL(path,href).href;stored=structuredClone(state)}}
+  const document={readyState:'interactive',
+    getElementById:id=>id==='global-search'?launcher:null,
+    querySelectorAll:selector=>selector==='.viewport [data-return]'?[storyRow]:[]}
+  const mocks={location,history,document}
+  for(const name of names)Object.defineProperty(globalThis,name,{configurable:true,writable:true,value:mocks[name]})
+  try{
+    reset()
+    const ordinary=rememberVisit('news',ordinaryLink)
+    assert.equal(ordinary.page,'news')
+    assert.equal(ordinary.entry,cid)
+    assert.equal(stored.existing,'keep')
+    assert.equal(stored.tidalSpot.collection,'news')
+    assert(!Object.hasOwn(ordinary,'trigger'),'ordinary callers keep the existing history schema')
+    assert(pushVisit({tidalFrom:ordinary},'#story/'+encodeURIComponent(ordinaryLink)))
+    assert(!Object.hasOwn(stored.tidalFrom,'trigger'),'structuredClone must not persist an undefined search marker')
+    assert.deepEqual(stored.tidalFrom,{page:'news',entry:cid,caseId:undefined})
+
+    reset()
+    const search=rememberVisit('news','global-search')
+    assert(Object.hasOwn(search,'trigger'))
+    assert.equal(search.trigger,'global-search')
+    assert.equal(stored.tidalSpot.key,'global-search')
+    assert.equal(stored.tidalSpot.collection,undefined,'search is never restored as a missing news result')
+    assert(pushVisit({tidalFrom:search},'#atlas/boj'))
+    assert(Object.hasOwn(stored.tidalFrom,'trigger'))
+    assert.equal(stored.tidalFrom.trigger,'global-search')
+
+    reset()
+    launcher=null
+    assert.equal(rememberVisit('news','global-search'),undefined)
+    assert.deepEqual(stored,{tidalEntry:cid,existing:'keep'},'an absent launcher does not leave a false origin')
+  }finally {
+    for(const [i,name] of names.entries()){
+      if(originals[i])Object.defineProperty(globalThis,name,originals[i])
+      else delete globalThis[name]
+    }
+  }
+})
+
+const landingQuery='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+const landingAsset='#asset/mu'+landingQuery
+const landingStory='#story/'+encodeURIComponent('https://www.bls.gov/news.release/archives/cpi_11102026.htm')+landingQuery
+let landingCode, landingRun=0
+async function withSearchLanding({start='#news'+landingQuery,loading=false}={},run) {
+  landingCode??=(async()=>{
+    const [{build},{fileURLToPath}]=await Promise.all([import('esbuild'),import('node:url')])
+    const data=await build({stdin:{resolveDir:fileURLToPath(new URL('../',import.meta.url)),
+      contents:"export {createRouter} from './ui/state.js'; export {createDialogs} from './ui/dialogs.jsx'"},
+      bundle:true,write:false,format:'esm',target:'es2022'})
+    return 'data:text/javascript;base64,'+Buffer.from(data.outputFiles[0].text).toString('base64')
+  })()
+  const api=await import(await landingCode+'#'+(++landingRun))
+  const shell=readFileSync('public/index.html','utf8').split('/* TIDAL_UI_START */')[0]
+  const line=shell.match(/^\s{4}(I=.*?,pickSearch=.*?;)\nasync function A/m)?.[1]
+  const rawArgs=shell.match(/landSearch=views\.useSearchLanding\(([^)]+)\)/)?.[1].split(',')
+  const shortcut=shell.match(/,j=(H=>\{H\.key==="Escape"[^\n]*?\});return window\.addEventListener\("keydown",j\)/)?.[1]
+  assert(line&&rawArgs&&shortcut,'bind the actual inline search and keyboard callers')
+  const wire=Function('landSearch','navigate','e','t','i','n','s','const '+line+' return {I,pickSearch}')
+  const clone=structuredClone
+  const events=new Map(), docEvents=new Map(), frames=new Map(), seen=[]
+  let frameId=0, at=0, mode='accept', active, missing=loading, slot=0, controls
+  let searchOpen=false, mountedModal=null, owner=null, overrideReturn=null
+  let beforeReturn=null, initialValue=''
+  const rows=[{href:'https://fixture.invalid/tidal-macro/'+start,state:{tidalEntry:'source',known:'preserve'}}]
+  const emit=(map,type,event)=>{for(const listener of [...(map.get(type)||[])])listener({type,...event})}
+  const on=(map,type,fn)=>{if(!map.has(type))map.set(type,new Set());map.get(type).add(fn)}
+  const add=(href,state)=>{rows.splice(++at,Infinity,{href,state:clone(state)})}
+  const location={get href(){return rows[at].href},get hash(){return new URL(this.href).hash},
+    set hash(value){
+      if(mode==='cancel')return
+      if(mode==='redirect')value='#home'+landingQuery
+      if(mode==='nested'){
+        mode='accept'
+        controls.I('asset','mu')
+        return
+      }
+      add(new URL(value,this.href).href,null)
+      emit(events,'popstate',{})
+    }}
+  const history={get state(){return rows[at].state},get length(){return rows.length},
+    replaceState(state,_title,path=location.href){
+      if(mode==='readonly'&&location.hash.startsWith('#asset/'))throw new Error('simulated local write denial')
+      rows[at]={href:new URL(path,location.href).href,state:clone(state)}
+    },
+    pushState(state,_title,path){add(new URL(path,location.href).href,state)}}
+  const body={name:'BODY'}
+  const node=(name,y)=>({
+    name,isConnected:true,dataset:{return:name},
+    getBoundingClientRect:()=>({top:y,bottom:y+45,height:45,width:180,left:100}),
+    focus(){active=this;seen.push(['focus',name]);emit(docEvents,'focusin',{target:this})},
+    blur(){if(active===this)active=body},
+    scrollIntoView(){seen.push(['target-scroll',name])},
+    closest:()=>null,contains(target){return target===this},
+  })
+  const button=node('launcher',20), reader=node('reader',140), top=node('top H1',20)
+  const title=node('title',970), placeholder=node('missing asset H2',700)
+  const input=Object.assign(node('search input',75),{value:''})
+  const result=node('search result',127), otherInput=Object.assign(node('other input',150),{value:'MU'})
+  const commit=(target=input,isTrusted=true,type='change')=>{
+    seen.push([type,target.name,target.value])
+    emit(docEvents,type,{target,isTrusted})
+  }
+  const dialog={open:false,
+    querySelector(selector){return selector==='input'?input:null},
+    showModal(){
+      owner=active
+      initialValue=input.value
+      this.open=true
+      input.focus()
+    },
+    close(){
+      if(!this.open)return
+      this.open=false
+      if(beforeReturn)beforeReturn({commit,input,otherInput})
+      else if(active===input&&input.value!==initialValue)commit()
+      const returned=overrideReturn||owner
+      if(returned?.isConnected)returned.focus()
+    }}
+  active=button
+  const document={readyState:'complete',body,get activeElement(){return active},
+    getElementById:id=>id==='global-search'?button:null,
+    querySelector(selector){
+      if(selector==='dialog[open]'||selector==='dialog.searchDialog[open]')return dialog.open?dialog:null
+      if(selector==='header.top h1')return top
+      if(selector==='.viewport [data-page-title]' && !missing && [landingAsset,landingStory].includes(location.hash))return title
+      if(selector==='.viewport h2' && missing && location.hash===landingAsset)return placeholder
+      return null
+    },
+    querySelectorAll:()=>[],
+    elementFromPoint:()=>active,
+    addEventListener:(type,fn)=>on(docEvents,type,fn),removeEventListener:(type,fn)=>docEvents.get(type)?.delete(fn)}
+  const window={scrollTo(){seen.push(['route-scroll',location.hash])},scrollBy(){},
+    addEventListener:(type,fn)=>on(events,type,fn),removeEventListener:(type,fn)=>events.get(type)?.delete(fn)}
+  const bindings={location,history,document,window,innerHeight:900,
+    requestAnimationFrame(fn){frames.set(++frameId,fn);return frameId},cancelAnimationFrame(id){frames.delete(id)}}
+  const originals=Object.fromEntries(Object.keys(bindings).map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]))
+  for(const [name,value] of Object.entries(bindings))Object.defineProperty(globalThis,name,{value,configurable:true,writable:true})
+  const hooks=[], effects=[]
+  const React={createElement:(type,props,...children)=>({type,props,children}),useState(initial){
+    const state=hooks[slot++]??={value:typeof initial==='function'?initial():initial}
+    return [state.value,x=>{state.value=typeof x==='function'?x(state.value):x}]
+  },useRef(initial){return hooks[slot++]??={current:initial}},
+  useLayoutEffect(effect,deps){
+    const index=slot++,old=hooks[index]
+    if(deps && old?.deps?.length===deps.length&&deps.every((d,i)=>Object.is(d,old.deps[i])))return
+    effects.push(()=>{old?.cleanup?.();hooks[index]={deps,cleanup:effect()}})
+  }}
+  const router=api.createRouter(React,{home:true,news:true,story:true,asset:true,atlas:true,graph:true})
+  const {useSearchLanding,Modal,Search}=api.createDialogs({React})
+  const setOpen=value=>{searchOpen=value}
+  const onKey=Function('i','n','return '+shortcut)(()=>{},setOpen)
+  const flushEffects=()=>{for(const effect of effects.splice(0))effect()}
+  function mount(){
+    slot=100
+    mountedModal=Modal({name:'站内搜索',kind:'searchDialog',close:()=>setOpen(false)})
+    mountedModal.props.ref.current=dialog
+    flushEffects()
+  }
+  function searchControls(){
+    const saved=slot
+    slot=200
+    const tree=Search({query:input.value,setQuery(){},results:[{label:'行情',kind:'asset',
+      matches:[{page:'asset',id:'mu',name:'美光',label:'行情'}]}],
+      choose:(page,focus)=>controls.pickSearch(page,focus),close:()=>setOpen(false)})
+    slot=saved
+    flushEffects()
+    function flatten(x){
+      return Array.isArray(x)?x.flatMap(flatten):x?.props?[x,...flatten(x.children)]:[]
+    }
+    const nodes=flatten(tree)
+    const editor=nodes.find(x=>x.type==='input')
+    const choice=nodes.find(x=>x.props['data-search-target']==='asset/mu')
+    assert(editor&&choice)
+    return {editor,choice}
+  }
+  function unmount(){
+    if(!mountedModal)return
+    for(let index=100;index<hooks.length;index++){
+      hooks[index]?.cleanup?.()
+      delete hooks[index]
+    }
+    mountedModal=null
+  }
+  const paint=()=>{
+    if(!searchOpen)unmount()
+    slot=0
+    const view=router(series,false)
+    const {page:e,focus:t,hash:routeAddress,entry:routeEntry}=view
+    const values={e,t,routeAddress,routeEntry}
+    const landSearch=useSearchLanding(...rawArgs.map(name=>values[name]))
+    controls=wire(landSearch,view.navigate,e,t,()=>{},setOpen,()=>{})
+    flushEffects()
+    for(const [id,fn] of [...frames])if(frames.delete(id))fn()
+  }
+  try {
+    paint()
+    await run({paint,top,reader,title,placeholder,button,input,history,location,seen,
+      get active(){return active},
+      shortcut(key){
+        reader.focus()
+        let blocked=false
+        onKey({key:'k',ctrlKey:key==='Control',metaKey:key==='Meta',preventDefault(){blocked=true}})
+        assert(blocked&&searchOpen)
+        mount()
+      },
+      launch(){
+        button.focus()
+        setOpen(true)
+        mount()
+      },
+      type(value,{isTrusted=true,isComposing=false}={}){
+        input.value=value
+        commit(input,isTrusted,'input')
+        searchControls().editor.props.onChange({target:input,currentTarget:input,
+          nativeEvent:{type:'input',isTrusted,isComposing}})
+      },
+      chooseInput({isComposing=false,keyCode=13}={}){
+        let handled=false
+        searchControls().editor.props.onKeyDown({key:'Enter',keyCode,nativeEvent:{isComposing},
+          preventDefault(){handled=true},stopPropagation(){}})
+        return handled
+      },
+      tabToResult(){
+        if(active===input&&input.value!==initialValue)commit()
+        result.focus()
+      },
+      chooseResult(){searchControls().choice.props.onClick()},
+      onCloseEvents(fn){beforeReturn=fn},
+      lateChange(){commit()},
+      escape(){
+        let propagationStopped=false
+        mountedModal.props.onKeyDown({key:'Escape',stopPropagation(){propagationStopped=true}})
+        assert(propagationStopped)
+        dialog.close() // default Escape behavior; no search request is armed
+        mountedModal.props.onClose({currentTarget:dialog})
+        paint()
+      },
+      returnInstead(node){overrideReturn=node},
+      clearNativeFocus(){active=body;emit(docEvents,'focusin',{target:body})},
+      choose:(page='asset',focus='mu')=>controls.pickSearch(page,focus),
+      go:(...args)=>controls.I(...args),
+      mode:value=>{mode=value},
+      loaded(){missing=false;placeholder.isConnected=false;if(active===placeholder)active=body},
+      key:()=>emit(docEvents,'keydown',{target:active,key:'Tab',isTrusted:true}),
+      sameAddressDifferentVisit(){
+        // Deterministic unit model of traversing to another real same-URL visit.
+        add(location.href,{tidalEntry:'other-visit'})
+        emit(events,'popstate',{})
+      },
+      // Input captures distinguish the search guard from N8's separate source guard.
+      captureCount:()=>docEvents.get('input')?.size||0,
+      focusCount:name=>seen.filter(([kind,target])=>kind==='focus'&&target===name).length,
+    })
+  } finally {
+    unmount()
+    for(const hook of hooks)hook?.cleanup?.()
+    for(const [name,original] of Object.entries(originals)){
+      if(original)Object.defineProperty(globalThis,name,original)
+      else delete globalThis[name]
+    }
+  }
+}
+
+test('S6 canceled and redirected searches cannot focus or scroll a later ordinary visit',async()=>{
+  for(const mode of ['cancel','redirect'])await withSearchLanding({},f=>{
+    f.mode(mode);f.choose()
+    f.paint()
+    assert.notEqual(f.location.hash,landingAsset)
+    assert.equal(f.captureCount(),0,'aborted search has no surviving capture')
+    f.mode('accept')
+    assert.equal(f.go('graph','cpi'),undefined,'non-search callers do not get receipt objects')
+    f.paint()
+    f.reader.focus()
+    assert.equal(f.go('asset','mu'),undefined)
+    f.paint()
+    assert.equal(f.location.hash,landingAsset)
+    assert.equal(f.history.state.tidalFrom,undefined)
+    assert.equal(f.active,f.reader)
+    assert.equal(f.focusCount('title'),0,mode)
+    assert(!f.seen.some(([kind])=>kind==='target-scroll'),mode)
+  })
+})
+
+test('S6 accepted, current same-address, and denied-state successful fragment searches land only once',async()=>{
+  for(const mode of ['accept','same','readonly'])await withSearchLanding(
+    {start:mode==='same'?landingAsset:undefined},f=>{
+      f.mode(mode)
+      f.choose()
+      f.paint();f.paint()
+      assert.equal(f.location.hash,landingAsset)
+      assert.equal(f.active,f.title)
+      assert.equal(f.focusCount('title'),1)
+      assert.equal(f.captureCount(),0)
+      assert.equal(f.history.length,mode==='same'?1:2)
+      if(mode==='accept')assert.equal(f.history.state.tidalFrom.trigger,'global-search')
+      else if(mode==='same')assert.equal(f.history.state.tidalFrom,undefined)
+      else assert.equal(f.history.state,null)
+    })
+})
+
+test('S6 pending headlines, focused placeholders and user input are scoped to one proven visit',async()=>{
+  await withSearchLanding({loading:true},f=>{
+    f.choose();f.paint()
+    assert.equal(f.active,f.placeholder)
+    f.loaded();f.paint();f.paint()
+    assert.equal(f.focusCount('title'),1)
+    assert.equal(f.active,f.title)
+  })
+  await withSearchLanding({loading:true},f=>{
+    f.choose('story',decodeURIComponent(landingStory.split('?')[0].slice('#story/'.length)))
+    f.paint()
+    assert.equal(f.active,f.top)
+    f.loaded();f.paint()
+    assert.equal(f.focusCount('title'),1)
+    assert.equal(f.active,f.title,'an untouched newspaper fallback hands off in its own visit')
+  })
+  await withSearchLanding({loading:true},f=>{
+    f.choose();f.paint()
+    assert.equal(f.active,f.placeholder)
+    assert(f.captureCount()>0)
+    f.key()
+    assert.equal(f.captureCount(),0,'a trusted Tab removes temporary captures before data returns')
+    f.top.focus()
+    f.loaded();f.paint()
+    assert.equal(f.active,f.top)
+    assert.equal(f.focusCount('title'),0)
+  })
+  await withSearchLanding({},f=>{
+    f.choose()
+    f.top.focus()
+    f.paint()
+    assert.equal(f.active,f.top,'a manually focused H1 wins before the first commit')
+    assert.equal(f.focusCount('title'),0)
+  })
+  await withSearchLanding({loading:true},f=>{
+    f.choose();f.paint()
+    assert.equal(f.active,f.placeholder)
+    f.sameAddressDifferentVisit()
+    f.reader.focus()
+    f.loaded();f.paint()
+    assert.equal(f.active,f.reader)
+    assert.equal(f.focusCount('title'),0)
+    assert.equal(f.history.state.tidalEntry,'other-visit')
+  })
+})
+
+test('S6 a reentrant ordinary action to the same destination cannot inherit search ownership',async()=>{
+  await withSearchLanding({},f=>{
+    f.mode('nested')
+    f.choose()
+    f.reader.focus()
+    f.paint()
+    assert.equal(f.location.hash,landingAsset)
+    assert.deepEqual({focused:f.active.name,titleCalls:f.focusCount('title'),from:f.history.state.tidalFrom},
+      {focused:f.reader.name,titleCalls:0,from:undefined})
+    assert.equal(f.history.length,2)
+    assert.equal(f.seen.filter(([kind])=>kind==='route-scroll').length,1,'only the actual inner navigation resets its page')
+  })
+})
+
+test('S7 Ctrl/Meta+K accepts native Search Modal return from a non-launcher for same or different visits',async()=>{
+  for(const modifier of ['Control','Meta'])for(const same of [false,true]){
+    await withSearchLanding({start:same?landingAsset:undefined},f=>{
+      f.shortcut(modifier)
+      assert.equal(f.active,f.input)
+      f.escape()
+      assert.equal(f.active,f.reader,'Escape restores the real shortcut opener')
+      assert.equal(f.history.length,1)
+      f.shortcut(modifier)
+      f.choose()
+      f.paint()
+      assert.equal(f.location.hash,landingAsset)
+      assert.equal(f.history.length,same?1:2)
+      assert.equal(f.history.state.tidalFrom?.trigger,same?undefined:'global-search')
+      assert.equal(f.active,f.title,modifier+' same='+same)
+      assert.equal(f.focusCount('title'),1)
+      assert.equal(f.captureCount(),0)
+    })
+  }
+})
+
+test('S7 only its own synchronous close may legitimize the actual opener, never other or later focus',async()=>{
+  await withSearchLanding({},f=>{
+    f.shortcut('Control')
+    f.returnInstead(f.top)
+    f.choose();f.paint()
+    assert.equal(f.active,f.top,'a different focus event inside close is not the original owner')
+    assert.equal(f.focusCount('title'),0)
+    assert.equal(f.captureCount(),0)
+  })
+  await withSearchLanding({},f=>{
+    f.shortcut('Meta')
+    f.choose()
+    assert.equal(f.active,f.reader,'its own close restored the actual existing owner')
+    f.clearNativeFocus()
+    f.reader.focus() // outside the closing span, this fresh focus is the reader's choice
+    f.paint()
+    assert.equal(f.active,f.reader)
+    assert.equal(f.focusCount('title'),0)
+    assert.equal(f.captureCount(),0)
+  })
+  await withSearchLanding({loading:true},f=>{
+    f.shortcut('Control')
+    f.choose();f.paint()
+    assert.equal(f.active,f.placeholder)
+    f.loaded();f.paint()
+    assert.equal(f.active,f.title,'an untouched cold hop still hands off to its own live heading')
+    assert.equal(f.captureCount(),0)
+  })
+})
+
+test('S8 a trusted close-time commit of the selected original search text is not a new action',async()=>{
+  for(const origin of ['launcher','Control','Meta-same']){
+    for(const mode of ['direct','tab','blank','erase','ime']){
+      await withSearchLanding({start:origin==='Meta-same'?landingAsset:undefined},f=>{
+        if(origin==='launcher')f.launch()
+        else f.shortcut(origin==='Control'?'Control':'Meta')
+        if(mode==='ime'){
+          f.type('美光',{isComposing:true})
+          assert.equal(f.chooseInput({isComposing:true}),false,'IME confirmation is not result activation')
+          assert.equal(f.chooseInput({keyCode:229}),false,'legacy composing Enter is untouched')
+          assert.equal(f.active,f.input)
+          f.type('MU')
+        } else if(mode!=='blank')f.type('MU')
+        if(mode==='erase')f.type('')
+        if(mode==='tab'){f.tabToResult();f.chooseResult()}
+        else assert.equal(f.chooseInput(),true)
+        f.paint()
+        assert.equal(f.location.hash,landingAsset)
+        assert.equal(f.active,f.title,origin+' '+mode)
+        assert.equal(f.focusCount('title'),1)
+        assert.equal(f.history.length,origin==='Meta-same'?1:2)
+        assert.equal(f.captureCount(),0)
+        const changes=f.seen.filter(([type])=>type==='change')
+        assert.equal(changes.length,['direct','tab','ime'].includes(mode)?1:0)
+      })
+    }
+  }
+})
+
+test('S8 does not ignore a different, modified, synthetic, extra or delayed change during a search handoff',async()=>{
+  const modes=['wrong node','changed value','untrusted event','input event','second commit','late commit','no genuine typing']
+  for(const mode of modes)await withSearchLanding({},f=>{
+    f.shortcut('Control')
+    f.type('MU',{isTrusted:mode!=='no genuine typing'})
+    if(!['late commit','no genuine typing'].includes(mode))f.onCloseEvents(({commit,input,otherInput})=>{
+      if(mode==='wrong node')commit(otherInput)
+      if(mode==='changed value'){input.value='MUTATED';commit(input)}
+      if(mode==='untrusted event')commit(input,false)
+      if(mode==='input event')commit(input,true,'input')
+      if(mode==='second commit'){commit(input);commit(input)}
+    })
+    if(mode==='late commit')f.onCloseEvents(()=>{})
+    assert.equal(f.chooseInput(),true)
+    if(mode==='late commit')f.lateChange()
+    f.paint()
+    assert.equal(f.location.hash,landingAsset)
+    assert.equal(f.active,f.reader,mode)
+    assert.equal(f.focusCount('title'),0,mode)
+    assert.equal(f.captureCount(),0,mode)
+  })
+  await withSearchLanding({},f=>{
+    f.launch();f.type('MU');f.mode('cancel')
+    assert.equal(f.chooseInput(),true)
+    f.paint()
+    assert.notEqual(f.location.hash,landingAsset)
+    f.mode('accept');f.reader.focus();f.go('asset','mu');f.paint()
+    assert.equal(f.active,f.reader,'cancel keeps the future ordinary visit independent')
+    assert.equal(f.focusCount('title'),0)
+  })
+})

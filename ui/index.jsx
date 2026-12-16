@@ -7,7 +7,7 @@ import {reviewStory} from '../lib/news.js'
 import {headlineTerms} from '../lib/headlines.js'
 import {revealFocus} from './focus.js'
 import {bj} from '../lib/events.ts'
-import {readMarketSeries} from './market.js'
+import {fedLiquidityState,fedRatePoints,readMarketSeries} from './market.js'
 import {createHome} from './home.jsx'
 import {createNavigation} from './navigation.jsx'
 import {createStudy} from './study.jsx'
@@ -21,6 +21,7 @@ import {createStoryRelease} from './storyRelease.jsx'
 import {createStoryMarket} from './storyMarket.jsx'
 import {createReplay} from './replay.jsx'
 export {events} from '../lib/events.ts'
+export {expandFrozenMarket} from './frozenMarket.js'
 
 // Adapter for the existing single-file dashboard. Reuse its React instance,
 // chart renderer, source links and the exact calendar / replay catalog.
@@ -173,7 +174,7 @@ export function createViews(api) {
   const findSearch=(series,stories,query)=>searchGroups({
     links:api.links,series,indicators:api.indicators,stories,headlineTerms,
   },query)
-  return {Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,...visits,
+  return {Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...createStudy(React),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

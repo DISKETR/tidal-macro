@@ -29,9 +29,34 @@ export function saveVisit(fields,url) {
   }
 }
 
-export function pushVisit(fields,url) {
+let nativeFragment
+export const writingNativeFragment=()=>nativeFragment!==undefined && nativeFragment===location.hash
+
+export function pushVisit(fields,url,stillWanted) {
+  const state={...fields,tidalEntry:entryId()}
+  // A native fragment visit during initial load can replace the old entry.
+  // Keep explicit pushes until load and for deliberate visits at the same URL.
+  if (typeof document!=='undefined' && document.readyState==='complete' &&
+      typeof url==='string' && url.startsWith('#') && url!==location.hash &&
+      new URL(url,location.href).hash===url) {
+    const before=nativeFragment
+    nativeFragment=url
+    try {
+      location.hash=url
+      if (location.hash!==url || stillWanted?.()===false) return false
+      // Native navigation creates the entry; add its state only once the
+      // active address is the destination, never in the setter's popstate.
+      history.replaceState(state,'',url)
+      return true
+    } catch {
+      return false
+    } finally {
+      nativeFragment=before
+    }
+  }
   try {
-    history.pushState({...fields,tidalEntry:entryId()},'',url)
+    if (stillWanted?.()===false) return false
+    history.pushState(state,'',url)
     return true
   } catch {
     location.hash=url
@@ -115,22 +140,50 @@ export function rememberVisit(page,key,url) {
   // An origin has one latest trigger. Do not let an older evidence link
   // compete with a newer chart/search/control return for the same entry.
   if (!saveVisit({tidalSpot:{key,top,open,collection},evidenceLink:null,evidenceTop:null},url)) return
-  return {page,entry:visitIdentity(),trigger:key==='global-search' ? key : undefined,caseId:key.startsWith('replay:') ? key.slice(7) : undefined}
+  return {page,entry:visitIdentity(),...(key==='global-search' ? {trigger:key} : {}),caseId:key.startsWith('replay:') ? key.slice(7) : undefined}
 }
 
 // An asynchronous restore belongs to the current visit only. A real
 // interaction, or focus moving into another control, makes it the user's turn.
 const interactions=['keydown','pointerdown','focusin','wheel']
-export function watchRestore(root) {
-  const state={target:null,interacted:false}
-  const cancel=event=>{
-    if (event.type!=='focusin' || (event.target!==state.target && event.target!==root.body))
-      state.interacted=true
+let routeHeadingFocus=null
+
+// Mark only the router's synchronous fallback, never other focus on this
+// heading. A delayed view may replace this interim focus if still untouched.
+export function focusRouteHeading(heading,guard) {
+  const previous=routeHeadingFocus
+  routeHeadingFocus={target:heading,entry:visitIdentity()}
+  try {
+    guard.target=heading
+    heading.tabIndex=-1
+    heading.focus({preventScroll:true})
+  } finally {
+    routeHeadingFocus=previous
   }
-  for (const type of interactions) root.addEventListener(type,cancel,{capture:true,passive:true})
+}
+
+export function watchRestore(root,{routeHeading=false,formInput=false,modalReturn,modalCommit,onCancel}={}) {
+  const state={target:null,routeFallback:null,interacted:false}
+  const types=formInput ? [...interactions,'touchstart','input','change'] : interactions
+  const cancel=event=>{
+    if (event.type==='change' && modalCommit?.(event)) return
+    if (event.type==='focusin') {
+      const header=routeHeading && routeHeadingFocus?.target===event.target &&
+        routeHeadingFocus.entry===visitIdentity()
+      if (header || modalReturn?.(event.target)) {
+        if (!state.interacted) state.routeFallback=event.target
+        return
+      }
+    }
+    if (!state.interacted && (event.type!=='focusin' || (event.target!==state.target && event.target!==root.body))) {
+      state.interacted=true
+      onCancel?.()
+    }
+  }
+  for (const type of types) root.addEventListener(type,cancel,{capture:true,passive:true})
   state.stop=()=>{
     state.interacted=true
-    for (const type of interactions) root.removeEventListener(type,cancel,true)
+    for (const type of types) root.removeEventListener(type,cancel,true)
   }
   return state
 }
@@ -138,7 +191,7 @@ export function watchRestore(root) {
 export function mayRestore(state,target,root=document) {
   if (!state || state.interacted || root.querySelector('dialog[open]')) return false
   const active=root.activeElement
-  if (active && active!==root.body && active!==target && active!==state.target) {
+  if (active && active!==root.body && active!==target && active!==state.target && active!==state.routeFallback) {
     state.interacted=true
     return false
   }

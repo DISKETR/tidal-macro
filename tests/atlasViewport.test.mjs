@@ -121,3 +121,17 @@ test('S04: visible updates preserve a manual scroll and remove desktop bindings 
   assert.equal(narrow.listeners.size,0)
   assert.equal(frames.size,0)
 })
+
+test('S04: the inline shell retains sibling spacing without leaking the footer rule',()=>{
+  const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8')
+  const generated=html.indexOf('/* TIDAL_CSS_START */')
+  const shared='.viewport>*+*,.stackCol>*+*'
+  const rule=html.indexOf(shared)
+  assert(rule>=0 && rule<generated,'verify the non-generated rule, not a downstream override')
+  assert.equal(html.lastIndexOf(shared,generated),rule,'the shared raw spacing selector is unambiguous')
+  const end=html.indexOf('}',rule)+1
+  assert.equal(html.slice(rule,end),shared+'{margin-top:var(--sp)}')
+  const next=html.indexOf('}',end)+1
+  assert.equal(html.slice(end,next),
+    '.viewport footer{color:#667b91;text-align:center;font-size:11px;padding:10px 0 12px}')
+})

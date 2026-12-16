@@ -99,14 +99,23 @@ const macro=obs('usd')!==obs('real')?'美元与实际利率的最新观测日不
 const flow=S.etf?.points?.slice(-5)??[]
 const sum=flow.reduce((a,[,b])=>a+b,0)
 const watch=proven.fedwatch?.proof
-const prior=watch&&Date.parse(watch.meeting+'T23:59:59Z')>now
+// A day-only source doesn't establish the meeting's announcement time. On
+// the US meeting date report the captured snapshot, not "the next" meeting.
+const ny=Object.fromEntries(new Intl.DateTimeFormat('en-US',{
+  timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'
+}).formatToParts(now).map(({type,value})=>[type,value]))
+const usDate=[ny.year,ny.month,ny.day].join('-')
+const availableForIssue=watch&&watch.meeting>=usDate
+const meetingDay=watch?.meeting===usDate
 const fedFootnote=link('CME FedWatch · 官方当前窗口',fedOfficial)
 const discussion=[
  row('增长、通胀与贴现率','推断',initial?'联储在美国时间 12 月 9 日加息，11 月 CPI 在次日才公布，不能用后者解释前一天的投票。实际利率回落有助于减轻估值压力，但不足以证明紧缩周期结束。':macro,
  '若收益率下降，同时美股下跌、VIX 上升，应检查市场是否在担心需求衰退。',
  initial?[link('联储决议',events.find(x=>x.id==='dec26')?.url),link('CPI 原文',events.find(x=>x.id==='nov26')?.url)]:[source('real'),source('usd'),source('vix')]),
- ...(prior?[row('下一次会议的市场定价','事实',(watch.cached?'沿用缓存，非本次新读数。':'')+
-   watch.date+' 交易日，针对美国时间 '+watch.meeting+' 的会议，期货隐含加息 '+fmt(watch.hike)+'%、持平 '+fmt(watch.hold)+'%、降息 '+fmt(watch.cut)+'%。',
+ ...(availableForIssue?[row(meetingDay?'会议的市场定价 · 当日快照':'下一次会议的市场定价','事实',
+   (watch.cached?'沿用缓存，非本次新读数。':'')+
+   watch.date+' 交易日，针对美国时间 '+watch.meeting+' 的会议，期货隐含加息 '+fmt(watch.hike)+'%、持平 '+fmt(watch.hold)+'%、降息 '+fmt(watch.cut)+'%。'+
+   (meetingDay?'这是快照当时的定价，不表示会议尚未召开；请以官方日程和决议为准。':''),
    '这是该交易日的期货隐含分布，不能当成联储承诺。',[proven.fedwatch])]:
    [row('下一次会议的市场定价','待核验',watch?'已存快照的会议不再是下一次会议；本期不引用其概率。':
      '本期没有通过来源、时点与概率核验的 FedWatch 快照，暂不引用概率。',
@@ -121,7 +130,7 @@ const evidence=diagnosis.evidence.map((e,i)=>{
  const proof=proven[key]?.proof
  const footnote=!key?'':key==='oi' ? !proof ? ' OKX 未平仓额的来源、时点或读数未通过本期核验，未纳入推断。'
    : proof.cached ? ' OKX 未平仓额为沿用缓存，未用于本次方向判断。':'' :
-   !proof ? ' 交易所相关净流量缺少可核验的同日输入，或净额与输入不符，未纳入推断。'
+   !proof ? ' 交易所相关净流量的来源或采集时点未通过核验、缺少可核验的同日输入，或净额与输入不符，未纳入推断。'
    : proof.cached ? ' 交易所相关净流量为沿用缓存，非本次新读数。':''
  const why=initial&&e.id==='oi'?'空头强平产生被动买单，可能放大反弹。不过 OKX 名义持仓额略增，缺少全面去杠杆证据。':e.why
  return row(e.name+' · '+(!e.aligned?'时点不齐':e.weight>=2?'同向线索较多':e.weight?'有限支持':'未获支持'),

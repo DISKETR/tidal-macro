@@ -85,6 +85,47 @@ test('bad clock order and arithmetic cannot reach report facts, diagnoses, markd
   assert.equal(snapshotWatch(m,clock),null)
 })
 
+test('the parent market batch is an independent proof cutoff before issuance',()=>{
+  const m=structuredClone(raw)
+  m.asOf='2026-12-12T17:18:00Z'
+  const {report,packet,clock}=render(m)
+  assert(Date.parse(m.asOf)<Date.parse(m.fedwatch.retrievedAt))
+  assert(Date.parse(m.fedwatch.retrievedAt)<clock)
+  assert.deepEqual(proofs(report),{})
+  assert(!Object.hasOwn(packet.markets,'oi'))
+  assert.deepEqual(packet.markets.longliq,raw.series.longliq.points.slice(-2))
+  assert.match(find(report,3,'杠杆清算').body,/来源、时点或读数未通过本期核验/)
+  assert.match(find(report,3,'链上资金').body,/未纳入推断/)
+  assert.equal(find(report,2,'会议的市场定价').kind,'待核验')
+  assert.equal(snapshotWatch(m,clock),null)
+  // Under the original proposed cutoff, OKX alone was already present.
+  m.asOf='2026-12-12T17:27:20Z'
+  const partial=render(m,clock)
+  assert.deepEqual(Object.keys(proofs(partial.report)),['oi'])
+  assert.deepEqual(partial.packet.markets.oi,raw.series.oi.points.slice(-2))
+})
+
+test('same-day FedWatch prose describes the captured meeting, not a not-yet-held meeting',()=>{
+  const m=structuredClone(raw)
+  m.errors={...m.errors,fwpage:'fixture using the archived feed'}
+  const meeting=m.fedwatch.meeting
+  const utcMidnight=Date.parse(meeting+'T00:00:00Z')
+  // Includes 01:00 UTC next day, still the meeting day in New York.
+  for (const hours of [14.5,20,25]) {
+    const {report}=render(m,utcMidnight+hours*3600000)
+    const row=find(report,2,'会议的市场定价')
+    assert.equal(row.kind,'事实')
+    assert.match(row.title,/当日快照/)
+    assert.doesNotMatch(row.title,/下一次/)
+    assert.match(row.body,/不表示会议尚未召开/)
+    assert.equal(proofs(report).fedwatch.meeting,meeting)
+  }
+  const after=Date.parse(meeting+'T12:00:00Z')+86400000
+  const {report}=render(m,after)
+  assert.equal(find(report,2,'会议的市场定价').kind,'待核验')
+  assert(!proofs(report).fedwatch)
+})
+
 test('valid cache remains a fixed historical fact but not a new directional or optional model cue',()=>{
   const m=structuredClone(raw)
   m.errors={okxoi:'reuse',fwpage:'timeout',ddpcm2:'reuse'}
@@ -107,8 +148,31 @@ test('live FedWatch rejects impossible clocks and keeps canonical, validated mee
   const {meeting,cut,hold,hike}=watch
   watch.meetings=[{meeting,cut:12,hold:30,hike:58},null,{meeting:'2027-01-01',cut:60,hold:60,hike:-20},...watch.meetings]
   const live=snapshotWatch(m,now)
-  assert.deepEqual(live.meetings[0],{meeting,cut,hold,hike})
+  assert.deepEqual(live.meetings[0],{meeting,cut,hold,hike,dist:raw.fedwatch.dist})
+  assert.deepEqual(live.dist,raw.fedwatch.dist)
+  assert.deepEqual(live.meetings.at(-1).dist,raw.fedwatch.meetings.at(-1).dist)
+  assert.equal(live.base,raw.fedwatch.base)
   assert.equal(live.meetings.length,raw.fedwatch.meetings.length)
+  for (const alter of [
+    w=>delete w.dist,
+    w=>w.dist.push(w.dist[0]),
+    w=>w.dist[0][0]++,
+    w=>{w.dist[0][1]+=7; w.dist[1][1]-=7},
+  ]) {
+    const uncertain=structuredClone(m)
+    alter(uncertain.fedwatch)
+    const current=snapshotWatch(uncertain,now)
+    assert.deepEqual(current.meetings[0],{meeting,cut,hold,hike},'the valid aggregate remains, without an invented distribution')
+    assert(!Object.hasOwn(current,'dist'))
+    assert.deepEqual(current.meetings.at(-1).dist,raw.fedwatch.meetings.at(-1).dist)
+  }
+  for (const m of [
+    {...raw,asOf:undefined}, {...raw,asOf:'2026-11-31T17:00:00Z'},
+    {...raw,asOf:new Date(now+1).toISOString()},
+  ]) assert.equal(snapshotWatch(m,now),null)
+  const sameInstant={...raw,asOf:'2026-12-13T01:32:20+08:00'}
+  assert.equal(Date.parse(sameInstant.asOf),Date.parse(raw.asOf))
+  assert.deepEqual(snapshotWatch(sameInstant,now),snapshotWatch(raw,now))
   for(const patch of [
     w=>w.asOf='2026-12-16T03:01:00Z',w=>w.retrievedAt='2026-12-16T03:01:00Z',
     w=>w.retrievedAt='2026-12-12T17:00:00Z',w=>w.date='2026-12-13',w=>w.source='other',
@@ -151,6 +215,17 @@ test('V3 checks a source proof after raw checksum verification and does not drop
     ['reports',r=>{link(r,'netflow').proof.net+=1}],
     ['revisions',r=>{link(r,'fedwatch').proof.asOf='2027-01-01T00:00:00Z'}],
     ['revisions',r=>{link(r,'oi').url='https://example.invalid/altered'}],
+    ['reports',r=>{r.asOf='2026-12-12T17:27:20Z'}],
+    ['reports',r=>{
+      const copy=structuredClone(link(r,'oi'))
+      copy.proof.points.at(-1)[1]+=1
+      const sameRow=r.sections[3].rows.find(row=>row.links.includes(link(r,'oi')))
+      sameRow.links.push(copy)
+    }],
+    ['revisions',r=>{
+      const duplicate=structuredClone(link(r,'fedwatch'))
+      r.sections[2].rows.at(-1).links.push(duplicate)
+    }],
   ]) {
     const broken=structuredClone(directory)
     bad(broken[lane][0])
@@ -160,8 +235,40 @@ test('V3 checks a source proof after raw checksum verification and does not drop
     assert.equal(JSON.stringify(accepted),unchanged,'previous complete snapshot must remain available')
     assert.deepEqual([...accepted.reports,...accepted.revisions].map(issueRecord),pins)
   }
+  const oldIndex=await read({reports:[null,old]})
+  assert.deepEqual(oldIndex.reports,[old])
+  assert.equal(issueRecord(oldIndex.reports[0]).hash,pins[1].hash)
+  await assert.rejects(read({reports:[report,old]},oldIndex),/Source proofs require a verified versioned report archive/)
+  assert.throws(()=>readReportArchive({reports:[report,old]},oldIndex),/Source proofs require a verified versioned report archive/)
+  assert.deepEqual(oldIndex.reports,[old])
   await assert.rejects(read(directory,undefined,new Date(Date.parse(report.created)-1000).toISOString()),
     /Issue is later than the published build/)
+})
+
+test('Coin Metrics rounds each point, displays the decimal reconciliation and rejects ambiguous inputs',()=>{
+  const m=structuredClone(raw)
+  const point=m.series.netflow.points.at(-1)
+  point[1]=Number((point[1]+2e-8).toFixed(8))
+  const rowText=r=>reportMarkdown(r,{days:7,assets:['btc','nasdaq','gold','usd'],hidden:[],window:20,lag:0},
+    'https://disketr.github.io/tidal-macro/').text
+  const {report}=render(m)
+  const p=proofs(report).netflow
+  assert.equal(p.net,m.series.netflow.points.at(-1)[1])
+  const exported=rowText(report)
+  assert(exported.includes('快照原存净额 '+String(p.net)))
+  assert(exported.includes('按已公布小数重算 '+String(raw.series.netflow.points.at(-1)[1])))
+  assert.match(exported,/重算减原存 -0\.00000002 BTC/)
+  assert.match(exported,/可能来自舍入/)
+  assert.doesNotMatch(exported,/FlowOutExNtv[^\n]* = /)
+  for (const key of ['inflow','outflow','netflow']) {
+    const duplicate=structuredClone(m)
+    const points=duplicate.series[key].points
+    points.push([...points.at(-1)])
+    const {report:missing,packet}=render(duplicate)
+    assert(!proofs(missing).netflow,key)
+    assert.match(find(missing,3,'链上资金').body,/未纳入推断/)
+    assert(!Object.hasOwn(packet.markets,'netflow'))
+  }
 })
 
 if (process.env.TIDAL_NAV_STORE) test('the unchanged 68-series archive yields its exact separately dated source proofs',()=>{

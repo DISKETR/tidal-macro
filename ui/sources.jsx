@@ -1,5 +1,7 @@
 import {bjTime} from './freshness.js'
-import {dayValue,fedOfficial,fedMirror,fedDistribution,marketSource,netflowInputs,safeSource,snapshotWatch,sourceCategory,sourceHost} from '../lib/sourceRecords.js'
+import {dayValue,fedOfficial,fedMirror,fedDistribution,marketSource,netflowInputs,netflowReconciliation,safeSource,snapshotWatch,sourceCategory,sourceHost} from '../lib/sourceRecords.js'
+
+const rateBand=bp=>(bp/100).toFixed(2)+'% 至 '+((bp+25)/100).toFixed(2)+'%'
 
 export function createSources(React) {
   function External({url,children,...props}) {
@@ -18,13 +20,14 @@ export function createSources(React) {
     const basis=id==='netflow'?netflowInputs(m,guide.raw):null
     return <div className="sourceProof" data-source-key={id}>
       <small>{s.source} · {s.frequency} · {guide.raw ? <>UTC 观测日 <time dateTime={guide.raw[0]}>{guide.raw[0]}</time>
-        {' · 快照原值 '+guide.raw[1]+' '+guide.unit}</>:'缺少可核实读数'}{s.cached && ' · 缓存'}</small>
+        {' · 快照原值 '+guide.raw[1]+' '+guide.unit}</>:'缺少可核实读数'}{s.cached && ' · 缓存'}
+        {id==='netflow' && guide.raw && !basis && ' · 同日净额待核验'}</small>
       <External className="source" url={guide.url}>{guide.title}</External>
       <details>
         <summary>口径与来源</summary>
         <p>{guide.note}</p>
-        {basis && <p>同日原值：{basis.inflow} BTC − {basis.outflow} BTC = {guide.raw[1]} BTC。</p>}
-        {id==='netflow' && !basis && <p>当前快照缺少可复核的同日输入，未重算。</p>}
+        {basis && <p>{netflowReconciliation(guide.raw[1],basis.inflow,basis.outflow)}</p>}
+        {id==='netflow' && !basis && <p>当前快照的同日输入、采集时点或净额比对未通过核验，未重算。</p>}
         <p>来源观测：{dayValue(s.asOf)?s.asOf+' UTC（未收录时分秒）':bjTime(s.asOf)+' 北京时间'} ·
           {s.derived?'计算':'采集'}标记：{bjTime(s.retrievedAt)} 北京时间。</p>
         {s.delay && <p>{s.delay}</p>}
@@ -78,6 +81,10 @@ export function createSources(React) {
         <details>
           <summary>站内同步快照与来源</summary>
           <p>降息 {current.cut}% · 持平 {current.hold}% · 加息 {current.hike}%。这是期货定价，不是联储承诺。</p>
+          {Number.isSafeInteger(watch.base) && <p>相对交易日政策区间 {rateBand(watch.base)}。</p>}
+          {selected.dist?.length ? <ul className="watchBands" aria-label="目标区间分档概率">
+            {selected.dist.map(([bp,p])=><li key={bp}>{rateBand(bp)} · {p}%</li>)}
+          </ul> : <p>本会议没有可复核的目标区间细分，仅显示三档汇总。</p>}
           <p>{watch.source} · 同步生成 {bjTime(watch.asOf)} · 采集标记 {bjTime(watch.retrievedAt)}，均为北京时间。</p>
           {watch.url===fedMirror && <External className="source" url={fedMirror}>第三方同步来源 · 可能超时或受限</External>}
         </details>

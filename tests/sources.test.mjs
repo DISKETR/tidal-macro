@@ -13,7 +13,7 @@ import {issueRecord} from '../ui/evidence.js'
 import {pct,signed} from '../lib/research.ts'
 import {site} from './site.mjs'
 
-const issued=Date.parse(seed.reports[0].created)
+const issued=Date.parse(seed.reports[0].created), batch=sourceStamp(raw.asOf)
 const clone=()=>structuredClone(raw)
 export const codes={mvrv:'CapMVRVCur',addresses:'AdrActCnt',btcSupply:'SplyCur',exchange:'SplyExNtv',
   issuance:'IssTotNtv',transactions:'TxCnt',fees:'FeeTotNtv',inflow:'FlowInExNtv',outflow:'FlowOutExNtv',
@@ -44,6 +44,8 @@ test('the ten Coin Metrics series identify exact definitions, collection and the
   const expected=netflowInputs(raw.series,guide.raw)
   assert(Math.abs(expected.inflow-expected.outflow-guide.raw[1])<1e-8)
   assert.equal(netflowInputs({...raw.series,inflow:null},guide.raw),null)
+  const late={...raw.series,inflow:{...raw.series.inflow,retrievedAt:'2026-12-12T17:45:00Z'}}
+  assert.equal(netflowInputs(late,guide.raw),null)
 })
 
 test('OKX source contracts independently identify aggregate BTC, account ratio and the single perpetual rate',()=>{
@@ -56,6 +58,10 @@ test('OKX source contracts independently identify aggregate BTC, account ratio a
   const lsr=marketSource('lsr',raw.series.lsr), funding=marketSource('funding',raw.series.funding)
   assert.match(lsr.url,/#trading-statistics-rest-api-get-long-short-ratio$/)
   assert.match(funding.url,/#public-data-rest-api-get-funding-rate-history$/)
+  assert.match(funding.note,/realizedRate 为实收费率/)
+  assert.match(funding.note,/预测字段 fundingRate/)
+  assert.match(funding.note,/未逐点保留字段标识/)
+  assert.doesNotMatch(funding.note,/最后已结算一期/)
   assert.equal(new URL(funding.alternatives[0].url).searchParams.get('instId'),'BTC-USDT-SWAP')
   assert.equal(fact.raw[1],raw.series.oi.points.at(-1)[1])
   assert.equal(marketSource('oi',raw.series.funding),null)
@@ -66,8 +72,13 @@ test('frozen records only accept reviewed names, exact link provenance, source c
   for (const [key,section] of [['oi',3],['netflow',3],['fedwatch',2]]) {
     const m=clone()
     const x=frozenSource(key,m,issued)
-    assert(validSourceProof(x,issued,section),key)
-    assert(!validSourceProof(x,issued,1),key)
+    assert.equal(frozenSource(key,m,batch-1),null,key)
+    assert(validSourceProof(x,issued,section,batch),key)
+    assert(!validSourceProof(x,issued,section,NaN),key)
+    assert(!validSourceProof(x,issued,section,sourceStamp(x.proof.retrievedAt)-1),key)
+    assert(validSourceProof(x,issued,section,sourceStamp(x.proof.retrievedAt)),key)
+    assert(!validSourceProof(x,issued,section,issued+1),key)
+    assert(!validSourceProof(x,issued,1,batch),key)
     for (const patch of [
       l=>l.url='https://example.invalid',l=>l.name='unverified',l=>l.proof.kind={toString:null},
       l=>l.proof.unexpected='other',l=>l.proof.retrievedAt='2026-12-13T01:00:00Z',
@@ -75,7 +86,7 @@ test('frozen records only accept reviewed names, exact link provenance, source c
     ]) {
       const y=structuredClone(x)
       patch(y)
-      assert.equal(validSourceProof(y,issued,section),false,key)
+      assert.equal(validSourceProof(y,issued,section,batch),false,key)
     }
     assert.deepEqual(m,raw)
   }

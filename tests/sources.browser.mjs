@@ -57,7 +57,7 @@ export async function checkSources(browser,base,{market,report,news,clock}) {
         await click(card.locator('summary'))
         assert.match(await card.innerText(),/采集标记|计算标记/)
         assert.match(await card.innerText(),/可能需登录/)
-        if (key==='netflow') assert.match(await card.innerText(),/同日原值|当前快照缺少可复核的同日输入/)
+        if (key==='netflow') assert.match(await card.innerText(),/同日原值|当前快照的同日输入、采集时点或净额比对未通过核验/)
         await click(card.locator('summary'))
       }
       await fits()
@@ -73,13 +73,21 @@ export async function checkSources(browser,base,{market,report,news,clock}) {
       await chart.getByRole('link',{name:/CME FedWatch · 官方当前窗口/}).waitFor()
       assert.equal(await chart.getByRole('link',{name:/官方当前窗口/}).getAttribute('href'),fedOfficial)
       if (watch?.meetings?.length) {
-        const selected=watch.meetings.at(-1)
         const options=page.getByRole('combobox',{name:'会议日期'})
-        await options.selectOption({index:watch.meetings.length-1})
+        const rates=chart.getByRole('list',{name:'目标区间分档概率'})
         await click(chart.locator('summary'))
+        for (const selected of [watch.meetings[0],watch.meetings.at(-1)]) {
+          await options.selectOption(selected.meeting)
+          const displayed=await chart.innerText()
+          for(const token of [watch.date,selected.meeting,selected.cut+'%',selected.hold+'%',selected.hike+'%','采集标记'])
+            assert(displayed.includes(token),token)
+          if (selected.dist?.length) {
+            assert.deepEqual(await rates.getByRole('listitem').allTextContents(),
+              selected.dist.map(([bp,p])=>(bp/100).toFixed(2)+'% 至 '+((bp+25)/100).toFixed(2)+'% · '+p+'%'))
+            assert.match(displayed,/相对交易日政策区间/)
+          }
+        }
         const before=await chart.innerText()
-        for(const token of [watch.date,selected.meeting,selected.cut+'%',selected.hold+'%',selected.hike+'%','采集标记'])
-          assert(before.includes(token),token)
         const popup=page.waitForEvent('popup')
         await click(chart.getByRole('link',{name:/第三方同步来源/}))
         const detail=await popup

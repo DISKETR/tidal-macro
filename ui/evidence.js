@@ -1,5 +1,5 @@
 import {bj} from '../lib/events.ts'
-import {archivedDays,dailyEditions,hasEditions,recoveredIssues,reportInstant,verifyReportAdvance,verifyReportArchive} from '../lib/reportArchive.js'
+import {archivedDays,containsSourceProof,dailyEditions,hasEditions,recoveredIssues,reportInstant,verifyReportAdvance,verifyReportArchive} from '../lib/reportArchive.js'
 import {stamp} from './closed.js'
 import {closeMinutes,confirmedClose,flowIssue,newYork,researchDate,validDay,utcDate,weekday} from './freshness.js'
 import {routeHash} from './state.js'
@@ -102,6 +102,7 @@ export function readReportArchive(data,previous,{built}={}) {
     next=verifyReportArchive(data,{complete:true,identifyRecovered,built})
   } else {
     if (!Array.isArray(data?.reports) || Object.keys(data).some(k=>k!=='reports')) throw new Error('Invalid legacy archive')
+    if (data.reports.some(containsSourceProof)) throw new Error('Source proofs require a verified versioned report archive')
     const reports=archivedDays(data.reports)
     if (!reports.length) throw new Error('Empty legacy archive')
     next={reports,revisions:[],recovered:[],retained:false,versioned:false}

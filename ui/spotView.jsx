@@ -3,6 +3,19 @@ import {pairs,refreshTick,spotUrl,tickerUrl,tickDue,tickStatus} from './spot.js'
 
 const spotReturn=id=>'spot:'+id
 
+function wrapQuoteTab(event) {
+  if (event.key!=='Tab' || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return
+  // Native Tab can exit to browser chrome at an open dialog's edge.
+  const stops=Array.from(event.currentTarget.querySelectorAll('button:not(:disabled),a[href]'))
+    .filter(control=>control.tabIndex>=0 && control.getClientRects().length &&
+      getComputedStyle(control).visibility==='visible')
+  const first=stops[0],last=stops.at(-1)
+  if (!first || event.target!==(event.shiftKey?first:last)) return
+  event.preventDefault()
+  const next=event.shiftKey?last:first
+  next.focus()
+}
+
 export function createLiveSpot({React,Modal}) {
   // Retain the last good tick and the per-pair retry window across routes.
   const ticks=Object.fromEntries(pairs.map(id=>[id,{failures:0,next:0}]))
@@ -16,7 +29,7 @@ export function createLiveSpot({React,Modal}) {
     const [asset]=id.split('-')
     const name=id.replace('-','/')+' 现货'
     return <Modal name={name} kind="spotDialog" close={close}>
-      <section>
+      <section onKeyDown={wrapQuoteTab}>
         <div className="row">
           <h2>{name}</h2>
           <button type="button" className="textlink" onClick={close}>关闭</button>

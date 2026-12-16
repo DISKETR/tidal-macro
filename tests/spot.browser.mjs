@@ -89,11 +89,47 @@ export async function checkSpot(browser,base,clock,root) {
         const box=await dialog.boundingBox()
         assert(Math.abs(box.x+box.width/2-width/2)<=1 && box.y>0,'center the quote sheet')
         assert.equal(await dialog.evaluate(el=>el.contains(document.activeElement)),true)
+        const closeQuote=dialog.getByRole('button',{name:'关闭',exact:true})
+        const live=dialog.getByRole('link',{name:/查 OKX 行情/})
+        const raw=dialog.getByRole('link',{name:/原始 JSON/})
+        const daily=dialog.getByRole('button',{name:'查看 USD 日线',exact:true})
+        const focused=el=>el.evaluate(node=>node===document.activeElement && document.hasFocus())
+        const search=page.getByRole('dialog',{name:'站内搜索',exact:true})
+        const blockedAt=async target=>{
+          for (const shortcut of ['Control+k','Meta+k']) {
+            await page.keyboard.press(shortcut)
+            assert.equal(await search.count(),0)
+            assert.equal(await page.locator('dialog[open]').count(),1)
+            assert(await focused(target),shortcut+' leaves the existing quote and focus alone')
+          }
+        }
+        assert(await focused(closeQuote),'the native quote starts on Close')
         await page.keyboard.press('Tab')
         assert.equal(await dialog.evaluate(el=>el.contains(document.activeElement)),true)
+        assert(await focused(live))
+        for (const target of [raw,daily,closeQuote]) {
+          await page.keyboard.press('Tab')
+          assert(await focused(target),'Tab stays inside and wraps back from USD daily to Close')
+          if (target===daily) await blockedAt(daily)
+        }
+        for (const target of [daily,raw,live,closeQuote]) {
+          await page.keyboard.press('Shift+Tab')
+          assert(await focused(target),'Shift+Tab stays inside and wraps from Close to USD daily')
+        }
+        await blockedAt(closeQuote)
         await page.keyboard.press('Escape')
         await dialog.waitFor({state:'detached'})
         assert(await trigger.evaluate(el=>el===document.activeElement))
+        for (const shortcut of i===0 ? ['Meta+k','Control+k'] : ['Control+k','Meta+k']) {
+          await page.keyboard.press(shortcut)
+          await search.waitFor()
+          assert.equal(await page.locator('dialog[open]').count(),1)
+          await page.keyboard.press('Escape')
+          await search.waitFor({state:'detached'})
+          // The native dialog can disappear from the accessibility tree
+          // before its close event unmounts the React search instance.
+          await page.locator('dialog.searchDialog').waitFor({state:'detached'})
+        }
         await click(trigger)
         await click(dialog.getByRole('button',{name:'关闭',exact:true}))
         await dialog.waitFor({state:'detached'})

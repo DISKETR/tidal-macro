@@ -51,7 +51,7 @@ export async function checkHeadlines(browser,base,news,clock) {
     assert.equal(await source.getAttribute('href'),item.url)
     assert((await story.innerText()).includes(bj(item.iso)+' 北京时间'))
     assert.match(await story.locator('.headlineTerms').innerText(),/缩写常见释义.*DeFi 去中心化金融/)
-    await story.locator('button').focus()
+    await story.getByRole('button',{name:/新闻中心/}).focus()
     await page.keyboard.press('Tab')
     await focusVisible(summary)
     await page.keyboard.press('Enter')
@@ -64,7 +64,7 @@ export async function checkHeadlines(browser,base,news,clock) {
     const detailUrl=page.url()
     // Deliberately enter the shortcut between the return click and the
     // browser's queued hashchange. That event belongs to the previous route.
-    await story.locator('button').evaluate(async back=>{
+    await story.getByRole('button',{name:/新闻中心/}).evaluate(async back=>{
       const changed=new Promise(resolve=>window.addEventListener('hashchange',()=>resolve(),{once:true}))
       back.click()
       await Promise.resolve()
@@ -88,7 +88,7 @@ export async function checkHeadlines(browser,base,news,clock) {
     assert.equal(await source.getAttribute('href'),item.url)
     assert.equal(await summary.count(),0)
     assert.doesNotMatch(await story.innerText(),/标题译文|990 万美元|旧标题/)
-    await story.locator('button').tap()
+    await story.getByRole('button',{name:/新闻中心/}).tap()
     await query.fill('did not collect')
     await page.locator('.newsline').filter({hasText:revised}).waitFor()
     assert.equal(await row.count(),0)

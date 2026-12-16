@@ -1,4 +1,5 @@
 import {archivedDays} from '../lib/reportArchive.js'
+import {reportReference,sourceCategory} from '../lib/sourceRecords.js'
 import {createEditions} from './reportEditions.jsx'
 import {downloadReport} from './reportMarkdown.js'
 import {reportText} from './reportText.js'
@@ -105,18 +106,29 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
     </div>
   }
 
-  function References({report,row,id,linkProps,origin,selection,now}) {
+  function References({report,row,index,id,linkProps,origin,selection,now}) {
     if (!row.links.length) return null
     return <div className="rp-links">
       {row.links.map((link,i)=>{
         const metric=linkedMetric(report,row,link)
         const release=linkedRelease(report,row,link,events,now)
+        const provenance=reportReference(link,index,row,report)
         const trigger=id+'-'+i
         if (metric) return <a key={i} {...linkProps(metric,trigger)}>
           本期 · {metric.name} · {metric.date} ↗</a>
+        if (provenance) return <div className="rp-source" key={i}>
+          <a href={provenance.main.url} target="_blank" rel="noreferrer">{provenance.main.label} ↗</a>
+          <details>
+            <summary>本期出处与口径</summary>
+            {provenance.details.map((line,i)=><p key={i}>{line}</p>)}
+            {provenance.extra.map(({url,label})=><a href={url} key={url} target="_blank" rel="noreferrer">{label} ↗</a>)}
+          </details>
+        </div>
+        const category=sourceCategory(link.url,row.kind==='日程'?'calendar':
+          link.name==='消息原文'?'news':'market')
         return <React.Fragment key={i}>
           <a href={link.url} target="_blank" rel="noreferrer">
-            {!release && ['推断','事实'].includes(row.kind) && '来源页 · '}{link.name} ↗</a>
+            {!release && ['推断','事实'].includes(row.kind) && '来源页 · '}{link.name} · {category} ↗</a>
           {release && Object.hasOwn(replay,release.id) &&
             <a id={trigger} data-evidence="" href={evidenceHref('replay',release.id,selection)}
               onClick={e=>rememberLink(e,origin)}>独立复盘 · {release.title} · {bj(release.iso)} 北京时间 ↗</a>}
@@ -170,7 +182,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
               <h4><span data-kind={row.kind}>{row.kind}</span>{row.title}</h4>
               <p>{row.body}</p>
               {row.check && <p className="rp-check">{row.check}</p>}
-              <References {...{report,row,linkProps,origin,selection,now}} id={'ref-'+i+'-'+j}/>
+              <References {...{report,row,linkProps,origin,selection,now}} index={i} id={'ref-'+i+'-'+j}/>
             </article>)}
           </section>)}</div>
       </div>

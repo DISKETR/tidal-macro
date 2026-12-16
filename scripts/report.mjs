@@ -7,6 +7,7 @@ import {events,bj} from '../lib/events.ts'
 import {rankNews,diagnose,change,fmt,last,signed,diff} from '../lib/research.ts'
 import {reviewStory,headlineStatus} from '../lib/news.js'
 import {atlas} from '../content/atlas.ts'
+import {frozenSource,fedOfficial,marketSource} from '../lib/sourceRecords.js'
 
 const store=fileURLToPath(new URL('../public/store/',import.meta.url))
 const read=async f=>JSON.parse(await fs.readFile(store+f+'.json','utf8'))
@@ -19,8 +20,19 @@ const calendar=await read('calendar')
 const now=Date.now(), day=bj(now).slice(0,10)
 const current=archive.reports.find(x=>x.day===day)
 const daily=86400000
-const S=input.series
-const initial=process.argv.includes('--seed')&&day==='2026-12-13'&&input.asOf==='2026-12-12T17:32:20Z'
+// Only observations we can freeze at this issue's cutoff may enter the
+// new prose or optional model. Older signed issues are not rewritten.
+const proven=Object.fromEntries(['oi','netflow','fedwatch'].map(key=>[key,frozenSource(key,input,now)]))
+const S={...input.series}
+if (proven.oi) S.oi={...S.oi,points:proven.oi.proof.points}
+else delete S.oi
+if (proven.netflow) {
+  const {asOf,net}=proven.netflow.proof
+  S.netflow={...S.netflow,points:[[asOf,net]]}
+} else delete S.netflow
+const currentSeries={...S}
+for (const key of ['oi','netflow']) if (proven[key]?.proof.cached) delete currentSeries[key]
+const initial=Boolean(currentSeries.oi)&&process.argv.includes('--seed')&&day==='2026-12-13'&&input.asOf==='2026-12-12T17:32:20Z'
 const manual=process.argv.includes('--force')||preview
 const configured=['REPORT_API_KEY','REPORT_BASE_URL','REPORT_MODEL'].every(k=>Boolean(process.env[k]?.trim()))
 if(!manual&&!initial&&current&&(!configured||current.mode==='模型辅助')&&current.mode!=='规则生成'){
@@ -33,7 +45,11 @@ const safeUrl=u=>{try{const a=new URL(u);return ['https:','http:'].includes(a.pr
 const clean=(x,n=190)=>String(x??'').replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,' ').trim().slice(0,n)
 const obs=k=>S[k]?.points.at(-1)?.[0]??'缺测'
 const value=k=>last(S[k])
-const source=k=>S[k]&&({name:S[k].source,url:safeUrl(S[k].url)})
+const source=k=>{
+  const proof=proven[k]
+  const guide=marketSource(k,S[k])
+  return proof || (guide ? link(guide.title,guide.url) : S[k] && link(S[k].source,S[k].url))
+}
 const link=(name,url)=>({name:clean(name,90),url:safeUrl(url)})
 const row=(title,kind,body,check='',links=[])=>({title,kind,body,check,links:links.filter((x,i,a)=>x?.url&&i===a.findIndex(b=>b?.url===x.url))})
 const section=(title,hint,rows)=>({title,hint,rows})
@@ -42,8 +58,9 @@ const metrics=['btc','eth','nasdaq','spx','gold','usd','us10y','vix'].filter(k=>
   return {key:k,name:a.name,value:fmt(value(k))+(a.unit==='%'?'%':''),unit:a.unit,move:change(a),date:obs(k),
     source:a.source,url:safeUrl(a.url),asOf:a.asOf,delay:a.delay,frequency:a.frequency}
 })
-const diagnosis=diagnose(S)
-const btcChange=diff(S.btc),etf=value('etf'),oi=diff(S.oi)
+const diagnosis=diagnose(currentSeries)
+const observations=proven.oi?.proof.cached || proven.netflow?.proof.cached ? diagnose(S).evidence : diagnosis.evidence
+const btcChange=diff(currentSeries.btc),etf=value('etf'),oi=diff(currentSeries.oi)
 const btcDate=obs('btc')
 const l=value('longliq'),sh=value('shortliq')
 const share=sh/(l+sh)
@@ -81,21 +98,34 @@ const macro=obs('usd')!==obs('real')?'美元与实际利率的最新观测日不
   diff(S.usd)<0&&value('real')<last(S.real,1)?'美元和实际利率同期走低，风险资产的估值压力可能缓和。':'美元和实际利率未给出同方向确认，当前更需要拆开增长与通胀两条线索。'
 const flow=S.etf?.points?.slice(-5)??[]
 const sum=flow.reduce((a,[,b])=>a+b,0)
-const watch=input.fedwatch
+const watch=proven.fedwatch?.proof
 const prior=watch&&Date.parse(watch.meeting+'T23:59:59Z')>now
+const fedFootnote=link('CME FedWatch · 官方当前窗口',fedOfficial)
 const discussion=[
  row('增长、通胀与贴现率','推断',initial?'联储在美国时间 12 月 9 日加息，11 月 CPI 在次日才公布，不能用后者解释前一天的投票。实际利率回落有助于减轻估值压力，但不足以证明紧缩周期结束。':macro,
  '若收益率下降，同时美股下跌、VIX 上升，应检查市场是否在担心需求衰退。',
  initial?[link('联储决议',events.find(x=>x.id==='dec26')?.url),link('CPI 原文',events.find(x=>x.id==='nov26')?.url)]:[source('real'),source('usd'),source('vix')]),
- ...(prior?[row('下一次会议的市场定价','事实',watch.date+' 交易日，针对美国时间 '+watch.meeting+' 的会议，期货隐含加息 '+fmt(watch.hike)+'%、持平 '+fmt(watch.hold)+'%、降息 '+fmt(watch.cut)+'%。','这是期货价格对应的分布。关注报价如何随新数据变化，不能当成联储承诺。',[link(watch.source,watch.url)])]:[]),
+ ...(prior?[row('下一次会议的市场定价','事实',(watch.cached?'沿用缓存，非本次新读数。':'')+
+   watch.date+' 交易日，针对美国时间 '+watch.meeting+' 的会议，期货隐含加息 '+fmt(watch.hike)+'%、持平 '+fmt(watch.hold)+'%、降息 '+fmt(watch.cut)+'%。',
+   '这是该交易日的期货隐含分布，不能当成联储承诺。',[proven.fedwatch])]:
+   [row('下一次会议的市场定价','待核验',watch?'已存快照的会议不再是下一次会议；本期不引用其概率。':
+     '本期没有通过来源、时点与概率核验的 FedWatch 快照，暂不引用概率。',
+     '官方窗口只供查询当前定价，不能代替本期快照。',[fedFootnote])]),
  row('机构买盘能否接上','事实',flow.length?'截至 '+obs('etf')+'，美国现货 BTC ETF 最近 '+flow.length+' 个已披露交易日合计净额 '+signed(sum,1,' 百万美元')+'，末日 '+signed(etf,1,' 百万美元')+'。':'暂缺已确认净申购数据。','基金收盘后才逐步披露。若下次净申购转强但价格仍跌，应检查其他持有者的卖压。',[source('etf')])
 ]
-const evidence=diagnosis.evidence.map(e=>{
+const evidence=diagnosis.evidence.map((e,i)=>{
  const active=e.items.filter(k=>S[k]).slice(0,4)
  const span=[...new Set(active.map(obs))].join(' / ')
  const lead=e.id==='oi'&&Number.isFinite(share)?' 空头占总清算额 '+fmt(share*100,1)+'%。':''
+ const key=e.id==='stable'?'netflow':e.id==='oi'?'oi':''
+ const proof=proven[key]?.proof
+ const footnote=!key?'':key==='oi' ? !proof ? ' OKX 未平仓额的来源、时点或读数未通过本期核验，未纳入推断。'
+   : proof.cached ? ' OKX 未平仓额为沿用缓存，未用于本次方向判断。':'' :
+   !proof ? ' 交易所相关净流量缺少可核验的同日输入，或净额与输入不符，未纳入推断。'
+   : proof.cached ? ' 交易所相关净流量为沿用缓存，非本次新读数。':''
  const why=initial&&e.id==='oi'?'空头强平产生被动买单，可能放大反弹。不过 OKX 名义持仓额略增，缺少全面去杠杆证据。':e.why
- return row(e.name+' · '+(!e.aligned?'时点不齐':e.weight>=2?'同向线索较多':e.weight?'有限支持':'未获支持'),'事实',e.obs+lead+' 观测日 '+span+'。','推断 · '+why+' '+e.reject,active.map(source))
+ return row(e.name+' · '+(!e.aligned?'时点不齐':e.weight>=2?'同向线索较多':e.weight?'有限支持':'未获支持'),
+   '事实',observations[i].obs+lead+(span?' 观测日 '+span+'。':'')+footnote,'推断 · '+why+' '+e.reject,active.map(source))
 })
 const upcoming=[...events,...calendar.items].filter(e=>Date.parse(e.iso)>now&&Date.parse(e.iso)<=now+7*daily).sort((a,b)=>Date.parse(a.iso)-Date.parse(b.iso))
 const schedule=[...[[0,1,'未来 24 小时'],[1,7,'第 2 至 7 天']].flatMap(([min,max,label])=>{
@@ -137,7 +167,8 @@ if(configured&&!initial){
    const evidencePacket={
      asOf:input.asOf,clock:'UTC',
      markets:Object.fromEntries(['btc','eth','nasdaq','spx','usd','gold','real','us10y','vix','etf','oi','funding','shortliq','longliq','stable']
-      .map(k=>[k,S[k]?.points.slice(-2).map(([date,v])=>[String(date).slice(0,10),Number(v)])])),
+      .flatMap(k=>currentSeries[k] ? [[k,currentSeries[k].points.slice(-2)
+        .map(([date,v])=>[String(date).slice(0,10),Number(v)])]] : [])),
      publicTopics:take.filter(n=>n.actual||n.check).map(n=>({topic:lookup.has(n.topic)?n.topic:'other',weight:Number(n.score)})),
      context:'etf、shortliq 和 longliq 单位百万美元，清算为滚动 24 小时。oi 为 OKX 单所，单位十亿美元。所有比率单位为 %。'
    }

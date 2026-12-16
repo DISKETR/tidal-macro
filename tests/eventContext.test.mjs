@@ -222,7 +222,8 @@ function bundled(now,hookValues=[],{globals={},hooks={},pages={}}={}) {
   class Clock extends Date { static now(){return now} }
   const ui=vm.runInNewContext(source+';TidalUI',{Date:Clock,URL,URLSearchParams,TextEncoder,...globals})
   const React={Fragment:'Fragment',createElement:(tag,props,...children)=>make(tag,{...props,children}),
-    useState:init=>[hookValues.length?hookValues.shift():typeof init==='function'?init():init,()=>{}],...hooks}
+    useState:init=>[hookValues.length?hookValues.shift():typeof init==='function'?init():init,()=>{}],
+    useRef:current=>({current}),useEffect(){},...hooks}
   return ui.createViews({React,events:ui.events,pages,replay:Object.fromEntries(events.map(e=>[e.id,{iso:e.iso}])),indicators:atlas})
 }
 
@@ -240,7 +241,15 @@ test('E02: shipped story adapter keeps the release, survey and later IMF evidenc
     ot(){return {}},Qg(){return {}},i0:bj,nt:'Scenario',xR:{}
   })
   const build=(story,shownAt)=>{
+    // Expand the published StorySource and its nested link component, not
+    // only the SR shell. Do not synthesize an anchor from the test input.
+    const expand=node=>tree(node).flatMap(item=>{
+      // React passes only props, never this harness's element tag.
+      const {tag,...props}=item
+      return typeof tag==='function' ? [item,...expand(tag(props))] : [item]
+    })
     const outer=tree(render({go(){},stories:[story],m:{btc:{}},focus:story.url,now:shownAt}))
+      .flatMap(item=>item.tag===views.StorySource ? [item,...expand(views.StorySource(item))] : [item])
     const props=outer.find(n=>n.tag===views.StoryRelease)
     return {outer,inner:props ? tree(views.StoryRelease(props)) : []}
   }
@@ -263,11 +272,13 @@ test('E02: shipped story adapter keeps the release, survey and later IMF evidenc
   const links=[...rendered.outer,...rendered.inner].filter(n=>n.tag==='a')
   assert.equal(links.find(n=>n.href===report.url)?.target,'_blank')
   assert.equal(links.filter(n=>n.href===report.url).length,1)
+  assert.equal(rendered.outer.filter(n=>n.tag===views.StorySource).length,1)
   assert(links.some(n=>n.href===october.url))
   assert(links.some(n=>n.href===october.forecastUrl))
   const early=build(october,release-1)
   assert.match(display(early.inner.find(n=>n['data-release-value']==='actual')),/尚未公布/)
   assert(!early.outer.some(n=>n.tag==='Scenario' || n.className==='storyHypothesis' || n.href===october.url))
+  assert(!early.outer.some(n=>n.tag===views.StorySource))
   assert(!early.inner.some(n=>n['data-market-phase']==='after' || 'data-release-fact' in n))
   assert.doesNotMatch(display(early.inner[0]),/0\.4%|98%|80%/)
   const unverified=build({...october,result:''},now)

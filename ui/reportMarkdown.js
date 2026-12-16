@@ -2,6 +2,7 @@ import {reportText} from './reportText.js'
 import {bjTime} from './freshness.js'
 import {evidenceHref,reportLinks,sourceUrl} from './evidence.js'
 import {revisionHours,revisionLimit} from '../lib/reportArchive.js'
+import {reportReference} from '../lib/sourceRecords.js'
 
 const escape=text=>String(text??'').replace(/[\\<>\[\]_*#\x60!]/g,'\\$&').replace(/[\r\n]/g,' ')
 const link=(name,url)=>sourceUrl(url)?'['+escape(name)+'](<'+url+'>)':escape(name)
@@ -33,7 +34,12 @@ export function reportMarkdown(original,selection,base,{issue,quotes}=reportLink
     for (const row of section.rows) {
       lines.push('','### '+escape(row.title),'',escape(row.kind)+'　'+escape(row.body))
       if (row.check) lines.push('',escape(row.check))
-      if (row.links.length) lines.push('',row.links.map(l=>link(l.name,l.url)).join('　'))
+      for (const l of row.links) {
+        const evidence=reportReference(l,i,row,report)
+        if (!evidence) { lines.push('',link(l.name,l.url)); continue }
+        lines.push('',link(evidence.main.label,evidence.main.url),'',...evidence.details.map(escape),'',
+          evidence.extra.map(({url,label})=>link(label,url)).join('　'))
+      }
     }
   })
   if (corrections.length) {

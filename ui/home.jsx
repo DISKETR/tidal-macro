@@ -1,4 +1,5 @@
 import {evidenceHref,snapshotRecord,sourceUrl} from './evidence.js'
+import {marketSource} from '../lib/sourceRecords.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {ranges} from './state.js'
@@ -70,11 +71,12 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
           const s=m[key]
           if (!s) return null
           const status=freshness(key,s,now)
+          const source=marketSource(key,s)
           return <div key={key} data-series={key}>
             <div>
               <b>{s.name}</b>
               {s.source && sourceUrl(s.url)
-                ? <a className="textlink" href={s.url} rel="noreferrer" target="_blank">{s.source} ↗</a>
+                ? <a className="textlink" href={source?.url || s.url} rel="noreferrer" target="_blank">{source?.title || s.source} ↗</a>
                 : <small>{s.source || '来源未收录'} · 暂无可靠链接</small>}
             </div>
             <div>

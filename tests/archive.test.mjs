@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {createHash} from 'node:crypto'
+import {appendIssue} from '../lib/restoreReports.js'
+import {validReport,revisionHours,revisionLimit,dailyEditions} from '../lib/reportArchive.js'
+import {archiveFailure,reportLinks,selectArchive,issueRecord} from '../ui/evidence.js'
+import legacy from './fixtures/legacy-headlines-20261214.json' with {type:'json'}
+import {reportText} from '../ui/reportText.js'
+import {reportMarkdown} from '../ui/reportMarkdown.js'
+import seed from '../public/store/report.json' with {type:'json'}
+import recovered from '../content/recovered-reports.json' with {type:'json'}
+
+const [a,b]=recovered
+const hashes=['23838133cbf2e463ecfbfd7c5909d30e5f6c6f26478a1e3b33c8eafd00c964b9',
+  'cbcb02de1aeaa7e9e067c38f7d6621b44532bad1dcf3c41f02e54dcad23db218']
+const query=pin=>new URLSearchParams(pin).toString()
+const versionAt=(minutes,source=b)=>{
+  const t=Date.parse(source.created)+minutes*60000
+  return {...source,created:new Date(t).toISOString(),day:new Date(t+8*3600000).toISOString().slice(0,10)}
+}
+const newest=versionAt(15)
+const known=appendIssue(appendIssue(appendIssue(seed,a),b),newest)
+
+test('published 10:11/10:26 originals: both exact report links and all 16 frozen readings survive refresh',()=>{
+  assert.equal(known.reports.length,2)
+  assert.equal(known.reports[0],newest)
+  assert.deepEqual(known.recovered,[b,a])
+  assert.equal(selectArchive(known.reports,a.day,'',known.recovered).report,newest)
+  assert.deepEqual(dailyEditions(newest,known.recovered),[newest,b,a])
+  for (const [i,r] of recovered.entries()) {
+    const {issue,quotes}=reportLinks(r)
+    assert.deepEqual(issue,{issued:r.created,hash:hashes[i]})
+    assert.equal(selectArchive(known.reports,r.day,query(issue),known.recovered).report,r)
+    assert.equal(quotes.size,8)
+    for (const metric of r.metrics) {
+      const pin=quotes.get(metric.key)
+      const expected=createHash('sha256').update(JSON.stringify(['tidal-v1','metric',[hashes[i],metric.key]])).digest('hex')
+      assert.equal(pin.hash,expected)
+      assert.deepEqual(selectArchive(known.reports,r.day,query(pin),known.recovered),{report:r,metric})
+      for (const bad of [{issued:newest.created},{metric:'etf'},{observed:'2001-01-01'},{hash:issue.hash}])
+        assert.deepEqual(selectArchive(known.reports,r.day,query({...pin,...bad}),known.recovered),{})
+    }
+  }
+})
+
+test('same millisecond is not identity: allow distinct hashes, reject duplicates, missing digest and ambiguous or wrong day pins',()=>{
+  const corrected={...newest,lead:'同一时刻的另一份正文'}
+  const amended=appendIssue(known,corrected)
+  const all=[...amended.revisions,...amended.recovered]
+  const select=(pin,pool=all,day=corrected.day)=>selectArchive(amended.reports,day,pin,pool)
+  const request=query(issueRecord(newest))
+  assert.notEqual(issueRecord(corrected).hash,issueRecord(newest).hash)
+  assert.equal(select(request).report,newest)
+  assert.equal(select(query(issueRecord(corrected))).report,corrected)
+  assert.equal(select(query(reportLinks(newest).quotes.get('btc'))).report,newest)
+  assert.deepEqual(select(request,[...all,newest]),{})
+  assert.deepEqual(select(request,all,'2026-12-13'),{})
+  assert.deepEqual(select(request,all,''),{})
+  for (const bad of [request+'&issued='+newest.created,request+'&Hash=bad',request+'&hash=',request+'&metric=btc',
+    query({issued:newest.created}),query({...issueRecord(newest),issued:a.created})]) assert.deepEqual(select(bad),{})
+  assert.deepEqual(appendIssue(amended,corrected),amended)
+  assert.deepEqual(appendIssue(amended,newest).revisions,[corrected])
+  const reason=(pin,revs=[])=>archiveFailure(amended.reports,corrected.day,pin,revs)
+  assert.match(reason(query({issued:b.created})),/不完整/)
+  assert.match(reason(query(issueRecord(a))),/未保留/)
+  assert.match(reason(query(issueRecord(seed.reports[0]))),/日期不符/)
+  assert.match(reason(request),/唯一匹配/)
+})
+
+test('daily index retained and sorted, superseded revisions capped by age and count, restored originals outside cap',()=>{
+  const old=structuredClone(seed)
+  const day17=versionAt(24*60)
+  const issued=appendIssue(known,day17)
+  assert.deepEqual(issued.reports,[day17,newest,...seed.reports])
+  const next=appendIssue(issued,versionAt(24*60+1))
+  assert.deepEqual(next.revisions,[day17])
+  const expired=appendIssue(next,versionAt(24*60+revisionHours*60+1))
+  assert.deepEqual(expired.revisions,[])
+  assert.deepEqual(expired.recovered,[b,a])
+  assert.equal(expired.reports.length,4)
+  assert.deepEqual(seed,old)
+  const many=Array.from({length:revisionLimit},(_,i)=>versionAt(i+1))
+  const before={reports:[versionAt(revisionLimit+1),...seed.reports],revisions:many}
+  const after=appendIssue(before,versionAt(revisionLimit+2))
+  assert.equal(after.revisions.length,revisionLimit)
+  assert.deepEqual(after.revisions,[before.reports[0],...many.slice(1).reverse()])
+  assert.deepEqual(after.recovered,[b,a])
+  assert.deepEqual(appendIssue({reports:[...after.reports].reverse(),revisions:[...after.revisions].reverse()}),after)
+  assert.deepEqual(appendIssue(seed).recovered,[])
+  assert.deepEqual(appendIssue(seed,a).recovered,[])
+})
+
+test('recovery never accepts additional fields, unsafe links, contradictory dates or duplicate entries',()=>{
+  for (const patch of [
+    r=>r.day='2026-12-15',r=>r.created='2026-02-31T00:00:00Z',r=>r.newsAsOf='',
+    r=>r.metrics[0].url='file:///not-a-source',r=>r.sections[0].rows[0].links[0].url='javascript:alert(1)',
+    r=>r.sections[0].rows[0].links[0].proof={unapproved:true},r=>r.chart[3][1]=null,
+    r=>r.extra='unapproved',r=>delete r.sections[0].rows[0].body,r=>r.sections.reverse().pop()
+  ]) {
+    const report=structuredClone(a)
+    patch(report)
+    assert.equal(validReport(report),false)
+    assert.throws(()=>appendIssue({reports:[report]},newest))
+  }
+  for (const manifest of [
+    {...known,reports:[a,b]}, {...known,revisions:[newest]}, {...known,revisions:[versionAt(65)]},
+    {...known,revisions:[seed.reports[0]],reports:[newest]}, {...known,recovered:[newest]},
+    {...known,other:'unsupported'}, {...known,recovered:[a,a]}
+  ]) assert.throws(()=>appendIssue(manifest))
+  assert.throws(()=>appendIssue(known,a),/newer/)
+})
+
+test('exports preserve the issue-specific dates, fingerprints, fields, and links without pulling live values',()=>{
+  const base='https://disketr.github.io/tidal-macro/'
+  const selection={days:7,assets:['btc','nasdaq','gold','usd'],hidden:[],window:20,lag:0}
+  const files=new Set()
+  for (const [i,r] of recovered.entries()) {
+    const {filename,text}=reportMarkdown(r,selection,base)
+    files.add(filename)
+    assert(filename.includes(hashes[i].slice(0,12)))
+    assert.equal((text.match(/^## /gm)||[]).length,7)
+    assert(text.includes(base+'#report/'+r.day+'?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd&issued='+encodeURIComponent(r.created)+'&hash='+hashes[i]))
+    for (const expected of [r.theme,r.lead,r.asOf,r.newsAsOf,r.created,'来源页可能已更新']) assert(text.includes(expected))
+    for (const m of r.metrics) for (const expected of [m.value,m.date,m.asOf,m.url,m.move,m.source,reportLinks(r).quotes.get(m.key).hash])
+      assert(text.includes(expected),expected)
+    assert(!text.includes(hashes[1-i]))
+  }
+  assert.equal(files.size,2)
+})
+
+test('original editorial export keeps Windows-safe filenames, markup escapes and multilingual source text',()=>{
+  const issue=structuredClone(seed.reports[0])
+  const selection={days:7,assets:['btc','nasdaq','gold','usd'],hidden:[],window:20,lag:0}
+  issue.sections[1].rows[0].title='旧标题 [注释] <提醒> C:\\研究\\EUR_€\r\n跨行'
+  const {filename,text}=reportMarkdown(issue,selection,'https://disketr.github.io/tidal-macro/')
+  assert.doesNotMatch(filename,/[<>:"/\\|?*\u0000-\u001f]/)
+  assert(!text.includes('\r'))
+  assert(text.includes('旧标题 \\[注释\\] \\<提醒\\> C:\\\\研究\\\\EUR\\_€  跨行'))
+  assert.equal(new TextDecoder('utf-8',{fatal:true}).decode(new TextEncoder().encode(text)),text)
+  for (const row of issue.sections.flatMap(s=>s.rows)) for (const l of row.links)
+    assert(text.includes(l.url),l.url)
+  assert(text.includes(issue.mode))
+  assert(text.includes(issue.lead))
+})
+
+test('Dec 14 BitMart court liquidation: retain original pins, show errata, old inference only in a marked appendix',()=>{
+  // Five real legacy rows in a test envelope. Never publish this fixture.
+  const issue=structuredClone(a)
+  issue.sections[1].rows=structuredClone(legacy)
+  const pins=reportLinks(issue)
+  const {report,corrections}=reportText(issue)
+  assert.equal(corrections.length,5)
+  const first=report.sections[1].rows[0]
+  assert.match(first.body,/公司清盘/)
+  assert.doesNotMatch(first.body,/4\/5|持仓|合约强平/)
+  assert.equal(first.check,'')
+  assert.deepEqual(first.links,legacy[0].links)
+  const {text}=reportMarkdown(issue,{days:7,assets:['btc','nasdaq','gold','usd'],hidden:[],window:20,lag:0},
+    'https://disketr.github.io/tidal-macro/')
+  const [main,appendix]=text.split('### 附录：勘误前原文')
+  assert(main.includes('正文口径：勘误版') && main.includes(pins.issue.hash))
+  const news=main.split('## 02')[1].split('## 03')[0]
+  assert.match(news,/公司清盘/)
+  assert.doesNotMatch(news,/推演 ·|旧仓被迫退出/)
+  assert(appendix.includes('已被勘误'))
+  for (const row of legacy) {
+    assert(appendix.includes(row.title) && appendix.includes(row.body) && appendix.includes(row.check))
+    assert(news.includes(row.links[0].url) && appendix.includes(row.links[0].url))
+  }
+  assert.deepEqual(issue.sections[1].rows,legacy)
+  assert.deepEqual(reportLinks(issue),pins)
+})

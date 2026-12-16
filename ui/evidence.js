@@ -1,4 +1,5 @@
 import {bj} from '../lib/events.ts'
+import {dailyEditions} from '../lib/reportArchive.js'
 import {stamp} from './closed.js'
 import {closeMinutes,confirmedClose,flowIssue,newYork,researchDate,validDay,utcDate,weekday} from './freshness.js'
 import {routeHash} from './state.js'
@@ -133,19 +134,41 @@ export function matchesRecord(query,record) {
       ? params.getAll(name).length===1 && params.get(name)===record[name] : !params.has(name))
 }
 
-export function selectArchive(reports,day,query) {
+export function selectArchive(reports,day,query,revisions=[]) {
   const params=new URLSearchParams(query)
   const matches=reports.filter(r=>r.day===(day || reports[0]?.day))
   if (matches.length!==1 || !validDay(matches[0].day)) return {}
   const report=matches[0]
   if (Number.isFinite(stamp(report.created)) && bj(report.created).slice(0,10)!==report.day) return {}
   if (!hasPin(query)) return {report}
-  if (!day) return {}
-  if (params.has('metric')) {
-    const metric=Array.isArray(report.metrics) && report.metrics.find(m=>m?.key===params.get('metric'))
-    return matchesRecord(query,reportRecord(report,metric)) ? {report,metric} : {}
+  if (!day || !params.has('issued')) return {}
+  // A correction may retain the timestamp. Check the complete stored bytes
+  // of every candidate at that instant, and accept exactly one match.
+  const found=[]
+  for (const candidate of dailyEditions(report,revisions)) {
+    if (candidate.created!==params.get('issued')) continue
+    if (params.has('metric')) {
+      const metric=Array.isArray(candidate.metrics) && candidate.metrics.find(m=>m?.key===params.get('metric'))
+      if (matchesRecord(query,reportRecord(candidate,metric))) found.push({report:candidate,metric})
+    } else if (matchesRecord(query,issueRecord(candidate))) found.push({report:candidate})
   }
-  return matchesRecord(query,issueRecord(report)) ? {report} : {}
+  return found.length===1 ? found[0] : {}
+}
+
+export function archiveFailure(reports,day,query,revisions) {
+  const params=new URLSearchParams(query)
+  if (!day || !validDay(day)) return '日报日期缺失或格式有误。'
+  const heads=reports.filter(r=>r.day===day)
+  if (!heads.length) return '现有存档中没有这一天的日报。'
+  if (heads.length!==1) return '当天存在多份最新版，无法确定对应内容。'
+  const issued=params.get('issued')
+  if (!hasPin(query) || !Number.isFinite(stamp(issued)) || !/^[a-f0-9]{64}$/.test(params.get('hash')) ||
+      fields.some(key=>params.getAll(key).length>1) || params.has('metric')!==params.has('observed'))
+    return '版本或行情凭据不完整、重复或格式有误。'
+  if (bj(issued).slice(0,10)!==day) return '签发时间和日报日期不符。'
+  if (!dailyEditions(heads[0],revisions).some(r=>r.created===issued))
+    return '当前存档未保留这一签发时刻的版本，可能已超出保留范围。'
+  return '同一签发时刻未找到唯一匹配的原稿或行情凭据。请核对链接，不能用现有版本代替。'
 }
 
 export function linkedMetric(report,row,link) {

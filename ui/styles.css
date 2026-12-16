@@ -555,6 +555,14 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
   .learning .lr-tabs svg { display:none }
 }
 
+.rp-versions { display:flex; align-items:center; gap:6px 16px; flex-wrap:wrap; margin:0 0 16px; color:var(--mt); font-size:14px; overflow-wrap:anywhere; line-height:1.6 }
+.rp-versions label { display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; color:var(--text); max-width:100% }
+.rp-versions select { min-height:44px; max-width:100%; border:1px solid #345065; border-radius:8px; padding:5px 8px; color:var(--text); background:var(--panel); font-size:16px }
+.rp-versions small,.rp-versions details { width:100%; font-size:14px }
+.rp-versions summary { min-height:44px; line-height:44px; color:var(--teal); cursor:pointer }
+.rp-versions p { margin:4px 0; font-variant-numeric:tabular-nums }
+.rp-versions :is(select,summary) { scroll-margin-top:84px }
+
 /* MacroHan is the embedded Noto Sans SC subset. Where the complete
    family is installed, avoid decoding both embedded weights on startup.
    Keep the original embedded fonts and offline fallbacks intact. */

@@ -1,6 +1,7 @@
 // Run with node --experimental-strip-types scripts/report.mjs
 // Public snapshots only. No trade history, user notes, raw RSS, URLs, or file paths go to a model.
 import fs from 'node:fs/promises'
+import {loadArchive,saveArchive,retainPublished} from '../lib/restoreReports.js'
 import {fileURLToPath} from 'node:url'
 import {events,bj} from '../lib/events.ts'
 import {rankNews,diagnose,change,fmt,last,signed,diff} from '../lib/research.ts'
@@ -9,20 +10,22 @@ import {atlas} from '../content/atlas.ts'
 
 const store=fileURLToPath(new URL('../public/store/',import.meta.url))
 const read=async f=>JSON.parse(await fs.readFile(store+f+'.json','utf8'))
+const preview=process.argv.includes('--dry-run')
+const archive=await loadArchive(store,preview)
+try {
 const input=await read('market')
 const news=await read('news')
 const calendar=await read('calendar')
-const archive=await read('report').catch(e=>{if(e.code!=='ENOENT') throw e;return {reports:[]}})
 const now=Date.now(), day=bj(now).slice(0,10)
 const current=archive.reports.find(x=>x.day===day)
 const daily=86400000
 const S=input.series
 const initial=process.argv.includes('--seed')&&day==='2026-12-13'&&input.asOf==='2026-12-12T17:32:20Z'
-const preview=process.argv.includes('--dry-run')
 const manual=process.argv.includes('--force')||preview
 const configured=['REPORT_API_KEY','REPORT_BASE_URL','REPORT_MODEL'].every(k=>Boolean(process.env[k]?.trim()))
 if(!manual&&!initial&&current&&(!configured||current.mode==='模型辅助')&&current.mode!=='规则生成'){
   // Preserve the dated editorial, avoid billing every time the feed ticks.
+  await saveArchive(store,archive)
   console.log('日报已生成，--force 可重算今日版本')
   process.exit(0)
 }
@@ -158,8 +161,9 @@ const report={day,created:new Date(now).toISOString(),asOf:input.asOf,newsAsOf:n
  mode,note,theme,lead,metrics,sections,chart:S.btc?.points.slice(-30)??[]}
 if(!report.asOf||!report.newsAsOf||metrics.length<2||sections.length!==7)throw Error('输入不足，保留已有版本')
 if(preview){console.log(JSON.stringify(report));process.exit(0)}
-const reports=[report,...archive.reports.filter(r=>r.day!==day)].sort((a,b)=>b.day.localeCompare(a.day))
-const dest=store+'report.json',temp=dest+'.tmp-'+process.pid
-await fs.writeFile(temp,JSON.stringify({reports}))
-await fs.rename(temp,dest)
+await saveArchive(store,archive,report)
 console.log('日报已生成',day,mode,stories.length,'条要闻')
+} catch(error) {
+  if (preview) throw error
+  await retainPublished(store,archive,error)
+}

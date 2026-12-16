@@ -88,10 +88,10 @@ try {
   browser=useWebKit ? await webkit.launch({executablePath:process.env.WEBKIT_PATH || undefined})
     : await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
   const base='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
-  await checkSpot(browser,base,clock,root)
   await checkStudy(browser,base)
   await checkRelative(browser,base)
   await checkStartup(browser,base,root,market,snapshot)
+  await checkSpot(browser,base,clock,root)
   await checkHeadlines(browser,base,read('news'),clock)
   await checkTouch(browser,base,market,reports,clock)
   await checkReplayControls(browser,base,clock)

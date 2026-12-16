@@ -60,3 +60,113 @@ test('ticker retries remain per instrument and last good prices survive rate lim
   assert.equal(state.failures,0)
   assert.equal(state.next-now,15000)
 })
+
+// Synthetic protocol-boundary matrix for the single-instrument endpoint.
+for (const id of pairs) {
+  const other=pairs.find(k=>k!==id)
+  const item={instType:'SPOT',instId:id,ts:String(now),last:'51000.11'}
+  const alternate={...item,instId:other}
+  const wrap=data=>({code:'0',data})
+  const one=patch=>wrap([{...item,...patch}])
+  const previous={ts:now-15000,received:now-14750,price:'49,000.00'}
+  const table=[
+    ['decimal string',one({}),'51,000.11'],
+    ['integer millisecond and ordinary numeric price',one({ts:now,last:51000.11}),'51,000.11'],
+    ['equal millisecond',one({ts:String(now-15000)}),'51,000.11',now-15000],
+    ['accepted skew boundary',one({ts:String(now+10000)}),'51,000.11',now+10000],
+    ['beyond skew boundary',one({ts:String(now+10001)})],
+    ['older than retained quote',one({ts:String(now-15001)})],
+    ['older first quote marked expired',one({ts:String(now-90001)}),'51,000.11',now-90001,'已过期'],
+    ['first quote at expiry cutoff',one({ts:String(now-90000)}),'51,000.11',now-90000,''],
+    ['array-like object',wrap({'0':item})],
+    ['empty array',wrap([])],
+    ['duplicate member',wrap([item,item])],
+    ['newer-first duplicate',wrap([{...item,ts:String(now+1)},item])],
+    ['mixed pair last',wrap([item,alternate])],
+    ['mixed pair first',wrap([alternate,item])],
+    ['null member',wrap([null])],
+    ['array member',wrap([[item]])],
+    ['non-spot member',one({instType:'SWAP'})],
+    ['hex timestamp',one({ts:'0x'+now.toString(16)})],
+    ['binary timestamp',one({ts:'0b'+now.toString(2)})],
+    ['exponent timestamp',one({ts:now.toExponential()})],
+    ['whitespace timestamp',one({ts:' '+now+' '})],
+    ['signed timestamp',one({ts:'+'+now})],
+    ['decimal-point timestamp',one({ts:now+'.0'})],
+    ['sub-millisecond timestamp',one({ts:now+'.000001'})],
+    ['line-end timestamp',one({ts:now+'\n'})],
+    ['noncoercible timestamp object',one({ts:{toString:'1234'}})],
+    ['noncoercible price object',one({last:{toString:null}})],
+    ['zero price',one({last:'0.000'})],
+    ['tiny decimal',one({last:'0.000000001'}),'<0.00000001'],
+    ['tiny decimal with trailing zero',one({last:'0.0000000010'}),'<0.00000001'],
+    ['tiny decimal below half-place',one({last:'0.000000004999'}),'<0.00000001'],
+    ['tiny decimal at half-place',one({last:'0.000000005'}),'<0.00000001'],
+    ['unsafe integer part',one({last:'99999999999999999.99'})],
+    ['decimal precision before display rounding',one({last:'1000000000000000.11000001'}),'1,000,000,000,000,000.11000001'],
+  ]
+  assert.equal(table.length,34)
+  for (const [label,body,want,ts=now,status] of table) test(id+' protocol: '+label,async t=>{
+    const prior=status===undefined ? previous : undefined
+    const state={quote:prior,failures:0,next:0}
+    const sibling={quote:{...previous,price:'2,350.55'},failures:2,next:now+60000,error:'独立等待'}
+    const twin={...sibling,quote:{...sibling.quote}}
+    t.mock.method(Date,'now',()=>now)
+    t.mock.method(globalThis,'fetch',async url=>{
+      assert.equal(url,tickerUrl(id))
+      assert.notEqual(url,tickerUrl(other))
+      return Response.json(body)
+    })
+    await refreshTick(id,state,new AbortController())
+    if (want===undefined) {
+      assert.equal(readTick(id,body,now,prior),undefined)
+      assert.equal(state.quote,prior)
+      assert.deepEqual(state.quote,previous)
+      assert.equal(state.next,now+30000)
+      assert.equal(state.failures,1)
+      assert.match(state.error,/未收到有效的同币对现货报价/)
+      assert.equal(tickStatus(state,now),'更新失败')
+    } else {
+      const expected={ts,received:now,price:want}
+      assert.deepEqual(readTick(id,body,now,prior),expected)
+      assert.deepEqual(state.quote,expected)
+      assert.equal(state.next,now+15000)
+      assert.equal(state.failures,0)
+      assert.equal(state.error,'')
+      assert.equal(tickStatus(state,now),status || '')
+    }
+    assert.deepEqual(sibling,twin)
+  })
+}
+
+test('an interrupted initial attempt waits for its original deadline, and a late response cannot overwrite recovery',async t=>{
+  const a='BTC-USDT', b='ETH-USDT'
+  const states={[a]:{failures:0,next:0},[b]:{failures:0,next:0}}
+  let clock=now, calls=0, finish
+  t.mock.method(Date,'now',()=>clock)
+  t.mock.method(globalThis,'fetch',async url=>{
+    if (url===tickerUrl(b)) return Response.json(tick(b,{last:'2200.55'}))
+    assert.equal(url,tickerUrl(a))
+    if (++calls===1) return new Promise(resolve=>{finish=resolve})
+    return Response.json(tick(a,{ts:String(clock),last:'55000.02'}))
+  })
+  const controller=new AbortController()
+  const first=refreshTick(a,states[a],controller)
+  await refreshTick(b,states[b],new AbortController())
+  assert.equal(tickStatus(states[a],clock),'连接中')
+  controller.abort('navigation')
+  assert.equal(tickStatus(states[a],clock),'等待重新查询')
+  assert.equal(states[a].error,undefined)
+  assert.equal(states[a].next,now+15000,'navigation does not shorten or extend the request window')
+  assert.equal(states[a].failures,0)
+  assert.equal(states[a].quote,undefined)
+  clock=states[a].next
+  await refreshTick(a,states[a],new AbortController())
+  const recovered=states[a].quote
+  assert.deepEqual(recovered,{ts:clock,received:clock,price:'55,000.02'})
+  finish(Response.json(tick(a,{ts:String(clock+1),last:'99999'})))
+  await first
+  assert.equal(states[a].quote,recovered)
+  assert.equal(tickStatus(states[a],clock),'')
+  assert.deepEqual(states[b].quote,{ts:now,received:now,price:'2,200.55'})
+})

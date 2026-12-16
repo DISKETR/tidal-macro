@@ -62,6 +62,7 @@ export async function checkSpot(browser,base,clock,root) {
       // Start at the seven-day/four-asset entry, then enter the overview
       // again from an intervening non-home visit.
       await page.goto(base+entry)
+      for (const id of pairs) await launcher(id).getByText('12,345.67',{exact:true}).waitFor()
       await choosePage('美联储政策')
       await page.waitForURL(base+fed)
       assert.equal(await page.locator('.spotButton').count(),0)
@@ -139,7 +140,79 @@ export async function checkSpot(browser,base,clock,root) {
       assert.deepEqual(issues,[])
     } finally { await page.close() }
   }
+  for (const width of [1440,390]) await checkInterruptedSpot(browser,base,clock,width)
   await checkLocalSpot(browser,root,clock)
+}
+
+// Keep the real Playwright fetch blocked until the route has changed. Advance
+// the app clock across the existing 15 s window, not across a looser waitFor.
+async function checkInterruptedSpot(browser,base,clock,width) {
+  const touch=width<500, [btc,eth]=pairs
+  const page=await browser.newPage({viewport:{width,height:844},hasTouch:touch,isMobile:touch})
+  page.setDefaultTimeout(8000)
+  page.setDefaultNavigationTimeout(30000)
+  const issues=[]
+  page.on('pageerror',e=>issues.push(e.message))
+  let release, ready
+  const initial=new Promise(resolve=>{ready=resolve})
+  const late=new Promise(resolve=>{release=resolve})
+  const count={[btc]:0,[eth]:0}
+  const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+  const launch=id=>page.locator('[data-return="spot:'+id+'"]')
+  const click=el=>touch?el.tap():el.click()
+  const reading=(id,ts,last)=>({code:'0',data:[{instType:'SPOT',instId:id,ts,last}]})
+  try {
+    await page.clock.install({time:new Date(clock-60000)})
+    await page.clock.pauseAt(new Date(clock))
+    await page.route('https://www.okx.com/**',async route=>{
+      const id=new URL(route.request().url()).searchParams.get('instId')
+      const n=++count[id]
+      if (id===btc && n===1) {
+        ready()
+        await late
+        // The route had abandoned this response before it could arrive.
+        await route.fulfill({json:reading(id,clock,'99999.00')}).catch(()=>{})
+      } else {
+        const last=id===btc?'55000.02':n===1?'2200.55':'2205.55'
+        await route.fulfill({json:reading(id,clock+(n>1?15000:0),last)})
+      }
+    })
+    await page.goto(base+'#home'+query)
+    await launch(btc).waitFor()
+    await page.clock.fastForward(10)
+    await initial
+    await launch(eth).getByText('2,200.55',{exact:true}).waitFor()
+    await launch(btc).getByText('连接中',{exact:true}).waitFor()
+    assert.deepEqual(count,{[btc]:1,[eth]:1})
+    const cancelled=page.waitForEvent('requestfailed',req=>req.url()===tickerUrl(btc))
+    if (touch) await click(page.getByRole('button',{name:'打开菜单'}))
+    await click(page.getByRole('navigation',{name:'主要导航'}).getByRole('button',{name:'美联储政策',exact:true}))
+    await page.waitForURL(base+'#fed'+query)
+    await cancelled
+    await page.goBack()
+    await page.waitForURL(base+'#home'+query)
+    await page.clock.fastForward(10)
+    await launch(btc).getByText('等待重新查询',{exact:true}).waitFor()
+    assert.equal(await launch(eth).locator('strong').innerText(),'2,200.55')
+    assert.equal(await launch(btc).locator('strong').innerText(),'—')
+    await click(launch(btc))
+    const detail=page.getByRole('dialog',{name:'BTC/USDT 现货'})
+    assert.match(await detail.innerText(),/上次请求因页面切换或隐藏而中止/)
+    assert.equal(await detail.locator('dl').count(),0)
+    await click(detail.getByRole('button',{name:'关闭',exact:true}))
+    await page.clock.fastForward(14800)
+    assert.deepEqual(count,{[btc]:1,[eth]:1},'a return cannot restart either leg before its scheduled deadline')
+    assert.equal(await launch(btc).locator('strong').innerText(),'—')
+    await page.clock.fastForward(1250)
+    await launch(btc).getByText('55,000.02',{exact:true}).waitFor()
+    await launch(eth).getByText('2,205.55',{exact:true}).waitFor()
+    assert.deepEqual(count,{[btc]:2,[eth]:2})
+    release()
+    await page.clock.fastForward(1000)
+    assert.equal(await launch(btc).locator('strong').innerText(),'55,000.02')
+    assert.equal(await launch(btc).getByText('等待重新查询',{exact:true}).count(),0)
+    assert.deepEqual(issues,[])
+  } finally {release();await page.close()}
 }
 
 // No external network traffic on file: until explicit opt-in. Keep prior

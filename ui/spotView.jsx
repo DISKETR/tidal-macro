@@ -24,13 +24,14 @@ export function createLiveSpot({React,Modal}) {
         <p className="spotPrice">{quote ? quote.price+' USDT' : '暂无报价'}</p>
         <p>OKX 现货最新成交价 · 以 USDT 计价</p>
         {quote && <dl>
-          <dt>报价时间</dt><dd>{bj(quote.ts,true)}</dd>
+          <dt>报价生成时间</dt><dd>{bj(quote.ts,true)}</dd>
           <dt>读取时间</dt><dd>{bj(quote.received,true)}</dd>
         </dl>}
         <p role="status" className="warn">{status}{error && ' · '+error}
           {quote && status && '。仅展示上次读数，不代表当前价格。'}</p>
         <small>北京时间 · 前台约 15 秒刷新，报价时效为 90 秒。
-          {error && '失败后间隔 30 秒至 4 分钟重试。'}</small>
+          {error && '失败后间隔 30 秒至 4 分钟重试。'}
+          {tick.waiting && '上次请求因页面切换或隐藏而中止，页面可见时会按原计划再次查询。'}</small>
         <div className="spotLinks">
           <a href={spotUrl(id)} target="_blank" rel="noreferrer">查 OKX 行情 ↗</a>
           <a href={tickerUrl(id)} target="_blank" rel="noreferrer">原始 JSON ↗</a>

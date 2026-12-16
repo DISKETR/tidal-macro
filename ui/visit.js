@@ -32,7 +32,7 @@ export function saveVisit(fields,url) {
 let nativeFragment
 export const writingNativeFragment=()=>nativeFragment!==undefined && nativeFragment===location.hash
 
-export function pushVisit(fields,url) {
+export function pushVisit(fields,url,stillWanted) {
   const state={...fields,tidalEntry:entryId()}
   // A native fragment visit during initial load can replace the old entry.
   // Keep explicit pushes until load and for deliberate visits at the same URL.
@@ -43,7 +43,7 @@ export function pushVisit(fields,url) {
     nativeFragment=url
     try {
       location.hash=url
-      if (location.hash!==url) return false
+      if (location.hash!==url || stillWanted?.()===false) return false
       // Native navigation creates the entry; add its state only once the
       // active address is the destination, never in the setter's popstate.
       history.replaceState(state,'',url)
@@ -55,6 +55,7 @@ export function pushVisit(fields,url) {
     }
   }
   try {
+    if (stillWanted?.()===false) return false
     history.pushState(state,'',url)
     return true
   } catch {
@@ -126,7 +127,8 @@ export function reportReturnOrigin(from) {
   return null
 }
 
-const trigger = key => Array.from(document.querySelectorAll('.viewport [data-return]'))
+const trigger = key => key==='global-search' ? document.getElementById('global-search')
+  : Array.from(document.querySelectorAll('.viewport [data-return]'))
   .find(el=>el.dataset.return===key)
 
 export function rememberVisit(page,key,url) {
@@ -134,11 +136,11 @@ export function rememberVisit(page,key,url) {
   if (!target) return
   const top=target.getBoundingClientRect().top
   const open=Array.from(document.querySelectorAll('details[open][data-panel]'),el=>el.dataset.panel)
-  const collection=page==='news' ? 'news' : key.startsWith('match:') ? 'matches' : undefined
+  const collection=page==='news' && key!=='global-search' ? 'news' : key.startsWith('match:') ? 'matches' : undefined
   // An origin has one latest trigger. Do not let an older evidence link
   // compete with a newer chart/search/control return for the same entry.
   if (!saveVisit({tidalSpot:{key,top,open,collection},evidenceLink:null,evidenceTop:null},url)) return
-  return {page,entry:visitIdentity(),caseId:key.startsWith('replay:') ? key.slice(7) : undefined}
+  return {page,entry:visitIdentity(),...(key==='global-search' ? {trigger:key} : {}),caseId:key.startsWith('replay:') ? key.slice(7) : undefined}
 }
 
 // An asynchronous restore belongs to the current visit only. A real
@@ -160,17 +162,23 @@ export function focusRouteHeading(heading,guard) {
   }
 }
 
-export function watchRestore(root,{routeHeading=false,formInput=false}={}) {
+export function watchRestore(root,{routeHeading=false,formInput=false,modalReturn,modalCommit,onCancel}={}) {
   const state={target:null,routeFallback:null,interacted:false}
   const types=formInput ? [...interactions,'touchstart','input','change'] : interactions
   const cancel=event=>{
-    if (routeHeading && event.type==='focusin' && routeHeadingFocus?.target===event.target &&
-        routeHeadingFocus.entry===visitIdentity()) {
-      if (!state.interacted) state.routeFallback=event.target
-      return
+    if (event.type==='change' && modalCommit?.(event)) return
+    if (event.type==='focusin') {
+      const header=routeHeading && routeHeadingFocus?.target===event.target &&
+        routeHeadingFocus.entry===visitIdentity()
+      if (header || modalReturn?.(event.target)) {
+        if (!state.interacted) state.routeFallback=event.target
+        return
+      }
     }
-    if (event.type!=='focusin' || (event.target!==state.target && event.target!==root.body))
+    if (!state.interacted && (event.type!=='focusin' || (event.target!==state.target && event.target!==root.body))) {
       state.interacted=true
+      onCancel?.()
+    }
   }
   for (const type of types) root.addEventListener(type,cancel,{capture:true,passive:true})
   state.stop=()=>{
@@ -238,6 +246,11 @@ export function restoreVisit(spot,guard) {
   const target=trigger(spot.key)
   if (!target || !mayRestore(guard,target)) return
   openPanels(document,spot.open)
+  if (spot.key==='global-search') {
+    guard.target=target
+    target.focus({preventScroll:true})
+    return document.activeElement===target
+  }
   return focusTrigger(target,spot.top,guard)
 }
 

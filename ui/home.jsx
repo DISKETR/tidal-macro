@@ -15,6 +15,7 @@ import {observations, riskContext, nextEvent} from './insights.js'
 const labels={nasdaq:'纳指',vix:'VIX',us10y:'10Y 美债',real:'10Y 实际利率',
   oi:'OKX 名义持仓额',etf:'BTC ETF 净流量',usd:'美元指数',btc:'BTC'}
 const keyName = key => labels[key] || names[key] || key
+const factorAnalysisAnchor='home:factor-analysis'
 const evidenceKeys = ['nasdaq','vix','real','etf','us10y','btc','eth','usd','gold','spx',
   'oi','longliq','fear','liquidity','m2','cpi']
 
@@ -288,7 +289,8 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
         </button>
       })}
       <Signals m={m} go={go} now={now} goldWindow={goldWindow}/>
-      <button className="textlink" aria-label="比特币详细分析" onClick={()=>go('btc')}>查看五维归因与反证 ↗</button>
+      <button className="textlink" data-return={factorAnalysisAnchor} aria-label="查看五维归因与反证 ↗ · 比特币详细分析"
+        onClick={()=>go('btc',undefined,undefined,factorAnalysisAnchor)}>查看五维归因与反证 ↗</button>
     </section>
   }
 

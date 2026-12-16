@@ -64,7 +64,7 @@ async function run(browser,base,width) {
     assert.deepEqual(state,{active:true,visible:true},String(locator))
   }
   const row=id=>page.locator('.agenda [data-event="'+id+'"]')
-  const target=async e=>{
+  const target=async (e,viewingTime=at,sourceHref=expectedSchedule(e,viewingTime))=>{
     await route('calendar/'+e.id)
     const current=row(e.id)
     await current.locator('.scheduleDetail').waitFor()
@@ -72,7 +72,7 @@ async function run(browser,base,width) {
     assert.equal(await current.locator('.scheduleDetail h3').innerText(),e.title)
     assert((await current.locator('.scheduleDetail').innerText()).includes(bj(e.iso)))
     const source=current.locator('a').first()
-    assert.equal(await source.getAttribute('href'),expectedSchedule(e))
+    assert.equal(await source.getAttribute('href'),sourceHref)
     assert.equal(await source.getAttribute('target'),'_blank')
     if(e.source==='BEA') assert.match(await source.innerText(),new RegExp('BEA '+nyYear.format(new Date(e.iso))+' 年发布日程'))
     await focus(current.locator('.wide'))
@@ -306,22 +306,95 @@ async function run(browser,base,width) {
     await click(row('ppi12').locator('.num'))
     await target(all.find(e=>e.id==='ppi12'))
     assert.match(await row('ppi12').locator('.scheduleDetail a').getAttribute('href'),/ppi_12152026.htm$/)
-    // The next BEA lead crosses into the following publication year although
-    // the headline's reference quarter can still belong to December's year.
-    await page.goto('about:blank')
-    const dec24=new Date('2026-12-24T15:00:00Z')
-    await page.clock.setFixedTime(dec24)
-    await page.goto(base+'#home'+query)
-    const beaLead=page.locator('.nextEvent .head a')
-    await beaLead.waitFor()
-    assert.equal(await beaLead.getAttribute('href'),beaCalendar+'/next-year')
-    assert.match(await beaLead.innerText(),/BEA 2027 年发布日程/)
-    const switchYear=page.locator('.nextEvent .eventLink')
-    await click(switchYear)
-    await page.locator('.agenda article[aria-current=true] .scheduleDetail').waitFor()
-    await page.goBack()
-    await route('home')
-    await focus(switchYear)
+    const lookup=id=>{
+      const e=calendar.find(event=>event.id===id)
+      assert(e,'audited calendar snapshot must contain '+id)
+      return e
+    }
+    const fed=lookup('auto-fed-2027-01-27')
+    const gdp=lookup('auto-gdp-2027-01-28')
+    const pce=lookup('auto-pce-2027-01-28')
+    const trade=lookup('auto-trade-2027-01-07')
+    const thisYear=beaCalendar
+    const nextYear=beaCalendar+'/next-year'
+    const homeLead=id=>page.locator('.nextEvent .eventLink#schedule-'+id)
+    const openHomeAt=async t=>{
+      await page.goto('about:blank')
+      await page.clock.setFixedTime(t)
+      await page.goto(base+'#home'+query)
+    }
+    const assertLead=async (e,href,label)=>{
+      const trigger=homeLead(e.id)
+      await trigger.waitFor()
+      assert.equal(await trigger.locator('b').innerText(),e.title+' ↗')
+      assert.equal(await trigger.locator('time').getAttribute('datetime'),e.iso)
+      const source=page.locator('.nextEvent .head a')
+      assert.equal(await source.getAttribute('href'),href)
+      assert.equal(await source.getAttribute('target'),'_blank')
+      assert.match(await source.innerText(),label)
+      return trigger
+    }
+    const roundTrip=async (trigger,e,viewingTime,href)=>{
+      await click(trigger)
+      await target(e,viewingTime,href)
+      await page.goBack()
+      await route('home')
+      await trigger.waitFor()
+      await focus(trigger)
+    }
+
+    // Unmodified audit snapshot: January trade is visible in the full
+    // calendar, but its three stars do not qualify it for the home lead.
+    // The first four-or-five-star release is FOMC, then GDP and PCE at
+    // the same instant. Their statistical periods are in 2026, not their
+    // 2027 U.S. publication year.
+    const dec24=Date.parse('2026-12-24T15:00:00Z')
+    await openHomeAt(dec24)
+    const fedLead=await assertLead(fed,'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm',/美联储 排期/)
+    assert.equal(trade.score,3)
+    assert.equal(gdp.iso,pce.iso)
+    assert.match(gdp.title,/2026 年/)
+    assert.match(pce.title,/2026 年/)
+    assert.deepEqual(await page.locator('.nextEvent .following button').evaluateAll(els=>els.map(el=>el.id)),
+      ['schedule-'+gdp.id,'schedule-'+pce.id])
+    await roundTrip(fedLead,fed,dec24,fed.url)
+    for (const e of [gdp,pce]) {
+      await roundTrip(page.locator('.nextEvent .following #schedule-'+e.id),e,dec24,nextYear)
+    }
+    await nav('经济日历')
+    await click(row(trade.id).locator('.num'))
+    await target(trade,dec24,nextYear)
+    await page.reload()
+    await target(trade,dec24,nextYear)
+
+    // Only this isolated response omits the FOMC record. It exercises the
+    // BEA home-lead branch across midnight in New York with scores, release
+    // dates, all BEA events, and the real file unchanged.
+    const etNewYear=Date.parse('2027-01-01T05:00:00Z')
+    const calendarPattern='**/store/calendar.json*'
+    const fixtureOriginal=read('calendar')
+    const withoutFomc={...fixtureOriginal,checked:new Date(etNewYear-60000).toISOString(),
+      items:fixtureOriginal.items.filter(e=>e.id!==fed.id)}
+    assert.equal(withoutFomc.items.length,fixtureOriginal.items.length-1)
+    const mockCalendar=route=>route.fulfill({json:withoutFomc,headers:{'cache-control':'no-store'}})
+    await page.route(calendarPattern,mockCalendar)
+    try {
+      for (const [t,href] of [[etNewYear-1,nextYear],[etNewYear,thisYear]]) {
+        await openHomeAt(t)
+        const beaLead=await assertLead(gdp,href,/BEA 2027 年发布日程/)
+        assert.equal(await homeLead(fed.id).count(),0)
+        await roundTrip(beaLead,gdp,t,href)
+      }
+    } finally {
+      await page.unroute(calendarPattern,mockCalendar)
+    }
+
+    // Replay the same home lead on the unmodified calendar after the
+    // FOMC timestamp has elapsed, now on BEA's current-year listing.
+    const afterFomc=Date.parse(fed.iso)+1
+    await openHomeAt(afterFomc)
+    await roundTrip(await assertLead(gdp,thisYear,/BEA 2027 年发布日程/),gdp,afterFomc,thisYear)
+    console.log(width,'E04: FOMC, GDP/PCE and trade destinations, NY year boundary, actual next BEA lead and Back')
     const justBefore=events.find(e=>e.id==='cpi26')
     await page.goto('about:blank')
     await page.clock.setFixedTime(new Date(Date.parse(justBefore.iso)-1))

@@ -5,13 +5,14 @@ import seed from '../public/store/report.json' with {type:'json'}
 import originals from '../content/recovered-reports.json' with {type:'json'}
 import {
   cmDocs,fedMirror,fedOfficial,formerOkx,oiDocs,sourceCategory,sourceHost,safeSource,marketSource,
-  validSourceProof,frozenSource,reportReference,sourceStamp,fedDistribution,netflowInputs
+  validSourceProof,frozenSource,reportReference,sourceStamp,fedDistribution,netflowInputs,netflowReconciliation
 } from '../lib/sourceRecords.js'
 import {validReport} from '../lib/reportArchive.js'
 import {reportMarkdown} from '../ui/reportMarkdown.js'
 import {issueRecord} from '../ui/evidence.js'
 import {pct,signed} from '../lib/research.ts'
 import {site} from './site.mjs'
+import {readMarketSeries} from '../ui/market.js'
 
 const issued=Date.parse(seed.reports[0].created), batch=sourceStamp(raw.asOf)
 const clone=()=>structuredClone(raw)
@@ -46,6 +47,34 @@ test('the ten Coin Metrics series identify exact definitions, collection and the
   assert.equal(netflowInputs({...raw.series,inflow:null},guide.raw),null)
   const late={...raw.series,inflow:{...raw.series.inflow,retrievedAt:'2026-12-12T17:45:00Z'}}
   assert.equal(netflowInputs(late,guide.raw),null)
+})
+
+test('annotated Coin Metrics card requires a valid collected parent snapshot, without changing raw originals',()=>{
+  const m=clone()
+  const point=m.series.netflow.points.at(-1)
+  const now=Date.parse('2026-12-12T17:40:00Z')
+  assert(netflowInputs(m.series,point,now),'raw source has no annotated parent; writer checks it separately')
+  const market=readMarketSeries(m)
+  assert.equal(market.netflow.snapshotAt,m.asOf)
+  assert.equal(market.netflow.retrievedAt,m.asOf)
+  assert(netflowInputs(market,point,now),'equal derived and parent clocks are allowed')
+  for (const asOf of ['2026-12-12T17:32:19.999Z','2026-12-12T17:40:00.001Z','2026-11-31T10:00:00Z','',undefined]) {
+    const annotated=readMarketSeries({...m,asOf})
+    assert(Object.hasOwn(annotated.netflow,'snapshotAt'))
+    assert.equal(netflowInputs(annotated,point,now),null,String(asOf))
+    assert.deepEqual(marketSource('netflow',annotated.netflow).raw,point,'keep the original unverified figure')
+  }
+  assert.deepEqual(m,raw)
+})
+
+test('decimal reconciliation covers exact ninth places and exponent spelling without inventing a residual',()=>{
+  assert.match(netflowReconciliation(7.000000009,10.000000009,3),
+    /快照原存净额 7.000000009 BTC；按已公布小数重算 7.000000009 BTC；重算减原存 0 BTC/)
+  assert.match(netflowReconciliation(1e-8,1e-7,9e-8),
+    /快照原存净额 1e-8 BTC；按已公布小数重算 0.00000001 BTC；重算减原存 0 BTC/)
+  assert.match(netflowReconciliation(1e-8,1e-7,9.1e-8),
+    /按已公布小数重算 0.000000009 BTC；重算减原存 -0.000000001 BTC/)
+  assert.match(netflowReconciliation(1e-6,1e-7,9e-8),/差额超出核验容差/)
 })
 
 test('OKX source contracts independently identify aggregate BTC, account ratio and the single perpetual rate',()=>{

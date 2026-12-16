@@ -6,7 +6,7 @@ import {execFileSync} from 'node:child_process'
 import {join} from 'node:path'
 import raw from '../public/store/market.json' with {type:'json'}
 import issuedSeed from '../public/store/report.json' with {type:'json'}
-import {fedOfficial,snapshotWatch} from '../lib/sourceRecords.js'
+import {fedOfficial,snapshotWatch,netflowInputs} from '../lib/sourceRecords.js'
 import {validReport} from '../lib/reportArchive.js'
 import {pct,signed} from '../lib/research.ts'
 import {reportMarkdown} from '../ui/reportMarkdown.js'
@@ -269,6 +269,51 @@ test('Coin Metrics rounds each point, displays the decimal reconciliation and re
     assert.match(find(missing,3,'链上资金').body,/未纳入推断/)
     assert(!Object.hasOwn(packet.markets,'netflow'))
   }
+})
+
+test('Coin Metrics uses the same exact inclusive ±3 sat threshold in the source card, signed facts and release reader',async t=>{
+  const inflow=27174.34463977, outflow=34869.78644482
+  const base=render(raw).report
+  const locate=r=>r.sections[3].rows.flatMap(row=>row.links).find(link=>link.proof?.kind==='netflow')
+  const variants=[
+    ['-7695.44180505','0'],
+    ['-7695.44180508','+0.00000003'], ['-7695.44180502','-0.00000003'],
+    ['-7695.44180509',null], ['-7695.44180501',null],
+    // Finer than the usual 8 places: do not round a violation down to 3 sat.
+    ['-7695.441805084',null], ['-7695.441805016',null],
+    ['-7695.4418050801',null], ['-7695.4418050199',null],
+    ['-7695.4418050799','+0.0000000299'], ['-7695.4418050201','-0.0000000299'],
+  ]
+  for (const [literal,difference] of variants) await t.test(literal,async()=>{
+    const net=Number(literal), allowed=difference!==null
+    assert.equal(String(net),literal,'fixture decimal must survive JSON Number decoding')
+    const fixture=structuredClone(raw)
+    for (const [key,value] of Object.entries({inflow,outflow,netflow:net})) fixture.series[key].points.at(-1)[1]=value
+    const point=fixture.series.netflow.points.at(-1)
+    assert.equal(Boolean(netflowInputs(fixture.series,point)),allowed,'source card eligibility')
+    const {report}=render(fixture)
+    const link=locate(report)
+    assert.equal(Boolean(link),allowed,'newly signed source proof')
+    if (allowed) {
+      assert.equal(link.proof.net,net)
+      const txt=reportMarkdown(report,{days:7,assets:['btc','nasdaq','gold','usd'],hidden:[],window:20,lag:0},
+        'https://disketr.github.io/tidal-macro/').text
+      assert(txt.includes('快照原存净额 '+literal+' BTC'))
+      assert(txt.includes('按已公布小数重算 -7695.44180505 BTC'))
+      assert(txt.includes('重算减原存 '+difference+' BTC'))
+    } else assert.match(find(report,3,'链上资金').body,/未纳入推断/)
+
+    // A digest match does not establish valid arithmetic in the signed data.
+    const offered=structuredClone(base)
+    Object.assign(locate(offered).proof,{net,inflow,outflow})
+    const bytes=new TextEncoder().encode(JSON.stringify({reports:[offered],revisions:[],recovered:[]}))
+    const built=new Date(Date.parse(offered.created)+1000).toISOString()
+    const reportHash=createHash('sha256').update(bytes).digest('hex')
+    const decoded=await decodeReportRelease(bytes,reportRelease({hash:reportHash,built,reportHash},
+      new Date(built).toUTCString()))
+    if (allowed) assert.equal(locate(readReportArchive(decoded.data,undefined,{built:decoded.built}).reports[0]).proof.net,net)
+    else assert.throws(()=>readReportArchive(decoded.data,undefined,{built:decoded.built}),/Invalid daily issues/)
+  })
 })
 
 if (process.env.TIDAL_NAV_STORE) test('the unchanged 68-series archive yields its exact separately dated source proofs',()=>{

@@ -3,6 +3,7 @@ import http from 'node:http'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {chromium,webkit} from 'playwright'
+import {checkSpot} from './spot.browser.mjs'
 import {checkTouch} from './touch.browser.mjs'
 import {checkStudy} from './study.browser.mjs'
 import {checkRelative} from './relative.browser.mjs'
@@ -90,6 +91,7 @@ try {
   await checkStudy(browser,base)
   await checkRelative(browser,base)
   await checkStartup(browser,base,root,market,snapshot)
+  await checkSpot(browser,base,clock,root)
   await checkHeadlines(browser,base,read('news'),clock)
   await checkTouch(browser,base,market,reports,clock)
   await checkReplayControls(browser,base,clock)
@@ -124,7 +126,7 @@ try {
       const bad=await page.evaluate(()=>{
         const over=[]
         if(document.documentElement.scrollWidth>innerWidth+1) over.push('document '+document.documentElement.scrollWidth)
-        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.rp-asof,.rp-quotes>*,.evidence,.evidence dd,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.sectors,.sectorGroups button,.sectorRows article,.sectorSources li,.sectorChoices,.sectorCursor,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent,.conditions,.conditions *,.dashboard,.dashboard *')) {
+        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.liveSpot button,.rp-entry,.rp-asof,.rp-quotes>*,.evidence,.evidence dd,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.sectors,.sectorGroups button,.sectorRows article,.sectorSources li,.sectorChoices,.sectorCursor,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent,.conditions,.conditions *,.dashboard,.dashboard *')) {
           if(el.clientWidth && el.scrollWidth>el.clientWidth+2) over.push(el.className+': '+el.scrollWidth+'/'+el.clientWidth)
         }
         return over

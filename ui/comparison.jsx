@@ -2,6 +2,7 @@ import {createSectors} from './sectorView.jsx'
 import {comparisonInputs,comparisonNote} from './observation.js'
 import {createObservationView} from './observationView.jsx'
 import {detailAxes} from './chartWindow.js'
+import {createHomeChart} from './homeChart.jsx'
 import {closelySpacedYears,historyYearMarks,numericTick} from './historyAxes.js'
 import {correlationText,isolatedRollingPoints,rollingCorrelationAxes,rollingExtent} from './rollingCorrelation.js'
 import {revealFocus} from './focus.js'
@@ -13,11 +14,12 @@ import {ranges, windows, visibleAssets, paired, rangeSuggestion, metricMode, rem
 
 const modeText=(mode,unit)=>{
   if (mode==='ret') return '相邻收益率（%）'
-  if (mode==='diff') return '相邻差值'+(unit ? '（'+(unit==='%'?'百分点':unit)+'）' : '')
+  if (mode==='diff') return unit==='%' ? '一阶差分，取相邻差值（百分点）' : '相邻差值'+(unit?'（'+unit+'）':'')
   return '当期净流量'+(unit?'（'+unit+'）':'')
 }
 
-export function createComparison({React, Chart, ChartDialog, Source, CompareIcon}) {
+export function createComparison({React, Chart, ChartDialog, Source, CompareIcon, events}) {
+  const HomeChart=createHomeChart({React,events})
   const {Provenance}=createObservationView(React)
   function Correlation({series, records, pair, name, state, update, mainDates}) {
     const {days, pairDays, window, lag}=state
@@ -167,6 +169,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     const choose = keys => update({assets:keys, hidden:[], through:null})
     const pair = visible.slice(0,2)
     const plotted={values:chart,dates,labels:visible.map(name),colors:visible.map(k=>palette[assets.indexOf(k)])}
+    const PlotChart=full ? Chart : HomeChart
     function recoverMain(patch) {
       update(patch)
       requestAnimationFrame(()=>{
@@ -252,7 +255,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
             </select>
           </label>}
         </div>
-        {dates.length>=2 ? <Chart {...plotted} unit={mixed ? 'σ' : '%'} h={full ? 320 : 'clamp(208px,21vw,312px)'} marks={marks}
+        {!hold && dates.length>=2 ? <PlotChart {...plotted} kind={mixed?'sigma':'percent'} unit={mixed ? 'σ' : '%'} h={full ? 320 : 'clamp(208px,21vw,312px)'} marks={marks}
           axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={v=>signed(v,mixed?3:4,mixed?'σ':'%')}/> :
           <div className="empty mainEmpty">
             {hold ? <span role="status">{hold}，暂停主图。{locked

@@ -1,4 +1,4 @@
-import {dialogOrigin,observeVisitChanges,focusTrigger,watchRestore} from './visit.js'
+import {dialogOrigin,observeVisitChanges,focusTrigger,mayRestore,visitIdentity,watchRestore} from './visit.js'
 import {searchLimit} from './search.js'
 import {fmt,pct,signed} from '../lib/research.ts'
 import {createChartRange} from './chartRange.jsx'
@@ -104,6 +104,8 @@ function watchRevealedResult(box,dialog,row,release) {
 
 export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
   const {useRange,RangeButtons,RangeInputs}=createChartRange(React)
+  let closingSearch
+  const searchEdits=new WeakMap()
   function Modal({name,kind,close,children}) {
     const ref=React.useRef(null)
     const dismissing=React.useRef(false)
@@ -113,17 +115,28 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
       const dialog=ref.current
       const openedAt=dialogOrigin()
       dismissing.current=false
+      const owner=document.activeElement
+      const input=kind==='searchDialog' ? dialog.querySelector('input') : null
+      if (input) searchEdits.set(input,{initial:input.value,last:null})
       dialog.showModal()
+      const dismiss=()=>{
+        if (kind!=='searchDialog') return dialog.close()
+        const previous=closingSearch
+        closingSearch={dialog,owner}
+        try {dialog.close()}
+        finally {closingSearch=previous}
+      }
       const stop=observeVisitChanges(entry=>{
         if (entry===openedAt.entry || !dialog.open) return
         dismissing.current=true
-        dialog.close()
+        dismiss()
         closeCurrent.current()
       })
       return ()=>{
         stop()
         dismissing.current=true
-        dialog.close()
+        try {dismiss()}
+        finally {if (input) searchEdits.delete(input)}
       }
     },[])
     return <dialog ref={ref} className={kind} aria-label={name}
@@ -138,47 +151,87 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
       }}>{children}</dialog>
   }
 
-  function useSearchLanding(page,focus) {
-    const pending=React.useRef(null), cold=React.useRef(null)
-    React.useLayoutEffect(()=>()=>cold.current?.stop(),[page,focus])
+  function useSearchLanding(page,hash,entry) {
+    const current=React.useRef(null)
+    const [,redraw]=React.useState(0)
+    const live=request=>request.hash===location.hash && request.entry===visitIdentity()
+    React.useLayoutEffect(()=>()=>current.current?.stop(),[])
     React.useLayoutEffect(()=>{
-      const request=pending.current
+      const request=current.current
+      if (!request || !request.hash) return
+      const {guard}=request
+      if (!live(request) || guard.interacted) {request.stop();return}
+      if (request.done || request.hash!==hash || request.entry!==entry) return
       const title=document.querySelector('.viewport [data-page-title]')
-      if (!request) {
-        const waiting=cold.current
-        if (waiting && title && !waiting.heading.isConnected) {
-          // If a lookup opened the no-data detail, the live heading may
-          // replace it. Restore focus once, only before the reader moves.
-          focusTrigger(title,undefined,waiting.guard)
-          waiting.stop()
-        }
+      if (title) {
+        if (focusTrigger(title,undefined,guard)) {
+          request.done=true
+          // Leave focusTrigger's existing post-layout positioning frame
+          // intact, but only while this entry has not been superseded.
+          request.frame=requestAnimationFrame(request.stop)
+        } else request.stop()
         return
       }
-      if (request.page!==page || (request.id && request.id!==focus)) return
-      pending.current=null
-      cold.current?.stop()
-      if (title) focusTrigger(title)
-      else {
-        const heading=page==='asset' && document.querySelector('.viewport h2')
-        if (!heading) {
-          document.querySelector('header.top h1')?.focus({preventScroll:true})
-          return
+      if (request.waiting) return
+      const deferred=page==='asset' || page==='story'
+      const heading=page==='asset' ? document.querySelector('.viewport h2')
+        : document.querySelector('header.top h1')
+      if (heading) {
+        if (!mayRestore(guard,heading)) {request.stop();return}
+        if (page==='asset') {
+          heading.tabIndex=-1
+          if (!focusTrigger(heading,undefined,guard)) {request.stop();return}
+        } else {
+          guard.target=heading
+          heading.focus({preventScroll:true})
         }
-        heading.tabIndex=-1
-        // The search selection explicitly moves focus; later feed updates do not.
-        focusTrigger(heading)
-        const guard=watchRestore(document)
-        guard.target=heading
-        const stop=()=>{
-          guard.stop()
-          window.removeEventListener('popstate',stop)
-          cold.current=null
-        }
-        cold.current={heading,guard,stop}
-        window.addEventListener('popstate',stop,{once:true})
       }
+      if (deferred) request.waiting=true
+      else request.stop()
     })
-    return (page,id)=>{pending.current={page,id}}
+    return navigate=>{
+      current.current?.stop()
+      let request
+      const dialog=document.querySelector('dialog.searchDialog[open]')
+      const modalReturn=target=>dialog && closingSearch?.dialog===dialog && closingSearch.owner===target
+      const input=dialog?.querySelector('input'), edit=input && searchEdits.get(input)
+      const submitted=edit && document.activeElement===input && edit.last===input.value &&
+        edit.initial!==input.value ? input.value : null
+      let committed=false
+      function modalCommit(event) {
+        // Closing a focused, edited text box can commit the text already
+        // chosen. Ignore only that one native change, not a later edit.
+        if (committed || submitted===null || !event.isTrusted || closingSearch?.dialog!==dialog ||
+            event.target!==input || !input.isConnected || input.value!==submitted) return false
+        committed=true
+        return true
+      }
+      // The same dialog may also return focus to a Ctrl/Meta+K opener.
+      const guard=watchRestore(document,{routeHeading:true,formInput:true,modalReturn,modalCommit,
+        onCancel:()=>request?.stop()})
+      // Closing the dialog may legitimately return focus to its launcher.
+      guard.target=document.getElementById('global-search')
+      request={guard,stop(){
+        if (request.stopped) return
+        request.stopped=true
+        guard.stop()
+        request.unobserve?.()
+        if (request.frame!=null) cancelAnimationFrame(request.frame)
+        if (current.current===request) current.current=null
+      }}
+      current.current=request
+      let arrival
+      try {arrival=navigate()}
+      finally {
+        if (!arrival || request.stopped || !live(arrival)) request.stop()
+      }
+      if (request.stopped) return
+      Object.assign(request,arrival)
+      request.unobserve=observeVisitChanges(next=>{
+        if (next!==request.entry || !live(request)) request.stop()
+      })
+      redraw(value=>value+1)
+    }
   }
 
   function Search({query,setQuery,results,choose,close}) {
@@ -229,7 +282,11 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
         <div className="row">
           <SearchIcon size={18} aria-hidden="true"/>
           <input aria-label="搜索资产、指标、新闻" value={query} placeholder="输入 BTC、通胀、黄金…"
-            onChange={e=>setQuery(e.target.value)}
+            onChange={e=>{
+              const input=e.currentTarget, edit=searchEdits.get(input)
+              if (edit && e.nativeEvent.type==='input' && e.nativeEvent.isTrusted) edit.last=input.value
+              setQuery(input.value)
+            }}
             onKeyDown={e=>{
               if (e.key!=='Enter' || e.nativeEvent.isComposing || e.keyCode===229) return
               // Cancel the input's default Enter before unmounting the modal.

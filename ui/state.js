@@ -1,4 +1,4 @@
-import {mayRestore,pushVisit,rememberVisit,restoreVisit,saveVisit,syncVisit,useRestoreGuard,visitIdentity} from './visit.js'
+import {focusRouteHeading,mayRestore,pushVisit,rememberVisit,restoreVisit,saveVisit,syncVisit,useRestoreGuard,visitIdentity,writingNativeFragment} from './visit.js'
 import {sectorOptions} from './sectors.js'
 import {isKnownMarketSeries,rememberMarketSeries} from './market.js'
 import {validDay} from './freshness.js'
@@ -139,11 +139,15 @@ export function createRouter(React, pages) {
     const [name,focus,query]=readRoute(hash)
     const page = Object.hasOwn(pages, name) ? name : 'home'
     const known=React.useRef(new Set())
+    const navigationTurn=React.useRef(0)
     const valid=key=>isKnownMarketSeries(key,series,known.current)
     const selection=comparisonState(page,focus,query,series,known.current)
     React.useLayoutEffect(()=>rememberMarketSeries(known.current,series),[series])
     React.useLayoutEffect(() => {
       const sync = event => {
+        // navigate() publishes this synchronous fragment visit after the new
+        // entry has its state. Later native Back/Forward remains observable.
+        if (writingNativeFragment()) return
         const next=syncVisit(event.type)
         setRoute(current=>current.entry===next.entry && current.hash===next.hash ? current : next)
       }
@@ -165,14 +169,11 @@ export function createRouter(React, pages) {
       if (revisit && restoreVisit(latest,guard.current)) return
       if ((revisit || (sameAddress && !spot)) && !history.state?.evidenceLink && document.activeElement===document.body) {
         const heading=document.querySelector('header.top h1')
-        if (heading && mayRestore(guard.current,heading)) {
-          guard.current.target=heading
-          heading.tabIndex=-1
-          heading.focus({preventScroll:true})
-        }
+        if (heading && mayRestore(guard.current,heading)) focusRouteHeading(heading,guard.current)
       }
     },[hash,entry,spot,sameAddress,loading])
     function update(patch) {
+      navigationTurn.current++
       const next = patchComparison(selection,patch)
       Object.assign(next,basket(next.assets,next.hidden,valid,selection.assets))
       const asset = page === 'cross' && focus!=='sectors' ? visibleAssets(next)[1] || ''
@@ -181,7 +182,8 @@ export function createRouter(React, pages) {
       if (!saveVisit({tidalSpot:null},hash)) location.hash=hash
       setRoute(syncVisit('replace'))
     }
-    function navigate(target, id = '', patch, key) {
+    function navigate(target, id = '', patch, key, reportArrival=false) {
+      const turn=++navigationTurn.current
       let next = query || page === 'cross' || target === 'cross' ? selection : null
       const sectors=target==='cross' && id==='sectors'
       if (target === 'cross' && !sectors && id && !patch && valid(id)) {
@@ -199,19 +201,35 @@ export function createRouter(React, pages) {
       const source=key?.startsWith('match:') && !selection.matchDate
         ? routeHash(page,focus,{...selection,matchDate:key.split(':')[1]}) : undefined
       const from=key && rememberVisit(page,key,source)
-      if (location.hash!==hash || from) pushVisit(from ? {tidalFrom:from} : null,hash)
-      window.scrollTo(0,0)
-      setRoute(syncVisit('push'))
+      const start=location.hash, currentEntry=visitIdentity()
+      const newVisit=start!==hash || !!from
+      const stillWanted=()=>turn===navigationTurn.current
+      if (newVisit) {
+        const origin=from ? {tidalFrom:from} : null
+        if (reportArrival) pushVisit(origin,hash,stillWanted)
+        else pushVisit(origin,hash)
+      }
+      // Leave native restoration a readable source position. A navigation
+      // that was canceled or diverted must not reset that page's scroll.
+      const arrived=!newVisit || (location.hash===hash && (start!==hash || visitIdentity()!==currentEntry))
+      if (arrived && (!reportArrival || stillWanted())) window.scrollTo(0,0)
+      const visited=syncVisit('push')
+      setRoute(visited)
+      // This receipt is local to a caller's actual navigation. Do not
+      // carry the search intent in history or hand it to a superseding go.
+      if (reportArrival && arrived && stillWanted() && visited.hash===hash && visited.entry)
+        return {hash:visited.hash,entry:visited.entry}
     }
     function selectIndicator(id) {
       if (page!=='atlas' || id===focus) return
+      navigationTurn.current++
       const {atlasGroup,atlasQuery}=history.state?.tidalView || {}
       const hash=routeHash('atlas',id,query ? selection : null)
       const entry=visitIdentity()
       pushVisit({atlasChoice:id,tidalFrom:{page:'atlas',entry},tidalView:{atlasGroup,atlasQuery}},hash)
       setRoute(syncVisit('push'))
     }
-    return {page, focus, selection, query, update, navigate, selectIndicator}
+    return {page, focus, hash, entry, selection, query, update, navigate, selectIndicator}
   }
 }
 

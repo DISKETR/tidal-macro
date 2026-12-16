@@ -7,7 +7,8 @@ import {reviewStory} from '../lib/news.js'
 import {headlineTerms} from '../lib/headlines.js'
 import {revealFocus} from './focus.js'
 import {bj} from '../lib/events.ts'
-import {readMarketSeries} from './market.js'
+import {fedLiquidityState,fedRatePoints,readMarketSeries} from './market.js'
+import {createLiveSpot} from './spotView.jsx'
 import {createHome} from './home.jsx'
 import {createNavigation} from './navigation.jsx'
 import {createStudy} from './study.jsx'
@@ -22,6 +23,7 @@ import {createStoryMarket} from './storyMarket.jsx'
 import {createReplay} from './replay.jsx'
 import {createHistoryChart} from './historyChart.jsx'
 export {events} from '../lib/events.ts'
+export {expandFrozenMarket} from './frozenMarket.js'
 
 // Adapter for the existing single-file dashboard. Reuse its React instance,
 // chart renderer, source links and the exact calendar / replay catalog.
@@ -124,7 +126,8 @@ export function createViews(api) {
   const Calendar = createCalendar(api)
   const StoryMarket = createStoryMarket(api)
   const StoryRelease = createStoryRelease(React)
-  const Home=createHome({...api,Comparison,Calendar})
+  const LiveSpot=createLiveSpot({React,Modal})
+  const Home=createHome({...api,Comparison,Calendar,LiveSpot})
   const Navigation=createNavigation({...api,Modal})
   const evidence=createEvidence(api)
   const Report=createReport(api,evidence)
@@ -174,7 +177,7 @@ export function createViews(api) {
   const findSearch=(series,stories,query)=>searchGroups({
     links:api.links,series,indicators:api.indicators,stories,headlineTerms,
   },query)
-  return {Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,...visits,
+  return {Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...createHistoryChart(React,api.Chart),
     ...createStudy(React),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}

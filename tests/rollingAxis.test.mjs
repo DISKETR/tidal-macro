@@ -12,7 +12,7 @@ import {cohortClock,cohortMarket} from './chartCohortFixture.mjs'
 const html=readFileSync('public/index.html','utf8')
 const start='/* TIDAL_UI_START */',end='/* TIDAL_UI_END */'
 const ui=html.slice(html.indexOf(start)+start.length,html.indexOf(end))
-const factory=ui.match(/function (\w+)\(\{React:\w+,Chart:\w+,ChartDialog:\w+,Source:\w+,CompareIcon:\w+\}\)/)[1]
+const factory=ui.match(/function (\w+)\(\{React:\w+,Chart:\w+,ChartDialog:\w+,Source:\w+,CompareIcon:\w+,events:\w+\}\)/)[1]
 const exportOffset=ui.lastIndexOf('return ')
 const compiled=ui.slice(0,exportOffset)+'return {createComparison:'+factory+'};})();\nexport const {createComparison}=TidalUI;'
 const {createComparison}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'))
@@ -37,7 +37,7 @@ function actualRollingProps(url='#cross/m2?days=1825&assets=btc%2Cm2&window=20')
   const m=readMarketSeries(data),now=Date.parse(data.asOf)+1000
   const selection=comparisonState(...readRoute(url),m)
   const Chart=()=>null
-  const Comparison=createComparison({React,Chart,Source:empty,CompareIcon:empty})
+  const Comparison=createComparison({React,Chart,Source:empty,CompareIcon:empty,events:[]})
   const shown=Comparison({m,now,selection,full:true,focus:selection.assets[1],go:empty,update:empty})
   const plot=find(shown,n=>n.type===Chart&&n.props.labels?.[0]==='滚动相关系数')
   const pair=paired(comparisonInputs(m,selection.assets,now).series,selection.assets,selection)
@@ -47,13 +47,32 @@ function actualRollingProps(url='#cross/m2?days=1825&assets=btc%2Cm2&window=20')
   return {plot:plot.props,pair,shown,asOf:data.asOf}
 }
 function legacyChart() {
-  const module=html.match(/<script type="module">([\s\S]+?)<\/script>/)[1]
+  const only=(open,close)=>{
+    const at=html.indexOf(open)
+    assert(at>=0&&at===html.lastIndexOf(open),'exact inline script boundary '+open)
+    const first=at+open.length,last=html.indexOf(close,first)
+    assert(last>first)
+    return html.slice(first,last)
+  }
+  const vendor=only('<script id="tidal-chart-runtime" type="module">','</script>')
+  const module=only('<script type="module">','</script>')
   const chart=module.slice(module.indexOf(end)).match(/indicators:\w+, Chart:(\w+)/)[1]
-  const engine=module.match(/function (\w+)\(\w+,\w+,\w+\)\{var \w+=!\(\w+&&\w+\.ssr\)/)[1]
+  const slot={}
+  const document={
+    getElementById(id){ assert.equal(id,'tidal-chart-runtime');return slot },
+    createElement:()=>null,
+  }
+  // Use the actual two shipped modules and the same one-time script-node
+  // handoff. No mock engine, no external file, no eager registration.
+  vm.runInNewContext(vendor,{document,setTimeout,clearTimeout,performance})
+  assert.equal(typeof Object.getOwnPropertyDescriptor(slot,'tidalChartFactory')?.value,'function')
   const source=module.slice(0,module.indexOf('function h3('))
     .replace('document.getElementById("tidal-market").textContent',"'{}'")
-  const realm=vm.createContext({setTimeout,clearTimeout,performance})
-  return vm.runInContext(source+'\n'+ui+'\n;N6=TidalUI.events;({render:'+chart+',engine:'+engine+',events:N6})',realm,{timeout:5000})
+  assert(source.includes('/* TIDAL_CHART_ADAPTER_START */'),'use the actual shipped lazy renderer')
+  const realm=vm.createContext({document,setTimeout,clearTimeout,performance})
+  const library=vm.runInContext(source+'\n'+ui+'\n;N6=TidalUI.events;({render:'+chart+',engine:pD,events:N6})',realm,{timeout:5000})
+  assert.equal(Object.hasOwn(slot,'tidalChartFactory'),false)
+  return library
 }
 
 test('C05 rolling chart retains all actual dates, gaps and r values and identifies years in the built UI',()=>{
@@ -187,7 +206,7 @@ function flowScenario(left,right,dayNumbers=[7,8,9,10,11,14,15],window=5) {
   const m=readMarketSeries(snapshot)
   const selection=comparisonState(...readRoute('#cross/ibitFlow?days=30&assets=etf%2CibitFlow&window='+window),m)
   const Chart=()=>null
-  const Comparison=createComparison({React,Chart,Source:empty,CompareIcon:empty})
+  const Comparison=createComparison({React,Chart,Source:empty,CompareIcon:empty,events:[]})
   const shown=Comparison({m,now:cohortClock,selection,full:true,focus:'ibitFlow',update:empty,go:empty})
   const correlation=find(shown,n=>n.props.className==='panel correlation')
   const rolling=find(correlation,n=>n.type===Chart&&n.props.labels?.[0]==='滚动相关系数')

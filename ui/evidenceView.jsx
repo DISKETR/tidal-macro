@@ -16,16 +16,25 @@ export function openAtTop(event) {
 
 // Pin the source edition before following a citation. Store the instance, not
 // just its metric: the same VIX may occur in several sections of one issue.
-export function rememberLink(event,origin) {
+export function rememberLink(event,origin,{preserveScroll=false}={}) {
   if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   const link=event.currentTarget
   const saved=saveVisit({tidalSpot:null,evidenceLink:link.id,evidenceTop:link.getBoundingClientRect().top},origin)
-  window.scrollTo(0,0)
-  if (!origin || !saved) return
+  if (!origin) {
+    // Router-driven buttons reset the destination, not the source position
+    // that the browser should restore on Back.
+    if (!preserveScroll) window.scrollTo(0,0)
+    return
+  }
+  if (!saved) return
   event.preventDefault()
-  const entry=visitIdentity()
-  location.hash=link.hash
+  const entry=visitIdentity(), start=location.hash, target=link.hash
+  if (!target || start===target) return
+  try {location.hash=target} catch {return}
+  // A native fragment can be active before it has an entry stamp.
+  if (location.hash!==target || visitIdentity()===entry) return
   saveVisit({tidalFrom:{page:'report',origin,entry}})
+  window.scrollTo(0,0)
 }
 
 // A withdrawn pin can still identify a reading location, never evidence.

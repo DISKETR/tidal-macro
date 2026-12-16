@@ -12,6 +12,30 @@ const store=process.env.TIDAL_NAV_STORE || 'public/store'
 const market=JSON.parse(readFileSync(join(store,'market.json')))
 const originalVersion=JSON.parse(readFileSync(join(store,'version.json')))
 const originalNews=JSON.parse(readFileSync(join(store,'news.json')))
+const originalCalendarBytes=readFileSync(join(store,'calendar.json'))
+const originalCalendar=JSON.parse(originalCalendarBytes)
+// Original dynamic API rows retained for isolated replay when the caller's
+// calendar changes. Captured calendar SHA256:
+// 64455533f99fc79546e7707cc9608c7b114ea2edaa84d60d9646fa04d2c0b7e8.
+// Keep the target first and enough authentic future rows for real wheel/touch
+// movement after withdrawing it. This is not a static catalog or live claim.
+const capturedBeaFocusCase=Object.freeze([
+  {"id":"auto-pce-2026-12-23","iso":"2026-12-23T13:30Z","topic":"pce","title":"美国 2026 年 11 月个人收入与 PCE","score":5,"before":"分开看核心 PCE 月率与实际支出，判断需求和物价是否同步降温。","source":"BEA","url":"https://www.bea.gov/news/schedule"},
+  {"id":"auto-gdp-2026-12-23","iso":"2026-12-23T13:30Z","topic":"gdp","title":"美国 2026 年第 3 季度 GDP 第三次估算","score":4,"before":"对照消费、投资与库存变化，判断增长是否来自持续需求。","source":"BEA","url":"https://www.bea.gov/news/schedule"},
+  {"id":"auto-trade-2027-01-07","iso":"2027-01-07T13:30Z","topic":"trade","title":"美国 2026 年 11 月商品与服务贸易","score":3,"before":"区分进口和出口变化，核对商品价格与实际贸易量。","source":"BEA","url":"https://www.bea.gov/news/schedule"},
+  {"id":"auto-fed-2027-01-27","iso":"2027-01-27T19:00Z","topic":"fed","title":"美联储 1 月利率决议（暂定）","score":5,"before":"日期可能调整，发布时间按美东 14:00 惯例暂估。以联储通知为准。对照会前期货定价与政策声明。","source":"美联储","url":"https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"},
+  {"id":"auto-gdp-2027-01-28","iso":"2027-01-28T13:30Z","topic":"gdp","title":"美国 2026 年第 4 季度 GDP 初值","score":5,"before":"对照消费、投资与库存变化，判断增长是否来自持续需求。","source":"BEA","url":"https://www.bea.gov/news/schedule"},
+  {"id":"auto-pce-2027-01-28","iso":"2027-01-28T13:30Z","topic":"pce","title":"美国 2026 年 12 月个人收入与 PCE","score":5,"before":"分开看核心 PCE 月率与实际支出，判断需求和物价是否同步降温。","source":"BEA","url":"https://www.bea.gov/news/schedule"},
+  {"id":"auto-trade-2027-02-04","iso":"2027-02-04T13:30Z","topic":"trade","title":"美国 2026 年 12 月商品与服务贸易","score":3,"before":"区分进口和出口变化，核对商品价格与实际贸易量。","source":"BEA","url":"https://www.bea.gov/news/schedule"},
+  {"id":"auto-gdp-2027-02-25","iso":"2027-02-25T13:30Z","topic":"gdp","title":"美国 2026 年第 4 季度 GDP 第二次估算","score":4,"before":"对照消费、投资与库存变化，判断增长是否来自持续需求。","source":"BEA","url":"https://www.bea.gov/news/schedule"},
+  {"id":"auto-pce-2027-02-25","iso":"2027-02-25T13:30Z","topic":"pce","title":"美国 2027 年 1 月个人收入与 PCE","score":5,"before":"分开看核心 PCE 月率与实际支出，判断需求和物价是否同步降温。","source":"BEA","url":"https://www.bea.gov/news/schedule"},
+  {"id":"auto-trade-2027-03-09","iso":"2027-03-09T13:30Z","topic":"trade","title":"美国 2027 年 1 月商品与服务贸易","score":3,"before":"区分进口和出口变化，核对商品价格与实际贸易量。","source":"BEA","url":"https://www.bea.gov/news/schedule"},
+  {"id":"auto-fed-2027-03-17","iso":"2027-03-17T18:00Z","topic":"fed","title":"美联储 3 月利率决议及经济预测（暂定）","score":5,"before":"日期可能调整，发布时间按美东 14:00 惯例暂估。以联储通知为准。对照会前期货定价与政策声明。","source":"美联储","url":"https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"},
+  {"id":"auto-gdp-2027-03-31","iso":"2027-03-31T12:30Z","topic":"gdp","title":"美国 2026 年第 4 季度 GDP 第三次估算","score":4,"before":"对照消费、投资与库存变化，判断增长是否来自持续需求。","source":"BEA","url":"https://www.bea.gov/news/schedule"},
+  {"id":"auto-pce-2027-03-31","iso":"2027-03-31T12:30Z","topic":"pce","title":"美国 2027 年 2 月个人收入与 PCE","score":5,"before":"分开看核心 PCE 月率与实际支出，判断需求和物价是否同步降温。","source":"BEA","url":"https://www.bea.gov/news/schedule"},
+  {"id":"auto-trade-2027-04-06","iso":"2027-04-06T12:30Z","topic":"trade","title":"美国 2027 年 2 月商品与服务贸易","score":3,"before":"区分进口和出口变化，核对商品价格与实际贸易量。","source":"BEA","url":"https://www.bea.gov/news/schedule"},
+  {"id":"auto-fed-2027-04-28","iso":"2027-04-28T18:00Z","topic":"fed","title":"美联储 4 月利率决议（暂定）","score":5,"before":"日期可能调整，发布时间按美东 14:00 惯例暂估。以联储通知为准。对照会前期货定价与政策声明。","source":"美联储","url":"https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"}
+])
 const entry='http://127.0.0.1/tidal-macro/'
 const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
 const wanted=process.argv.slice(2)
@@ -31,7 +55,7 @@ async function check(width) {
   const errors=[]
   page.on('pageerror',err=>errors.push(err.message))
   await page.clock.setFixedTime(new Date(Date.parse(market.asOf)+1000))
-  let servedNews, servedMarket, servedVersion, holdNews, holdMarket, revision=0
+  let servedNews, servedMarket, servedCalendar, servedVersion, holdNews, holdMarket, revision=0
   await page.route('**/*',async r=>{
     const url=r.request().url().split('?')[0].split('#')[0]
     if (url===entry) return r.fulfill({path:'public/index.html',contentType:'text/html; charset=utf-8'})
@@ -42,6 +66,7 @@ async function check(width) {
       if (gate) await gate
       return r.fulfill({json:payload})
     }
+    if (url===entry+'store/calendar.json' && servedCalendar) return r.fulfill({json:servedCalendar})
     if (url===entry+'store/market.json') {
       const payload=servedMarket, gate=holdMarket
       if (gate) await gate
@@ -62,7 +87,7 @@ async function check(width) {
   }
   const ready=()=>loc('.status:not([data-state=pending])').first().waitFor()
   const go=async()=>{
-    servedNews=servedMarket=servedVersion=holdNews=holdMarket=undefined
+    servedNews=servedMarket=servedCalendar=servedVersion=holdNews=holdMarket=undefined
     await page.goto('about:blank')
     await page.goto(entry+'#home'+query)
     await ready()
@@ -670,6 +695,36 @@ async function check(width) {
       await enterStory('cpi26')
       await picked('cpi26')
       assert.match(await audit.innerText(),/本篇报道/)
+
+      // Each real control belongs to this article visit, even when two
+      // different controls open the exact same public replay address.
+      const article=loc('.viewport')
+      const largeReplay=button(/^事件复盘/,article)
+      const contextReplay=button('在历史 K 线上验证 →',audit)
+      const contextGraph=button('进入历史传导图 →',audit)
+      const relatedAsset=page.getByLabel('相关资产',{exact:true})
+      const storyAddress=page.url()
+      const storyBack=loc('.contextReturn').filter({hasText:'返回新闻详情'})
+      async function articleControl(trigger,pageName,id,asset) {
+        await roundTrip(trigger,()=>checkTarget(pageName,id),async()=>{
+          await picked(id)
+          assert.equal(page.url(),storyAddress)
+          assert.equal(await relatedAsset.inputValue(),asset)
+          await focus(trigger)
+        },storyBack)
+      }
+      await articleControl(largeReplay,'replay','cpi26','btc')
+      await articleControl(contextReplay,'replay','cpi26','btc')
+      await articleControl(contextGraph,'graph','cpi26','btc')
+      await select(picker,'nov26')
+      await select(relatedAsset,'gold')
+      await articleControl(contextGraph,'graph','nov26','gold')
+      await page.reload()
+      await ready()
+      await picked('nov26')
+      assert.equal(await relatedAsset.inputValue(),'gold')
+      assert.equal(page.url(),storyAddress)
+      await focus(contextGraph)
     })
 
     await group('N-entry',async()=>{
@@ -808,8 +863,11 @@ async function check(width) {
     async function nextMarket(key,shape) {
       const batch=structuredClone(market)
       batch.asOf=new Date(Date.parse(market.asOf)+500*++revision).toISOString()
-      if (shape==='absent') delete batch.series[key]
-      if (shape==='empty') batch.series[key].points=[]
+      for(const id of (Array.isArray(key)?key:[key])) {
+        if (shape==='absent') delete batch.series[id]
+        if (shape==='empty') batch.series[id].points=[]
+        if (shape==='invalid-unit') batch.series[id].unit=' '+batch.series[id].unit
+      }
       const bytes=JSON.stringify(batch)
       servedMarket=batch
       servedVersion={
@@ -830,11 +888,90 @@ async function check(width) {
       await response
     }
 
+    await group('N04-liquidity-unavailable',async()=>{
+      await nav('美联储政策')
+      const chooser=page.getByLabel('美元流动性指标')
+      const section=loc('section.panel:has(.liquidityNote)')
+      const note=section.locator('.liquidityNote')
+      const rate=loc('section.panel').filter({has:page.getByRole('heading',{name:'联邦基金目标区间'})})
+      const chart=section.getByRole('img',{name:/走势$/})
+      const sync=async(keys,shape)=>{
+        await requestBatch(await nextMarket(keys,shape),()=>fire(button('同步缓存')))
+        await loc('.toast').filter({hasText:'已读取最新可用快照'}).waitFor()
+      }
+      const checkMissing=async(r,declared=false)=>{
+        const status=section.getByRole('status').filter({hasText:r})
+        await status.waitFor()
+        assert.equal(await chooser.inputValue(),'globalm2')
+        assert.equal(await chooser.locator('option').count(),6)
+        assert.match(await chooser.locator('option:checked').textContent(),/全球 M2 估算.*缺测|全球 M2 估算.*口径待核实/)
+        assert.equal((await status.textContent()).includes('快照标注单位：'),declared)
+        assert.doesNotMatch(await status.textContent(),/净流动性代理 =/)
+        assert.equal(await chart.count(),0)
+        assert.equal(await section.locator('a.source').count(),0)
+      }
+      const readyMetric=async id=>{
+        const item=market.series[id]
+        await section.getByRole('img',{name:item.name+' 走势'}).waitFor()
+        assert.equal(await chooser.inputValue(),id)
+        for(const word of [item.name,item.unit,item.frequency]) assert((await note.textContent()).includes(word))
+        assert.equal(await section.locator('a.source').getAttribute('href'),item.url)
+      }
+      assert.equal(await chooser.inputValue(),'liquidity')
+      await select(chooser,'globalm2')
+      await readyMetric('globalm2')
+      await sync('globalm2','absent')
+      await checkMissing(/全球 M2 估算.*本批缺测.*保留/)
+      const trigger=button(/宽松信号如何传导/)
+      await roundTrip(trigger,()=>loc('.graphTitle b').filter({hasText:'宽松'}).waitFor(),
+        async()=>{await focus(trigger);await checkMissing(/全球 M2 估算.*本批缺测.*保留/)})
+      await page.reload()
+      await ready()
+      await checkMissing(/全球 M2 估算.*本批缺测.*保留/)
+      await sync('globalm2','empty')
+      await checkMissing(/全球 M2 估算.*本批缺测.*保留/,true)
+      await sync('globalm2','invalid-unit')
+      await checkMissing(/全球 M2 估算.*口径待核实.*保留/)
+      await sync(['globalm2','liquidity','fed','fedlow','effr'],'absent')
+      await checkMissing(/全球 M2 估算.*本批缺测.*保留/)
+      await rate.getByRole('status').filter({hasText:/缺少可核验.*暂停绘图/}).waitFor()
+      assert.match(await rate.locator('.big').textContent(),/^目标区间缺测$/)
+      assert.match(await rate.getByText(/有效利率 EFFR/).textContent(),/缺测$/)
+      assert.equal(await rate.getByRole('img',{name:/走势$/}).count(),0)
+      assert.equal(await rate.locator('a.source').count(),0)
+      await sync('globalm2','restored')
+      await readyMetric('globalm2')
+      await rate.getByRole('img',{name:'区间上限 走势'}).waitFor()
+      assert.match(await rate.locator('.big').textContent(),/%.*–.*%/)
+      await sync('globalm2','absent')
+      await checkMissing(/全球 M2 估算.*本批缺测.*保留/)
+      await select(chooser,'m2')
+      await readyMetric('m2')
+      await sync('globalm2','restored')
+      await readyMetric('m2')
+      assert(!/globalm2|liquidity|m2/.test(new URL(page.url()).hash),'selection remains entry-local, not in the shared URL')
+    })
+
     await group('N-market',async()=>{
       const original=entry+'#home'+query
       const gold=()=>button(/^黄金/,loc('.compare .legend'))
       const notice=loc('.compare .trustNote')
       const plotCount=()=>loc('.compare .chartBasis').innerText()
+      const detail=loc('.viewport'), goldRoute=entry+'#asset/gold?days=7&assets=gold'
+      const goldRecord=market.series.gold, [actualDay,actualValue]=goldRecord.points.at(-1)
+      assert.equal(goldRecord.name,'黄金期货')
+      assert.equal(goldRecord.unit,'USD/盎司')
+      assert.equal(goldRecord.source,'Yahoo Finance · GC=F')
+      const sourceURL='https://finance.yahoo.com/quote/GC=F/'
+      assert.equal(goldRecord.url,sourceURL)
+      assert(/^\d{4}-\d{2}-\d{2}$/.test(actualDay)&&Number.isFinite(actualValue)&&actualValue>0)
+      // Derive the exact public snapshot reading independently, not from DOM,
+      // the app's numeric formatter, or a later adapter's focus attributes.
+      const amount=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}).format(actualValue)
+      const missingHeading=detail.getByRole('heading',{name:'黄金期货 · 快照暂缺',exact:true,level:2})
+      const missingReading=detail.getByText(/暂无可核对的读数或变化/)
+      const heading=detail.getByRole('heading',{name:goldRecord.name,exact:true,level:2})
+      const reading=detail.locator('.assetReading[data-observation="gold"]')
       await page.goto(original)
       await ready()
       const baseline=await plotCount()
@@ -858,11 +995,31 @@ async function check(width) {
         await chosen(gold())
         assert.equal(await gold().isDisabled(),true,'a sole displayed leg cannot disappear via toggle')
         assert.match(await plotCount(),/0 个共同观测日/)
-        await page.goto(entry+'#asset/gold?days=7&assets=gold')
-        await loc('.viewport h2').filter({hasText:'黄金期货 · 快照暂缺'}).waitFor()
-        await loc('.viewport').getByText(/暂无可核对的读数或变化/).waitFor()
+        await page.goto(goldRoute)
+        await missingHeading.waitFor()
+        await missingReading.waitFor()
+        assert.equal(await reading.count(),0,'a missing observation cannot render a stale price')
+        assert.equal(await detail.locator('a.source').count(),0,'a missing observation has no replacement source')
+        assert.equal(page.url(),goldRoute)
         await requestBatch(await nextMarket('gold','restored'),()=>fire(button('重新同步行情')))
-        await loc('.viewport [data-page-title]').filter({hasText:/黄金/}).waitFor()
+        // A successful response is not enough: wait for the same view to
+        // replace the missing state, then check its real reading and source.
+        await missingHeading.waitFor({state:'detached'})
+        await missingReading.waitFor({state:'detached'})
+        await ready()
+        await heading.waitFor()
+        assert.equal(await heading.count(),1)
+        await reading.waitFor()
+        assert.equal(await reading.count(),1)
+        assert.equal((await reading.locator('.quoteCondition > span').textContent()).trim(),'观测 · '+actualDay)
+        assert.equal((await reading.locator('.big').textContent()).trim(),amount+' '+goldRecord.unit)
+        const source=detail.locator('section.panel:has(.assetReading[data-observation="gold"]) a.source')
+        await source.waitFor()
+        assert.equal(await source.count(),1)
+        assert.equal(await source.getAttribute('href'),sourceURL)
+        assert((await source.textContent()).includes(goldRecord.source))
+        assert.equal(page.url(),goldRoute,'restoring observations must not change the selected instrument or URL')
+        console.log('N-market gold truth',JSON.stringify({width,prior:shape,day:actualDay,amount,unit:goldRecord.unit,source:sourceURL}))
         await page.goto(original)
         await ready()
         assert.equal(await plotCount(),baseline)
@@ -889,6 +1046,302 @@ async function check(width) {
       })
     }
     const poll=()=>page.evaluate(()=>window.dispatchEvent(new Event('tidal:test-market-poll')))
+
+    await group('N-calendar-late-focus',async()=>{
+      const [archived]=capturedBeaFocusCase, id=archived.id
+      assert(archived.source==='BEA' && archived.score===5 && !events.some(event=>event.id===id))
+      // Prefer byte-identified complete archived data. For a future store, feed
+      // a controlled calendar made of authentic archived records, not today's
+      // events or a dependency on the caller's current time.
+      const archivedFull=new Set(['a71972c3d8802a304d7ab6f9326a4ead4378686bed51837e9ae72e6efdb92cb8',
+        '64455533f99fc79546e7707cc9608c7b114ea2edaa84d60d9646fa04d2c0b7e8']).has(hash(originalCalendarBytes))
+      const frozen=archivedFull?originalCalendar:{
+        checked:new Date(Math.max(Date.parse('2026-12-15T16:02:57Z'),
+          Date.parse(originalCalendar.checked)||0,Date.parse(market.asOf)||0)+1000).toISOString(),
+        items:capturedBeaFocusCase,
+      }
+      assert.deepEqual(frozen.items.find(item=>item.id===id),archived)
+      const sentinel={id:'auto-fed-2027-04-28',before:'2027-04-28T18:00Z',after:'2027-04-28T18:00:00Z'}
+      assert.equal(frozen.items.find(item=>item.id===sentinel.id)?.iso,sentinel.before)
+      assert.equal(Date.parse(sentinel.before),Date.parse(sentinel.after),'the controlled ISO formatting is the same UTC instant')
+      assert(frozen.items.filter(item=>item.id!==id && Date.parse(item.iso)>Date.parse('2026-12-23T12:15:00Z')).length>=10,
+        'this controlled calendar must still offer enough real rows to scroll after withdrawal')
+      console.log('Calendar replay fixture',JSON.stringify({width,mode:archivedFull?'whole frozen calendar':'captured archived rows',
+        sourceSha256:hash(originalCalendarBytes),selectedRows:frozen.items.length}))
+      const home=entry+'#home'+query, calendar=entry+'#calendar/'+id+query
+      const lead=loc('#schedule-'+id)
+      const selected=loc('.agenda [data-event="'+id+'"] button.wide')
+      const missing=loc('.agenda').getByRole('status').filter({hasText:/当前日历未收录指定事件/})
+      const chooser=page.getByRole('combobox',{name:'重要程度'})
+      const entryId=()=>page.evaluate(()=>history.state?.tidalEntry)
+      const scrollY=()=>page.evaluate(()=>scrollY)
+      const active=()=>page.evaluateHandle(()=>document.activeElement)
+      const frame=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+      await installEvidencePoll()
+      function serveCalendar(base) {
+        const body=JSON.stringify(base)
+        const before=['market','news'].map(name=>readFileSync(join(store,name+'.json')))
+        const report=readFileSync(join(store,'report.json'))
+        const digest=hash(Buffer.concat([...before,Buffer.from(body),report]))
+        servedVersion={...originalVersion,hash:digest,snapshot:digest.slice(0,40),marketAt:market.asOf,
+          newsAt:originalNews.checked,calendarAt:base.checked,freshAt:base.checked,
+          built:new Date((Date.parse(originalVersion.built)||Date.parse(market.asOf))+revision*1000).toISOString(),
+          files:{market:hash(before[0]),news:hash(before[1]),calendar:hash(body)},reportHash:hash(report)}
+        servedCalendar=base
+      }
+      async function publish(withdrawn,action,formatSentinel=false) {
+        const base=structuredClone(frozen)
+        base.checked=new Date(Date.parse(frozen.checked)+60000*++revision).toISOString()
+        if(withdrawn)base.items=base.items.filter(item=>item.id!==id)
+        if(formatSentinel){
+          const source=base.items.find(item=>item.id===sentinel.id)
+          assert.equal(source.iso,sentinel.before)
+          source.iso=sentinel.after
+        }
+        serveCalendar(base)
+        const identity={checked:base.checked,hash:servedVersion.hash,containsEvent:base.items.some(item=>item.id===id)}
+        const response=page.waitForResponse(async r=>r.url().startsWith(entry+'store/calendar.json') &&
+          r.ok() && (await r.json()).checked===base.checked)
+        await action()
+        await response
+        return identity
+      }
+      async function wheelOrSwipe() {
+        const before=await scrollY()
+        await page.evaluate(start=>{
+          const state={start,last:start,quiet:0,moved:false,ended:false,supportsEnd:'onscrollend' in document}
+          const root=event=>event.target===document || event.target===window || event.target===document.documentElement
+          const onScroll=event=>{
+            if(!root(event))return
+            state.moved ||= Math.abs(scrollY-start)>100
+          }
+          const onEnd=event=>{
+            if(!root(event))return
+            state.moved ||= Math.abs(scrollY-start)>100
+            if(state.moved){state.ended=true;state.nativeEndY=scrollY}
+          }
+          document.addEventListener('scroll',onScroll,{capture:true,passive:true})
+          document.addEventListener('scrollend',onEnd,true)
+          window.addEventListener('scrollend',onEnd,true)
+          window.calendarGestureProbe={state,stop(){
+            document.removeEventListener('scroll',onScroll,true)
+            document.removeEventListener('scrollend',onEnd,true)
+            window.removeEventListener('scrollend',onEnd,true)
+          }}
+        },before)
+        try {
+          if(!touch){
+            await page.mouse.move(950,450)
+            await page.mouse.wheel(0,350)
+          }else{
+            const client=await page.context().newCDPSession(page)
+            try {
+              let y=718
+              await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:282,y}]})
+              // Keep the original 320px physical swipe, but pace it like a
+              // reader's hand: eight real steps decelerate before release.
+              for(const distance of [72,66,60,50,36,22,10,4]){
+                await frame()
+                y-=distance
+                await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:282,y}]})
+              }
+              await frame()
+              await frame()
+              await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+            } finally {await client.detach()}
+          }
+          // Real mobile momentum can run for more than a fixed frame count.
+          // Wait for the browser's native completion and several equal frames;
+          // polling is bounded by the normal test timeout, not a fixed sleep.
+          const settled=await page.waitForFunction(()=>{
+            const s=window.calendarGestureProbe.state, y=scrollY
+            s.quiet=y===s.last?s.quiet+1:0
+            s.last=y
+            // A native end can arrive before the next layout sample. Later
+            // motion resets the four-frame counter, not the observed event.
+            if(s.moved && s.quiet>=4 && (!s.supportsEnd || s.ended))
+              return {start:s.start,end:y,nativeScrollEnd:s.ended,nativeEndY:s.nativeEndY}
+          },undefined,{polling:'raf'})
+          console.log('Calendar real gesture settled',JSON.stringify(await settled.jsonValue()))
+          await settled.dispose()
+        } finally {
+          await page.evaluate(()=>{window.calendarGestureProbe.stop();delete window.calendarGestureProbe})
+        }
+      }
+      async function observeReadingPosition() {
+        return page.evaluateHandle(target=>{
+          const agenda=document.querySelector('.agenda')
+          const rows=[...agenda.querySelectorAll('article[data-event]')]
+          function visible(row){
+            const box=row.getBoundingClientRect()
+            const header=document.querySelector('header.top')?.getBoundingClientRect().bottom??0
+            const viewport=window.visualViewport, viewTop=viewport?.offsetTop??0
+            const x=(Math.max(0,box.left)+Math.min(innerWidth,box.right))/2
+            const top=Math.max(header,box.top,viewTop)
+            const bottom=Math.min(viewTop+(viewport?.height??innerHeight),box.bottom)
+            return bottom-top>=16 && row.contains(document.elementFromPoint(x,(top+bottom)/2))
+          }
+          // Pin the reader's first actually visible existing row, never a
+          // replacement selected after the refresh. Sticky-covered rows fail.
+          const anchor=rows.find(visible)
+          if(!anchor)throw Error('No visible agenda row to anchor the real reader')
+          const calls=[]
+          const actual={focus:HTMLElement.prototype.focus,into:Element.prototype.scrollIntoView,
+            by:window.scrollBy,to:window.scrollTo}
+          const listener=e=>calls.push(['focusin',e.target?.tagName,e.target?.closest?.('article')?.dataset.event])
+          HTMLElement.prototype.focus=function(...args){
+            calls.push(['focus()',this.tagName,this.closest?.('article')?.dataset.event])
+            return actual.focus.apply(this,args)
+          }
+          Element.prototype.scrollIntoView=function(...args){
+            calls.push(['scrollIntoView()',this.tagName,this.closest?.('article')?.dataset.event])
+            return actual.into.apply(this,args)
+          }
+          window.scrollBy=function(...args){calls.push(['scrollBy()',...args]);return actual.by.apply(this,args)}
+          window.scrollTo=function(...args){calls.push(['scrollTo()',...args]);return actual.to.apply(this,args)}
+          document.addEventListener('focusin',listener,true)
+          return {
+            sample(){
+              const anchorBox=anchor.getBoundingClientRect()
+              const candidate=agenda.querySelector('[data-event="'+target+'"]')
+              const missing=agenda.querySelector('[role=status]')
+              const current=agenda.querySelector('[data-event="'+anchor.dataset.event+'"]')
+              return {id:anchor.dataset.event,existing:current===anchor&&anchor.isConnected,
+                visible:visible(anchor),top:anchorBox.top,bottom:anchorBox.bottom,y:scrollY,
+                height:document.documentElement.scrollHeight,active:document.activeElement?.tagName,
+                eventHeight:candidate?.getBoundingClientRect().height??0,
+                missingHeight:missing?.getBoundingClientRect().height??0,calls:[...calls]}
+            },
+            stop(){
+              document.removeEventListener('focusin',listener,true)
+              HTMLElement.prototype.focus=actual.focus
+              Element.prototype.scrollIntoView=actual.into
+              window.scrollBy=actual.by
+              window.scrollTo=actual.to
+            },
+          }
+        },id)
+      }
+      await page.clock.setFixedTime(new Date('2026-12-23T12:15:00Z'))
+      try {
+      for(const interaction of ['untouched','Tab','Enter','pointer','scroll-no-insertion','scroll']){
+        await page.goto('about:blank')
+        serveCalendar(frozen)
+        await page.goto(home)
+        await ready()
+        // Two genuine clicks on the focused live schedule card, with Home
+        // between them, and native traversal (no history writes from the test).
+        await lead.waitFor()
+        assert.equal(await lead.locator('time').getAttribute('datetime'),archived.iso)
+        await fire(lead)
+        await focus(selected)
+        assert.equal(page.url(),calendar)
+        const first=await entryId()
+        await nav('市场总览')
+        assert.equal(page.url(),home)
+        await fire(lead)
+        await focus(selected)
+        assert.equal(page.url(),calendar)
+        const later=await entryId()
+        assert(first && later && first!==later)
+        const withdrawn=await publish(true,poll)
+        await missing.waitFor()
+        await page.evaluate(()=>new Promise(resolve=>{
+          window.addEventListener('popstate',resolve,{once:true})
+          history.go(-2)
+        }))
+        assert.equal(page.url(),calendar)
+        assert.equal(await entryId(),first)
+        await missing.waitFor()
+        // Native traversal may use an interim heading, but that is not a requirement.
+        if(interaction==='Tab'){
+          for(let i=0;i<50 && !(await chooser.evaluate(el=>el===document.activeElement));i++)
+            await page.keyboard.press('Tab')
+          await focus(chooser)
+        }else if(interaction==='Enter'){
+          await page.keyboard.press('Enter')
+          assert.equal(page.url(),calendar)
+        }else if(interaction==='pointer'){
+          await fire(loc('.agenda > .row small').first())
+        }else if(interaction.startsWith('scroll')){
+          await wheelOrSwipe()
+        }
+        const previous=await active(), y=await scrollY()
+        const noInsertion=interaction==='scroll-no-insertion'
+        const observer=interaction.startsWith('scroll')?await observeReadingPosition():null
+        const marker=loc('.agenda [data-event="'+sentinel.id+'"] time')
+        let beforeRead, afterRead, latest, sentinelTime, visibleTime
+        try {
+          if(observer)beforeRead=await observer.evaluate(value=>value.sample())
+          if(noInsertion){
+            assert.equal(await marker.getAttribute('datetime'),sentinel.before)
+            sentinelTime=await marker.elementHandle()
+            visibleTime=await marker.textContent()
+            assert(await marker.evaluate(el=>el.getBoundingClientRect().top>=innerHeight),
+              'the commit sentinel has to be below the current viewport')
+          }
+          latest=await publish(noInsertion,poll,noInsertion)
+          if(noInsertion){
+            // The old missing notice alone cannot prove that the app applied
+            // this response. Wait for the same instant rendered as a new ISO.
+            await page.waitForFunction(({id,after})=>document.querySelector('.agenda [data-event="'+id+'"] time')
+              ?.getAttribute('datetime')===after,sentinel)
+            assert(await marker.evaluate((el,before)=>el===before && el.isConnected,sentinelTime))
+            assert.equal(await marker.textContent(),visibleTime,'equivalent ISO syntax cannot alter the time shown')
+            await missing.waitFor()
+          }else await selected.waitFor({state:'attached'})
+          await frame()
+          if(observer)afterRead=await observer.evaluate(value=>value.sample())
+        } finally {
+          await sentinelTime?.dispose()
+          if(observer) {
+            await observer.evaluate(value=>value.stop())
+            await observer.dispose()
+          }
+        }
+        assert.equal(await entryId(),first)
+        assert.equal(page.url(),calendar)
+        if(interaction==='untouched'){
+          await focus(selected)
+          await fire(loc('.agenda').getByRole('button',{name:'历史回放',exact:true}))
+          const relocate=loc('.agenda').getByRole('button',{name:'恢复并定位',exact:true})
+          await relocate.waitFor()
+          await fire(relocate)
+          await focus(selected)
+        }else{
+          assert(await page.evaluate(el=>el===document.activeElement,previous),interaction+' retained reader focus')
+          if(observer){
+            console.log('Calendar reading position',JSON.stringify({width,interaction,before:beforeRead,after:afterRead,
+              publications:[withdrawn,latest],sentinel:noInsertion?{...sentinel,rendered:await marker.getAttribute('datetime'),
+                timeText:visibleTime,sameNode:true}:null,
+              absoluteDelta:afterRead.y-beforeRead.y,documentHeightDelta:afterRead.height-beforeRead.height}))
+            assert(beforeRead.existing && beforeRead.visible && !beforeRead.eventHeight && beforeRead.missingHeight>0,
+              'assert on a real existing visible row while the selected event is absent')
+            assert.equal(afterRead.id,beforeRead.id)
+            assert(afterRead.existing && afterRead.visible,'the same actual DOM reader row stays visible')
+            assert.equal(afterRead.active,beforeRead.active)
+            assert.deepEqual(afterRead.calls,[],'no browser-focus call, focusin, or programmatic document/target scroll')
+            assert(Math.abs(afterRead.top-beforeRead.top)<=1 && Math.abs(afterRead.bottom-beforeRead.bottom)<=1,
+              'the pinned visible row cannot slip when the reader has already scrolled')
+            if(noInsertion){
+              assert(!afterRead.eventHeight && afterRead.missingHeight>0 && !latest.containsEvent,
+                'the newly applied no-insertion control is still missing the target')
+              assert.notEqual(withdrawn.checked,latest.checked)
+              assert.notEqual(withdrawn.hash,latest.hash)
+              assert.equal(afterRead.height,beforeRead.height,'equivalent syntax cannot alter document height')
+              assert(Math.abs(afterRead.y-beforeRead.y)<=1,'no insertion still requires absolute scrollY')
+            }else{
+              assert(afterRead.eventHeight>0 && !afterRead.missingHeight && afterRead.height!==beforeRead.height,
+                'the actual PCE row has to alter document content before using viewport geometry')
+            }
+          }else {
+            assert(Math.abs((await scrollY())-y)<=1,interaction+' did not recenter the page')
+          }
+        }
+        await previous.dispose()
+      }
+      } finally {await page.clock.setFixedTime(new Date(Date.parse(market.asOf)+1000))}
+    })
 
     await group('N-evidence-refresh',async()=>{
       await installEvidencePoll()

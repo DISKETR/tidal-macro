@@ -1,0 +1,43 @@
+.homePlot {
+  position:relative;
+  box-sizing:border-box;
+  padding:0;
+  border:0;
+}
+.homePlot > svg {
+  display:block;
+  overflow:hidden;
+  touch-action:pan-y pinch-zoom;
+}
+.homePlotTip {
+  position:absolute;
+  z-index:2;
+  box-sizing:border-box;
+  max-width:100%;
+  pointer-events:none;
+  overflow-wrap:anywhere;
+  border:1px solid #314459;
+  border-radius:4px;
+  padding:6px 9px;
+  background:#152333;
+  color:#e9f1fd;
+  font-size:12px;
+  line-height:1.45;
+  box-shadow:1px 2px 10px #080c1680;
+}
+.homePlotTipRow {
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:12px;
+}
+.homePlotTipRow span { min-width:0 }
+.homePlotTipRow i {
+  display:inline-block;
+  width:8px;
+  height:8px;
+  margin-right:5px;
+  border-radius:50%;
+}
+.homePlotTipRow b { font-variant-numeric:tabular-nums; white-space:nowrap }
+@media print { .homePlotTip { display:none } }

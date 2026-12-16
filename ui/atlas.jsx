@@ -1,0 +1,197 @@
+import {fmt,last} from '../lib/research.ts'
+import {localIndicatorMatch,searchIdentity} from './search.js'
+
+export const atlasListLimit=(top,bottom)=>Math.max(0,Math.floor(bottom-top-8))
+
+export function atlasListShift(row,port,frame) {
+  const shift=(start,end,min,max)=>max<=min ? 0 : start<min ? start-min : Math.max(0,end-max)
+  const left=shift(row.left,row.right,Math.max(port.left,frame?.left ?? -Infinity),
+    Math.min(port.right,frame?.right ?? Infinity))
+  const top=frame ? shift(row.top,row.bottom,Math.max(port.top,frame.top),
+    Math.min(port.bottom,frame.bottom)) : 0
+  return {left,top}
+}
+
+function watchAtlasList(list) {
+  const narrow=window.matchMedia('(max-width: 920px)')
+  const visual=window.visualViewport
+  const header=list.closest('main')?.querySelector('header.top')
+  const property='--atlas-list-limit'
+  const input=['keydown','pointerdown','touchstart','wheel']
+  let selected=null, frame=0, limit, stopDesktop
+  let placedTop=list.scrollTop, placedLeft=list.scrollLeft
+  const release=()=>{selected=null}
+  const scrolled=()=>{
+    // Native scrollbar dragging does not reliably deliver pointer input.
+    if (list.scrollTop!==placedTop || list.scrollLeft!==placedLeft) release()
+  }
+  const place=item=>{
+    let clip
+    if (!narrow.matches) {
+      const top=visual?.offsetTop ?? 0, left=visual?.offsetLeft ?? 0
+      clip={top:Math.max(top,header?.getBoundingClientRect().bottom ?? 0),
+        bottom:top+(visual?.height ?? window.innerHeight),
+        left,right:left+(visual?.width ?? window.innerWidth)}
+      // The sticky pane need not have reached its CSS inset (e.g. a
+      // publication notice above it). Make the actual scrollport fit.
+      const next=atlasListLimit(list.getBoundingClientRect().top,clip.bottom)
+      if (next!==limit) {
+        limit=next
+        list.style.setProperty(property,next+'px')
+      }
+    }
+    if (item && list.contains(item) && !document.querySelector('dialog[open]')) {
+      const bounds=list.getBoundingClientRect()
+      const top=bounds.top+list.clientTop, left=bounds.left+list.clientLeft
+      const port={top,left,bottom:top+list.clientHeight,right:left+list.clientWidth}
+      const shift=atlasListShift(item.getBoundingClientRect(),port,clip)
+      if (shift.top || shift.left) list.scrollBy({...shift,behavior:'instant'})
+    }
+    placedTop=list.scrollTop
+    placedLeft=list.scrollLeft
+  }
+  const later=()=>{
+    if (!frame) frame=requestAnimationFrame(()=>{
+      frame=0
+      place(selected)
+    })
+  }
+  const change=()=>{
+    stopDesktop?.()
+    stopDesktop=null
+    if (narrow.matches) {
+      place(selected) // Keep the original horizontal strip.
+      return
+    }
+    const viewport=list.closest('.viewport')
+    const observer=typeof ResizeObserver==='function' ? new ResizeObserver(later) : null
+    observer?.observe(list.parentElement)
+    if (viewport) observer?.observe(viewport)
+    window.addEventListener('resize',later,{passive:true})
+    window.addEventListener('scroll',later,{passive:true})
+    visual?.addEventListener('resize',later,{passive:true})
+    visual?.addEventListener('scroll',later,{passive:true})
+    list.addEventListener('scroll',scrolled,{passive:true})
+    for (const event of input) window.addEventListener(event,release,{capture:true,passive:true})
+    stopDesktop=()=>{
+      observer?.disconnect()
+      window.removeEventListener('resize',later)
+      window.removeEventListener('scroll',later)
+      visual?.removeEventListener('resize',later)
+      visual?.removeEventListener('scroll',later)
+      list.removeEventListener('scroll',scrolled)
+      for (const event of input) window.removeEventListener(event,release,true)
+      cancelAnimationFrame(frame)
+      frame=0
+      limit=undefined
+      list.style.removeProperty(property)
+    }
+    place(selected)
+  }
+  narrow.addEventListener('change',change)
+  change()
+  return {
+    select(item) {
+      selected=item
+      place(item)
+      // The existing search/Back focus may finish after this child layout.
+      // Do not chase the selected row after a fresh user input.
+      if (!narrow.matches) later()
+    },
+    focus(item) {release();place(item)},
+    stop() {
+      cancelAnimationFrame(frame)
+      narrow.removeEventListener('change',change)
+      stopDesktop?.()
+    }
+  }
+}
+
+export function createAtlas({React,indicators,AtlasIcon,ExternalIcon,Source,Chart,Scenario,useValue}) {
+  const groups=['全部',...new Set(indicators.map(item=>item.group))]
+  const byId=new Map(indicators.map(item=>[item.id,item]))
+  function Detail({metric,series,go}) {
+    const points=series[metric.id]?.points.slice(-80) ?? []
+    const item=series[metric.id]
+    return <section className="atlasDetail" aria-labelledby="metric-heading">
+      <section className="panel">
+        <div className="row head">
+          <h2 id="metric-heading" data-page-title tabIndex={-1}>{metric.name}</h2>
+          <a className="textlink" href={metric.url} target="_blank" rel="noreferrer">{metric.source}<ExternalIcon size={14}/></a>
+        </div>
+        <span className="tag">{metric.group}</span> <span className="desc">{metric.timing}</span>
+        <p>{metric.what}</p>
+        <p>{metric.why}</p>
+        {item ? <>
+          <strong className="big">{fmt(last(item),item.unit==='%'?3:2)} {item.unit}</strong>
+          {points.length>1 && <Chart values={[points.map(point=>point[1])]} dates={points.map(point=>point[0])} labels={[metric.name]} h={155}/>}
+          <Source m={series} id={metric.id}/>
+        </> : <p className="notice">当前未接入该项数值，点击来源查看原始披露。</p>}
+        <div className="two guard">
+          <article><h3>高于预期或走强</h3><p>{metric.high}</p></article>
+          <article><h3>低于预期或走弱</h3><p>{metric.low}</p></article>
+        </div>
+        <h3>跨资产影响</h3>
+        <p>{metric.assets}</p>
+        <h3>历史案例</h3>
+        <p>{metric.example} <a href={metric.exampleUrl} target="_blank" rel="noreferrer" className="textlink">案例来源 ↗</a></p>
+      </section>
+      <Scenario m={series} focus={metric.id} go={go} key={metric.id}/>
+    </section>
+  }
+
+  return function Atlas({m,focus,go,selectIndicator}) {
+    const [savedGroup,setGroup]=useValue('atlasGroup','全部')
+    const [query,setQuery]=useValue('atlasQuery','')
+    const group=groups.includes(savedGroup) ? savedGroup : '全部'
+    const matches=indicators.filter(item=>(group==='全部' || item.group===group) && localIndicatorMatch(item,query))
+    const selected=byId.get(focus || 'cpi')
+    const list=React.useRef(null), active=React.useRef(null), filter=React.useRef(null)
+    const viewport=React.useRef(null)
+    React.useLayoutEffect(()=>{
+      const watcher=watchAtlasList(list.current)
+      viewport.current=watcher
+      return ()=>{watcher.stop();viewport.current=null}
+    },[])
+    React.useLayoutEffect(()=>{
+      if (active.current && !history.state?.tidalSpot && history.state?.atlasChoice===selected?.id)
+        active.current.focus({preventScroll:true})
+    },[selected?.id])
+    React.useLayoutEffect(()=>{
+      viewport.current.select(active.current)
+    },[selected?.id,query,group])
+    const filtered=group!=='全部' || !!query.trim()
+    const clear=()=>{
+      setGroup('全部')
+      setQuery('')
+      filter.current?.focus({preventScroll:true})
+    }
+
+    return <div className="atlas">
+      <aside className="panel" aria-labelledby="metric-directory">
+        <h2 id="metric-directory"><AtlasIcon/>指标库</h2>
+        <input ref={filter} aria-label="筛选指标" placeholder="搜索 CPI、利率、清算…" value={query} onChange={e=>setQuery(e.target.value)}/>
+        <select aria-label="指标类别" value={group} onChange={e=>setGroup(e.target.value)}>
+          {groups.map(group=><option key={group}>{group}</option>)}
+        </select>
+        <div className="metricFilterStatus">
+          <p role="status">匹配 {matches.length} / 共 {indicators.length} 项</p>
+          {filtered && <button className="textlink clearFilter" onClick={clear}>清空筛选</button>}
+        </div>
+        {!matches.length ? <p className="empty">未找到符合当前关键词或类别的指标。</p>
+          : selected && !matches.includes(selected) && <p className="desc filterContext">当前打开的指标不在这些结果中。点击其他指标即可切换。</p>}
+        <div className="ilist" ref={list} onFocus={e=>viewport.current?.focus(e.target)}>
+          {matches.map(item=>{
+            const identity=searchIdentity('atlas',item.id,item)
+            return <button key={item.id} aria-pressed={selected===item} ref={selected===item?active:null}
+              onClick={()=>selectIndicator(item.id)}>
+              {item.name}{identity && <small className="searchIdentity">{identity}</small>}
+            </button>
+          })}
+        </div>
+      </aside>
+      {selected ? <Detail metric={selected} series={m} go={go}/>
+        : <section className="panel"><h2 data-page-title tabIndex={-1}>未收录链接指定的指标</h2><p>请从指标库选择要查看的指标。</p></section>}
+    </div>
+  }
+}

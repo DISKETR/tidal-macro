@@ -7,6 +7,7 @@ import {common} from '../lib/research.ts'
 import {validDay} from '../ui/freshness.js'
 import {stamp} from '../ui/closed.js'
 import {isKnownMarketSeries,marketSeriesName,readMarketSeries,rememberMarketSeries,stocks} from '../ui/market.js'
+import * as fedViewHelpers from '../ui/market.js'
 import {comparisonInputs,comparisonNote} from '../ui/observation.js'
 import {backTo,collectionOutcome,dialogOrigin,mayRestore,newsSourceChoices,observeVisitChanges,
   pushVisit,reportReturnOrigin,resolveMeeting,saveVisit,syncVisit,useEntryField,useEntryState,watchRestore} from '../ui/visit.js'
@@ -480,4 +481,638 @@ test('N13: a withdrawn home pin allows returning to its location, not to another
   const refused=module.slice(module.indexOf('if (!matchesRecord(query,record))'),module.indexOf('const status=freshness(key,item,now)'))
   assert.match(refused,/returnId=\{homeEvidenceReturnId\(key,params\)\}/)
   assert.doesNotMatch(refused,/Provider|reading\(/)
+})
+
+// Exercise the shipped handwritten Fed wrapper, not just its model.
+function fedPage(initial=null) {
+  const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8')
+  const source=html.match(/\bfunction _R\([\s\S]*?(?=function iy\()/)?.[0]
+  assert(source?.includes('美元流动性指标'),'actual Fed adapter')
+  const Chart=Symbol('Chart'), Source=Symbol('Source'), jsx=(type,props)=>({type,props})
+  const nodes=node=>Array.isArray(node)?node.flatMap(nodes):node?.props?[node,...nodes(node.props.children)]:[node]
+  const text=node=>nodes(node).filter(x=>typeof x==='string'||typeof x==='number').join('')
+  let saved=initial, writes=0
+  const views={useValue:(key,fallback)=>[saved ?? fallback,id=>{assert.equal(key,'liquidity');saved=id;writes++}],
+    fedLiquidityState:fedViewHelpers.fedLiquidityState,fedRatePoints:fedViewHelpers.fedRatePoints}
+  const Fed=new Function('O','views','E6','K2','U2','Z9','h3','ry','bR',
+    source+'\nreturn _R;')({Fragment:Symbol('Fragment'),jsx,jsxs:jsx},views,Symbol('Rate icon'),
+      v=>Number.isFinite(v)?v.toFixed(2):'—',s=>s?.points.at(-1)?.[1]??NaN,Chart,Source,Symbol('FedWatch'),[])
+  return {
+    writes:()=>writes,
+    draw(batch) {
+      const m=readMarketSeries(batch), ui=nodes(Fed({m,watch:batch.fedwatch,go(){}}))
+      const kind=(type,check)=>ui.find(x=>x?.type===type && check(x.props))
+      const picker=kind('select',p=>p['aria-label']==='美元流动性指标')
+      const note=kind('p',p=>p.className==='liquidityNote')
+      const range=kind('strong',p=>p.className==='big')
+      const effr=ui.find(x=>x?.type==='p'&&text(x).startsWith('有效利率 EFFR'))
+      return {
+        id:picker.props.value,
+        options:nodes(picker).filter(x=>x?.type==='option').map(x=>[x.props.value,text(x)]),
+        change:id=>picker.props.onChange({target:{value:id}}),
+        chart:kind(Chart,p=>p.h===200)?.props,
+        upper:kind(Chart,p=>p.h===160)?.props,
+        source:kind(Source,p=>p.id!=='fed')?.props.id,
+        rateSource:kind(Source,p=>p.id==='fed')?.props.id,
+        notice:text(note), noticeRole:note?.props.role, bounds:text(range), effr:text(effr),
+      }
+    },
+  }
+}
+
+function fedBatches() {
+  const warm=process.env.TIDAL_NAV_STORE
+  return [snapshot,...(warm?[JSON.parse(readFileSync(join(warm,'market.json'),'utf8'))]:[])]
+}
+
+function editFed(batch,changes) {
+  const series={...batch.series}
+  for(const [key,change] of Object.entries(changes)) {
+    if (change===null) delete series[key]
+    else series[key]={...series[key],...change}
+  }
+  return {...batch,series}
+}
+
+test('C07 Fed accepted batches preserve the selected identity, units, formula and actual recovery',()=>{
+  const ids=['liquidity','walcl','rrp','tga','m2','globalm2']
+  for(const batch of fedBatches()){
+    const page=fedPage()
+    assert.equal(page.draw(batch).id,'liquidity')
+    for(const id of ids){
+      page.draw(batch).change(id)
+      const ready=page.draw(batch), meta=batch.series[id]
+      assert.equal(ready.id,id)
+      assert.equal(ready.chart.labels[0],meta.name)
+      assert.equal(ready.source,id)
+      for(const token of [meta.name,meta.unit,meta.frequency]) assert(ready.notice.includes(token))
+      assert.equal(ready.notice.includes('净流动性代理 ='),id==='liquidity')
+    }
+    const expected=ids.at(-1), before=page.writes()
+    const missed=editFed(batch,{globalm2:null})
+    const empty=editFed(batch,{globalm2:{points:[]}})
+    const both=editFed(batch,{globalm2:null,liquidity:null})
+    const all=editFed(batch,Object.fromEntries(ids.map(id=>[id,null])))
+    for(const unavailable of [missed,empty,both,all]){
+      const row=page.draw(unavailable)
+      assert.equal(row.id,expected,'do not silently substitute the selected series')
+      assert.deepEqual(row.options.map(([id])=>id),ids)
+      assert.match(row.options.at(-1)[1],/全球 M2 估算.*缺测/)
+      assert.equal(row.noticeRole,'status')
+      assert.match(row.notice,/全球 M2 估算.*本批缺测.*保留/)
+      assert(!row.notice.includes('净流动性代理 ='))
+      assert.equal(row.chart,undefined)
+      assert.equal(row.source,undefined)
+    }
+    assert(!page.draw(missed).notice.includes(batch.series.globalm2.unit),'missing row has no declared unit')
+    assert.match(page.draw(empty).notice,/快照标注单位：十亿美元/)
+    for(const change of [{unit:''},{unit:' 十亿美元'},{source:'\u00a0'},{frequency:''}]) {
+      const bad=page.draw(editFed(batch,{globalm2:change}))
+      assert.equal(bad.id,expected)
+      assert.equal(bad.chart,undefined)
+      assert.equal(bad.source,undefined)
+      assert.match(bad.notice,/口径待核实/)
+      assert(!bad.notice.includes('净流动性代理 ='))
+    }
+    assert.equal(page.draw(batch).source,expected)
+    assert.equal(page.writes(),before,'incoming publications never overwrite the stored selection')
+    page.draw(missed).change('m2')
+    assert.equal(page.draw(batch).source,'m2','a reader change wins over recovery')
+    const unborn=fedPage().draw(both)
+    assert.equal(unborn.id,'liquidity')
+    assert.match(unborn.notice,/默认指标本批缺测/)
+    assert.equal(unborn.chart,undefined)
+    assert.equal(fedPage('__proto__').draw(batch).id,'liquidity')
+  }
+})
+
+test('C07 Fed accepted absent rates do not invent percentages or combine observation dates',()=>{
+  for(const batch of fedBatches()){
+    const page=fedPage(), original=page.draw(batch)
+    const high=batch.series.fed.points.at(-1), low=batch.series.fedlow.points.at(-1)
+    assert.equal(high[0],low[0])
+    assert.equal(original.bounds,low[1].toFixed(2)+'% – '+high[1].toFixed(2)+'%')
+    assert.equal(original.upper.dates.at(-1),high[0])
+    assert(original.effr.includes('观测日 '+batch.series.effr.points.at(-1)[0]))
+    const olderEffr='2026-11-30', actualEffr=batch.series.effr.points.at(-1)[1]
+    const asynchronous=page.draw(editFed(batch,{effr:{points:[[olderEffr,actualEffr]]}}))
+    assert.equal(asynchronous.bounds,original.bounds)
+    assert.equal(asynchronous.upper.dates.at(-1),high[0])
+    assert(asynchronous.effr.includes(actualEffr.toFixed(2)+'% · 观测日 '+olderEffr))
+    assert(!asynchronous.effr.includes(high[0]),'EFFR cannot borrow the target upper observation date')
+    for(const patch of [{fed:null,fedlow:null,effr:null},{fed:{points:[]},effr:{points:[]}},
+      {fed:{unit:'bps'},effr:{unit:'bp'}}]){
+      const incomplete=page.draw(editFed(batch,patch))
+      assert.match(incomplete.bounds,/目标区间缺测/)
+      assert.match(incomplete.effr,/缺测/)
+      assert.doesNotMatch(incomplete.bounds+incomplete.effr,/%/)
+      assert.equal(incomplete.upper,undefined)
+      assert.equal(incomplete.rateSource,undefined)
+    }
+    for(const points of [[['2001-01-01',low[1]]],[[high[0],high[1]+1]]]) {
+      const split=page.draw(editFed(batch,{fedlow:{points}}))
+      assert.match(split.bounds,/不可比/)
+      assert.doesNotMatch(split.bounds,/%/)
+      assert.equal(split.upper.dates.at(-1),high[0],'verified upper chart remains available separately')
+    }
+    const missingDay=page.draw(editFed(batch,{effr:{points:[[undefined,actualEffr]]}}))
+    assert.match(missingDay.effr,/缺测$/)
+    assert.doesNotMatch(missingDay.effr,/%|观测日/)
+    const realZero=page.draw(editFed(batch,{effr:{points:[[high[0],0]]}}))
+    assert.match(realZero.effr,/0\.00%/,'an actual observed zero is still a reading')
+  }
+})
+
+async function calendarVisitHarness() {
+  const [{build},{fileURLToPath}]=await Promise.all([import('esbuild'),import('node:url')])
+  const dir=fileURLToPath(new URL('../',import.meta.url))
+  const payload=await build({stdin:{resolveDir:dir,contents:
+    "export {createCalendar} from './ui/calendar.jsx'; export * from './ui/visit.js'"},
+    format:'esm',bundle:true,write:false,target:'es2022'})
+  return import('data:text/javascript;base64,'+Buffer.from(payload.outputFiles[0].text).toString('base64'))
+}
+
+function testCalendarVisit(api,event,run) {
+  const original=Object.fromEntries(['document','location','history'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]))
+  const state={spotted:[],scrolled:[],listeners:new Map(),modal:false}
+  const body={}, defaultHash='#calendar/'+event.id+'?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+  const location={hash:defaultHash,href:'https://example.invalid/'+defaultHash}
+  const history={state:{tidalEntry:'B'},replaceState(next){this.state=next}}
+  const doc={
+    body,activeElement:body,
+    querySelector(selector){return selector==='header.top h1'?heading:selector==='dialog[open]'&&state.modal?{}:null},
+    addEventListener(type,handler){const handlers=state.listeners.get(type)||new Set();handlers.add(handler);state.listeners.set(type,handlers)},
+    removeEventListener(type,handler){state.listeners.get(type)?.delete(handler)},
+  }
+  function dispatch(type,target=doc.activeElement,extra={}) {
+    for(const handler of [...(state.listeners.get(type)||[])]) handler({type,target,...extra})
+  }
+  function element(name) {
+    const el={name,focus(){doc.activeElement=el;state.spotted.push(name);dispatch('focusin',el)},
+      scrollIntoView(){state.scrolled.push(name)}}
+    return el
+  }
+  const heading=element('automatic heading'), chooser=element('重要程度'), selected=element('scheduled event')
+  const hooks=[], effects=[]
+  let offset=0, activeRef=null, tree
+  const React={
+    Fragment:Symbol('fragment'),createElement:(type,props,...children)=>({type,props:{...props,children}}),
+    useRef(initial){const i=offset++;return hooks[i]??={current:initial}},
+    useState(initial){
+      const i=offset++,slot=hooks[i]??={value:typeof initial==='function'?initial():initial}
+      return [slot.value,next=>{slot.value=typeof next==='function'?next(slot.value):next}]
+    },
+    useLayoutEffect(effect,deps){
+      const index=offset++, old=hooks[index]
+      if(old && old.deps.length===deps.length && deps.every((d,i)=>Object.is(d,old.deps[i])))return
+      effects.push(()=>{old?.clean?.();hooks[index]={deps,clean:effect()}})
+    },
+  }
+  const flatten=x=>Array.isArray(x)?x.flatMap(flatten):x?.props?[x,...flatten(x.props.children)]:[x]
+  const Wrap=api.createCalendar({React,events:[],replay:{},Countdown:()=>null,CalendarIcon:()=>null})
+  function paint(events,focus=event.id,compact=false){
+    offset=0
+    if(activeRef)activeRef.current=null
+    const props={now:Date.parse('2026-12-16T02:56:02Z'),go(){},calendar:events,focus,compact}
+    const node=Wrap(props).props.children.at(-1)
+    tree=flatten(node.type(node.props))
+    activeRef=tree.find(x=>x?.type==='button'&&x.props.ref&&x.props.className==='wide')?.props.ref
+    if(activeRef)activeRef.current=selected
+    for(const effect of effects.splice(0))effect()
+  }
+  for(const [key,value] of Object.entries({document:doc,location,history}))
+    Object.defineProperty(globalThis,key,{configurable:true,writable:true,value})
+  try {
+    run({doc,state,chooser,selected,heading,paint,dispatch,
+      routeHeading(){
+        const stub={target:null,interacted:false}
+        if(api.focusRouteHeading)api.focusRouteHeading(heading,stub)
+        else {stub.target=heading;heading.focus({preventScroll:true})}
+      },
+      visit(id,view,hash=defaultHash){
+        doc.activeElement=body
+        location.hash=hash
+        history.state={tidalEntry:id,calendarView:view}
+      },
+      changeHash(hash){location.hash=hash},
+      filteredReset(){
+        const btn=tree.find(x=>x?.type==='button'&&flatten(x).includes('恢复并定位'))
+        assert(btn,'the actual filter relaxation button exists')
+        btn.props.onClick({currentTarget:chooser})
+      },
+    })
+  } finally {
+    hooks.forEach(x=>x?.clean?.())
+    for(const [key,desc] of Object.entries(original)){
+      if(desc)Object.defineProperty(globalThis,key,desc)
+      else delete globalThis[key]
+    }
+  }
+}
+
+// Exact dynamic record retained from the audited 68-series calendar snapshot
+// (calendar SHA256 64455533f99fc79546e7707cc9608c7b114ea2edaa84d60d9646fa04d2c0b7e8).
+// Future collector updates must not silently change these historical tests.
+const calendarTarget=Object.freeze({"id":"auto-pce-2026-12-23","iso":"2026-12-23T13:30Z","topic":"pce","title":"美国 2026 年 11 月个人收入与 PCE","score":5,"before":"分开看核心 PCE 月率与实际支出，判断需求和物价是否同步降温。","source":"BEA","url":"https://www.bea.gov/news/schedule"})
+
+test('N calendar late BEA event never takes over an already used same-address visit',async()=>{
+  assert.equal(calendarTarget.score,5)
+  const api=await calendarVisitHarness()
+  for(const action of ['Tab','Enter','pointerdown','touchstart','wheel','input','change','choose','manual H1','manual H1 after fallback']){
+    testCalendarVisit(api,calendarTarget,v=>{
+      v.paint([calendarTarget]) // B: same address, different actual visit
+      v.visit('A')
+      v.paint([]) // A: the exact auto event is temporarily missing
+      if(action==='manual H1')v.heading.focus()
+      else {
+        v.routeHeading()
+        if(action==='Tab'||action==='Enter')v.dispatch('keydown',v.heading,{key:action})
+        else if(action==='choose')v.chooser.focus()
+        else if(action==='manual H1 after fallback')v.heading.focus()
+        else v.dispatch(action)
+        if(action==='Tab')v.chooser.focus()
+      }
+      const focus=v.doc.activeElement, movements=v.state.scrolled.length
+      v.paint([calendarTarget])
+      assert.equal(v.doc.activeElement,focus,action)
+      assert.equal(v.state.scrolled.length,movements,'no late scroll after '+action)
+    })
+  }
+})
+
+test('N calendar late BEA event restores one untouched visit and a new explicit filter intent only',async()=>{
+  const api=await calendarVisitHarness()
+  testCalendarVisit(api,calendarTarget,v=>{
+    v.paint([calendarTarget])
+    v.visit('A')
+    v.paint([])
+    v.routeHeading()
+    const moves=v.state.scrolled.length
+    v.paint([calendarTarget])
+    assert.equal(v.doc.activeElement,v.selected,'only the router-generated heading is neutral')
+    assert.equal(v.state.scrolled.length,moves+1)
+    v.paint([calendarTarget])
+    assert.equal(v.state.scrolled.length,moves+1,'not on ordinary subsequent renders')
+
+    v.visit('C',{focus:calendarTarget.id,future:false})
+    v.paint([calendarTarget])
+    v.chooser.focus()
+    v.dispatch('keydown',v.chooser,{key:'Enter'})
+    v.filteredReset()
+    v.paint([calendarTarget])
+    assert.equal(v.doc.activeElement,v.selected,'real restore-and-locate action grants fresh intent')
+
+    v.visit('D')
+    v.paint([])
+    v.changeHash('#calendar/'+calendarTarget.id+'?days=30')
+    v.paint([calendarTarget])
+    assert.equal(v.doc.activeElement,v.doc.body,'a changed canonical address cannot consume a prior pending claim')
+    v.visit('E')
+    v.paint([])
+    v.visit('F')
+    v.paint([calendarTarget],'')
+    assert.equal(v.doc.activeElement,v.doc.body,'leaving the addressed event cancels its pending claim')
+    v.visit('G')
+    v.paint([])
+    v.routeHeading()
+    v.state.modal=true
+    v.paint([calendarTarget])
+    assert.equal(v.doc.activeElement,v.heading,'a late record must not steal focus behind a dialog')
+  })
+})
+
+// Exercise the actual route hook and visit helper together. The browser model
+// delivers the public events synchronously and again after the setter returns.
+const routeModelSuffix='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+const routeModelOrigin='#story/cpi'+routeModelSuffix
+const routeModelCalendar='#calendar/auto-pce-2026-12-23'+routeModelSuffix
+const routeModelGraph='#graph/cpi%3Anov26'+routeModelSuffix
+const routeModelPrimary={tidalEntry:'original-story',storyCase:{id:'nov26',asset:'gold'},opaque:'preserve'}
+let routeModelCode, routeModelRun=0
+async function withNativeRoute(options,run) {
+  routeModelCode??=(async()=>{
+    const [{build},{fileURLToPath}]=await Promise.all([import('esbuild'),import('node:url')])
+    const data=await build({stdin:{resolveDir:fileURLToPath(new URL('../',import.meta.url)),
+      contents:"export {createRouter} from './ui/state.js'; export * from './ui/visit.js'"},
+      format:'esm',bundle:true,write:false,target:'es2022'})
+    return 'data:text/javascript;base64,'+Buffer.from(data.outputFiles[0].text).toString('base64')
+  })()
+  const api=await import(await routeModelCode+'#'+(++routeModelRun))
+  const names=['document','history','location','window']
+  const originals=names.map(name=>Object.getOwnPropertyDescriptor(globalThis,name))
+  const base=options.file?'file:///offline/tidal/index.html':'https://example.invalid/tidal-macro/'
+  const rows=[{url:base+routeModelOrigin,state:structuredClone(routeModelPrimary)}]
+  const events=new Map(), operations=[], notices=[], hooks=[], effects=[]
+  const body={}, control={dataset:{return:'actual-story-control'},getBoundingClientRect:()=>({top:300})}
+  let at=0, setter=false, showControl=false, slot=0
+  const row=()=>rows[at]
+  const emit=type=>{for(const handler of events.get(type)||[])handler({type})}
+  function add(url,state) {
+    rows.splice(at+1,Infinity,{url,state:structuredClone(state)})
+    at++
+  }
+  const location={
+    get href(){return row().url},
+    get hash(){return new URL(row().url).hash},
+    set hash(value){
+      if(options.cancel)return
+      const url=new URL(row().url)
+      url.hash=value
+      if(url.href===row().url)return
+      operations.push(['fragment',value])
+      add(url.href,null)
+      setter=true
+      try {if(options.synchronous!==false){emit('popstate');emit('hashchange')}}
+      finally {setter=false}
+    },
+  }
+  const history={
+    get state(){return row().state},
+    get length(){return rows.length},
+    pushState(next,_title,path){
+      operations.push(['push',path,setter])
+      if(options.readOnly)throw new Error('simulated read-only document')
+      add(new URL(path,location.href).href,next)
+    },
+    replaceState(next,_title,path=location.href){
+      operations.push(['replace',path,setter])
+      if(options.readOnly)throw new Error('simulated read-only document')
+      rows[at]={url:new URL(path,location.href).href,state:structuredClone(next)}
+    },
+  }
+  const document={body,activeElement:body,readyState:options.ready||'complete',querySelector:()=>null,
+    querySelectorAll:selector=>selector==='.viewport [data-return]'&&showControl?[control]:[],
+    addEventListener(){},removeEventListener(){}}
+  const window={scrollTo(){},addEventListener(type,handler){
+    if(!events.has(type))events.set(type,new Set())
+    events.get(type).add(handler)
+  },removeEventListener(type,handler){events.get(type)?.delete(handler)}}
+  const React={
+    useRef(value){return hooks[slot++]??={current:value}},
+    useState(initial){
+      const cell=hooks[slot++]??={value:typeof initial==='function'?initial():initial}
+      return [cell.value,next=>{cell.value=typeof next==='function'?next(cell.value):next}]
+    },
+    useLayoutEffect(effect,deps){
+      const index=slot++,old=hooks[index]
+      if(old&&old.deps.length===deps.length&&deps.every((d,i)=>Object.is(d,old.deps[i])))return
+      effects.push(()=>{old?.cleanup?.();hooks[index]={deps,cleanup:effect()}})
+    },
+  }
+  const useRoute=api.createRouter(React,{home:true,story:true,calendar:true,graph:true})
+  const paint=()=>{
+    slot=0
+    const view=useRoute(market,false)
+    for(const effect of effects.splice(0))effect()
+    return view
+  }
+  const traverse=delta=>{at+=delta;assert(row());emit('popstate');emit('hashchange');return paint()}
+  const bindings={document,location,history,window}
+  for(const name of names)Object.defineProperty(globalThis,name,{value:bindings[name],configurable:true,writable:true})
+  const stop=api.observeVisitChanges(entry=>notices.push(entry))
+  try {
+    assert.equal(paint().page,'story')
+    assert.deepEqual(notices,[routeModelPrimary.tidalEntry])
+    await run({api,rows,location,history,operations,notices,emit,paint,traverse,
+      follow(view,page,focus,withControl=false){
+        showControl=withControl
+        try {view.navigate(page,focus,undefined,withControl?control.dataset.return:undefined)}
+        finally {showControl=false}
+      }})
+  } finally {
+    stop()
+    for(const hook of hooks)hook?.cleanup?.()
+    for(const [i,name] of names.entries()){
+      const original=originals[i]
+      if(original)Object.defineProperty(globalThis,name,original)
+      else delete globalThis[name]
+    }
+  }
+}
+
+test('N navigation defers only setter-stack notifications and saves Calendar on its new entry before later events',async()=>{
+  for(const synchronous of [true,false])await withNativeRoute({synchronous},f=>{
+    f.follow(f.paint(),'calendar','auto-pce-2026-12-23',true)
+    const calendar=f.api.visitIdentity(), origin=f.rows[0].state
+    assert.notEqual(calendar,routeModelPrimary.tidalEntry)
+    assert.deepEqual(origin.storyCase,routeModelPrimary.storyCase)
+    assert.equal(origin.opaque,routeModelPrimary.opaque)
+    assert.equal(origin.tidalSpot.key,'actual-story-control')
+    assert.deepEqual(f.operations.slice(1),[['fragment',routeModelCalendar],['replace',routeModelCalendar,false]])
+    assert.equal(f.history.length,2)
+    assert.deepEqual(f.history.state,{tidalEntry:calendar,tidalFrom:{page:'story',entry:origin.tidalEntry,caseId:undefined}})
+    const selected={future:true,minScore:4}
+    assert(f.api.saveVisit({calendarView:selected}))
+    const view=f.paint()
+    assert.equal(view.focus,'auto-pce-2026-12-23')
+    f.follow(view,'graph','cpi:nov26')
+    const graph=f.api.visitIdentity()
+    assert.notEqual(graph,calendar)
+    assert.equal(f.location.hash,routeModelGraph)
+    assert.equal(f.history.state.calendarView,undefined)
+    assert.deepEqual(f.rows[1].state.calendarView,selected)
+    f.emit('hashchange');f.emit('popstate')
+    assert.deepEqual(f.notices,[origin.tidalEntry,calendar,graph])
+    assert.equal(f.traverse(-1).page,'calendar')
+    assert.deepEqual(f.history.state.calendarView,selected)
+    assert.equal(f.traverse(-1).page,'story')
+    assert.deepEqual(f.history.state,origin)
+    assert.equal(f.traverse(2).focus,'cpi:nov26')
+    assert.equal(f.api.visitIdentity(),graph)
+  })
+})
+
+test('N navigation preserves two real same-address entries and explicit pushes outside the canonical completed case',async()=>{
+  await withNativeRoute({},f=>{
+    f.follow(f.paint(),'story','cpi',true)
+    const recent=f.api.visitIdentity()
+    assert.notEqual(recent,routeModelPrimary.tidalEntry)
+    assert.deepEqual(f.operations.slice(1),[['push',routeModelOrigin,false]])
+    assert(f.api.saveVisit({storyCase:{id:'cpi26',asset:'btc'}}))
+    assert.equal(f.traverse(-1).page,'story')
+    assert.equal(f.api.visitIdentity(),routeModelPrimary.tidalEntry)
+    assert.deepEqual(f.history.state.storyCase,routeModelPrimary.storyCase)
+    assert.equal(f.traverse(1).page,'story')
+    assert.equal(f.api.visitIdentity(),recent)
+    assert.deepEqual(f.history.state.storyCase,{id:'cpi26',asset:'btc'})
+  })
+  await withNativeRoute({ready:'interactive'},f=>{
+    f.follow(f.paint(),'graph','cpi:nov26')
+    assert.deepEqual(f.operations,[['push',routeModelGraph,false]])
+    assert.equal(f.paint().page,'graph')
+  })
+  for(const explicit of ['/tidal-macro/?edition=pinned'+routeModelGraph,'#graph/unescaped date'+routeModelSuffix])
+    await withNativeRoute({},f=>{
+      assert(f.api.pushVisit({},explicit))
+      assert.deepEqual(f.operations,[['push',explicit,false]])
+    })
+})
+
+test('N navigation cannot write destination controls to the origin when fragment navigation is canceled or file metadata is denied',async()=>{
+  const from={tidalFrom:{page:'story',entry:routeModelPrimary.tidalEntry}}
+  await withNativeRoute({cancel:true},f=>{
+    assert.equal(f.api.pushVisit(from,routeModelGraph),false)
+    assert.deepEqual(f.operations,[])
+    assert.deepEqual(f.history.state,routeModelPrimary)
+    assert.equal(f.history.length,1)
+    assert.equal(f.api.writingNativeFragment(),false)
+  })
+  await withNativeRoute({file:true,readOnly:true},f=>{
+    f.follow(f.paint(),'calendar','auto-pce-2026-12-23')
+    assert.equal(f.paint().page,'calendar')
+    const soft=f.api.visitIdentity()
+    assert.notEqual(soft,routeModelPrimary.tidalEntry)
+    assert.equal(f.history.state,null)
+    assert(f.operations.every(([action,path,active])=>action==='fragment'||(!active&&path.includes(routeModelCalendar))))
+    assert.equal(f.api.saveVisit({calendarView:{minScore:5}}),false)
+    f.emit('hashchange')
+    assert.equal(f.api.visitIdentity(),soft)
+    // An ambiguous late null-state traversal need not retain a temporary ID.
+    f.emit('popstate')
+    assert.equal(f.paint().page,'calendar')
+    assert.equal(f.traverse(-1).page,'story')
+    assert.deepEqual(f.history.state,routeModelPrimary)
+    assert.equal(f.traverse(1).page,'calendar')
+    assert.equal(f.history.state,null)
+    assert.deepEqual(f.rows[0].state,routeModelPrimary)
+  })
+})
+
+// Call the actual Calendar row, source link, and route APIs. Cancellation
+// must not let a caller save controls into an entry the reader never opened.
+let nativeCallerRun=0
+async function withNavigationCaller({kind,mode},run) {
+  const [{build},{fileURLToPath}]=await Promise.all([import('esbuild'),import('node:url')])
+  const code=await build({stdin:{resolveDir:fileURLToPath(new URL('../',import.meta.url)),contents:
+    "export {createCalendar} from './ui/calendar.jsx'; export {rememberLink} from './ui/evidenceView.jsx'; export {createRouter} from './ui/state.js'"},
+    format:'esm',bundle:true,write:false,target:'es2022'})
+  const api=await import('data:text/javascript;base64,'+Buffer.from(code.outputFiles[0].text).toString('base64')+'#caller-'+(++nativeCallerRun))
+  const origin=kind==='calendar'?'#calendar/'+calendarTarget.id+routeModelSuffix:
+    kind==='report'?'#report/2026-12-13'+routeModelSuffix:'#home'+routeModelSuffix
+  const second={...calendarTarget,id:'auto-gdp-2026-12-23',topic:'gdp',title:'GDP',score:4}
+  const graph='#graph/cpi%3Anov26'+routeModelSuffix
+  const detail='#calendar/'+second.id+routeModelSuffix
+  const state={tidalEntry:'caller-source',sentinel:'untouched',...(kind==='calendar'?{
+    calendarView:{focus:calendarTarget.id,minScore:4,future:true},
+  }:{})}
+  const rows=[{hash:origin,state:structuredClone(state)}], scrolled=[], changes=[], writes=[]
+  const active=()=>rows.at(-1)
+  const location={
+    get hash(){return active().hash},
+    get href(){return 'https://example.invalid/tidal-macro/'+active().hash},
+    set hash(value){
+      changes.push(value)
+      if(mode==='cancel')return
+      if(mode==='throw')throw new Error('simulated canceled fragment')
+      if(mode==='reenter'){rows.push({hash:'#graph/fed'+routeModelSuffix,state:{tidalEntry:'unrelated',note:'keep'}});return}
+      if(mode==='reuse'){active().hash=value;return}
+      if(value!==active().hash)rows.push({hash:value,state:null})
+    },
+  }
+  const history={
+    get state(){return active().state},
+    get length(){return rows.length},
+    replaceState(next,_title,url=location.href){
+      writes.push({where:location.hash,next:structuredClone(next)})
+      if(mode==='blocked')throw new Error('simulated read-only source')
+      active().hash=new URL(url,location.href).hash
+      active().state=structuredClone(next)
+    },
+  }
+  const body={}
+  const document={readyState:'complete',body,activeElement:body,querySelector:()=>null,querySelectorAll:()=>[]}
+  const window={scrollTo(x,y){scrolled.push([location.hash,x,y])}}
+  const names=Object.keys({location,history,document,window})
+  const globals=names.map(key=>Object.getOwnPropertyDescriptor(globalThis,key))
+  const bindings={location,history,document,window}
+  const React={Fragment:Symbol('fragment'),
+    useRef:value=>({current:value}),useState:value=>[typeof value==='function'?value():value,()=>{}],
+    useLayoutEffect(){},createElement:(type,props,...children)=>({type,props:{...props,children}})}
+  const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node?.props?[node,...flatten(node.props.children)]:[node]
+  for(const name of names)Object.defineProperty(globalThis,name,{configurable:true,writable:true,value:bindings[name]})
+  try {
+    const useRoute=api.createRouter(React,{calendar:true,home:true,report:true,graph:true})
+    const navigate=useRoute(market,false).navigate
+    // The caller must also reject a different URL that retains the old
+    // entry, even though normal successful go creates a new one.
+    const go=kind==='calendar'&&mode==='reuse' ? ()=>{location.hash=detail} : navigate
+    await run({rows,scrolled,writes,changes,origin,detail,graph,state,
+      calendar(){
+        const Wrap=api.createCalendar({React,events:[calendarTarget,second],replay:{},Countdown:()=>null,CalendarIcon:()=>null})
+        const node=Wrap({now:Date.parse('2026-12-16T02:56:02Z'),go,calendar:[],focus:calendarTarget.id,compact:false}).props.children.at(-1)
+        const article=flatten(node.type(node.props)).find(x=>x?.props?.['data-event']===second.id)
+        const button=flatten(article).find(x=>x?.type==='button'&&x.props.className==='wide')
+        assert(button,'click the real second Calendar row')
+        button.props.onClick({})
+      },
+      link(hash=graph,cover={}) {
+        let prevented=false
+        const event={button:0,currentTarget:{id:'exact-instance',hash,getBoundingClientRect:()=>({top:522})},
+          preventDefault(){prevented=true}}
+        api.rememberLink(event,kind==='report'?origin:undefined,cover)
+        return prevented
+      },
+      go,
+    })
+  } finally {
+    for(const [i,name] of names.entries()){
+      if(globals[i])Object.defineProperty(globalThis,name,globals[i])
+      else delete globalThis[name]
+    }
+  }
+}
+
+test('N Calendar carries its minimum score only to the newly reached matching event entry',async()=>{
+  for(const mode of ['cancel','reenter','reuse','accepted'])await withNavigationCaller({kind:'calendar',mode},f=>{
+    f.calendar()
+    assert.deepEqual(f.rows[0].state,f.state,'another event cannot overwrite the source filters')
+    if(mode==='accepted'){
+      assert.equal(f.rows.at(-1).hash,f.detail)
+      assert.notEqual(f.rows.at(-1).state.tidalEntry,f.state.tidalEntry)
+      assert.deepEqual(f.rows.at(-1).state.calendarView,{focus:'auto-gdp-2026-12-23',minScore:4})
+      assert.deepEqual(f.scrolled,[[f.detail,0,0]],'reset only after the new destination is current')
+    } else {
+      assert.equal(f.rows.at(-1).state.calendarView?.focus,mode==='reenter'?undefined:calendarTarget.id)
+      assert.deepEqual(f.scrolled,[],'never reset the unvisited origin or an unrelated page')
+      if(mode==='reenter')assert.equal(f.rows.at(-1).state.note,'keep')
+    }
+  })
+})
+
+test('N report records only a distinct, verified destination and never scrolls the source before navigation',async()=>{
+  for(const mode of ['cancel','throw','reenter','reuse','blocked','same','accepted'])await withNavigationCaller({kind:'report',mode},f=>{
+    assert.equal(f.link(mode==='same'?f.origin:f.graph),mode!=='blocked')
+    assert.equal(f.rows[0].state.tidalEntry,f.state.tidalEntry)
+    assert.equal(f.rows[0].state.sentinel,'untouched')
+    assert.equal(f.rows[0].state.evidenceLink,mode==='blocked'?undefined:'exact-instance')
+    assert.equal(f.rows[0].state.tidalFrom,undefined)
+    assert.equal(f.rows.length,mode==='reenter'||mode==='accepted'?2:1,'no explicit duplicate entry')
+    if(mode==='accepted'){
+      assert.deepEqual(f.rows.at(-1).state.tidalFrom,{page:'report',origin:f.origin,entry:f.state.tidalEntry})
+      assert.deepEqual(f.scrolled,[[f.graph,0,0]],'scroll applies only on the committed new citation entry')
+      assert.equal(f.writes.length,2)
+    } else {
+      assert.equal(f.rows.at(-1).state.tidalFrom,undefined,mode)
+      assert.deepEqual(f.scrolled,[],mode)
+      // The router can stamp an unrelated destination in other browsers, but
+      // this caller may make only its one legitimate source attempt.
+      assert.equal(f.writes.length,1)
+    }
+  })
+})
+
+test('N managed event buttons retain the origin scroll and a no-op same-page nav still goes to top',async()=>{
+  await withNavigationCaller({kind:'home',mode:'accepted'},f=>{
+    assert.equal(f.link(f.detail,{preserveScroll:true}),false)
+    assert.equal(f.rows[0].state.evidenceLink,'exact-instance')
+    assert.equal(f.rows[0].state.evidenceTop,522)
+    assert.deepEqual(f.scrolled,[])
+    f.go('calendar','auto-gdp-2026-12-23')
+    assert.deepEqual(f.scrolled,[[f.detail,0,0]])
+  })
+  await withNavigationCaller({kind:'home',mode:'accepted'},f=>{
+    f.go('home')
+    assert.deepEqual(f.changes,[])
+    assert.deepEqual(f.scrolled,[[f.origin,0,0]])
+  })
 })

@@ -6,8 +6,8 @@ import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {createHash} from 'node:crypto'
 import marketFile from '../public/store/market.json' with {type:'json'}
-import {readMarketSeries} from '../ui/market.js'
-import {comparisonInputs} from '../ui/observation.js'
+import {fedRatePoints,readMarketSeries} from '../ui/market.js'
+import {comparisonInputs,observation} from '../ui/observation.js'
 import {comparisonState,paired} from '../ui/state.js'
 import {comparisonDeclaredUnit,comparisonIssues} from '../ui/compareReadiness.js'
 import {fmt} from '../lib/research.ts'
@@ -82,16 +82,20 @@ test('C04a: the frozen BTC/CPI link never changes to a speculative transformatio
   assert.match(content(withClass(ready,'chartBasis')),/区间标准分/)
 })
 
-test('C04a: existing readings without a declared unit, frequency or source are not a calculable mode',()=>{
+test('C04a: existing CPI readings without a declared unit, frequency, source or URL are not a calculable mode',()=>{
   const selection=state(['btc','cpi'],365)
-  for(const field of ['unit','frequency','source']){
+  for(const field of ['unit','frequency','source','url']){
     const missing=edit('cpi',item=>{delete item[field]})
     assert(comparisonInputs(missing,selection.assets,now).series.cpi.points.length>0)
     checkPaused(missing,selection,false)
     checkPaused(edit('cpi',item=>{item[field]='   '}),selection,false)
   }
-  const dimensionless=edit('cpi',item=>{item.unit='无量纲'})
-  const known=node(dimensionless,selection)
+  // OKX's real long/short ratio is dimensionless. It can have a valid
+  // explicit declaration; that does not turn BLS CPI into a ratio series.
+  const trueDimensionless=state(['btc','lsr'],365)
+  assert.equal(full.lsr.unit,'倍')
+  assert.equal(full.lsr.source,'OKX')
+  const known=node(full,trueDimensionless)
   assert(withType(withClass(known,'compare'),Chart))
   assert.doesNotMatch(content(withClass(known,'chartBasis')),/口径待核实/)
   const realZero=edit('cpi',item=>{item.points=item.points.map(([date])=>[date,0])})
@@ -150,7 +154,7 @@ test('C04a: a locked calendar requires the original hidden leg to stay verifiabl
 
 
 test('C04a: noncanonical leading or trailing metadata stays unverified without modifying it',()=>{
-  const item={unit:'%',frequency:'月度',source:'BLS · CUUR0000SA0',points:[['2026-11-01',2.9]]}
+  const item={unit:'%',frequency:'月度',source:'BLS · CUUR0000SA0',url:'https://data.bls.gov/timeseries/CUUR0000SA0',points:[['2026-11-01',2.9]]}
   for(const field of ['unit','frequency','source']){
     const value=item[field]
     const blanks=[' ','\t','\u00a0','\u3000','\u0085','\ufeff']
@@ -164,13 +168,15 @@ test('C04a: noncanonical leading or trailing metadata stays unverified without m
     }
   }
 
-  for(const unit of ['%','无量纲','点','倍','分','USD/盎司','十亿美元']){
-    const supplied={...item,unit}
-    assert.deepEqual(comparisonIssues({cpi:supplied},['cpi']),{missing:[],metadata:[]})
+  const declaredExamples=[['cpi','%'],['nasdaq','点'],['lsr','倍'],['fear','分'],['gold','USD/盎司'],['m2','十亿美元']]
+  for(const [key,unit] of declaredExamples){
+    const supplied=full[key]
+    assert.equal(supplied.unit,unit)
+    assert.deepEqual(comparisonIssues({[key]:supplied},[key]),{missing:[],metadata:[]})
     assert.equal(comparisonDeclaredUnit(supplied),unit)
     assert.equal(comparisonDeclaredUnit({...supplied,frequency:undefined,points:[]}),unit,
       'a real source may declare a unit without authorizing comparison')
-    assert.equal(comparisonDeclaredUnit({...supplied,frequency:null,source:' BLS · CUUR0000SA0',points:[]}), '')
+    assert.equal(comparisonDeclaredUnit({...supplied,frequency:null,source:' '+supplied.source,points:[]}), '')
   }
   const noUsableCpi=edit('cpi',row=>{row.points=[];delete row.frequency})
   assert.match(content(withClass(node(noUsableCpi,state(['btc','cpi'])),'quoteAudit')),/快照标注单位：%/)
@@ -180,7 +186,7 @@ test('C04a: noncanonical leading or trailing metadata stays unverified without m
   }
 })
 
-test('C04a: real BTC/CPI retains the rate-difference mode; padding never gives a second coefficient',()=>{
+test('C04a: real BTC/CPI retains its published monthly percentage basis and rejects surrogate declarations',()=>{
   const paths=[new URL('../public/store/market.json',import.meta.url)]
   if(process.env.TIDAL_NAV_STORE) paths.push(join(process.env.TIDAL_NAV_STORE,'market.json'))
   const reviewedHashes=new Set([
@@ -215,13 +221,23 @@ test('C04a: real BTC/CPI retains the rate-difference mode; padding never gives a
       assert(Math.abs(expected.value-0.17959063320059698)<1e-12)
     }
 
-    for(const value of [' % ','\u00a0%','%\u3000']){
-      const changed={...m,cpi:{...m.cpi,unit:value}}
+    const contaminated={
+      unit:[' % ','\u00a0%','%\u3000','%\u200b','无量纲','％'],
+      frequency:['日度','月度\u200b'],
+      source:['BLS · CUUR0000SA0L1E','BLS · CUUR0000SA0\u200b'],
+      url:['https://www.bls.gov/cpi/','https://data.bls.gov/timeseries/CUUR0000SA0L1E',
+        'https://data.bls.gov/timeseries/CUUR0000SA0?series=CPI'],
+    }
+    for(const [field,declarations] of Object.entries(contaminated)) for(const declaration of declarations){
+      const changed={...m,cpi:{...m.cpi,[field]:declaration}}
+      assert.deepEqual(comparisonIssues(changed,['btc','cpi']),{missing:[],metadata:['cpi']},field+' '+JSON.stringify(declaration))
       checkPaused(changed,selection,false,clock)
-      const comparison=withClass(node(changed,selection,clock),'compare')
-      assert.match(content(comparison),/缺失或不规范.*口径待核实/)
-      assert.doesNotMatch(content(comparison),/0\.059/)
-      assert.equal(changed.cpi.unit,value)
+      const view=node(changed,selection,clock)
+      assert.match(content(withClass(view,'compare')),/缺失或不规范.*口径待核实/)
+      assert.doesNotMatch(content(withClass(view,'correlation')),/0\.059|CPI 同比用收益率/)
+      assert.equal(changed.cpi[field],declaration)
+      assert.equal(changed.cpi.points,m.cpi.points,'keep the original observations for a truthful recovery')
+      assert.deepEqual(selection.assets,['btc','cpi'])
     }
     const restored=node(m,selection,clock)
     const recoveredChart=withType(withClass(restored,'compare'),Chart)
@@ -239,11 +255,148 @@ test('C04a: a malformed visible third leg pauses only its dependent plot',()=>{
   const coefficient=view=>content(withClass(withClass(view,'correlation'),'coefficient'))
   const originalPair=coefficient(healthy)
   assert.doesNotMatch(originalPair,/有效配对 0 组|口径待核实/)
-  for(const field of ['unit','frequency','source']){
-    const bad=node(edit('cpi',item=>{item[field]='\u3000'+item[field]}),selection)
+  const foreign=[['unit','无量纲'],['unit','%\u200b'],['frequency','日度'],
+    ['source','BLS · CUUR0000SA0L1E'],['url','https://data.bls.gov/timeseries/CUUR0000SA0L1E']]
+  for(const [field,value] of foreign){
+    const bad=node(edit('cpi',item=>{item[field]=value}),selection)
     assert.equal(withType(withClass(bad,'compare'),Chart),undefined)
     assert.match(content(withClass(bad,'chartBasis')),/口径待核实/)
     assert.equal(coefficient(bad),originalPair,'independent BTC/Nasdaq remains unchanged')
   }
   assert.equal(withType(withClass(node(full,selection),'compare'),Chart).props.unit,'σ')
+})
+
+
+test('N04: object, string and malformed Fed observations never become a rate or interrupt other legs',()=>{
+  const paths=[new URL('../public/store/market.json',import.meta.url)]
+  if(process.env.TIDAL_NAV_STORE) paths.push(join(process.env.TIDAL_NAV_STORE,'market.json'))
+  for(const path of paths){
+    const data=JSON.parse(readFileSync(path)), good=readMarketSeries(data)
+    const high=good.fed.points.at(-1), low=good.fedlow.points.at(-1), effective=good.effr.points.at(-1)
+    assert.deepEqual(fedRatePoints(good.fed,1),[high])
+    assert.deepEqual(fedRatePoints(good.fedlow,1),[low])
+    assert.deepEqual(fedRatePoints(good.effr,1),[effective])
+    for(const points of [undefined,null,{}, {0:high,length:1},'undefined',0,
+      [null,undefined,{0:high[0],1:high[1]},[high[0],NaN],[high[0],null],['2026-11-31',high[1]]]]){
+      const row={...good.fed,points}
+      assert.deepEqual(comparisonIssues({fed:row},['fed']),{missing:['fed'],metadata:[]})
+      const malformed={...data,series:{...data.series,fed:{...data.series.fed,points}}}
+      const batch=readMarketSeries(malformed)
+      assert.deepEqual(fedRatePoints(batch.fed,680),[],'an invalid upper series remains missing')
+      assert.deepEqual(fedRatePoints(batch.fedlow,1),[low])
+      assert.deepEqual(fedRatePoints(batch.effr,1),[effective])
+      assert.equal(batch.fed.points,points,'normalization cannot create replacement observations')
+    }
+    const zero={...good.effr,points:[[effective[0],0]]}
+    assert.deepEqual(comparisonIssues({effr:zero},['effr']),{missing:[],metadata:[]})
+    assert.deepEqual(fedRatePoints(zero,1),[[effective[0],0]])
+    assert.deepEqual(fedRatePoints(good.effr,1),[effective])
+  }
+})
+
+test('C04a: impossible series/row shapes cannot invent dates, hide verified rows or throw on a flow',()=>{
+  for(const id of ['cpi','fed','etf']) {
+    const original=full[id]
+    const malformed=edit(id,item=>{item.points={0:item.points.at(-1),length:1}})
+    assert.deepEqual(comparisonInputs(malformed,[id],now).series[id].points,[])
+    assert.equal(observation(id,malformed[id],now).issue,'缺测')
+  }
+  const date=full.cpi.points.at(-1)[0]
+  const checked=observation('cpi',full.cpi,now)
+  assert(checked.points.length>2)
+  const append=edit('cpi',item=>{item.points=[...item.points,{0:date,1:999}]})
+  const record=observation('cpi',append.cpi,now)
+  assert.equal(record.date,undefined,'only a real row can supply an observation date')
+  assert.deepEqual(record.points,checked.points,'a malformed object tail cannot delete the real observation of the same date')
+  assert.equal(record.issue,'缺测','the bad last object is not a current reading')
+  assert.equal(record.delta,'—')
+})
+
+function monthlyArchives(){
+  const cold=new URL('../public/store/market.json',import.meta.url)
+  const warm=process.env.TIDAL_NAV_STORE
+  return [cold,...(warm?[join(warm,'market.json')]:[])].map(f=>JSON.parse(readFileSync(f)))
+}
+
+test('C04a: a correctly labeled CPI series entirely moved to midmonth must not create a different cross-asset coefficient',()=>{
+  for(const raw of monthlyArchives()){
+    const original=readMarketSeries(raw),cpi=original.cpi,clock=Date.parse(raw.asOf)+1000
+    const select=comparisonState('cross','cpi','days=365&assets=btc%2Ccpi',original)
+    const realView=node(original,select,clock)
+    const valid=paired(comparisonInputs(original,select.assets,clock).series,select.assets,select)
+    const before=content(withClass(withClass(realView,'correlation'),'coefficient'))
+    const moved=cpi.points.map(([date,value])=>[date.slice(0,8)+'15',value])
+    assert(moved.length>2)
+    for(const asOf of [cpi.asOf,moved.at(-1)[0]]){
+      const series={...original,cpi:{...cpi,asOf,points:moved}}
+      assert.deepEqual(comparisonIssues(series,['cpi']),{missing:['cpi'],metadata:[]})
+      const input=comparisonInputs(series,select.assets,clock)
+      assert.deepEqual(input.series.cpi.points,[])
+      assert.deepEqual(input.series.btc,comparisonInputs(original,['btc'],clock).series.btc)
+      assert.equal(input.records.cpi.issue,'统计月时点待核实')
+      assert.equal(input.records.cpi.delta,'—')
+      assert.equal(input.records.cpi.usable,false)
+      assert.equal(input.records.cpi.period,'统计月时点待核实')
+      checkPaused(series,select,true,clock)
+      assert.match(content(withClass(node(series,select,clock),'compare')),/统计月时点待核实/)
+      assert.deepEqual(select.assets,['btc','cpi'])
+      assert.equal(series.cpi.points,moved,'do not mutate, fix or relabel the rejected snapshot')
+    }
+    const again=node(original,select,clock)
+    assert.equal(content(withClass(withClass(again,'correlation'),'coefficient')),before)
+    assert.deepEqual(paired(comparisonInputs(original,select.assets,clock).series,select.assets,select),valid)
+    const wide=comparisonState('cross','nasdaq','days=365&assets=btc%2Cnasdaq%2Ccpi',original)
+    const badWide=node({...original,cpi:{...cpi,points:moved}},wide,clock)
+    assert.equal(withType(withClass(badWide,'compare'),Chart),undefined)
+    const coefficient=v=>content(withClass(withClass(v,'correlation'),'coefficient'))
+    assert.equal(coefficient(badWide),coefficient(node(original,wide,clock)),'BTC/Nasdaq pair is independent')
+  }
+})
+
+test('C04a: unaligned CPI rows are isolated, not converted to month-start or promoted to a current change',()=>{
+  for(const raw of monthlyArchives()){
+    const original=readMarketSeries(raw),cpi=original.cpi,clock=Date.parse(raw.asOf)+1000
+    const select=comparisonState('cross','cpi','days=365&assets=btc%2Ccpi',original)
+    const good=comparisonInputs(original,select.assets,clock)
+    const last=cpi.points.at(-1)[0], previous=cpi.points.at(-2)[0]
+    const wrongDate=last.slice(0,8)+'15'
+    const wrongRow=[wrongDate,98.75]
+    const reversedWrong=[previous.slice(0,8)+'15',-73.5]
+    const corrupted=[
+      {points:[...cpi.points,wrongRow],asOf:wrongDate,expected:good.records.cpi.points},
+      {points:[...cpi.points,wrongRow],asOf:cpi.asOf,expected:good.records.cpi.points},
+      {points:[...cpi.points.slice(0,-1),wrongRow],asOf:wrongDate,expected:good.records.cpi.points.slice(0,-1)},
+      {points:[...cpi.points,reversedWrong],asOf:cpi.asOf,expected:good.records.cpi.points},
+    ]
+    for(const {points,asOf,expected} of corrupted){
+      const market={...original,cpi:{...cpi,points,asOf}}
+      const ready=comparisonInputs(market,select.assets,clock)
+      const record=ready.records.cpi
+      assert.equal(record.issue,'统计月时点待核实')
+      assert.equal(record.reason,'统计月时点待核实')
+      assert.equal(record.delta,'—')
+      assert.equal(record.usable,false)
+      assert.deepEqual(ready.series.cpi.points,expected)
+      assert.deepEqual(comparisonIssues(ready.series,select.assets),{missing:[],metadata:[]})
+      const view=node(market,select,clock)
+      const chart=withType(withClass(view,'compare'),Chart)
+      assert(chart,'verified earlier months are usable and not erased')
+      assert(chart.props.dates.every(d=>d.endsWith('-01')))
+      assert.match(content(withClass(view,'compare')),/统计月时点待核实.*仅用较早观测/)
+      assert.match(content(withClass(view,'correlation')),/CPI 同比用一阶差分/)
+      if(expected.length===good.records.cpi.points.length)
+        assert.deepEqual(paired(ready.series,select.assets,select),paired(good.series,select.assets,select))
+      assert.equal(market.cpi.points,points)
+      assert.equal(market.cpi.points.at(-1),points.at(-1))
+    }
+    const fakeMiddle=cpi.points.at(-3)
+    const wrongMiddle=[fakeMiddle[0].slice(0,8)+'15',122]
+    const points=cpi.points.map(row=>row===fakeMiddle?wrongMiddle:row)
+    const mixed=observation('cpi',{...cpi,points},clock)
+    assert.deepEqual(mixed.points,good.records.cpi.points.filter(row=>row!==fakeMiddle),
+      'one wrong earlier month is excluded instead of invalidating the whole history')
+    assert.deepEqual(observation('cpi',cpi,clock),good.records.cpi)
+    const other=observation('lsr',original.lsr,clock)
+    assert(other.points.some(([d])=>!d.endsWith('-01')),'daily non-CPI data is not subject to the monthly contract')
+  }
 })

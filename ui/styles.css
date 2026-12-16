@@ -1,4 +1,5 @@
 @import "./desk.css";
+@import "./homeChart.css";
 @import "./observation.css";
 @import "./storyRelease.css";
 @import "./spot.css";
@@ -52,10 +53,18 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .searchBox .row svg { flex-shrink:0 }
 .searchBox .row input { min-width:0; min-height:44px; font-size:16px }
 .searchBox .icon { width:44px; height:44px; flex-shrink:0 }
-.searchBox>button { min-height:44px; align-items:center; overflow-wrap:anywhere; white-space:normal; scroll-margin-block:68px 8px }
-.searchDialog .searchBox>button small { flex-shrink:0 }
-.searchBox>button:is(:hover,:focus-visible) { background:#162735 }
-.searchBox p { padding:12px 0 }
+.searchBox .searchResult { min-height:44px; width:100%; display:grid; grid-template-columns:max-content minmax(0,1fr) max-content;
+  align-items:center; gap:10px; text-align:left; padding:6px 8px; overflow-wrap:anywhere; white-space:normal; scroll-margin-block:68px 8px }
+.searchBox .searchResult:is(:hover,:focus-visible) { background:#162735 }
+.searchBox .searchResult>small:first-child { color:#a9c2da }
+.searchBox .searchGroup h3 { font-size:12px; color:#b3bfd2; margin:8px 8px 2px }
+.searchBox .searchStatus { color:#b3bfd2; padding:8px }
+.searchIdentity { color:#a9c2da; font-size:12px }
+.searchBox .clearFilter,.app .clearFilter { min-height:44px }
+@media (max-width:470px) {
+  .searchBox .searchResult { grid-template-columns:max-content minmax(0,1fr); column-gap:8px; row-gap:0 }
+  .searchBox .searchResult .searchIdentity { grid-column:2 }
+}
 .expandChart,.chartDialog button,.chartControls button { padding:6px 12px; border:1px solid #345065; border-radius:8px; background:#132737; color:var(--teal); min-height:44px; font-size:14px }
 .chartDialog { width:100vw; height:100dvh; max-height:none; max-width:none; margin:0 }
 .chartSheet { width:min(100%,1600px); margin:auto; padding:0 max(16px,3vw) max(20px,env(safe-area-inset-bottom)); font-variant-numeric:tabular-nums }

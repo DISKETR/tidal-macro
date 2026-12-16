@@ -1,4 +1,6 @@
 import {cpiIdentity,cpiLabel,releaseDescription,storyAssets,storySelection} from './eventContext.js'
+import {backTo,reportReturnOrigin,saveVisit,useEntryField,useEntryState,visitIdentity} from './visit.js'
+import {openAtTop} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {createSimilar} from './similar.jsx'
 import {bj} from '../lib/events.ts'
@@ -31,46 +33,42 @@ export function createReplay(api) {
   }
 
   function useStoryCase(story) {
-    const restore=()=>storySelection(story,history.state?.storyCase)
-    const [value,setValue]=React.useState(restore)
-    // Back or Forward can reach another visit to the identical article
-    // URL. That does not fire hashchange or remount these controls.
-    React.useLayoutEffect(()=>{
-      const sync=event=>setValue(storySelection(story,event.state?.storyCase))
-      window.addEventListener('popstate',sync)
-      return ()=>window.removeEventListener('popstate',sync)
-    },[story])
-    const current=value.url===story?.url && value.origin===story?.id ? value : restore()
-    if (current!==value) setValue(current)
-    const change=patch=>{
-      const next=storySelection(story,{...current,...patch})
-      setValue(next)
-      try { history.replaceState({...history.state,storyCase:next},'') }
-      catch { /* Entry persistence can be unavailable in a local-file tab. */ }
-    }
+    const [saved,save]=useEntryField(React,'storyCase',null)
+    const current=storySelection(story,saved)
+    const change=patch=>save(storySelection(story,{...current,...patch}))
     return {story,asset:current.asset,assets:storyAssets,id:current.id,change}
   }
 
-  // For a curated CPI article these controls belong to the story, not to
-  // the current generic scenario (which can be changed independently).
+  // A curated article retains its own event and comparison. A generic
+  // scenario reads the current visit, even when Back reuses this component.
   function GraphAudit({go,context}) {
-    const [sample,setSample]=React.useState('us22')
+    const [sample,saveSample]=useEntryState(React,'graphAuditSample',null)
     const origin=cpiIdentity(context?.story)
-    const id=context ? context.id : sample
-    const event=cases.find(e=>e.id===id)
-    if (!event || (context && !origin)) return <p>该报道没有可核验的对应 CPI 案例。</p>
+    const chosen=cases.find(e=>e.id===(context ? context.id : sample))
+    const event=chosen || (!context && (cases.find(e=>e.id==='us22') || cases[0]))
+    if (!event || (context && !origin)) return <p>{context?'该报道没有可核验的对应 CPI 案例。':'暂无可核验的 CPI 历史案例。'}</p>
+    const id=event.id
     const switched=origin && origin.id!==id
+    function setSample(id) {
+      if (!cases.some(event=>event.id===id)) return
+      saveSample(id)
+    }
+    const graphAnchor=context ? undefined : 'cpi-audit:graph:'+id
+    const replayAnchor=context ? undefined : 'cpi-audit:replay:'+id
     return <div className="historical">
       <h3>CPI 历史核验</h3>
       <div aria-live="polite">
         {switched && <p>原报道：{releaseDescription(origin)}</p>}
+        {!context && sample && !chosen && <p>原选案例未收录，以下为可查阅的示例，可另选日期。</p>}
         <p>{switched?'已切换对照案例':origin?'本篇报道':'历史示例'}：{releaseDescription(event)}</p>
       </div>
       <div className="wrap">
         <CaseSelect graph event={event} change={context?next=>context.change({id:next}):setSample}/>
         {switched && <button className="textlink" onClick={()=>context.change({id:origin.id})}>回到本篇事件</button>}
-        <button className="primary" onClick={()=>go('graph','cpi:'+id)}>进入历史传导图 →</button>
-        <button className="textlink" onClick={()=>go('replay',id)}>在历史 K 线上验证 →</button>
+        <button className="primary" data-return={graphAnchor}
+          onClick={()=>go('graph','cpi:'+id,undefined,graphAnchor)}>进入历史传导图 →</button>
+        <button className="textlink" data-return={replayAnchor}
+          onClick={()=>go('replay',id,undefined,replayAnchor)}>在历史 K 线上验证 →</button>
       </div>
     </div>
   }
@@ -195,7 +193,17 @@ export function createReplay(api) {
   }
 
   function Case({event,graph,now,selection,update,go,calendar}) {
-    const [revealed,setRevealed]=React.useState(false)
+    // A fresh replay is blind. Only the deliberate detour to similar
+    // markets captures the disclosure, separately from any notes or picks.
+    const [revealed,setRevealed]=React.useState(()=>history.state?.shownCase===event.id)
+    function similar() {
+      saveVisit({shownCase:opened ? event.id : null})
+      go('replay','similar',undefined,'replay:'+event.id)
+    }
+    function toggle() {
+      if (history.state?.shownCase) saveVisit({shownCase:null})
+      setRevealed(!opened)
+    }
     const [signals,setSignals]=React.useState(()=>readNote('signals:'+event.id).split(',').filter(Boolean))
     const cpi=isCpiCase(event)
     const record=replay[event.id]
@@ -209,6 +217,7 @@ export function createReplay(api) {
     },[opened])
     const audit=opened && cpi && cpiAudit(event,record,minutes,now,lower)
     const topic=event.id==='tariff'?'oi':['hike26','dec26'].includes(event.id)?'hike':event.topic
+    const report=graph ? null : reportReturnOrigin(history.state?.tidalFrom)
     const graphId=id=>'cpi:'+id
     const change=id=>go(graph?'graph':'replay',graph?graphId(id):id)
     const next=()=>graph ? go('replay',event.id) : go('graph',cpi?graphId(event.id):topic)
@@ -217,12 +226,15 @@ export function createReplay(api) {
         <div className="row head">
           <h2>{graph ? '历史事件传导图' : '事件回放 · '+(event.id==='tariff' && !opened ? '关税消息与美股盘后观察' : event.title)}</h2>
           <CaseSelect graph={graph} event={event} change={change}/>
-          {!graph && <button className="textlink" onClick={()=>go('replay','similar')}>历史相似行情 ↗</button>}
+          {!graph && <button className="textlink" data-return={'replay:'+event.id}
+            onClick={similar}>历史相似行情 ↗</button>}
         </div>
         <div className="row">
           <span className="tag">{opened?'已揭晓':'当时已知'}</span>
           <b>{eventTime(event)} 北京时间</b>
-          <button className="textlink" onClick={()=>go('calendar',event.id)}>返回日历 ↗</button>
+          {report ? <a className="textlink contextReturn" href={report} onClick={event=>{
+            if (openAtTop(event) && backTo('report')) event.preventDefault()
+          }}>← 返回原日报引用</a> : <button className="textlink" onClick={()=>go('calendar',event.id)}>返回日历 ↗</button>}
         </div>
         <Prior event={event} now={now}/>
         {cpi && <div className="conditional">
@@ -250,7 +262,7 @@ export function createReplay(api) {
         <Notes {...{event,graph,opened,signals,setSignals}}/>
         <div className="wrap actions">
           <button ref={disclosure} className="primary" disabled={!(Date.parse(event.iso)<=now)} aria-expanded={opened}
-            onClick={()=>setRevealed(!opened)}>{opened?'隐藏后续行情':graph?'揭晓历史数据并逐项核验':'揭晓实际结果与行情'}</button>
+            onClick={toggle}>{opened?'隐藏后续行情':graph?'揭晓历史数据并逐项核验':'揭晓实际结果与行情'}</button>
           {(cpi || opened) && <button className="textlink" onClick={next}>
             {graph?'在历史 K 线上验证 →':opened?'核对失效条件 →':'查看历史传导图 →'}</button>}
           {graph && <button className="textlink" onClick={()=>go('graph',lower?'cool':'cpi')}>通用情景与反证 ↗</button>}
@@ -261,20 +273,20 @@ export function createReplay(api) {
     </div>
   }
 
-  const Similar=createSimilar({React})
+  const Similar=createSimilar({React,catalog,pickerTitle})
   function Replay(props) {
     if (props.focus==='similar') return <Similar {...props}/>
     const event=catalog.find(e=>e.id===props.focus) || catalog.find(e=>e.id==='cpi26')
-    return <Case {...props} key={event.id} event={event} graph={false}/>
+    return <Case {...props} key={visitIdentity()+':'+event.id} event={event} graph={false}/>
   }
 
   function Graph(props) {
     const {focus,go}=props
-    if (!focus.startsWith('cpi:')) return <Scenario {...props} key={focus} focus={focus||'cpi'}/>
+    if (!focus.startsWith('cpi:')) return <Scenario {...props} focus={focus||'cpi'}/>
     const event=cases.find(e=>e.id===focus.slice(4))
     if (!event) return <section className="panel">未收录该 CPI 案例。
       <button className="textlink" onClick={()=>go('calendar')}>返回日历</button></section>
-    return <Case {...props} key={event.id} event={event} graph/>
+    return <Case {...props} key={visitIdentity()+':'+event.id} event={event} graph/>
   }
   return {Replay,Graph,GraphAudit,CpiLesson,useStoryCase}
 }

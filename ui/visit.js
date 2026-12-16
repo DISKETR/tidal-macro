@@ -1,0 +1,309 @@
+// Public links describe the data. Only the current browser history entry
+// remembers transient controls, the exact invoking element and its position.
+// Do not capture form contents, replay notes or a history stack in the URL.
+const docId=globalThis.crypto?.randomUUID?.() || Date.now().toString(36)+Math.random().toString(36).slice(2)
+let sequence=0
+const entryId=()=>docId+':'+(++sequence)
+function storedEntry() {
+  const id=history.state?.tidalEntry
+  return typeof id==='string' && id.length ? id : null
+}
+let softEntry, observed, returning
+const dialogs=new Set()
+
+// Safari has no dependency on Navigation API. Each browser history entry
+// is marked once; changes to the URL or controls by replaceState keep it.
+export function visitIdentity() {
+  return storedEntry() || (softEntry?.hash===location.hash ? softEntry.id : null)
+}
+
+export function saveVisit(fields,url) {
+  const entry=visitIdentity() || entryId()
+  try {
+    history.replaceState({...history.state,...fields,tidalEntry:entry},'',url ?? location.href)
+    return true
+  } catch {
+    // Offline files can deny history writes. Do not share local fallbacks
+    // with a different visited entry.
+    return false
+  }
+}
+
+export function pushVisit(fields,url) {
+  try {
+    history.pushState({...fields,tidalEntry:entryId()},'',url)
+    return true
+  } catch {
+    location.hash=url
+    return false
+  }
+}
+
+export function observeVisitChanges(listener) {
+  dialogs.add(listener)
+  return ()=>dialogs.delete(listener)
+}
+
+// The router calls this once for an app transition and for native traversal.
+// Native popstate and its following hashchange both see the same stamped
+// entry. Close old dialogs before React tries to restore destination focus.
+export function syncVisit(cause) {
+  const hash=location.hash
+  if (!storedEntry() && (cause==='popstate' || softEntry?.hash!==hash)) {
+    softEntry={hash,id:entryId()}
+    saveVisit({})
+  }
+  const entry=visitIdentity()
+  const previous=observed
+  const moved=previous?.entry!==entry
+  const spot=history.state?.tidalSpot
+  const sameAddress=!!previous && moved && previous.hash===hash && cause==='popstate'
+  observed={hash,entry}
+  if (moved) {
+    if (returning) {
+      if (cause==='popstate' && (!returning.expected || returning.expected===entry)) returning.entry=entry
+      clearTimeout(returning.expiry)
+      returning=null
+    }
+    for (const dismiss of dialogs) dismiss(entry)
+    if ((sameAddress || (cause==='popstate' && (spot || history.state?.evidenceLink))) &&
+        !document.querySelector('dialog[open]')) {
+      // A reused DOM control still focuses the old visit. The actual new
+      // anchor has priority, otherwise leave a surviving topbar launcher.
+      const active=document.activeElement
+      if (spot || history.state?.evidenceLink || active?.closest?.('.viewport')) active?.blur?.()
+    }
+  }
+  return {hash,entry,spot,sameAddress}
+}
+
+// A shortcut pressed between an explicit Back and popstate is for its
+// destination. Bind that one open to the incoming entry rather than skipping
+// arbitrary native Back/Forward closes afterwards.
+export const dialogOrigin=()=>returning || {entry:visitIdentity()}
+
+export function backTo(page) {
+  const from=history.state?.tidalFrom
+  if (from?.page!==page || history.length<2) return false
+  if (returning) return true
+  const mark={entry:visitIdentity(),expected:from.entry}
+  returning=mark
+  // Session restoration can retain a return marker without its old entry.
+  mark.expiry=setTimeout(()=>{if(returning===mark) returning=null},2000)
+  history.back()
+  return true
+}
+
+export function reportReturnOrigin(from) {
+  // Search may also have started on the report page, but only a report
+  // citation carries its fixed edition. Never invent one for a direct share.
+  if (from?.page==='report' && from.trigger!=='global-search' && typeof from.origin==='string' &&
+      from.origin.startsWith('#report/')) return from.origin
+  return null
+}
+
+const trigger = key => Array.from(document.querySelectorAll('.viewport [data-return]'))
+  .find(el=>el.dataset.return===key)
+
+export function rememberVisit(page,key,url) {
+  const target=trigger(key)
+  if (!target) return
+  const top=target.getBoundingClientRect().top
+  const open=Array.from(document.querySelectorAll('details[open][data-panel]'),el=>el.dataset.panel)
+  const collection=page==='news' ? 'news' : key.startsWith('match:') ? 'matches' : undefined
+  // An origin has one latest trigger. Do not let an older evidence link
+  // compete with a newer chart/search/control return for the same entry.
+  if (!saveVisit({tidalSpot:{key,top,open,collection},evidenceLink:null,evidenceTop:null},url)) return
+  return {page,entry:visitIdentity(),caseId:key.startsWith('replay:') ? key.slice(7) : undefined}
+}
+
+// An asynchronous restore belongs to the current visit only. A real
+// interaction, or focus moving into another control, makes it the user's turn.
+const interactions=['keydown','pointerdown','focusin','wheel']
+export function watchRestore(root) {
+  const state={target:null,interacted:false}
+  const cancel=event=>{
+    if (event.type!=='focusin' || (event.target!==state.target && event.target!==root.body))
+      state.interacted=true
+  }
+  for (const type of interactions) root.addEventListener(type,cancel,{capture:true,passive:true})
+  state.stop=()=>{
+    state.interacted=true
+    for (const type of interactions) root.removeEventListener(type,cancel,true)
+  }
+  return state
+}
+
+export function mayRestore(state,target,root=document) {
+  if (!state || state.interacted || root.querySelector('dialog[open]')) return false
+  const active=root.activeElement
+  if (active && active!==root.body && active!==target && active!==state.target) {
+    state.interacted=true
+    return false
+  }
+  return true
+}
+
+export function useRestoreGuard(React,key) {
+  const reference=React.useRef(null)
+  React.useLayoutEffect(()=>{
+    if (!key) return
+    const state=watchRestore(document)
+    reference.current=state
+    return ()=>{state.stop();reference.current=null}
+  },[key])
+  return reference
+}
+
+// Anchor to a stable instance, not just the original pixel offset. Quotes,
+// feeds and case lists may have moved between visits or changed on reload.
+export function focusTrigger(target,top,guard) {
+  if (guard && !mayRestore(guard,target)) return false
+  if (guard) guard.target=target
+  const position=()=>{
+    const box=target.getBoundingClientRect()
+    const header=document.querySelector('header.top')?.getBoundingClientRect().bottom ?? 0
+    if (Number.isFinite(top) && top>=header+6 && top+box.height<=innerHeight-6)
+      window.scrollBy({top:box.top-top,behavior:'instant'})
+    const b=target.getBoundingClientRect()
+    if (b.top<header+6 || b.bottom>innerHeight-6 ||
+        !target.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)))
+      target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+  }
+  target.focus({preventScroll:true})
+  if (document.activeElement!==target) return false
+  position()
+  // Some browsers finish their native scroll restoration after popstate.
+  requestAnimationFrame(()=>{
+    if (target===document.activeElement && !guard?.interacted) position()
+  })
+  return true
+}
+
+function openPanels(root,open) {
+  if (!Array.isArray(open)) return
+  const saved=new Set(open)
+  for (const row of root.querySelectorAll('details[data-panel]'))
+    row.open=saved.has(row.dataset.panel)
+}
+
+export function restoreVisit(spot,guard) {
+  if (!spot || spot.collection) return
+  const target=trigger(spot.key)
+  if (!target || !mayRestore(guard,target)) return
+  openPanels(document,spot.open)
+  return focusTrigger(target,spot.top,guard)
+}
+
+export function collectionOutcome(spot,scope,visible,all,pending) {
+  if (!scope || spot?.collection!==scope) return null
+  if (pending) return {status:'pending'}
+  const index=visible.indexOf(spot.key)
+  return index>=0 ? {status:'visible',index}
+    : {status:all?.includes(spot.key) ? 'filtered' : 'missing'}
+}
+
+// Do not relabel the nearest meeting as a date the reader selected before
+// a new snapshot arrived. Keep that date available to recover by identity.
+export function resolveMeeting(watch,selected) {
+  const meetings=Array.isArray(watch?.meetings) ? watch.meetings.filter(row=>typeof row?.meeting==='string') : []
+  const id=selected || meetings[0]?.meeting || watch?.meeting || ''
+  const record=meetings.find(row=>row.meeting===id) || (!selected && watch?.meeting===id ? watch : null)
+  return {id,meetings,record,missing:!!selected && !record}
+}
+
+export function newsSourceChoices(stories,selected) {
+  // A trimmed feed can remove the only item (and option) for this source.
+  // Keep the existing filter visible until the user chooses another one.
+  return [...new Set(['全部来源',...stories.map(item=>item.source),selected])]
+}
+
+const notices={
+  news:{
+    missing:'刚查看的消息已不在当前快照中。已保留原筛选，可调整条件查看其他消息。',
+    filtered:'刚查看的消息已不符合当前筛选。已保留原筛选，可调整条件重新查找。',
+  },
+  matches:{missing:'刚查看的案例未出现在当前匹配结果中。已保留原观测日和模式。'},
+}
+
+// News and analogs can change after Back, including during the first sync.
+// Reconcile by stable record ID on each data commit, never by an old row index.
+export function useCollectionReturn(React,scope,visible,all,pending) {
+  const root=React.useRef(null)
+  const spot=history.state?.tidalSpot
+  const outcome=collectionOutcome(spot,scope,visible,all,pending)
+  const key=outcome ? spot.key : null
+  const message=notices[scope]?.[outcome?.status]
+  const messageId=scope+'-return-status'
+  const restoration=useRestoreGuard(React,key ? visitIdentity()+' '+key : null)
+
+  React.useLayoutEffect(()=>{
+    const state=restoration.current
+    if (!outcome || outcome.status==='pending' || !root.current) return
+    const found=outcome.status==='visible'
+    const target=found
+      ? Array.from(root.current.querySelectorAll('[data-return]')).find(el=>el.dataset.return===key)
+      : root.current.querySelector('[data-return-heading]')
+    if (!target || !mayRestore(state,target)) return
+    if (document.activeElement===target && target===state.target && outcome.index===state.index) return
+    if (found) openPanels(root.current,spot.open)
+    if (focusTrigger(target,found?spot.top:undefined,state)) state.index=outcome.index
+  })
+
+  return {
+    ref:root,
+    heading:{tabIndex:-1,'data-return-heading':'','aria-describedby':message?messageId:undefined},
+    message,
+    messageId,
+  }
+}
+
+function useVisitValue(React,read,write,fallback) {
+  const entry=visitIdentity()
+  const [local,setLocal]=React.useState(null)
+  const value=local?.unsaved && local.entry===entry ? local.value : read() ?? fallback
+  return [value,next=>{
+    if (entry!==visitIdentity()) return
+    // Read the history entry on every render. React state is a fallback
+    // when a local file blocks the write and prompts the immediate repaint.
+    setLocal({entry,value:next,unsaved:!write(next)})
+  }]
+}
+
+export function useEntryField(React,key,fallback) {
+  return useVisitValue(React,()=>history.state?.[key],next=>saveVisit({[key]:next}),fallback)
+}
+
+export function useEntryState(React,key,fallback) {
+  return useVisitValue(React,()=>history.state?.tidalView?.[key],next=>
+    saveVisit({tidalSpot:null,tidalView:{...history.state?.tidalView,[key]:next}}),fallback)
+}
+
+export function createVisitControls(React) {
+  function useValue(key,fallback) {
+    return useEntryState(React,key,fallback)
+  }
+
+  // Standalone scenarios have copyable links. Home, story and metric graphs
+  // instead belong to their parent entry. Repeated metric ids are not node ids.
+  function useScenario(start,selection,update,lookup) {
+    const [saved,save]=useValue('scenario',null)
+    const local=saved?.start===start ? saved : {}
+    const choice=selection || local
+    const topic=selection ? start : local.topic || start
+    const reverse=!!choice.reverse
+    const count=reverse ? 4 : lookup(topic).steps.length
+    const node=Number.isInteger(choice.node) && choice.node>=0 && choice.node<count ? choice.node : 0
+    function choose(scene,index=0,rev=false) {
+      if (selection) update({scene,node:index,reverse:rev})
+      else save({start,topic:scene,node:index,reverse:rev})
+    }
+    return [topic,node,reverse,choose]
+  }
+
+  function useNewsReturn(visible,all,pending,compact) {
+    return useCollectionReturn(React,compact?null:'news',visible.map(item=>item.url),all.map(item=>item.url),pending)
+  }
+
+  return {useValue,useScenario,useNewsReturn,newsSourceChoices,resolveMeeting,returnNews:go=>backTo('news') || go('news')}
+}

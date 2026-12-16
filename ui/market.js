@@ -1,5 +1,63 @@
 export const stocks={mu:'MU',sndk:'SNDK',soxx:'SOXX',qqq:'QQQ',nvda:'NVDA',tech:'XLK',mstr:'MSTR',ibit:'IBIT'}
 
+// Stable identities published by feeds/market.py (sources, outputs and
+// derived series), not the subset that happened to arrive in one batch.
+// Register new feed outputs here for links that must work even before their
+// first arrival. tests/navigation.test.mjs checks both published inventories.
+// Names are presentation only: no unit, source, observation or value is inferred.
+const publishedNames=Object.freeze({
+  // Cash, funding and money supply.
+  globalm2:'全球 M2 估算', walcl:'美联储总资产', tga:'财政部一般账户 TGA',
+  m2:'美国 M2（季调）', rrp:'隔夜逆回购 ON RRP', fed:'联邦基金利率目标上限',
+  fedlow:'联邦基金利率目标下限', effr:'有效联邦基金利率', zqg27:'2027 年 2 月联邦基金期货',
+  liquidity:'美联储净流动性估算',
+  // Digital asset spot, derivatives, flows and network.
+  btc:'比特币', eth:'以太坊', fear:'恐惧与贪婪指数',
+  stable:'美元稳定币流通量', etf:'美国现货 BTC ETF 净流量', ibitFlow:'IBIT 净流量',
+  fbtcFlow:'FBTC 净流量', mstrbtc:'Strategy 持币', dvol:'BTC 隐含波动率 DVOL',
+  oi:'BTC 合约持仓量', lsr:'BTC 多空账户比', funding:'BTC 永续资金费率',
+  liquidations:'BTC 24h 爆仓', longliq:'BTC 多头爆仓', shortliq:'BTC 空头爆仓',
+  spotvol:'BTC 24h 现货成交额', futurevol:'BTC 24h 合约成交额', totaloi:'BTC 跨所持仓量',
+  mvrv:'BTC MVRV', addresses:'BTC 活跃地址', btcSupply:'比特币供应量',
+  exchange:'交易所 BTC 余额', issuance:'新发行 BTC', transactions:'链上交易笔数',
+  fees:'链上手续费', inflow:'交易所流入', outflow:'交易所流出',
+  netflow:'交易所净流入',
+  // Scheduled official economic releases.
+  cpi:'CPI 同比', corecpi:'核心 CPI 同比', ppi:'最终需求 PPI 同比',
+  unemployment:'美国失业率', jobs:'非农新增就业', jolts:'职位空缺',
+  // Traditional daily market prices and official yields.
+  nasdaq:'纳斯达克综合', spx:'标普 500', dow:'道琼斯工业',
+  vix:'VIX', usd:'美元指数 DXY', usdjpy:'美元兑日元',
+  usdcny:'美元兑人民币', gold:'黄金期货', silver:'白银期货',
+  oil:'WTI 原油期货', brent:'布伦特期货', copper:'铜期货',
+  us2y:'美国2年期国债收益率', us10y:'美国10年期国债收益率', real:'美国10年期实际收益率',
+  curve:'美债 10Y − 2Y 利差',
+})
+
+export function marketSeriesName(id) {
+  if (Object.hasOwn(stocks,id)) return stocks[id]
+  return Object.hasOwn(publishedNames,id) ? publishedNames[id] : ''
+}
+
+export function isKnownMarketSeries(id,series,observed) {
+  if (typeof id!=='string' || !/^[a-z][A-Za-z0-9_-]{0,47}$/.test(id) ||
+      id==='prototype' || Object.hasOwn(Object.prototype,id)) return false
+  if (marketSeriesName(id) || observed?.has(id)) return true
+  // A newer publisher may send a real, not-yet-registered series. Its own
+  // labeled observations can establish its identity for this running document.
+  const item=series && Object.hasOwn(series,id) && series[id]
+  const row=Array.isArray(item?.points) && item.points.at(-1)
+  return !!(typeof item?.name==='string' && item.name.trim() &&
+    typeof item.frequency==='string' && item.frequency.trim() &&
+    typeof item.source==='string' && item.source.trim() && Array.isArray(row) &&
+    typeof row[0]==='string' && /^\d{4}-\d{2}-\d{2}$/.test(row[0]) && Number.isFinite(row[1]))
+}
+
+export function rememberMarketSeries(known,series) {
+  for (const id of Object.keys(series))
+    if (!marketSeriesName(id) && isKnownMarketSeries(id,series)) known.add(id)
+}
+
 // Cache identifiers in feeds/market.py do not always match series IDs.
 // A failed request can still return parsed raw data without series.cached.
 const outputs = {

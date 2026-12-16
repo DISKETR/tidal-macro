@@ -1,3 +1,4 @@
+import {backTo} from './visit.js'
 import {fmt,signed,palette} from '../lib/research.ts'
 import {bj} from '../lib/events.ts'
 import {createObservationView} from './observationView.jsx'
@@ -66,13 +67,16 @@ export function createSectors({React,Chart}) {
   }
 
   return function Sectors({m,now,selection,update,go,syncMarket}) {
-    const {group,basis,sessions,days,through}=selection
-    const result=React.useMemo(()=>sectorComparison(m,now,selection),[m,now,group,basis,sessions,days,through])
+    const {group,basis,sessions,through}=selection
+    const days=selection.sectorDays ?? selection.days
+    const result=React.useMemo(()=>sectorComparison(m,now,{...selection,days}),[m,now,group,basis,sessions,days,through])
     const {fixed,issue,dates,rows,event,baseline}=result
     return <section className="panel sectors">
       <div className="row head">
         <h2>美股行业对照</h2>
-        <button className="textlink" onClick={()=>go('cross')}>返回多资产联动 ↗</button>
+        <button className="textlink" onClick={()=>backTo('cross') || go('cross')}>返回多资产联动 ↗</button>
+        {!fixed && days!==selection.days && <button className="textlink" onClick={()=>go('cross','',{days})}>
+          以本区间（{ranges.get(days)}）打开联动 ↗</button>}
       </div>
       <div className="sectorGroups">
         {Object.entries(industryGroups).map(([key,item])=>
@@ -89,7 +93,7 @@ export function createSectors({React,Chart}) {
         <div className="seg">
           {fixed ? horizons.map(n=><button key={n} aria-pressed={sessions===n} onClick={()=>update({sessions:n})}>
             {n===1?'公布日':'第 '+n+' 日'}</button>) :
-            [...ranges].map(([n,label])=><button key={n} aria-pressed={n===days} onClick={()=>update({days:n})}>{label}</button>)}
+            [...ranges].map(([n,label])=><button key={n} aria-pressed={n===days} onClick={()=>update({sectorDays:n})}>{label}</button>)}
         </div>
       </div>
       {through && <div className="wrap">联动截止日 {through}

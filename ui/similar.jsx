@@ -1,3 +1,5 @@
+import {bj} from '../lib/events.ts'
+import {backTo,useCollectionReturn} from './visit.js'
 import {fmt,signed} from '../lib/research.ts'
 import {analogs,factors,horizons} from './analogs.js'
 import {day,utcDate,validDay,previousWeekday,bjTime} from './freshness.js'
@@ -7,7 +9,7 @@ const reading=(value,i)=>factors[i].points ? fmt(value)+' 点' : i===2 ? fmt(val
 const difference=g=>signed(g.delta,2,factors[g.i].points?' 点':' 个百分点')
 const tint=x=>x===0 ? '' : x>0 ? 'pos' : 'neg'
 
-export function createSimilar({React}) {
+export function createSimilar({React,catalog,pickerTitle}) {
   function Method({result,btcOnly,relative}) {
     const {target,inputs}=result
     return <details className="matchMethod">
@@ -99,7 +101,8 @@ export function createSimilar({React}) {
     const close=ordered[0],far=ordered.at(-1)
     const assets=btcOnly ? ['btc'] : ['btc','nasdaq','vix']
     if (relative) assets.push('eth','spx')
-    return <details className="matchRow" data-date={row.date}>
+    const key='match:'+target.date+':'+row.date
+    return <details className="matchRow" data-date={row.date} data-panel={key}>
       <summary>
         <span className="matchStamp"><small>{String(rank).padStart(2,'0')}</small> <b>{row.date}</b>
           <em>相似度 {fmt(row.score,1)} 分</em></span>
@@ -133,23 +136,29 @@ export function createSimilar({React}) {
             <>{v.date} 收盘 {fmt(v.price)} · 收益 {signed(v.change)} · 最大回撤 {fmt(v.drawdown)}%</>
             : '缺少完整的每日收盘路径，本窗不计入统计。'}</p>
         })}
-        <button className="textlink" onClick={()=>go('cross','',{assets,through:row.date,days:30,hidden:[],lag:0})}>
+        <button className="textlink" data-return={key}
+          onClick={()=>go('cross','',{assets,through:row.date,days:30,hidden:[],lag:0},key)}>
           查看截至当日的 30 天{btcOnly?'行情':'联动'} ↗</button>
       </div>
     </details>
   }
 
-  return function Similar({m,now,selection,go,update}) {
+  return function Similar({m,now,selection,go,update,loading}) {
     const {btcOnly=false,relative=false,matchDate}=selection
     const result=React.useMemo(()=>analogs(m,now,{btcOnly,relative,matchDate}),[m,now,btcOnly,relative,matchDate])
     const {first,available,target,issue,rows,distributions,eligible,compared,qualified}=result
     const date=matchDate ?? target?.date
-    return <div className="matches">
+    const from=catalog.find(e=>e.id===history.state?.tidalFrom?.caseId)
+    const anchors=rows.map(row=>'match:'+target.date+':'+row.date)
+    const landing=useCollectionReturn(React,'matches',anchors,null,loading)
+    return <div className="matches" ref={landing.ref}>
       <section className="panel matchQuery">
         <div className="row head">
-          <h2>历史相似行情</h2>
-          <button className="textlink" onClick={()=>go('replay')}>返回事件回放 ↗</button>
+          <h2 {...landing.heading}>历史相似行情</h2>
+          <button className="textlink" onClick={()=>from && backTo('replay') || go('replay')}>
+            返回事件回放{from && ' · '+bj(from.iso).slice(0,10)+' '+pickerTitle(from)} ↗</button>
         </div>
+        {landing.message && <p id={landing.messageId} className="returnStatus" role="status">{landing.message}</p>}
         <div className="wrap matchFilters">
           <div className="seg">
             <button aria-pressed={!btcOnly && !relative} onClick={()=>update({btcOnly:false,relative:false})}>BTC 与美股</button>

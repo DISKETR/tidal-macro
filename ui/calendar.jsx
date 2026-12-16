@@ -6,11 +6,8 @@ import {rememberLink} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {calendarValues} from './state.js'
 import {createPractice} from './practice.jsx'
+import {saveVisit,useEntryField,visitIdentity} from './visit.js'
 
-function saveEntry(view) {
-  try { history.replaceState({...history.state,calendarView:view},'') }
-  catch { /* Local-file tabs can deny history writes. State still works in this view. */ }
-}
 
 export function createCalendar(api) {
   const {React,events,replay,Countdown,CalendarIcon}=api
@@ -34,8 +31,9 @@ export function createCalendar(api) {
   function Calendar({now,go,calendar,compact,focus=''}) {
     const items=[...events,...calendar].filter(e=>Number.isFinite(Date.parse(e.iso)))
     const target=!compact && focus && items.find(e=>e.id===focus)
-    const entry=history.state?.calendarView
-    const [view,setView]=React.useState(()=>!compact && entry?.focus===focus ? entry : {focus})
+    const entry=visitIdentity()
+    const [stored,save]=useEntryField(React,'calendarView',null)
+    const view=!compact && stored?.focus===focus ? stored : {focus}
     const {minScore=0,disclosed='',closed=false}=view
     const targetFuture=target ? Date.parse(target.iso)>now : true
     const future=view.future ?? targetFuture
@@ -43,12 +41,11 @@ export function createCalendar(api) {
       .sort((a,b)=>scheduleOrder(a,b,future))
     const filtered=target && !rows.includes(target)
     const current=React.useRef(null)
-    const pending=React.useRef(!compact && !!focus)
-    const update=patch=>{
-      const next={...view,...patch}
-      saveEntry(next)
-      setView(next)
-    }
+    const pending=React.useRef(false)
+    const update=patch=>save({...view,...patch})
+    React.useLayoutEffect(()=>{
+      pending.current=!compact && !!focus
+    },[entry,focus,compact])
     // Run once per route (including a late-arriving schedule), or on an
     // explicit request. A clock tick or sync must not steal the user's focus.
     React.useLayoutEffect(()=>{
@@ -57,7 +54,7 @@ export function createCalendar(api) {
       pending.current=false
       heading.focus({preventScroll:true})
       heading.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
-    },[focus,!!target,filtered])
+    },[entry,focus,!!target,filtered])
     return <>
       <section className="panel agenda" onFocus={e=>revealFocus(e.target)}>
         <div className="head row">
@@ -88,13 +85,14 @@ export function createCalendar(api) {
           const selected=target===event
           const expanded=selected && !hasReplay && !closed
           function open(trigger) {
+            if (entry!==visitIdentity()) return
             if (hasReplay) return go('replay',event.id)
             if (selected) return update({closed:!closed})
             if (compact) rememberLink(trigger)
             go('calendar',event.id)
             // Carry an existing list filter to this new history entry, but
             // never carry over revealed CPI results from a different row.
-            if (!compact) saveEntry({focus:event.id,minScore})
+            if (!compact) saveVisit({calendarView:{focus:event.id,minScore}})
           }
           const official=calendarSource(event,now,hasReplay)
           const {forecast,result,delta}=calendarValues(event,now)

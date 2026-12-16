@@ -1,5 +1,5 @@
 import {change, names, tickers} from '../lib/research.ts'
-import {cachedAt, stocks} from './market.js'
+import {cachedAt,marketSeriesName,stocks} from './market.js'
 import {stamp} from './closed.js'
 import {day, freshness, validDay, dayTime, weekday, cashSession, utcDate, newYork, closeMinutes, confirmedClose, flowIssue} from './freshness.js'
 
@@ -122,7 +122,7 @@ export function observation(key,s,now) {
   return {key,date,period:status.period,from,label,issue,reason,cached,previous,expired,
     provisional,dateOnly,missing,unverified,usable,points:usableRows,delta,
     asOf:s?.asOf,retrievedAt:s?.retrievedAt,snapshotAt:s?.snapshotAt,
-    failedYears:s?.failedYears, name:stocks[key] || tickers[key] || names[key] || s?.name || key}
+    failedYears:s?.failedYears, name:stocks[key] || tickers[key] || names[key] || s?.name || marketSeriesName(key) || key}
 }
 
 // Use the exact same filtered inputs for plotting and pair calculations.

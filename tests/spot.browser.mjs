@@ -122,6 +122,8 @@ export async function checkSpot(browser,base,clock,root) {
       refresh=true
       const request=page.waitForRequest(req=>req.url()===tickerUrl(btc))
       await page.clock.setFixedTime(new Date(clock+16000))
+      // Fixed wall time alone does not advance the running elapsed clock.
+      await page.clock.fastForward(16000)
       try {
         await request
         await page.keyboard.press('Tab')

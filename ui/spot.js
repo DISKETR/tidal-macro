@@ -1,6 +1,9 @@
 // The public ticker is independent of the USD daily feed and its snapshot.
 export const pairs=['BTC-USDT','ETH-USDT']
 const period=15000
+// Keep per-document request spacing independent of changes to calendar time.
+const elapsed=()=>performance.now()
+export const tickDue=state=>elapsed()>=state.next
 export const tickerUrl=id=>'https://www.okx.com/api/v5/market/ticker?instId='+id
 export const spotUrl=id=>'https://www.okx.com/trade-spot/'+id.toLowerCase()
 
@@ -49,7 +52,7 @@ export function tickStatus({quote,error,waiting},now) {
 }
 
 export async function refreshTick(id,state,controller) {
-  state.next=Date.now()+period
+  state.next=elapsed()+period
   const timer=setTimeout(()=>controller.abort('timeout'),7000)
   const {signal}=controller
   state.attempt=controller
@@ -70,7 +73,14 @@ export async function refreshTick(id,state,controller) {
       throw Error()
     }
     failure='未收到有效的同币对现货报价'
-    const quote=readTick(id,await response.json(),Date.now(),state.quote)
+    const body=await response.json()
+    // The public REST limit can be returned inside an HTTP 200 response.
+    if (response.status===200 && body && typeof body==='object' && !Array.isArray(body) &&
+        Object.hasOwn(body,'code') && body.code==='50011') {
+      failure='请求受限（OKX 50011）'
+      throw Error()
+    }
+    const quote=readTick(id,body,Date.now(),state.quote)
     if (!current()) return
     if (!quote || signal.aborted) throw Error()
     Object.assign(state,{quote,failures:0,error:''})
@@ -79,7 +89,7 @@ export async function refreshTick(id,state,controller) {
     if (!current() || (signal.aborted && signal.reason!=='timeout')) return
     state.error=signal.aborted ? '请求超时' : failure
     state.failures=Math.min(state.failures+1,4)
-    state.next=Date.now()+period*2**state.failures
+    state.next=elapsed()+period*2**state.failures
   } finally {
     signal.removeEventListener('abort',cancelled)
     if (current()) delete state.attempt

@@ -1,5 +1,5 @@
 import {bj} from '../lib/events.ts'
-import {pairs,refreshTick,spotUrl,tickerUrl,tickStatus} from './spot.js'
+import {pairs,refreshTick,spotUrl,tickerUrl,tickDue,tickStatus} from './spot.js'
 
 const spotReturn=id=>'spot:'+id
 
@@ -69,7 +69,7 @@ export function createLiveSpot({React,Modal}) {
         }
         redraw()
         for (const id of pairs) {
-          if (Date.now()<ticks[id].next || pending.has(id)) continue
+          if (pending.has(id) || !tickDue(ticks[id])) continue
           const controller=new AbortController()
           pending.set(id,controller)
           refreshTick(id,ticks[id],controller).finally(()=>{

@@ -210,7 +210,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       ref={root} tabIndex={-1} role="region" aria-label="行情与今日研判">
       {loading ? <HomeLoading/> : <small className="deskStamp">快照采集 · {asOf} 北京时间</small>}
       <div className="marketStrip">
-        <div className="spotGroup"><LiveSpot/></div>
+        <div className="spotGroup"><LiveSpot go={go}/></div>
         {!loading && <div className="facts" role="group" aria-label="日线观测与日终净额">
           {keys.map(id=><Fact key={id} id={id} s={m[id]} record={pins.get(id)} selection={selection} now={now}/>)}
         </div>}

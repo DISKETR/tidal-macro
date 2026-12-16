@@ -1,6 +1,7 @@
 import {createVisitControls,backTo} from './visit.js'
 import {createEvidence} from './evidenceView.jsx'
 import {createReport} from './report.jsx'
+import {createReader,createSnapshotRefresh} from './refresh.js'
 import {reviewStory} from '../lib/news.js'
 import {headlineTerms} from '../lib/headlines.js'
 import {revealFocus} from './focus.js'
@@ -38,7 +39,7 @@ export function createViews(api) {
     function beginSync() {
       const id=generation.current
       const signal=initial.current?.signal
-      return {signal,active:()=>id===generation.current && !signal?.aborted}
+      return {signal,generation:id,active:()=>id===generation.current && !signal?.aborted}
     }
     const setLocal=React.useCallback(failed=>{
       // One initial deadline, even if a manual sync overlaps startup. Only
@@ -124,7 +125,9 @@ export function createViews(api) {
   const Home=createHome({...api,Comparison,Calendar})
   const Navigation=createNavigation({...api,Modal})
   const evidence=createEvidence(api)
-  const Report=createReport(api,evidence)
+  const readStore=createReader()
+  const useSnapshotRefresh=createSnapshotRefresh(React,readStore)
+  const Report=createReport({...api,readStore},evidence)
 
   // The embedded snapshot may be days old. Check its age on the first
   // render, including when offline, before effects or a refresh can run.
@@ -168,6 +171,6 @@ export function createViews(api) {
   }
 
   return {Search, Navigation, Home, ReturnLink, ...createVisitControls(React), useMarketSeries, useRoute, Comparison, Calendar, Headline, StoryMarket, StoryRelease, storyRelease,
-    ...sources,
+    ...sources,useSnapshotRefresh,
     ...createStudy(React),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

@@ -2,12 +2,12 @@ import {archivedDays} from '../lib/reportArchive.js'
 import {reportReference,sourceCategory} from '../lib/sourceRecords.js'
 import {createEditions} from './reportEditions.jsx'
 import {downloadReport} from './reportMarkdown.js'
+import {createRateNotice,createReportViewState,readPublishedReport} from './refresh.js'
 import {reportText} from './reportText.js'
 import {bj} from '../lib/events.ts'
 import {fmt} from '../lib/research.ts'
 import {bjTime,validDay} from './freshness.js'
-import {stamp} from './closed.js'
-import {archiveFailure,decodeReportRelease,hasPin,evidenceHref,linkedMetric,linkedRelease,readReportArchive,reportLinks,reportRelease,selectArchive,sourceUrl,validMetric} from './evidence.js'
+import {archiveFailure,hasPin,evidenceHref,linkedMetric,linkedRelease,readReportArchive,reportLinks,selectArchive,sourceUrl,validMetric} from './evidence.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {visitIdentity} from './visit.js'
@@ -38,14 +38,14 @@ function chartAvailable(report) {
 }
 
 export function createReport(api,{Evidence,ArchiveEvidence}) {
-  const {React,events,replay,reportUrl,reportVersionUrl,embeddedReports,ReportChart,
+  const {React,events,replay,reportUrl,reportVersionUrl,readStore,embeddedReports,ReportChart,
     ReportIcon,CalendarIcon,DownIcon,DownloadIcon}=api
   const Editions=createEditions(React)
-  let lastArchive
-
+  const RateNotice=createRateNotice(React,readStore)
+  const memory=createReportViewState(()=>archivedDays(embeddedReports))
   function useReports() {
     const online=/^https?:$/.test(location.protocol)
-    const [state,set]=React.useState(()=>online ? lastArchive || {loading:true,reports:[]} :
+    const [state,set]=React.useState(()=>online ? memory.view() :
       {reports:archivedDays(embeddedReports),notice:'本地内嵌存档'})
     React.useEffect(()=>{
       if (!online) return
@@ -55,37 +55,39 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
         busy=true
         controller=new AbortController()
         const timer=setTimeout(()=>controller.abort(),12000)
-        let received=false
         try {
-          const options={cache:'no-store',redirect:'error',signal:controller.signal}
-          let release
-          if (reportVersionUrl) {
-            const marker=await fetch(reportVersionUrl,options)
-            if (!marker.ok) throw Error()
-            received=true
-            release=reportRelease(await marker.json(),marker.headers.get('Date'))
-            if (!active) return
-            if (controller.signal.aborted) throw Error()
-            received=false
-          }
-          const response=await fetch(reportUrl,options)
-          if (!response.ok) throw Error()
-          received=true
-          const {data,built}=await decodeReportRelease(await response.arrayBuffer(),release)
+          const {archive,release}=await readPublishedReport({read:readStore,url:reportUrl,versionUrl:reportVersionUrl,
+            signal:controller.signal,active:()=>active,previousRelease:memory.archive?.release,
+            validate:(data,built)=>readReportArchive(data,memory.archive,{built})})
+          if (!active || controller.signal.aborted) return
+          const notice=reportVersionUrl && !release?'旧版发布尚无可核验的日报文件凭据。':
+            memory.failed && !archive.retained?'在线存档已恢复，已核验本次发布。':''
+          memory.accept({...archive,release,received:new Date().toISOString()},notice)
+          set(memory.view())
+        } catch(error) {
           if (!active) return
-          if (controller.signal.aborted) throw Error()
-          lastArchive=readReportArchive(data,lastArchive,{built})
-          set(lastArchive)
-        } catch {
-          const invalid=received && !controller.signal.aborted
-          if (active) set(lastArchive
-            ? {...lastArchive,notice:invalid?'在线存档校验失败，保留上次读取的存档':'在线存档刷新失败，保留上次读取的存档'}
-            : {reports:archivedDays(embeddedReports),notice:invalid?'在线存档校验失败，仅显示内嵌存档':'在线存档读取失败，仅显示内嵌存档'})
+          const prior=memory.archive
+          const reason=error?.missingReceipt?'尚未取得可核验的日报发布凭据。':
+            !controller.signal.aborted && error?.inconsistent?'在线存档校验失败，':
+            prior?'在线存档刷新失败，':'在线存档读取失败，'
+          const recovery=prior?'保留上次读取的存档。上次读取：'+bjTime(prior.received)+' 北京时间。':
+            '仅显示内嵌存档'
+          const message=error?.retryAt?'在线存档刷新失败，':reason
+          const text=message+recovery
+          const notice=error?.retryAt ? {retryAt:error.retryAt,text}:text
+          memory.reject(notice)
+          set(memory.view())
         } finally { clearTimeout(timer); busy=false }
       }
       refresh()
       const interval=setInterval(refresh,300000)
-      return ()=>{active=false;controller?.abort();clearInterval(interval)}
+      window.addEventListener('tidal:read-report',refresh)
+      return ()=>{
+        active=false
+        controller?.abort()
+        clearInterval(interval)
+        window.removeEventListener('tidal:read-report',refresh)
+      }
     },[online])
     return state
   }
@@ -219,7 +221,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
       </div>
       {retained && <p className="rp-notice" role="status">本轮未能生成新日报，沿用已核验的存档。
         最近签发：{bjTime(reports[0]?.created)} 北京时间。其他行情可能已更新。</p>}
-      {notice && <p className="rp-notice" role="status">{notice}</p>}
+      {notice && <p className="rp-notice" role="status"><RateNotice {...{notice}}/></p>}
       {issue && !metric && <Editions latest={reports.find(r=>r.day===raw.day)} pinned={pinned}
         {...{raw,issue,day,go,selection,revisions,recovered}}/>}
       {!!corrections?.length && !metric && <p className="rp-notice">

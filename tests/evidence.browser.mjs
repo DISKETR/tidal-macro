@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
 import {bjTime} from '../ui/freshness.js'
 import {change,signed,last} from '../lib/research.ts'
+import {storeFixture} from './storeFixture.mjs'
 
 // Measure the native focus destination. Playwright's actionability/scroll
 // helpers must not move a hidden target into view before this check.
@@ -19,13 +19,28 @@ async function focused(control) {
   assert(result.active && result.visible && result.hit && result.overflow<=0,control+' '+JSON.stringify(result))
 }
 
-export async function checkEvidence(browser,base,market,reports,clock) {
+export async function checkEvidence(browser,base,market,reports,clock,publication) {
   const page=await browser.newPage({viewport:{width:320,height:280},isMobile:true,hasTouch:true,
     timezoneId:browser.browserType().name()==='webkit'?'Asia/Tokyo':'America/New_York'})
   page.setDefaultTimeout(8000)
   const errors=[]
   page.on('pageerror',err=>errors.push(err.message))
   let editions=reports,current=market
+  if (!publication) {
+    const entries=await Promise.all(['market','news','calendar','report','version'].map(async key=>{
+      const response=await fetch(new URL('store/'+key+'.json',base))
+      assert(response.ok,key)
+      return [key,Buffer.from(await response.arrayBuffer())]
+    }))
+    const raw=Object.fromEntries(entries)
+    publication={raw,meta:JSON.parse(raw.version)}
+  }
+  const fixture=storeFixture(publication)
+  const publishEditions=next=>{
+    editions=next
+    if (next) fixture.set('report',{reports:next})
+  }
+  publishEditions(editions)
   const seed=reports.at(-1), latest=reports[0]
   const archive=page.getByLabel('历史日报')
   const detail=page.locator('.evidence')
@@ -37,33 +52,14 @@ export async function checkEvidence(browser,base,market,reports,clock) {
     await focused(heading)
   }
   try {
-    const bytes=async name=>{
-      const response=await fetch(new URL('store/'+name+'.json',base))
-      assert(response.ok,name)
-      return Buffer.from(await response.arrayBuffer())
-    }
-    const [originalMarket,news,calendar,versionBytes]=await Promise.all(['market','news','calendar','version'].map(bytes))
-    const marker=JSON.parse(versionBytes)
-    const sha=raw=>createHash('sha256').update(raw).digest('hex')
-    const json=value=>Buffer.from(JSON.stringify(value))
-    const response=(route,body)=>route.fulfill({contentType:'application/json; charset=utf-8',body})
-    const mockArchive=async(target,replaceMarket)=>{
-      await target.route('**/store/report.json',route=>editions?response(route,json({reports:editions})):route.abort())
-      if (replaceMarket) await target.route('**/store/market.json',route=>response(route,json(current)))
-      await target.route('**/store/version.json',route=>{
-        const parts={market:replaceMarket?json(current):originalMarket,news,calendar}
-        const report=json({reports:editions || reports})
-        return route.fulfill({json:{...marker,hash:sha(Buffer.concat([...Object.values(parts),report])),
-          files:Object.fromEntries(Object.entries(parts).map(([key,raw])=>[key,sha(raw)])),reportHash:sha(report)}})
-      })
-    }
     await page.clock.install({time:new Date(clock)})
     await page.route('https://**/*',r=>r.abort())
     // Keep tickers offline without making WebKit report CORS page errors.
     await page.route('https://www.okx.com/**',r=>r.fulfill({
       status:503,headers:{'Access-Control-Allow-Origin':'*'},body:''
     }))
-    await mockArchive(page,true)
+    await fixture.install(page,base)
+    await page.route('**/store/report.json',r=>editions?fixture.fulfill(r,'report'):r.abort())
     await page.goto(base+'#report?days=30&assets=btc,gold,vix&hidden=gold')
     await archive.selectOption(seed.day)
     await page.waitForURL('**/#report/'+seed.day+'?*')
@@ -102,7 +98,7 @@ export async function checkEvidence(browser,base,market,reports,clock) {
     // An independently shared citation has no source occurrence to restore.
     const direct=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true})
     try {
-      await mockArchive(direct,false)
+      await fixture.install(direct,base)
       await direct.goto(saved)
       await direct.locator('.evidence a[href^="#report/"]').press('Enter')
       await focused(direct.locator('#quote-2'))
@@ -141,23 +137,23 @@ export async function checkEvidence(browser,base,market,reports,clock) {
     assert((await detail.innerText()).includes(latest.metrics[0].value))
 
     // Simulate the producer replacing today's edition on the next poll.
-    editions=[{...latest,created:new Date(Date.parse(latest.created)+1000).toISOString()},seed]
+    publishEditions([{...latest,created:new Date(Date.parse(latest.created)+1000).toISOString()},seed])
     await page.clock.fastForward(301000)
     await gap('日报存档')
     await archive.selectOption(seed.day)
     await page.locator('.rp-quotes').waitFor()
     const partial=structuredClone(seed)
     partial.metrics.find(m=>m.key==='nasdaq').url=''
-    editions=[partial]
+    publishEditions([partial])
     await page.reload()
     await page.locator('.rp-quotes').getByText(/缺少可回溯依据/).waitFor()
     assert.equal(await ref.count(),0)
     await page.goto(saved)
     await gap('日报存档')
-    editions=[latest]
+    publishEditions([latest])
     await page.reload()
     await gap('日报存档')
-    editions=null
+    publishEditions(null)
     await page.goto(base+'#report/'+latest.day)
     await page.reload()
     await gap('日报存档')
@@ -185,6 +181,7 @@ export async function checkEvidence(browser,base,market,reports,clock) {
         await heading.filter({hasText:item.name}).waitFor()
         await focused(heading)
         current={...market,asOf:new Date(clock+30000).toISOString()}
+        fixture.set('market',current)
         await page.getByRole('button',{name:'同步缓存'}).click()
         await gap('快照依据')
       }
@@ -212,14 +209,14 @@ export async function checkEvidence(browser,base,market,reports,clock) {
         await open(url,detail.locator('strong'))
       }
     }
-    editions=reports
+    publishEditions(reports)
     await page.goto(saved)
     await page.reload()
     await detail.locator('strong').waitFor()
     await invalidPins(saved,'日报存档')
     const amended=structuredClone(seed)
     amended.metrics.find(m=>m.key==='nasdaq').value='25,000.00'
-    editions=[amended]
+    publishEditions([amended])
     await page.reload()
     await gap('日报存档')
     await open(issueUrl,heading)
@@ -234,7 +231,7 @@ export async function checkEvidence(browser,base,market,reports,clock) {
     assert.match(await detail.innerText(),/25,000\.00/)
     const wrong=structuredClone(seed)
     Object.assign(wrong.metrics.find(m=>m.key==='us10y'),{name:'美国2年期国债收益率',value:'4.74%'})
-    editions=[wrong]
+    publishEditions([wrong])
     await page.goto(dated)
     await page.reload()
     const mismatched=page.locator('.rp-quotes>*').filter({hasText:'美国2年期'})
@@ -247,6 +244,7 @@ export async function checkEvidence(browser,base,market,reports,clock) {
       await page.clock.fastForward(3500)
     }
     current=structuredClone(market)
+    fixture.set('market',current)
     await page.goto('about:blank')
     await page.goto(base+'#home')
     await sync()
@@ -259,6 +257,7 @@ export async function checkEvidence(browser,base,market,reports,clock) {
     await invalidPins(pinned,'快照依据')
     current.series.nasdaq.points.at(-1)[1]=25000
     current.series.real.name='美国5年期实际收益率'
+    fixture.set('market',current)
     await sync()
     await gap('快照依据')
     await page.reload()
@@ -278,6 +277,7 @@ export async function checkEvidence(browser,base,market,reports,clock) {
     const etf=current.series.etf
     Object.assign(etf,{retrievedAt:current.asOf,asOf:'2026-12-15'})
     etf.points.at(-1)[0]=etf.asOf
+    fixture.set('market',current)
     await page.goto('about:blank')
     await page.goto(base+'#home')
     const flow=page.locator('.brief .observation[data-series=etf]')
@@ -286,6 +286,7 @@ export async function checkEvidence(browser,base,market,reports,clock) {
     assert.equal(await flow.getAttribute('href'),null)
     etf.cached=true
     etf.points.at(-1)[0]=etf.asOf='2026-12-14'
+    fixture.set('market',current)
     await sync()
     await page.locator('#brief-etf').click()
     const flowText=await detail.innerText()

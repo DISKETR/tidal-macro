@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import {common,fmt,pct} from '../lib/research.ts'
 import {bjTime} from '../ui/freshness.js'
+import {storeFixture} from './storeFixture.mjs'
 
-export async function checkTouch(browser,base,market,reports,clock) {
+export async function checkTouch(browser,base,market,reports,clock,publication) {
   const page=await browser.newPage({viewport:{width:320,height:568},isMobile:true,hasTouch:true})
   const errors=[]
   page.setDefaultTimeout(8500)
@@ -191,9 +192,12 @@ export async function checkTouch(browser,base,market,reports,clock) {
     sparse.series.btc.points=sparse.series.btc.points.slice(-1)
     let release
     const pending=new Promise(resolve=>{release=resolve})
+    const fixture=storeFixture(publication)
+    fixture.set('market',sparse)
+    await fixture.install(page,base)
     await page.route(base+'store/market.json',async route=>{
       await pending
-      await route.fulfill({json:sparse})
+      await fixture.fulfill(route,'market')
     })
     await page.goto(base+'#cross?days=30&assets=btc')
     await page.reload()

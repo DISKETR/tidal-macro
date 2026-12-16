@@ -1,16 +1,13 @@
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
-import {readFileSync} from 'node:fs'
 import {chromium} from 'playwright'
 import {appendIssue} from '../lib/restoreReports.js'
 import {reportLinks} from '../ui/evidence.js'
 import {bjTime} from '../ui/freshness.js'
 import known from '../content/recovered-reports.json' with {type:'json'}
 import seed from '../public/store/report.json' with {type:'json'}
+import {storeFixture} from './storeFixture.mjs'
 
 const [a,b]=known
-const source=Object.fromEntries(['market','news','calendar'].map(k=>[k,readFileSync('public/store/'+k+'.json')]))
-const sha=raw=>createHash('sha256').update(raw).digest('hex')
 const base='http://127.0.0.1:37665/tidal-macro/'
 const args='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
 const exact=base+'#report/2026-12-16'+args+'&issued=2026-12-16T02%3A11%3A53.536Z&hash=23838133cbf2e463ecfbfd7c5909d30e5f6c6f26478a1e3b33c8eafd00c964b9'
@@ -24,22 +21,18 @@ try {
     page.on('pageerror',e=>errors.push(e.message))
     page.setDefaultTimeout(8000)
     let archive=appendIssue(seed,a)
+    const fixture=storeFixture()
+    fixture.set('report',archive)
+    fixture.setBuilt(archive.reports[0].created)
     await page.clock.install({time:new Date(b.created)})
     await page.route('**/*',route=>{
       const url=route.request().url()
       if (url===base) return route.fulfill({contentType:'text/html; charset=utf-8',path:'public/index.html'})
-      if (url===base+'store/report.json' || url===base+'store/version.json') {
-        const report=Buffer.from(JSON.stringify(archive))
-        if (url.endsWith('/report.json')) return route.fulfill({contentType:'application/json',body:report})
-        return route.fulfill({json:{
-          hash:sha(Buffer.concat([...Object.values(source),report])),reportHash:sha(report),built:archive.reports[0].created,
-          files:Object.fromEntries(Object.entries(source).map(([key,raw])=>[key,sha(raw)]))
-        }})
-      }
       if (url.startsWith(base+'store/') && /\/(market|news|calendar|version)\.json$/.test(url))
         return route.fulfill({contentType:'application/json',path:'public/'+url.slice(base.length)})
       return route.abort()
     })
+    await fixture.install(page,base)
     const click=locator=>mobile ? locator.tap() : locator.press('Enter')
     const version=page.getByLabel('同日版本')
     const links=page.locator('.rp-quotes a')
@@ -59,6 +52,8 @@ try {
     await page.getByRole('status').filter({hasText:'固定版本'}).waitFor()
     assert.equal(await links.count(),8)
     archive=appendIssue(archive,b)
+    fixture.set('report',archive)
+    fixture.setBuilt(archive.reports[0].created)
     await page.clock.fastForward(301000)
     await page.locator('.rp-versions').filter({hasText:'当日已更新至 10:26:53'}).waitFor()
     assert.equal(page.url(),exact)

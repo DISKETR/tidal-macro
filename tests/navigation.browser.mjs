@@ -3,15 +3,14 @@
 // Keep the HTML under test local; never modify or refresh a production feed.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {readFileSync} from 'node:fs'
-import {join} from 'node:path'
+import {publicationAt,storeFixture} from './storeFixture.mjs'
 import {chromium} from 'playwright'
 import {bj,events} from '../lib/events.ts'
 
 const store=process.env.TIDAL_NAV_STORE || 'public/store'
-const market=JSON.parse(readFileSync(join(store,'market.json')))
-const originalVersion=JSON.parse(readFileSync(join(store,'version.json')))
-const originalNews=JSON.parse(readFileSync(join(store,'news.json')))
+const publication=publicationAt(store)
+const market=JSON.parse(publication.raw.market)
+const originalNews=JSON.parse(publication.raw.news)
 const entry='http://127.0.0.1/tidal-macro/'
 const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
 const wanted=process.argv.slice(2)
@@ -31,24 +30,26 @@ async function check(width) {
   const errors=[]
   page.on('pageerror',err=>errors.push(err.message))
   await page.clock.setFixedTime(new Date(Date.parse(market.asOf)+1000))
-  let servedNews, servedMarket, servedVersion, holdNews, holdMarket, revision=0
+  const fixture=storeFixture(publication)
+  let holdNews, holdMarket, revision=0
   await page.route('**/*',async r=>{
     const url=r.request().url().split('?')[0].split('#')[0]
     if (url===entry) return r.fulfill({path:'public/index.html',contentType:'text/html; charset=utf-8'})
     const file=url.slice(entry.length+'store/'.length)
-    if (url===entry+'store/version.json' && servedVersion) return r.fulfill({json:servedVersion})
-    if (url===entry+'store/news.json' && servedNews) {
-      const payload=servedNews, gate=holdNews
-      if (gate) await gate
-      return r.fulfill({json:payload})
+    if (url===entry+'store/news.json' && holdNews) {
+      // A held HTTP response belongs to the version requested before the gate.
+      const body=fixture.body('news'), gate=holdNews
+      await gate
+      return r.fulfill({body,contentType:'application/json; charset=utf-8'})
     }
-    if (url===entry+'store/market.json') {
-      const payload=servedMarket, gate=holdMarket
-      if (gate) await gate
-      if (payload) return r.fulfill({body:JSON.stringify(payload),contentType:'application/json'})
+    if (url===entry+'store/market.json' && holdMarket) {
+      // Preserve the exact bytes of the release observed before waiting.
+      const body=fixture.body('market'), gate=holdMarket
+      await gate
+      return r.fulfill({body,contentType:'application/json; charset=utf-8'})
     }
     if (url.startsWith(entry+'store/') && /^(version|market|calendar|news|report)\.json$/.test(file))
-      return r.fulfill({path:join(store,file),contentType:'application/json'})
+      return fixture.fulfill(r,file.slice(0,-5))
     return r.abort()
   })
   let actions=0, traversals=0
@@ -62,7 +63,9 @@ async function check(width) {
   }
   const ready=()=>loc('.status:not([data-state=pending])').first().waitFor()
   const go=async()=>{
-    servedNews=servedMarket=servedVersion=holdNews=holdMarket=undefined
+    fixture.reset('news')
+    fixture.reset('market')
+    holdNews=holdMarket=undefined
     await page.goto('about:blank')
     await page.goto(entry+'#home'+query)
     await ready()
@@ -147,9 +150,13 @@ async function check(width) {
       const rank=page.getByLabel('筛选等级'), note=viewport.locator('.returnStatus')
       const link=loc('.newsline[data-return="'+url+'"]')
       const both=[revised,b]
-      const prepare=items=>servedNews={...originalNews,
-        checked:new Date(Date.parse(market.asOf)+60000+1000*++revision).toISOString(),
-        items:[...items,...originalNews.items]}
+      const prepare=items=>{
+        const news={...originalNews,
+          checked:new Date(Date.parse(market.asOf)+60000+1000*++revision).toISOString(),
+          items:[...items,...originalNews.items]}
+        fixture.set('news',news)
+        return news
+      }
       const refresh=async items=>{
         const {checked}=prepare(items)
         const changed=page.waitForResponse(async r=>r.url().startsWith(entry+'store/news.json')
@@ -303,7 +310,7 @@ async function check(width) {
         const changed=structuredClone(market)
         changed.asOf=new Date(Date.parse(market.asOf)+1000*++revision).toISOString()
         changed.fedwatch.meetings=rows
-        servedMarket=changed
+        fixture.set('market',changed)
         const response=page.waitForResponse(async r=>r.url().startsWith(entry+'store/market.json') &&
           (await r.json()).asOf===changed.asOf)
         await fire(button('同步缓存'))
@@ -442,7 +449,7 @@ async function check(width) {
       const btc=snapshot.series.btc
       assert(btc.points.some(([stamp])=>stamp===candidate))
       btc.points=btc.points.filter(([stamp])=>stamp!==candidate)
-      servedMarket=snapshot
+      fixture.set('market',snapshot)
       await fire(button('同步缓存'))
       await loc('.toast').filter({hasText:'已读取最新可用快照'}).waitFor()
       await page.goBack()
@@ -811,14 +818,15 @@ async function check(width) {
       if (shape==='absent') delete batch.series[key]
       if (shape==='empty') batch.series[key].points=[]
       const bytes=JSON.stringify(batch)
-      servedMarket=batch
-      servedVersion={
-        hash:hash(bytes), marketAt:batch.asOf, newsAt:originalNews.checked,
-        built:new Date((Date.parse(originalVersion.built) || Date.parse(market.asOf))+1000*revision).toISOString(),
-        files:{market:hash(bytes),news:hash(readFileSync(join(store,'news.json'))),
-          calendar:hash(readFileSync(join(store,'calendar.json')))},
-        reportHash:hash(readFileSync(join(store,'report.json')))
+      fixture.set('market',batch)
+      const marker=JSON.parse(fixture.body('version'))
+      assert.equal(marker.marketAt,batch.asOf)
+      assert.equal(marker.files.market,hash(bytes))
+      for (const key of ['news','calendar','report']) {
+        const digest=key==='report'?marker.reportHash:marker.files[key]
+        assert.equal(digest,hash(fixture.body(key)))
       }
+      assert.equal(marker.hash,hash(Buffer.concat(['market','news','calendar','report'].map(name=>fixture.body(name)))))
       await page.clock.setFixedTime(new Date(Date.parse(batch.asOf)+1000))
       return batch
     }

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import {bj} from '../lib/events.ts'
+import {storeFixture} from './storeFixture.mjs'
 
 // Fixture-only updates go through the same market.json and 同步缓存 path as
 // Pages. No test prices are written into the distributable or the Mac feed.
-export async function checkGoldDollar(browser,base,market) {
+export async function checkGoldDollar(browser,base,market,publication) {
   const webkit=browser.browserType().name()==='webkit'
   const page=await browser.newPage({viewport:{width:320,height:280},isMobile:true,hasTouch:true,
     timezoneId:webkit?'Asia/Shanghai':'America/Los_Angeles'})
@@ -28,8 +29,11 @@ export async function checkGoldDollar(browser,base,market) {
     return {...market,series,asOf,errors:{}}
   }
   let current=packet(0,2000,100)
+  const fixture=storeFixture(publication)
+  fixture.set('market',current)
   const sync=async data=>{
     current=data
+    fixture.set('market',current)
     await page.clock.setSystemTime(new Date(Date.parse(data.asOf)+1000))
     await page.getByRole('button',{name:'同步缓存'}).tap()
     await page.locator('.toast').filter({hasText:'已读取最新'}).waitFor()
@@ -56,7 +60,7 @@ export async function checkGoldDollar(browser,base,market) {
     await page.route('https://www.okx.com/**',r=>r.fulfill({
       status:503,headers:{'Access-Control-Allow-Origin':'*'},body:''
     }))
-    await page.route('**/store/market.json',r=>r.fulfill({json:current}))
+    await fixture.install(page,base)
     const home=base+'#home?days=30&assets=btc%2Cgold%2Cusd&hidden=btc'
     await page.goto(home)
     await status.filter({hasText:'等待下一组'}).waitFor()
@@ -147,6 +151,7 @@ export async function checkGoldDollar(browser,base,market) {
 
     await page.goto('about:blank')
     current=packet(0,2300,106)
+    fixture.set('market',current)
     await page.clock.setSystemTime(new Date(clock+delay+1000))
     await page.goto(home)
     await inactive('等待下一组')
@@ -155,10 +160,14 @@ export async function checkGoldDollar(browser,base,market) {
     let release,started
     const pending=new Promise(resolve=>{started=resolve})
     const ready=new Promise(resolve=>{release=resolve})
+    fixture.set('market',packet(15,2350,107))
     await page.route('**/store/market.json',async route=>{
+      // Capture the same release the request saw, even if the next attempt
+      // starts before this older one is allowed to finish.
+      const body=fixture.body('market')
       started()
       await ready
-      await route.fulfill({json:packet(15,2350,107)})
+      await route.fulfill({body,contentType:'application/json; charset=utf-8'})
     },{times:1})
     await page.clock.setSystemTime(new Date(clock+26*60000))
     await page.getByRole('button',{name:'同步缓存'}).tap()

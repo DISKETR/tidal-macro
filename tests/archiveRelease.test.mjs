@@ -88,6 +88,7 @@ test('legacy migration verifies full digest, stale cached metadata is not author
   ok(run('version'))
   const first=read('report'),meta=read('version')
   assert.equal(meta.hash,sha(...files.map(k=>raw(k))))
+  assert.deepEqual(meta.files,Object.fromEntries(files.slice(0,-1).map(k=>[k,sha(raw(k))])))
   assert.equal(meta.reportHash,sha(raw('report')))
   assert.deepEqual(first.recovered,[...recovered].reverse())
   assert.deepEqual(first.reports.at(-1),read('report',web).reports[0])

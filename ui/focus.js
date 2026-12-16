@@ -1,3 +1,5 @@
+import {mayRestore,visitIdentity,watchRestore} from './visit.js'
+
 // Native Tab scrolling can leave controls behind the sticky bar or clip
 // them inside a scroll container. Preserve the user's focus and tab order.
 export function revealFocus(target,track) {
@@ -24,4 +26,36 @@ export function revealFocus(target,track) {
   // WebKit can apply another native scroll after the first frame when
   // tabbing quickly out of the memo. Recheck once, only for the active item.
   requestAnimationFrame(()=>requestAnimationFrame(reveal))
+}
+
+
+// A deliberate local action may remove its focused control. Preserve the
+// reader's place, but only for that activation, route entry and next paint.
+export function updateWithLocalFocus(trigger,update,next,{moveFromRetained=false}={}) {
+  const root=trigger?.ownerDocument,view=root?.defaultView
+  const entry=view && root.activeElement===trigger ? visitIdentity() : null
+  if (!entry) return update()
+  const before=view.location.href
+  const guard=watchRestore(root,{formInput:true})
+  guard.target=trigger
+  try {
+    update()
+    const expected=view.location.href
+    view.requestAnimationFrame(()=>{
+      try {
+        const active=root.activeElement
+        const removed=!trigger.isConnected && active===root.body
+        const deliberate=moveFromRetained && active===trigger && expected!==before
+        if ((!removed && !deliberate) || view.location.href!==expected || visitIdentity()!==entry) return
+        const target=next()
+        if (!target?.isConnected || target.ownerDocument!==root || target.disabled ||
+            !mayRestore(guard,target,root)) return
+        target.focus({preventScroll:true})
+        revealFocus(target)
+      } finally {guard.stop()}
+    })
+  } catch(error) {
+    guard.stop()
+    throw error
+  }
 }

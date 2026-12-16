@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {fileURLToPath} from 'node:url'
+import {build} from 'esbuild'
 import {corr,pct} from '../lib/research.ts'
 import {readMarketSeries} from '../ui/market.js'
 import {comparisonInputs,comparisonNote} from '../ui/observation.js'
@@ -295,3 +297,194 @@ function commonForDates(series,state,keys) {
   const reset={...state,chartFrom:undefined,chartTo:undefined}
   return plotWindow(series,keys,keys,reset).dates
 }
+
+
+const {outputFiles:[bundle]}=await build({
+  stdin:{contents:"export {createComparison} from './ui/comparison.jsx'",
+    resolveDir:fileURLToPath(new URL('../',import.meta.url))},
+  write:false,bundle:true,format:'esm',target:'es2022',
+})
+const {createComparison}=await import('data:text/javascript;base64,'+Buffer.from(bundle.text).toString('base64'))
+
+const m2='#cross/m2?days=7&assets=btc%2Cm2'
+const lock='#cross/gold?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd&hidden=nasdaq&chartFrom=2026-12-08&chartTo=2026-12-15'
+const text=n=>Array.isArray(n) ? n.map(text).join('') : n?.props ? text(n.props.children) : n ?? ''
+const flat=n=>Array.isArray(n) ? n.flatMap(flat) : n?.props ? [n,...flat(n.props.children)] : []
+const tag=(nodes,type,label)=>nodes.find(n=>n.type===type &&
+  (label instanceof RegExp ? label.test(text(n)) : text(n)===label || n.props['aria-label']===label))
+
+// Use actual JSX callbacks, links, state and filtered data, but an inert React
+// render and controlled DOM frame. The browser driver covers real Tab/touch.
+function scenario(hash,snapshot,run) {
+  const frames=[],calls=[],listeners=new Map(),hooks=new Map()
+  const hist={state:{tidalEntry:'this-visit'}}
+  const loc={get hash(){return hash},get href(){return 'https://example.invalid/tidal-macro/'+hash}}
+  const view={location:loc,requestAnimationFrame:cb=>frames.push(cb)}
+  let modal=false, model,scope,slot
+  const doc={defaultView:view,body:{},querySelector(selector){
+    if(selector==='dialog[open]')return modal ? {} : null
+    if(selector==='.compare .seg button[aria-pressed=true]')
+      return model.find(p=>p.type==='button'&&p.props.ref&&p.props['aria-pressed'])?.props.ref.current
+  },addEventListener(type,listener){
+    if(!listeners.has(type))listeners.set(type,new Set())
+    listeners.get(type).add(listener)
+  },removeEventListener(type,listener){listeners.get(type)?.delete(listener)}}
+  doc.activeElement=doc.body
+  const fire=(type,target=doc.activeElement)=>[...(listeners.get(type)??[])].forEach(fn=>fn({type,target}))
+  const dom=label=>({label,isConnected:true,ownerDocument:doc,matches:()=>false,focus(options){
+    calls.push({label,options})
+    doc.activeElement=this
+    fire('focusin',this)
+  }})
+  const react={
+    Fragment:Symbol('Fragment'),createElement:(type,props,...children)=>({type,props:{...props,children}}),
+    useMemo:f=>f(),useState:v=>[typeof v==='function'?v():v,()=>{}],useLayoutEffect:()=>{},
+    useRef(initial) {
+      const list=hooks.get(scope)??[]
+      hooks.set(scope,list)
+      return list[slot++]??(list[slot-1]={current:initial})
+    },
+  }
+  const Chart=Symbol('Chart'), Comparison=createComparison({React:react,Chart,ChartDialog:Chart,Source:Chart,CompareIcon:Chart,events:[]})
+  const selection=()=>comparisonState(...readRoute(hash),snapshot)
+  const render=(n,label)=>{scope=label;slot=0;return flat(n.type(n.props))}
+  function refresh() {
+    const [name,focus]=readRoute(hash)
+    const node=Comparison({m:snapshot,now:clock,full:name==='cross',selection:selection(),focus,
+      update(patch) {
+        const next=patchComparison(selection(),patch)
+        hash=routeHash(name,name==='cross' ? visibleAssets(next)[1]||'' : focus,next)
+        refresh()
+      }})
+    model=render(node,'main')
+    const sub=model.find(n=>n.type?.name==='Correlation')
+    if(sub) model.push(...render(sub,'pair'))
+    for(const n of model)if(n.props.ref) {
+      const label=n.props['aria-label']||text(n)
+      const ref=n.props.ref
+      if(ref.current && ref.current.label!==label) {
+        ref.current.isConnected=false
+        if(doc.activeElement===ref.current)doc.activeElement=doc.body
+        ref.current=null
+      }
+      ref.current ||= dom(label)
+    }
+  }
+  const globals={document:doc,window:view,location:loc,history:hist,requestAnimationFrame:view.requestAnimationFrame}
+  const saved=Object.fromEntries(Object.keys(globals).map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]))
+  for(const [key,value] of Object.entries(globals))
+    Object.defineProperty(globalThis,key,{configurable:true,writable:true,value})
+  try {
+    refresh()
+    const activate=(label,{retained=false,unfocused=false}={})=>{
+      const node=tag(model,'button',label)
+      assert(node,'actual action '+label)
+      const trigger=dom(text(node))
+      if(!unfocused)doc.activeElement=trigger
+      node.props.onClick({currentTarget:trigger})
+      if(!retained && !tag(model,'button',trigger.label)) {
+        trigger.isConnected=false
+        if(doc.activeElement===trigger)doc.activeElement=doc.body
+      }
+      return trigger
+    }
+    return run({doc,calls,fire,dom,activate,selection,
+      get hash(){return hash},set hash(value){hash=value},
+      set modal(value){modal=value},
+      nextVisit(){hist.state={tidalEntry:'another-visit'}},
+      flush(){for(const cb of frames.splice(0))cb()
+        assert.equal([...listeners.values()].reduce((n,s)=>n+s.size,0),0,'frame must clean up intent listeners')
+      },
+      get nodes(){return model},
+    })
+  } finally {
+    for(const [key,descriptor] of Object.entries(saved)) {
+      if(descriptor)Object.defineProperty(globalThis,key,descriptor)
+      else delete globalThis[key]
+    }
+  }
+}
+const expectFocus=(f,label)=>assert.deepEqual(f.calls,[{label,options:{preventScroll:true}}])
+
+test('C03 focus: removing the pair reset transfers the active control and only clears pairDays',()=>{
+  scenario(m2+'&pairDays=1095',market,f=>{
+    const trigger=f.activate('配对改回主图区间')
+    assert.equal(trigger.isConnected,false)
+    assert.equal(f.hash,m2)
+    assert.equal(f.selection().pairDays,undefined)
+    f.flush()
+    expectFocus(f,'滚动窗口')
+  })
+})
+
+test('C01 focus: unlock when a hidden valuation leg is missing retains all assets and restores the active period',()=>{
+  const missing={...market};delete missing.nasdaq
+  scenario(lock,missing,f=>{
+    const trigger=f.activate('解除窗口锁定')
+    assert.equal(trigger.isConnected,false)
+    assert.deepEqual(f.selection().assets,['btc','nasdaq','gold','usd'])
+    assert.deepEqual(f.selection().hidden,['nasdaq'])
+    assert(!f.hash.includes('chartFrom='))
+    f.flush()
+    expectFocus(f,'7日')
+  })
+  scenario(lock,market,f=>{
+    const trigger=f.activate('解除窗口锁定',{retained:true})
+    assert(tag(f.nodes,'button','锁定原窗口'))
+    f.flush()
+    assert.equal(f.doc.activeElement,trigger,'that same live button still belongs to the reader')
+    assert.deepEqual(f.calls,[])
+  })
+})
+
+test('C03 focus: existing recovery moves focus even when a successful action happens to retain its button',()=>{
+  scenario(m2,market,f=>{
+    const trigger=f.activate(/仅配对扩至3年/,{retained:true})
+    assert.equal(trigger.isConnected,true)
+    assert.equal(f.selection().pairDays,1095)
+    assert.equal(f.selection().days,7)
+    f.flush()
+    expectFocus(f,'滚动窗口')
+  })
+  scenario(m2,market,f=>{
+    f.activate(/主图扩至1月/)
+    assert.equal(f.selection().days,30)
+    assert.equal(f.selection().pairDays,undefined)
+    f.flush()
+    expectFocus(f,'1月')
+  })
+})
+
+test('C03 focus: another real control, modal, or navigation wins over either delayed recovery',()=>{
+  const cancel=[
+    ['focus still on another control',f=>f.dom('other').focus()],
+    ['focus briefly moved before its own removal',f=>{f.dom('other').focus();f.doc.activeElement=f.doc.body}],
+    ['next keyboard movement',f=>f.fire('keydown')],
+    ['next pointer interaction',f=>f.fire('pointerdown')],
+    ['reader scrolls',f=>f.fire('wheel')],
+    ['active modal',f=>{f.modal=true}],
+    ['new chart query',f=>{f.hash=m2+'&lag=1'}],
+    ['same address, new entry',f=>f.nextVisit()],
+  ]
+  for(const trigger of [/仅配对扩至3年/,/主图扩至1月/])for(const [reason,change] of cancel){
+    scenario(m2,market,f=>{
+      f.activate(trigger)
+      change(f)
+      const user=f.doc.activeElement,actionCount=f.calls.length
+      f.flush()
+      assert.equal(f.doc.activeElement,user,reason)
+      assert.equal(f.calls.length,actionCount,reason)
+    })
+  }
+})
+
+test('C03 focus: unfocused touch/programmatic activation changes data but cannot claim focus',()=>{
+  scenario(m2,market,f=>{
+    f.doc.activeElement=f.dom('reader')
+    f.activate(/仅配对扩至3年/,{unfocused:true})
+    assert.equal(f.selection().pairDays,1095)
+    f.flush()
+    assert.equal(f.doc.activeElement.label,'reader')
+    assert.deepEqual(f.calls,[])
+  })
+})

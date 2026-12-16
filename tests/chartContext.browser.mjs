@@ -45,6 +45,12 @@ try {
   const press=loc=>mobile ? loc.tap() : loc.press('Enter')
   const click=(name,root=page)=>press(root.getByRole('button',{name,exact:typeof name==='string'}))
   const compare=page.locator('.compare'), correlation=page.locator('.correlation')
+  const rolling=correlation.getByRole('combobox',{name:'滚动窗口'})
+  async function focused(locator) {
+    const node=await locator.elementHandle()
+    try {await page.waitForFunction(el=>document.activeElement===el,node)}
+    finally {await node.dispose()}
+  }
   const basis=compare.locator('.chartBasis')
   const range=(from,to,days=7,samples=6)=>basis.filter({hasText:new RegExp(days+' 个自然日窗口 · '+samples+' 个共同观测日')})
     .filter({hasText:from+' 至 '+to})
@@ -144,6 +150,20 @@ try {
   assert.match(await basis.innerText(),/1 个共同观测日/)
   await click(/主图扩至1月/,compare)
   await basis.filter({hasText:'2 个共同观测日'}).waitFor()
+
+  // A real keyboard traverses the disappearing reset in both viewports.
+  // The original mobile tap path above also stays in the suite.
+  const reset=correlation.getByRole('button',{name:'配对改回主图区间'})
+  await rolling.focus()
+  await page.keyboard.press('Shift+Tab')
+  await focused(reset)
+  await page.keyboard.press('Enter')
+  await reset.waitFor({state:'detached'})
+  await focused(rolling)
+  assert(!new URL(page.url()).hash.includes('pairDays='))
+  await basis.filter({hasText:'30 个自然日窗口 · 2 个共同观测日'}).waitFor()
+  await page.keyboard.press('Tab')
+  await focused(correlation.locator('.rollControls').getByRole('slider'))
 
   // The flow leg has no denominator. The first common observation is
   // needed only for the BTC return, not for the reported flow coverage.
@@ -300,6 +320,21 @@ try {
   await click('解除窗口锁定',compare)
   await expandAction.waitFor()
   assert.equal(await goldLegend.getAttribute('aria-pressed'),'false')
+
+  // The same controlled missing leg removes the whole lock group. A real
+  // Enter hands off to the selected main range; the next Tab is local.
+  await open(lockedCohort)
+  await expectLockPause()
+  const lostUnlock=compare.getByRole('button',{name:'解除窗口锁定'})
+  await lostUnlock.focus()
+  await page.keyboard.press('Enter')
+  await compare.locator('.chartLock').waitFor({state:'detached'})
+  await focused(compare.getByRole('button',{name:'7日',exact:true}))
+  assert(!new URL(page.url()).hash.includes('chartFrom='))
+  assert.equal(await goldLegend.getAttribute('aria-pressed'),'false')
+  await page.keyboard.press('Tab')
+  await focused(compare.getByRole('button',{name:'1月',exact:true}))
+  await expandAction.waitFor()
   await press(goldLegend)
   await paused.filter({hasText:/当前选择缺少 黄金 的有效读数/}).waitFor()
   assert.equal(await expandAction.count(),0)
@@ -329,7 +364,14 @@ try {
   const sheet=page.getByRole('dialog',{name:'多资产联动大图'})
   await sheet.locator('.trustNote').filter({hasText:/黄金 仅约束锁定日历.*缓存历史/}).waitFor()
   await press(sheet.getByRole('button',{name:'关闭大图'}))
-  await click('解除窗口锁定',compare)
+  const liveUnlock=compare.getByRole('button',{name:'解除窗口锁定'})
+  await liveUnlock.focus()
+  const retainedUnlock=await liveUnlock.elementHandle()
+  try {
+    await click('解除窗口锁定',compare)
+    await focused(compare.getByRole('button',{name:'锁定原窗口'}))
+    assert(await retainedUnlock.evaluate(el=>el.isConnected && document.activeElement===el))
+  } finally {await retainedUnlock.dispose()}
   assert.equal(await dependency.count(),0)
   assert.equal(await audit.getByText('未绘制 · 仅约束锁定日历',{exact:true}).count(),0)
   await compare.locator('.chartLock').filter({hasText:/首末日不变，中间共同观测日有变；共同观测 5 → 6 期/}).waitFor()

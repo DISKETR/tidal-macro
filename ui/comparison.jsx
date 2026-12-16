@@ -5,7 +5,7 @@ import {detailAxes} from './chartWindow.js'
 import {createHomeChart} from './homeChart.jsx'
 import {closelySpacedYears,historyYearMarks,numericTick} from './historyAxes.js'
 import {correlationText,isolatedRollingPoints,rollingCorrelationAxes,rollingExtent} from './rollingCorrelation.js'
-import {revealFocus} from './focus.js'
+import {revealFocus,updateWithLocalFocus} from './focus.js'
 import {isKnownMarketSeries} from './market.js'
 import {comparisonIssues,comparisonIssueText,comparisonDeclaredUnit,pausedPair} from './compareReadiness.js'
 import {calendarDependencyNote,chartRebaseNote,dateIndexText,dateSpan,lowFrequencySubset,mainRecovery,plotValues,plotWindow} from './chartContext.js'
@@ -33,9 +33,8 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     const note=comparisonNote(records,pair,dates)
     const small=count<20
     const rollingControl=React.useRef(null)
-    function recover(patch) {
-      update(patch)
-      requestAnimationFrame(()=>rollingControl.current?.focus())
+    function recover(trigger,patch,moveFromRetained=false) {
+      updateWithLocalFocus(trigger,()=>update(patch),()=>rollingControl.current,{moveFromRetained})
     }
     const differing=dates.join()!==mainDates.join()
     const {suggestion,shorter}=React.useMemo(()=>{
@@ -63,7 +62,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           {dates.length>0 && '（'+dates[0]+(dates.length>1 ? ' 至 '+dates.at(-1) : '')+'）'}</span>
         {spans.length>0 && <span>实际用到：{spans.map(([start,end],i)=>name(pair[i])+' '+start+' 至 '+end).join('；')}</span>}
         {!hold && differing && <small>配对与主图的日期或样本不同，结果不能当作主图全资产的相关性。</small>}
-        {pairDays && <button className="textlink" onClick={()=>update({pairDays:null})}>配对改回主图区间</button>}
+        {pairDays && <button className="textlink" onClick={e=>recover(e.currentTarget,{pairDays:null})}>配对改回主图区间</button>}
       </div>
       {hold ? <p className="desc" role="status">{hold}。暂停相关性计算。</p> :
         <p className="desc">{pair.map((key,i)=>name(key)+'用'+modeText(result.modes[i],series[key].unit)).join('，')}。
@@ -83,9 +82,9 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
         {count<window ? '滚动窗口需要 '+window+' 组，当前仅 '+count+' 组。'
           : '窗口内缺少变动，无法计算滚动系数。'}全段系数不使用滚动窗口。
         <div className="wrap">
-          {suggestion && <button className="textlink" onClick={()=>recover({pairDays:suggestion.days})}>
+          {suggestion && <button className="textlink" onClick={e=>recover(e.currentTarget,{pairDays:suggestion.days},true)}>
             仅配对扩至{suggestion.name}（{suggestion.count} 组）</button>}
-          {shorter && <button className="textlink" onClick={()=>recover({window:shorter})}>配对改用 {shorter} 期窗口</button>}
+          {shorter && <button className="textlink" onClick={e=>recover(e.currentTarget,{window:shorter},true)}>配对改用 {shorter} 期窗口</button>}
           {!suggestion && !shorter && <small>现有区间和窗口没有可用的滚动值。</small>}
         </div>
       </div> : rollingCount>1 ? (extent ? <div className="historyChart rollingPlot">
@@ -170,12 +169,8 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     const pair = visible.slice(0,2)
     const plotted={values:chart,dates,labels:visible.map(name),colors:visible.map(k=>palette[assets.indexOf(k)])}
     const PlotChart=full ? Chart : HomeChart
-    function recoverMain(patch) {
-      update(patch)
-      requestAnimationFrame(()=>{
-        const target=activePeriod.current || document.querySelector('.compare .seg button[aria-pressed=true]')
-        target?.focus()
-      })
+    function recoverMain(trigger,patch,moveFromRetained=false) {
+      updateWithLocalFocus(trigger,()=>update(patch),()=>activePeriod.current,{moveFromRetained})
     }
     function remove(key,index) {
       const next=removeAsset(state,key)
@@ -216,8 +211,9 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
             ? '原资产组共同日待核实' : '仍按原资产组共同日，显隐不改日期'}</small>
             : changed ? <small>已按可见资产重算：{chartRebaseNote(all,dates,mixed)}。不是报价更新。</small>
             : null}
-          <button className="textlink" data-locked={locked} onClick={()=>update(locked
-            ? {chartFrom:null,chartTo:null} : {chartFrom:originalSpan[0],chartTo:originalSpan[1]})}>
+          <button className="textlink" data-locked={locked} onClick={e=>locked
+            ? recoverMain(e.currentTarget,{chartFrom:null,chartTo:null})
+            : update({chartFrom:originalSpan[0],chartTo:originalSpan[1]})}>
             {locked?'解除窗口锁定':'锁定原窗口'}</button>
         </div>}
         {through && <div className="wrap cutoff">
@@ -263,10 +259,10 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
               : lockMissing ? <span role="status">锁定端点缺少共同读数，暂停计算。可解除锁定。</span>
               : '共同观测点不足：主图至少需要 2 个共同日。只有 '+dates.length+' 个，不补齐休市日或未披露数据。'}
             {shortage && <div className="wrap">
-              {suggestion && <button className="textlink" onClick={()=>recoverMain({days:suggestion.days})}>
+              {suggestion && <button className="textlink" onClick={e=>recoverMain(e.currentTarget,{days:suggestion.days},true)}>
                 主图扩至{suggestion.name}（{suggestion.count} 个共同日）</button>}
-              {low.length>0 && <button className="textlink" onClick={()=>recoverMain({assets:assets.filter(k=>!low.includes(k)),
-                hidden:hidden.filter(k=>!low.includes(k))})}>移除低频项：{low.map(name).join('、')}</button>}
+              {low.length>0 && <button className="textlink" onClick={e=>recoverMain(e.currentTarget,{assets:assets.filter(k=>!low.includes(k)),
+                hidden:hidden.filter(k=>!low.includes(k))},true)}>移除低频项：{low.map(name).join('、')}</button>}
               {!suggestion && !low.length && <small>更长区间仍不足。可换资产组合。</small>}
             </div>}
           </div>}

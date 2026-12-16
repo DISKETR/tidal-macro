@@ -18,6 +18,7 @@ import {createStoryRelease} from './storyRelease.jsx'
 import {createStoryMarket} from './storyMarket.jsx'
 import {createReplay} from './replay.jsx'
 export {events} from '../lib/events.ts'
+export {expandFrozenMarket} from './frozenMarket.js'
 
 // Adapter for the existing single-file dashboard. Reuse its React instance,
 // chart renderer, source links and the exact calendar / replay catalog.

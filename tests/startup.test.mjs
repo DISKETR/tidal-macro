@@ -6,6 +6,7 @@ import {dayTime, validDay, day} from '../ui/freshness.js'
 import {observation} from '../ui/observation.js'
 import {sample,clock} from './observationFixtures.mjs'
 import {readMarketSeries} from '../ui/market.js'
+import {frozenMarketPackedSHA256, readFrozenMarket} from './frozenMarketFixture.mjs'
 
 test('X07: only valid ISO calendar days share a UTC timestamp across views', t=>{
   const parse=t.mock.method(Date,'parse')
@@ -56,7 +57,8 @@ test('X07: the complete offline market snapshot stays outside executable JavaScr
   const json=html.split(tag)[1].split('</script>')[0]
   // No literal tag opener, even inside a quoted field.
   assert.doesNotMatch(json,/[<\u2028\u2029]/)
-  const market=JSON.parse(json)
+  assert.equal(createHash('sha256').update(json).digest('hex'),frozenMarketPackedSHA256)
+  const market=readFrozenMarket(html)
   assert.equal(market.asOf,'2026-12-12T17:32:20Z')
   const series=Object.values(market.series)
   assert.equal(series.length,65)
@@ -64,5 +66,28 @@ test('X07: the complete offline market snapshot stays outside executable JavaScr
   // JSON.stringify of the original embedded snapshot, not of the
   // independently refreshed public/store/market.json.
   assert.equal(createHash('sha256').update(JSON.stringify(market)).digest('hex'),
+    '5a4d2b5fd3366e6f380e10894d091bacfe1ad15478e28a592d4011c2ace064cb')
+})
+
+test('X07: the shipped UI export actually restores the market before the first React render',async()=>{
+  const html=readFileSync('public/index.html','utf8')
+  const start='/* TIDAL_UI_START */',end='/* TIDAL_UI_END */'
+  const parse='var GC=JSON.parse(document.getElementById("tidal-market").textContent);'
+  const expand='GC=TidalUI.expandFrozenMarket(GC);'
+  const order=end+'\n'+expand+'\nN6=TidalUI.events;'
+  for (const x of [start,end,parse,expand,order]) assert.equal(html.split(x).length,2)
+  assert(html.indexOf(parse)<html.indexOf(start))
+  assert(html.indexOf(start)<html.indexOf(order))
+  assert(html.indexOf(order)<html.indexOf('const views = TidalUI.createViews('))
+  assert(html.indexOf('const views = TidalUI.createViews(')<html.indexOf('createRoot)(document.getElementById("app"))'))
+  // Execute the actual built UI bundle as a module, not a hand-written proxy or
+  // the decoder directly from source. Market JSON is data, never module code.
+  const compiled=html.slice(html.indexOf(start)+start.length,html.indexOf(end))
+  const module=compiled+'\nexport const expandFrozenMarket=TidalUI.expandFrozenMarket;'
+  const {expandFrozenMarket}=await import('data:text/javascript;base64,'+Buffer.from(module).toString('base64'))
+  const packedJson=html.split('<script id="tidal-market" type="application/json">')[1].split('</script>')[0]
+  const expanded=expandFrozenMarket(JSON.parse(packedJson))
+  assert.deepEqual(expanded,readFrozenMarket(html))
+  assert.equal(createHash('sha256').update(JSON.stringify(expanded)).digest('hex'),
     '5a4d2b5fd3366e6f380e10894d091bacfe1ad15478e28a592d4011c2ace064cb')
 })

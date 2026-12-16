@@ -42,6 +42,12 @@ const sampleLabel=(val,unit,kind)=>
 const layoutEqual=(a,b)=>a!==null&&a.width===b.width&&a.height===b.height&&a.font===b.font&&a.epoch===b.epoch
 const plotBottom=box=>box.y+box.height
 
+function scrollOrigin(surface,{left,top}=surface.getBoundingClientRect()){
+  const win=surface.ownerDocument.defaultView, visual=win?.visualViewport
+  return [left,top,win?.scrollX,win?.scrollY,
+    visual?.offsetLeft,visual?.offsetTop,visual?.pageLeft,visual?.pageTop,visual?.scale]
+}
+
 export function createHomeChart({React,events=emptyEvents}) {
   const {useRef,useState,useMemo,useEffect,useLayoutEffect,useId}=React
 
@@ -129,7 +135,7 @@ export function createHomeChart({React,events=emptyEvents}) {
 
   function Plot({dates,values,labels,seriesColors,kind,unit,height,withMarks,formatValue}) {
     const host=useRef(null), pointer=useRef(null), pressed=useRef(null)
-    const tip=useRef(null), tipBox=useRef(null), active=useRef(-1)
+    const tip=useRef(null), tipBox=useRef(null), active=useRef(-1), touchAnchor=useRef(null)
     const [cursor,setCursor]=useState(null)
     const view=useChartBox(host)
     const svgId='tidal-home-'+useId().replace(/[^a-zA-Z0-9_-]/g,'')
@@ -165,12 +171,23 @@ export function createHomeChart({React,events=emptyEvents}) {
       tipBox.current={width:rect.width,height:rect.height}
       placeTip()
     },[selectedIndex,coords,cursor])
+    function clearCursor(){
+      touchAnchor.current=null
+      setCursor(null)
+    }
     useEffect(()=>{
       if (!cursor?.touch) return
       function dismiss(event) {
         if(event.type==='keydown' && event.key!=='Escape')return
         if(event.type==='pointerdown'&&host.current?.contains(event.target))return
-        setCursor(null)
+        if(event.type==='scroll'){
+          const anchor=touchAnchor.current
+          // Browsers can notify a completed scroll after a tap. Keep its
+          // readout if the chart and both viewport origins are still at the tap.
+          if(anchor?.surface.isConnected &&
+            scrollOrigin(anchor.surface).every((value,i)=>value===anchor.origin[i]))return
+        }
+        clearCursor()
       }
       const doc=host.current?.ownerDocument
       doc?.addEventListener('pointerdown',dismiss,true)
@@ -184,11 +201,12 @@ export function createHomeChart({React,events=emptyEvents}) {
     },[cursor?.touch])
     function aim(e,touch){
       if(!coords)return
-      const rect=e.currentTarget.getBoundingClientRect()
+      const surface=e.currentTarget, rect=surface.getBoundingClientRect()
       if (!rect.width || !rect.height) return
       const x=(e.clientX-rect.left)*view.width/rect.width, y=(e.clientY-rect.top)*view.height/rect.height
       const index=hitSample(x,y,plot,coords.xs,coords.bars,view.width/rect.width/2,view.height/rect.height/2)
-      if(index<0){setCursor(null);return}
+      if(index<0){clearCursor();return}
+      touchAnchor.current=touch?{surface,origin:scrollOrigin(surface,rect)}:null
       pointer.current={x,y}
       if(active.current===index)placeTip()
       setCursor(old=>old?.date===dates[index]&&old.touch===touch ? old : {date:dates[index],touch})
@@ -202,7 +220,7 @@ export function createHomeChart({React,events=emptyEvents}) {
       const contact=pressed.current
       if(contact?.id===e.pointerId && Math.hypot(e.clientX-contact.x,e.clientY-contact.y)>8){
         pressed.current=null
-        setCursor(null)
+        clearCursor()
       }
     }
     function onPointerUp(e) {
@@ -210,14 +228,14 @@ export function createHomeChart({React,events=emptyEvents}) {
       pressed.current=null
       if(contact?.id===e.pointerId && Math.hypot(e.clientX-contact.x,e.clientY-contact.y)<=8)aim(e,true)
     }
-    function onPointerCancel() {pressed.current=null;setCursor(null)}
+    function onPointerCancel() {pressed.current=null;clearCursor()}
     const band=selectedIndex>=0 && kind==='flow' ? coords.xs[1]-coords.xs[0] : 0
     return <div className="homePlot" role="img" aria-label={labels.join('、')+' 走势'}
       style={{height,width:'100%',minWidth:0}} ref={host}>
       {coords&&<svg width={view.width} height={view.height} viewBox={'0 0 '+view.width+' '+view.height} aria-hidden="true"
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
-        onPointerLeave={e=>{if(e.pointerType==='mouse')setCursor(null)}}>
+        onPointerLeave={e=>{if(e.pointerType==='mouse')clearCursor()}}>
         {staticContents}
         {selectedIndex>=0&&<g clipPath={'url(#'+svgId+'-full-box)'} pointerEvents="none">
           {band ? <rect x={coords.xs[selectedIndex]-band/2} y={plot.y} width={band} height={plot.height}

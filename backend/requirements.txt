@@ -1,0 +1,6 @@
+fastapi==0.141.1
+httpx[socks]==0.28.1
+uvicorn==0.52.1
+websockets==16.0
+socksio==1.0.0
+python-socks[asyncio]==2.7.2

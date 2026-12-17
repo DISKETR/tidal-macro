@@ -98,7 +98,7 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 
 /* The two intraday tickers have their own clock. Keep the four daily
    observations separate, with their own dates, status and pinned links. */
-.deskStamp { display:none }
+.deskStampRow { display:none }
 .marketStrip {
   display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr);
   background:var(--panel); border:1px solid var(--line); border-radius:var(--corner)
@@ -338,7 +338,14 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   .app .viewport { padding:8px 12px 12px }
   .app .panel h2 { font-size:15px }
   .app .top .searchBtn { background:transparent }
-  .deskStamp { display:block; margin:0 2px 8px; color:#b4c0d0; font-size:12px }
+  .deskStampRow { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:0 0 4px }
+  .deskStamp { min-width:0; margin:0 2px; color:var(--mt); font-size:12px }
+  .app .homeChartJump {
+    display:inline-flex; align-items:center; justify-content:center; flex:none; gap:4px;
+    min-width:44px; min-height:44px; max-width:60%; padding:5px 8px; border:1px solid var(--line);
+    border-radius:7px; background:transparent; color:var(--accent); font-size:13px;
+  }
+  .app .homeChartJump:hover:not(:disabled) { background:var(--surface); color:var(--text) }
   .marketStrip { overflow-wrap:anywhere }
   .spotGroup:empty { min-height:112px }
   .spotGroup .liveSpot:not(.localQuote) { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto auto }

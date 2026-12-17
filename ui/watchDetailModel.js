@@ -20,11 +20,12 @@ export function extendedChange(q){
   return {value:(q.price/base-1)*100,baseline:pre?'前一交易日同源昨收':'同日 IEX 常规收盘参考',date:pre?q.baselineDate:ref.date}
 }
 export function historyCoverage(h){
+  if(h?.displayUnverifiedCalendarWindow)return ['交易日历未核实，缓存交易日或范围不一致，暂不显示旧走势']
   if(h?.historyIntegrityPending&&h.refreshError==='history_original_minute_unverified')return ['来源不能证实原成交分钟；相关交易日或聚合区间暂不显示，其他已核数据保留']
   if(h?.historyIntegrityPending===true)return ['来源正在重新核验历史成交；受影响时段暂不显示，其余已核数据保留']
   if(!h || !Object.hasOwn(h,'coverageStatus'))return []
   const s=({provider:'来源已返回',cached:'已缓存',cached_on_error:'未能刷新，显示缓存',stale_calendar:'交易日历未核实，显示历史缓存'})[h.coverageStatus]||'覆盖状态未核实'
-  return [s,h.isPartial===true?'请求区间仅部分覆盖':null,h.sparse===true?'成交稀疏；缺点不等于断线':null,
+  return [s,h.coverageStatus==='stale_calendar'&&h.tradingDate?'缓存交易日 '+h.tradingDate:null,h.isPartial===true?'请求区间仅部分覆盖':null,h.sparse===true?'成交稀疏；缺点不等于断线':null,
     h.fetchedThrough?'覆盖至 '+timeLabel(h.fetchedThrough):null,h.asOf?'最近核查 '+timeLabel(h.asOf):null,
     h.postCloseReconciled===true?'已做收盘后校正':null].filter(Boolean)
 }

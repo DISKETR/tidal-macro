@@ -42,7 +42,14 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
         self.tmp.cleanup()
 
     def tick(self, t, price, x="V", symbol="MU", **kw):
-        q = quote(symbol, {"t": t, "p": price, "x": x}, {}, {}, CAL, self.now)
+        q = quote(
+            symbol,
+            {"t": t, "p": price, "x": x, "i": int(instant(t).timestamp() * 1_000_000)},
+            {},
+            {},
+            CAL,
+            self.now,
+        )
         q.update(**kw)
         return q
 
@@ -173,9 +180,15 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
         h.confirmed = {"MU"}
         try:
             with patch("backend.realtime.clock", return_value=self.now):
-                h.trade({"S": "MU", "p": 125, "t": "2025-12-01T21:15:00Z", "x": "V"})
-                h.trade({"S": "MU", "p": 115, "t": "2025-12-01T20:58:00Z", "x": "V"})
-                h.trade({"S": "MU", "p": 111, "t": "2025-12-01T20:57:00Z", "x": "V"})
+                h.trade(
+                    {"S": "MU", "i": 1, "p": 125, "t": "2025-12-01T21:15:00Z", "x": "V"}
+                )
+                h.trade(
+                    {"S": "MU", "i": 2, "p": 115, "t": "2025-12-01T20:58:00Z", "x": "V"}
+                )
+                h.trade(
+                    {"S": "MU", "i": 3, "p": 111, "t": "2025-12-01T20:57:00Z", "x": "V"}
+                )
                 self.assertEqual(h.get("MU")["price"], 125)
                 self.assertEqual(
                     sum(x["type"] == "trade" for x in peer.queue._queue), 1
@@ -195,3 +208,103 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
             ).fetchone()[0],
             3,
         )
+
+    async def test_regular_revoke_does_not_remove_verified_post_or_pre_observation(
+        self,
+    ):
+        h = Hub(self.p, self.store, 3)
+        h.history = self.hist
+        h.session_quotes = self.book
+        peer = h.add()
+        peer.symbols = ["MU"]
+        h.confirmed = {"MU"}
+        try:
+            with patch("backend.realtime.clock", return_value=self.now):
+                for i, price, t in [
+                    (1, 105, "2025-12-01T13:10:00Z"),
+                    (2, 119, "2025-12-01T20:59:11Z"),
+                    (3, 125, "2025-12-01T21:15:00Z"),
+                ]:
+                    h.trade(dict(T="t", S="MU", x="V", i=i, p=price, t=t))
+                self.write_bars("2025-11-28", c=100)
+                self.write_bars("2025-12-01", c=119)
+                self.assertEqual(
+                    self.book.display("MU", self.now)["sessionQuotes"]["post"][
+                        "change"
+                    ],
+                    6,
+                )
+                h.flush()
+                self.now += dt.timedelta(seconds=10)
+            with patch("backend.realtime.clock", return_value=self.now):
+                h.trade_notice(
+                    dict(T="x", S="MU", x="V", i=2, a="C", p=119, t=iso(self.now))
+                )
+                self.assertEqual(h.get("MU")["price"], 125)
+                self.assertIsNone(h.integrity.packet("MU"))
+                case = self.book.display("MU", self.now)
+                self.assertEqual(
+                    case["sessionQuoteStatus"]["regular"],
+                    "trade_reverification_pending",
+                )
+                self.assertIsNone(case["sessionQuotes"]["regular"])
+                self.assertEqual(case["sessionQuotes"]["pre"]["change"], 5)
+                self.assertEqual(case["sessionQuotes"]["post"]["price"], 125)
+                self.assertIsNone(case["sessionQuotes"]["post"]["change"])
+                self.assertEqual(
+                    case["sessionQuotes"]["post"]["comparisonUnavailableReason"],
+                    "baseline_reverification_pending",
+                )
+                push = [
+                    r
+                    for r in peer.queue._queue
+                    if r["type"] == "snapshot" and "sessionQuotesAt" in r["items"][0]
+                ]
+                self.assertTrue(push)
+        finally:
+            await h.close()
+        self.store.close()
+        self.store = Store(self.file)
+        self.hist = History(self.store, self.p, lambda: self.now)
+        self.book = SessionQuotes(self.store, self.p, self.hist)
+        persisted = self.book.display("MU", self.now)
+        self.assertEqual(
+            persisted["sessionQuoteStatus"]["regular"], "trade_reverification_pending"
+        )
+        self.assertEqual(persisted["sessionQuotes"]["post"]["price"], 125)
+        revised = self.tick("2025-12-01T20:59:11Z", 118, tradeId=4)
+        self.book.record(revised, self.now)
+        self.book.flush()
+        self.assertEqual(
+            self.book.display("MU", self.now)["sessionQuotes"]["regular"]["price"], 118
+        )
+
+    def test_schema_three_legacy_observations_without_ids_stay_unverified(self):
+        from backend.session_quotes import SCHEMA
+
+        with tempfile.TemporaryDirectory() as tmp:
+            other = Store(Path(tmp) / "prior.sqlite")
+            try:
+                other.db.execute(
+                    SCHEMA.replace(" trade_exchange TEXT, trade_id INTEGER,", "")
+                )
+                at = iso(instant("2025-12-01T21:15:00Z"))
+                other.db.execute(
+                    "INSERT INTO iex_session_quotes VALUES(?,?,?,?,?,?,?,?)",
+                    ("MU", "2025-12-01", "post", "alpaca", "iex", "USD", at, 777),
+                )
+                self.p.cal_span = self.now.astimezone(NY).date()
+                h = History(other, self.p, lambda: self.now)
+                book = SessionQuotes(other, self.p, h)
+                initial = book.display("MU", self.now)
+                self.assertEqual(
+                    initial["sessionQuoteStatus"]["post"], "unverified_trade_identity"
+                )
+                self.assertIsNone(initial["sessionQuotes"]["post"])
+                book.record(self.tick("2025-12-01T21:15:00Z", 121), self.now)
+                book.flush()
+                self.assertEqual(
+                    book.display("MU", self.now)["sessionQuotes"]["post"]["price"], 121
+                )
+            finally:
+                other.close()

@@ -274,6 +274,127 @@ class HistoryCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.h.db.bars(w.key, w.start, w.end), good["bars"])
         self.assertEqual(self.h.db.coverage(w)["end_at"], good["fetchedThrough"])
 
+    async def test_cancelled_last_trade_cannot_reappear_as_closed_regular_reference(
+        self,
+    ):
+        from backend.realtime import Hub
+        from backend.market import quote
+
+        self.at = instant("2025-11-28T18:24:00Z")
+        prior = record("2025-11-28T17:59:00Z")
+        prior["close"] = 11
+        response = [prior]
+
+        async def bars(*a):
+            return response
+
+        async def snapshots(*a):
+            return {}  # blank replacement, not a positive quote
+
+        self.p.history_bars = bars
+        self.p.snapshots = snapshots
+        seeded = await self.h.get("MU", "1D")
+        self.assertTrue(seeded["postCloseReconciled"])
+        h = Hub(self.p, self.store, 3)
+        h.history = self.h
+        peer = h.add()
+        peer.symbols = ["MU"]
+        h.confirmed = {"MU"}
+        with patch("backend.realtime.clock", side_effect=lambda: self.at):
+            h.trade(
+                {
+                    "T": "t",
+                    "i": 7,
+                    "x": "V",
+                    "S": "MU",
+                    "t": "2025-11-28T17:59:11Z",
+                    "p": 11,
+                }
+            )
+            self.at += dt.timedelta(seconds=2)
+            h.trade_notice(
+                {
+                    "T": "x",
+                    "i": 7,
+                    "a": "C",
+                    "x": "V",
+                    "S": "MU",
+                    "t": iso(self.at),
+                    "p": 11,
+                }
+            )
+            self.assertIsNone(h.get("MU"))
+            self.assertTrue(h.integrity.packet("MU")["invalidateQuote"])
+            message = next(
+                i
+                for i in peer.queue._queue
+                if i["type"] == "snapshot"
+                and "regularCloseUnavailableReason" in i["items"][0]
+            )
+            self.assertEqual(
+                message["items"][0]["regularCloseIntegrityAt"], iso(self.at)
+            )
+            self.assertEqual(
+                self.h.closed_observation("MU", {}, self.at)[
+                    "regularCloseUnavailableReason"
+                ],
+                "history_trade_reverification_pending",
+            )
+            self.at += dt.timedelta(seconds=3)
+            unchanged = await self.h.get("MU", "1D")
+            self.assertTrue(unchanged["historyIntegrityPending"])
+            self.assertFalse(unchanged["postCloseReconciled"])
+            self.assertEqual(unchanged["bars"], [])
+            # An earlier confirmed, non-revoked tick must not bypass the historical guard.
+            alternative = quote(
+                "MU",
+                {"t": "2025-11-28T17:56:00Z", "p": 9, "x": "V", "i": 6},
+                {},
+                {},
+                self.p.cal,
+                self.at,
+            )
+            h.save(alternative)
+            self.assertNotIn(
+                "regularClose", self.h.closed_observation("MU", alternative, self.at)
+            )
+        await h.close()
+        self.store.close()
+        self.store = Store(self.path)
+        self.h = History(self.store, self.p, lambda: self.at)
+        previous = await self.h.get("MU", "1D")
+        self.assertTrue(previous["historyIntegrityPending"])
+        self.assertNotIn("regularClose", self.h.closed_observation("MU", {}, self.at))
+        self.at += dt.timedelta(seconds=121)
+        response = [dict(prior, close=9)]
+        repaired = await self.h.get("MU", "1D")
+        self.assertFalse(repaired["historyIntegrityPending"])
+        self.assertTrue(repaired["postCloseReconciled"])
+        self.assertEqual(repaired["bars"][0]["close"], 9)
+        self.assertEqual(
+            self.h.closed_observation("MU", {}, self.at)["regularClose"], 9
+        )
+
+    async def test_uncertain_original_minute_never_uses_notification_as_execution_time(
+        self,
+    ):
+        self.at = instant("2025-11-28T18:24:00Z")
+
+        async def bars(*a):
+            return [record("2025-11-28T17:59:00Z")]
+
+        self.p.history_bars = bars
+        await self.h.get("MU", "1D")
+        self.at += dt.timedelta(seconds=2)
+        self.h.record_trade_review("MU", "2025-11-28", "V:90", self.at, None, 11)
+        self.at += dt.timedelta(seconds=2)
+        reviewed = await self.h.get("MU", "1D")
+        self.assertFalse(reviewed["postCloseReconciled"])
+        self.assertTrue(reviewed["historyIntegrityPending"])
+        self.assertNotIn("regularClose", self.h.closed_observation("MU", {}, self.at))
+        other = self.h.closed_observation("AB", {}, self.at)
+        self.assertNotIn("regularCloseUnavailableReason", other)
+
     async def test_maintenance_rotates_and_restarts_without_refetching_closed_sessions(
         self,
     ):

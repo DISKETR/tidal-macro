@@ -4,6 +4,7 @@ import datetime as dt
 import math
 from .market import NY, instant, iso, number, observation_fault
 from .history_service import plan
+from .trade_integrity import TradeIntegrity, TradeRef, quote_ref
 
 PHASES = ("regular", "pre", "post")
 SOURCE = ("alpaca", "iex", "USD")
@@ -16,6 +17,7 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS iex_session_quotes(
  symbol TEXT NOT NULL, trading_day TEXT NOT NULL, phase TEXT NOT NULL,
  source TEXT NOT NULL, feed TEXT NOT NULL, currency TEXT NOT NULL,
  event_at TEXT NOT NULL, price REAL NOT NULL,
+ trade_exchange TEXT, trade_id INTEGER,
  PRIMARY KEY(symbol,trading_day,phase,source,feed,currency))"""
 
 
@@ -47,30 +49,68 @@ class SessionQuotes:
         self.p = provider
         self.history = history
         self.pending = {}
+        self.integrity = TradeIntegrity(store)
         with store.tx():
             self.s.db.execute(SCHEMA)
+            cols = {
+                row["name"]
+                for row in self.s.db.execute("PRAGMA table_info(iex_session_quotes)")
+            }
+            if "trade_exchange" not in cols:
+                self.s.db.execute(
+                    "ALTER TABLE iex_session_quotes ADD COLUMN trade_exchange TEXT"
+                )
+            if "trade_id" not in cols:
+                self.s.db.execute(
+                    "ALTER TABLE iex_session_quotes ADD COLUMN trade_id INTEGER"
+                )
             self.s.db.execute("INSERT OR IGNORE INTO schema_migrations VALUES(3)")
 
     def read(self, s, day, phase):
         key = (s, str(day), phase, *SOURCE)
         row = self.s.db.execute(
             """
-            SELECT event_at,price FROM iex_session_quotes
+            SELECT event_at,price,trade_exchange,trade_id FROM iex_session_quotes
             WHERE symbol=? AND trading_day=? AND phase=? AND source=? AND feed=? AND currency=?
         """,
             key,
         ).fetchone()
-        saved = (row["event_at"], row["price"]) if row else None
+        saved = (
+            (row["event_at"], row["price"], row["trade_exchange"], row["trade_id"])
+            if row
+            else None
+        )
         current = self.pending.get(key)
-        return max(v for v in (saved, current) if v) if (saved or current) else None
+        if not saved:
+            return current
+        if not current:
+            return saved
+        if current[0] > saved[0] or self._fault(s, day, saved):
+            return current
+        return saved
+
+    def _fault(self, s, day, entry):
+        if not entry:
+            return None
+        ex, n = entry[2:]
+        if ex != "V" or n is None:
+            return "unverified_trade_identity"
+        if self.integrity.invalid(
+            TradeRef(s, ex, str(day), n if n >= 0 else n + 2**64)
+        ):
+            return "trade_reverification_pending"
+        return None
 
     def record(self, q, now):
         observed = instant(q.get("eventTime"))
+        key = quote_ref(q)
+        if not key or self.integrity.invalid(key):
+            return
         if observation_fault(observed, now) or q.get("isMock") is not False:
             return
         if (
             tuple(q.get(k) for k in ("source", "feed", "currency")) != SOURCE
-            or q.get("venueCode") != "V"
+            or key.exchange != "V"
         ):
             return
         if getattr(self.p, "cal_span", None) != now.astimezone(NY).date():
@@ -84,9 +124,9 @@ class SessionQuotes:
             return
         k = (q["symbol"], str(day), phase, *SOURCE)
         stamp = iso(observed)
-        old = self.pending.get(k)
-        if not old or old[0] < stamp:
-            self.pending[k] = (stamp, price)
+        old = self.read(q["symbol"], day, phase)
+        if not old or old[0] < stamp or self._fault(q["symbol"], day, old):
+            self.pending[k] = (stamp, price, key.exchange, key.values()[-1])
         if len(self.pending) >= 180:
             self.flush()
 
@@ -95,16 +135,22 @@ class SessionQuotes:
             return
         with self.s.tx():
             self.s.db.executemany(
-                """INSERT INTO iex_session_quotes VALUES(?,?,?,?,?,?,?,?)
-                ON CONFLICT DO UPDATE SET event_at=excluded.event_at,price=excluded.price
-                WHERE iex_session_quotes.event_at < excluded.event_at""",
+                """INSERT INTO iex_session_quotes(symbol,trading_day,phase,source,feed,currency,event_at,price,trade_exchange,trade_id)
+                VALUES(?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT DO UPDATE SET event_at=excluded.event_at,price=excluded.price,
+                  trade_exchange=excluded.trade_exchange,trade_id=excluded.trade_id
+                WHERE iex_session_quotes.event_at < excluded.event_at OR iex_session_quotes.trade_id IS NULL
+                   OR EXISTS(SELECT 1 FROM invalid_iex_trades
+                             WHERE symbol=iex_session_quotes.symbol AND exchange=iex_session_quotes.trade_exchange
+                             AND day=iex_session_quotes.trading_day AND trade_id=iex_session_quotes.trade_id)
+                """,
                 ((*k, *v) for k, v in self.pending.items()),
             )
         self.pending.clear()
 
     def _latest_valid(self, s, day, phase, now, cal):
         v = self.read(s, day, phase)
-        if not v:
+        if not v or self._fault(s, day, v):
             return None
         t = instant(v[0])
         return (
@@ -126,6 +172,13 @@ class SessionQuotes:
         w = plan(s, "1D", cl, cal, day)
         cov = self.history.db.coverage(w)
         row = self.history.db.last_bar(w)
+        holds = self.history.reviewed_windows(w)
+        if holds and (
+            not cov
+            or not cov["reconciled"]
+            or not self.history.checked_close(w, row, cov, holds)
+        ):
+            return None, "baseline_reverification_pending"
         if cov and cov["reconciled"] and cov["end_at"] >= iso(cl) and row:
             t = instant(row["time"])
             valid_price = number(row["close"], positive=True)
@@ -160,6 +213,7 @@ class SessionQuotes:
         today = now.astimezone(NY).date()
         root = {
             "sessionDate": None,
+            "sessionQuotesAt": iso(now),
             "sessionDateBasis": None,
             "sessionProvider": "alpaca",
             "sessionFeed": "iex",
@@ -195,7 +249,9 @@ class SessionQuotes:
         otc = self.s.identity(s).get("exchange", "").upper() in ("OTC", "OTCM", "PINK")
         for phase in PHASES:
             val = self._latest_valid(s, day, phase, now, cal)
-            status = "no_observed_iex_trade"
+            status = (
+                self._fault(s, day, self.read(s, day, phase)) or "no_observed_iex_trade"
+            )
             if otc:
                 status = "unsupported_iex_instrument"
                 val = None

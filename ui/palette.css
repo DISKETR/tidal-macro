@@ -5,21 +5,30 @@
    forced colors, including its system-drawn rail and focus indicator. */
 @media (forced-colors:none) {
   .sectorCursor input[type=range] {
-    appearance:none; background:transparent; color:var(--action);
+    appearance:none; background:transparent; color:var(--emphasis);
   }
   .sectorCursor input[type=range]::-webkit-slider-runnable-track {
     height:4px; border-radius:2px; background:var(--control-edge);
   }
   .sectorCursor input[type=range]::-webkit-slider-thumb {
     appearance:none; box-sizing:border-box; width:16px; height:16px; margin-top:-6px;
-    border:2px solid var(--input); border-radius:50%; background:var(--action);
+    border:2px solid var(--input); border-radius:50%; background:var(--emphasis);
   }
   .sectorCursor input[type=range]::-moz-range-track {
     height:4px; border-radius:2px; background:var(--control-edge);
   }
   .sectorCursor input[type=range]::-moz-range-thumb {
     box-sizing:border-box; width:16px; height:16px;
-    border:2px solid var(--input); border-radius:50%; background:var(--action);
+    border:2px solid var(--input); border-radius:50%; background:var(--emphasis);
+  }
+
+  /* The reference red is readable on the market canvas, not on every
+     raised tile or hover surface. Keep full-contrast neutral backing on
+     the original reading without changing dimensions, signs or states. */
+  .app :is(.neg,.daily-report .loss) {
+    --red:var(--market-down);
+    background-color:var(--bg); border-radius:2px;
+    box-decoration-break:clone;
   }
 }
 
@@ -60,7 +69,10 @@
 .learning .lr-quiz button.lr-ok { background:#18312b; border-color:#528674 }
 .learning .lr-quiz button.lr-no { background:#34272c; border-color:#aa6f7c }
 .learning button.lr-next,.learning button.lr-next:hover:not(:disabled) {
-  background:var(--action); color:var(--action-ink)
+  background:var(--action); color:var(--action-ink); filter:none
+}
+@media (hover:hover) {
+  .learning button.lr-next:hover:not(:disabled) { background:var(--action-hover) }
 }
 
 @media (prefers-contrast:more) {

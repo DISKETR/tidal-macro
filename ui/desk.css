@@ -10,12 +10,15 @@
   --text:#edf0f4;
   --mt:#aab2bf;
   --accent:#d7dce5; /* Secondary actions and evidence links are neutral. */
-  --action:#f6cf55;
-  --action-ink:#202329;
-  --focus:var(--action);
+  --action:#fcd535;
+  --action-ink:#202630;
+  --action-hover:color-mix(in srgb,var(--action) 80%,var(--panel));
+  --emphasis:#f0b90b;
+  --focus:var(--emphasis);
   --scrim:#0c0e14d9;
-  --teal:#46dbad;
-  --red:#ff8292;
+  --teal:#2ebd85;
+  --market-down:#f6465d;
+  --red:#ff8292; /* Non-market feedback may sit on a lighter surface. */
   --attention:#f4c781;
   --corner:10px;
   --sp:16px;
@@ -41,7 +44,7 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 .app .side nav button.active { position:relative; background:var(--selected); color:var(--text) }
 .app .side nav button.active::before {
   content:""; position:absolute; inset-block:9px; inset-inline-start:0;
-  border-inline-start:3px solid var(--action); pointer-events:none
+  border-inline-start:3px solid var(--emphasis); pointer-events:none
 }
 .app .sideFoot { color:var(--mt); padding:16px 22px }
 .app .sideFoot small { font-size:15px; font-family:var(--number-font); letter-spacing:.06em }

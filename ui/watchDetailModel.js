@@ -27,10 +27,6 @@ export function historyCoverage(h){
     h.fetchedThrough?'覆盖至 '+timeLabel(h.fetchedThrough):null,h.asOf?'最近核查 '+timeLabel(h.asOf):null,
     h.postCloseReconciled===true?'已做收盘后校正':null].filter(Boolean)
 }
-export function valueDescription(profile){
-  if(!num(profile?.marketCapitalization)||profile.marketCapitalization<=0||profile.marketCapUnit!=='million'||!(/^[A-Z]{3}$/.test(profile.currency||'')))return null
-  return profile.marketCapitalization.toLocaleString('zh-CN',{maximumFractionDigits:2})+' 百万 '+profile.currency
-}
 export const COLOR_KEY='tidal:private-watch:color-v1'
 export function colorPreference(){
   try{return localStorage.getItem(COLOR_KEY)==='red-up'?'red-up':'green-up'}catch{return 'green-up'}

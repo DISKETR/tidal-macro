@@ -72,7 +72,7 @@ try{
   await page.reload();await page.getByRole('heading',{name:'盘后成交'}).waitFor();assert.equal(await page.getByLabel('涨跌配色',{exact:true}).inputValue(),'red-up')
   await page.getByLabel('涨跌配色',{exact:true}).selectOption('green-up')
   await page.getByRole('button',{name:'1周',exact:true}).click();await page.getByText('alpaca / iex / raw').waitFor();await page.getByRole('button',{name:'K线',exact:true}).click()
-  await page.getByRole('button',{name:'公司资料与新闻'}).click();await page.getByText('Fixture A').waitFor();await page.getByText('10 百万 USD',{exact:true}).waitFor();await page.getByText(/未能刷新，显示缓存/).waitFor()
+  await page.getByRole('button',{name:'公司资料与新闻'}).click();await page.getByText('Fixture A').waitFor();await page.getByText('市值币种与单位未经来源核实，暂不展示',{exact:true}).waitFor();assert.equal(await page.getByText('10 百万 USD',{exact:true}).count(),0);await page.getByText(/未能刷新，显示缓存/).waitFor()
   await page.getByRole('button',{name:'返回自选列表',exact:false}).click();await page.getByRole('button',{name:'查看 AA 详情'}).waitFor()
   await page.getByRole('button',{name:'管理自选',exact:true}).click();await page.getByRole('searchbox').fill('BB');await page.getByRole('button',{name:/BB Fixture B/}).click()
   await page.getByRole('button',{name:'上移 BB'}).click();await page.getByRole('button',{name:'保存列表'}).click();await page.getByRole('button',{name:'查看 BB 详情'}).waitFor();assert.deepEqual(list,{version:4,symbols:['BB','AA']})

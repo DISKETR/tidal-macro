@@ -1,5 +1,5 @@
 import {money,timeLabel,symbolOK,validList,errorLabel} from './watchlist.js'
-import {regularReference,extendedChange,historyCoverage,valueDescription} from './watchDetailModel.js'
+import {regularReference,extendedChange,historyCoverage} from './watchDetailModel.js'
 export function createWatchDetailParts(React) {
   function Sessions({q}){
     const ref=regularReference(q),ext=extendedChange(q)
@@ -15,9 +15,8 @@ export function createWatchDetailParts(React) {
     const parts=historyCoverage(history);return parts.length>0?<p className="watch-muted" aria-label="历史覆盖">{parts.join(' · ')}</p>:null
   }
   function ProfileFields({profile,source}){
-    if(!profile)return null
-    const cap=valueDescription(profile)
-    return <dl><div><dt>行业</dt><dd>{profile.finnhubIndustry||'来源未提供'}</dd></div><div><dt>公司市值</dt><dd>{cap||'来源未提供可核实的市值及单位'}</dd></div>
+    if(!profile||source!=='finnhub')return null
+    return <dl><div><dt>行业</dt><dd>{profile.finnhubIndustry||'来源未提供'}</dd></div><div><dt>公司市值</dt><dd>市值币种与单位未经来源核实，暂不展示</dd></div>
       <div><dt>资料来源</dt><dd>{source==='finnhub'?'Finnhub':'来源待核'}</dd></div></dl>
   }
   function Membership({client,id,value,apply}){

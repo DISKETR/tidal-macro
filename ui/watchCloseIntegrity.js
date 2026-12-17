@@ -2,7 +2,12 @@
 // IEX closing reference. An ordinary trade must not release a held reference.
 export function mergeCloseIntegrity(row,prior,incoming){
   if(!incoming||incoming.isMock===true)return row
-  const date=x=>Number.isFinite(Date.parse(x))?Date.parse(x):null
+  // Backend clocks use UTC microseconds. Date.parse alone collapses distinct
+  // review decisions made inside one millisecond; compare normalized UTC keys.
+  const date=x=>{const m=typeof x==='string'&&/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z$/.exec(x)
+    if(!m||!Number.isFinite(Date.parse(x))||new Date(Date.parse(x)).toISOString().slice(0,19)!==m[1])return null
+    return m[1]+'.'+(m[2]||'').padEnd(6,'0')+'Z'
+  }
   const nt=date(incoming.regularCloseIntegrityAt)
   const pending=incoming.regularCloseUnavailableReason==='history_trade_reverification_pending'
   const pure=pending&&nt!=null&&!Object.hasOwn(incoming,'price')&&!Object.hasOwn(incoming,'eventTime')&&
@@ -17,9 +22,10 @@ export function mergeCloseIntegrity(row,prior,incoming){
   const nextClear=incoming.regularCloseUnavailableReason===null&&nt!=null&&!incoming.error&&Number.isFinite(incoming.regularClose)&&incoming.regularClose>0
   const sameTradingDay=prior?.tradingDate===row.tradingDate
   let picked
-  if(pending&&(pt==null||nt==null||nt>=pt))picked=incoming
+  if(pending&&nt!=null&&(pt==null||nt>=pt))picked=incoming
   else if(nextClear&&(pt==null||nt>pt||(!hold&&nt===pt)))picked=incoming
   else if(hold||pt!=null)picked=(hold||sameTradingDay)?prior:null
+  else if(pending&&nt==null)picked=prior||null
   else return row
   const out={...row};for(const key of Object.keys(out))if(key.startsWith('regularClose'))delete out[key]
   if(picked?.regularCloseUnavailableReason){

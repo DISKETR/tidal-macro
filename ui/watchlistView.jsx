@@ -45,8 +45,8 @@ export function createWatchlist(React){
   })
   function MoreInfo({client,id}) {
     const p=useData(id+'-profile',s=>client.detail(id,'profile',null,s)),n=useData(id+'-news',s=>client.detail(id,'news',null,s))
-    const profile=p.data?.profile,items=Array.isArray(n.data?.items)?n.data.items:[]
-    return <><h3>公司资料</h3><p>{profile?.name || profile?.companyName || p.error || '暂无公司资料'}</p><ProfileFields profile={profile} source={p.data?.source}/>
+    const profile=p.data?.source==='finnhub'?p.data.profile:null,items=Array.isArray(n.data?.items)?n.data.items:[]
+    return <><h3>公司资料</h3><p>{profile?.name || profile?.companyName || p.error || (p.data?.profile?'资料来源待核，暂不展示':'暂无公司资料')}</p><ProfileFields profile={profile} source={p.data?.source}/>
       <h3>相关新闻</h3>{items.length?<ul>{items.slice(0,10).map((x,i)=>safeNews(x.url)&&<li key={x.id??i}><a href={safeNews(x.url)} target="_blank" rel="noopener noreferrer">{x.headline||x.title||'原文'}</a> <small>{x.source} {x.time?timeLabel(x.time):''}</small></li>)}</ul>:<p>{n.error||'暂无新闻'}</p>}</>
   }
   function Detail({id,q,live,client,refresh,go,value,apply}){

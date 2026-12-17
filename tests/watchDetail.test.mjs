@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {mergeQuote,mergeIntraday} from '../ui/watchlist.js'
-import {regularReference,extendedChange,historyCoverage,valueDescription} from '../ui/watchDetailModel.js'
+import {regularReference,extendedChange,historyCoverage} from '../ui/watchDetailModel.js'
 const base={symbol:'AA',source:'alpaca',feed:'iex',price:102,session:'post',tradingDate:'2020-01-03',eventTime:'2020-01-03T22:00:00Z',
  regularClose:100,regularCloseReconciled:true,regularCloseAsOf:'2020-01-03T21:00:00Z',regularCloseDate:'2020-01-03',regularCloseBasis:'iex_last_regular_minute',regularClosePriceTime:'2020-01-03T20:59:00Z'}
 test('regular close reference cannot be labelled consolidated or mixed across feeds',()=>{
@@ -21,11 +21,11 @@ test('separate pre and post comparable anchors; reject a different day or future
  assert.equal(extendedChange({...pre,baselineDate:base.tradingDate}),null)
  assert.equal(extendedChange({...pre,feed:'other'}),null)
 })
-test('coverage, sparse gaps and freshness stay independent; market cap requires explicit units',()=>{
+test('coverage, sparse gaps and freshness stay independent',()=>{
  const info=historyCoverage({coverageStatus:'cached_on_error',isPartial:true,sparse:true,postCloseReconciled:false})
  assert(info.some(s=>s.includes('部分覆盖')));assert(info.some(s=>s.includes('缺点不等于断线')))
- assert(!info.some(s=>s.includes('已做收盘')));assert.equal(valueDescription({marketCapitalization:2.5,currency:'USD'}),null)
- assert.equal(valueDescription({marketCapitalization:2.5,currency:'USD',marketCapUnit:'million'}),'2.5 百万 USD')
+ assert(!info.some(s=>s.includes('已做收盘')))
+
 })
 
 test('sparse early regular minutes never masquerade as a close; history withdrawal is independent of latest-price time',()=>{
@@ -58,4 +58,21 @@ test('pure history control on snapshot.items survives a missing quote or a nonze
   const replacement=mergeQuote(voided,{...priced,quoteRevision:10});assert.equal(replacement.regularClose,undefined)
   const fresh=mergeQuote(replacement,{...priced,quoteRevision:10,regularCloseUnavailableReason:null,regularCloseIntegrityAt:'2020-01-03T22:31:00Z'})
   assert.equal(fresh.regularClose,base.regularClose)
+})
+
+test('canonical microseconds, both arrival orders, invalid and absent control clocks',()=>{
+ const price={...base,price:102}
+ const at='2020-01-03T22:30:00.'
+ const pending={symbol:'AA',regularCloseUnavailableReason:'history_trade_reverification_pending',regularCloseIntegrityAt:at+'010100Z'}
+ const confirmed={...price,regularClose:99,regularCloseUnavailableReason:null,regularCloseIntegrityAt:at+'010700Z'}
+ const a=mergeQuote(mergeQuote(null,price),pending);assert.equal(a.regularClose,undefined)
+ const c=mergeQuote(a,confirmed);assert.equal(c.regularClose,99);assert.equal(mergeQuote(c,pending).regularClose,99)
+ const newer={...pending,regularCloseIntegrityAt:at+'010900Z'}
+ const retired=mergeQuote(c,newer);assert.equal(retired.regularClose,undefined);assert.equal(mergeQuote(retired,confirmed).regularClose,undefined)
+ for(const missing of [null,undefined,'broken','2020-02-31T22:30:00Z','2020-01-03T22:30:00+00:00']){
+  assert.equal(mergeQuote(c,{...price,...pending,regularCloseIntegrityAt:missing}).regularClose,99)
+ }
+ const simultaneous={...pending,regularCloseIntegrityAt:confirmed.regularCloseIntegrityAt}
+ assert.equal(mergeQuote(c,simultaneous).regularClose,undefined)
+ assert.equal(mergeQuote(mergeQuote(c,simultaneous),confirmed).regularClose,undefined)
 })

@@ -324,7 +324,7 @@ try {
     const response=await incoming
     assert(response.ok())
     assert.deepEqual(await response.body(),fixture.body('market'))
-    return mustKeep=>control.evaluate(el=>el.isConnected && (document.activeElement===el)===mustKeep)
+    return mustKeep=>control.evaluate((el,expected)=>el.isConnected && (document.activeElement===el)===expected,mustKeep)
       .finally(()=>control.dispose())
   }
   let keep=await publishSupply('date-missing',1)

@@ -60,6 +60,7 @@ class Hub:
         self.rest_lock = asyncio.Lock()
         self.checked = {}
         self.last_flush = 0
+        self.history = None
         self.reconnect_after = 0.0
         self.integrity = TradeIntegrity(db)
         self.refresh_needed = set()
@@ -117,6 +118,8 @@ class Hub:
         self.changed.set()
         if self.desired() and (not self.task or self.task.done()):
             self.task = asyncio.create_task(self.run())
+        if self.history:
+            self.history.wake()
 
     def get(self, s):
         revision, reason = self.integrity.state(s)
@@ -168,6 +171,10 @@ class Hub:
             return old
         if revision and not trade_ref:
             return old
+        if self.history and trade_ref:
+            self.history.remember_original(
+                trade_ref, instant(q["eventTime"]), q["price"]
+            )
         if old and old["eventTime"] > q["eventTime"]:
             return old
         if old and old.get("tradingDate") == q.get("tradingDate"):
@@ -220,7 +227,59 @@ class Hub:
                     and old.get("tradeExchange") in (None, rejection.ref.exchange)
                 )
         hide = same or possible or (not notice and not old)
-        rev = self.integrity.mark(s, rejection.ref, rejection.reason, hide)
+        key = rejection.ref
+        rev = self.integrity.mark(s, key, rejection.reason, hide)
+        if self.history and (key or not notice):
+            day = key.day if key else str(rejection.event_at.astimezone(NY).date())
+            prior = self.history.original_trade(key) if key else None
+            if same:
+                original, price = instant(old["eventTime"]), old["price"]
+            elif prior:
+                original, price = prior
+            elif (
+                key
+                and not notice
+                and rejection.reason in ("trade_canceled", "trade_incorrect")
+            ):
+                # This is the rejected original trade's REST execution t, not
+                # a WS modification timestamp. Require the same proven ID.
+                original, price = rejection.event_at, rejection.price
+            else:
+                original, price = None, None
+            if (
+                observation_fault(original, clock())
+                or number(price, positive=True) is None
+            ):
+                original, price = None, None
+            integrity_at = clock()
+            recorded = self.history.record_trade_review(
+                s,
+                day,
+                f"{key.exchange}:{key.ident}" if key else str(original),
+                integrity_at,
+                original,
+                price,
+            )
+            if recorded:
+                history_event = {
+                    "type": "history-invalidate",
+                    "symbol": s,
+                    "affectedTradingDate": day,
+                    "historyIntegrityAt": iso(integrity_at),
+                    "source": "alpaca",
+                    "feed": "iex",
+                    "sessionFilter": "regular",
+                }
+                for p in self.peers:
+                    if s in p.symbols:
+                        p.emit(history_event)
+                ctrl = self.history.closed_observation(s, old or {}, integrity_at)
+                if ctrl.get("regularCloseUnavailableReason"):
+                    for p in self.peers:
+                        if s in p.symbols:
+                            p.emit(
+                                {"type": "snapshot", "items": [dict(symbol=s, **ctrl)]}
+                            )
         if rev is None or before:
             return False
         self.dirty.pop(s, None)
@@ -252,7 +311,11 @@ class Hub:
             return
         k = ref(s, x.get("x"), ident, when)
         if k:
-            self.reject_trade(s, Rejected(k, when, why), notice=True)
+            self.reject_trade(
+                s,
+                Rejected(k, when, why),
+                notice=True,
+            )
 
     async def refresh_integrity(self):
         # One batched refresh consumer and one call per 5s at most. Provider's
@@ -352,6 +415,8 @@ class Hub:
                     items.append(pending)
                     continue
                 q = self.get(s)
+                if q and self.history:
+                    q.update(self.history.closed_observation(s, q, clock()))
                 q = public_quote(q) if q else q
                 reason = self.checked[s][1]
                 if (
@@ -507,6 +572,8 @@ class Hub:
                                     self.status(
                                         "live" if self.confirmed else "connecting"
                                     )
+                                    if self.history and self.confirmed:
+                                        self.history.wake()
                                     for p in self.peers:
                                         self.ack(p)
                                 elif x.get("T") == "t":

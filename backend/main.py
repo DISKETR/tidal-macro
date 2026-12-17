@@ -14,6 +14,7 @@ from .market import SYMBOL, RANGES, clock, instant, iso
 from .providers import Providers, Upstream
 from .realtime import Hub
 from .storage import Store, Conflict
+from .history_service import History
 
 
 def error(kind, status):
@@ -95,9 +96,16 @@ def create_app(settings=None, provider=None):
         app.state.store = db
         app.state.provider = p
         app.state.hub = h
+        history = History(db, p) if isinstance(p, Providers) else None
+        app.state.history = history
+        h.history = history
+        if history and cfg.key and cfg.secret:
+            history.start(lambda: [*h.desired(), *db.watchlist()["symbols"]])
         try:
             yield
         finally:
+            if history:
+                await history.close()
             await h.close()
             await p.close()
             db.close()
@@ -154,7 +162,10 @@ def create_app(settings=None, provider=None):
         ):
             return error("invalid_watchlist", 400)
         try:
-            return app.state.store.replace(data["version"], data["symbols"])
+            result = app.state.store.replace(data["version"], data["symbols"])
+            if app.state.history:
+                app.state.history.wake()
+            return result
         except Conflict as exc:
             return JSONResponse(
                 dict(exc.current, error="version_conflict"), status_code=409
@@ -198,6 +209,8 @@ def create_app(settings=None, provider=None):
     async def bars(symbol: str, range: str = "1D"):
         if not SYMBOL.fullmatch(symbol) or range not in RANGES:
             return error("invalid_range_or_symbol", 400)
+        if app.state.history:
+            return await app.state.history.get(symbol, range)
         return await app.state.provider.history(symbol, range)
 
     @app.get("/api/v1/stocks/{symbol}/profile")

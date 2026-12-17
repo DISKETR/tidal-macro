@@ -25,6 +25,7 @@ const server=createServer(async(req,res)=>{
     if(histStage===1)await new Promise(r=>{holdHistory=r})
     const hour='2020-01-02T';return json({symbol:path.split('/').at(-2),source:'alpaca',feed:'iex',range:'1D',timeframe:'1Min',tradingDate:'2020-01-02',coverageStatus:'provider',adjustment:'raw',requestedStart:hour+'14:30:00Z',requestedEnd:hour+'21:00:00Z',fetchedThrough:hour+'21:00:00Z',refreshError:histStage===3?'history_original_minute_unverified':null,historyPendingTradingDates:histStage===3?['2020-01-02']:[],asOf:histStage>=2?hour+'21:15:00.000300Z':hour+'21:00:01Z',historyIntegrityAt:histStage===3?hour+'21:15:00.000400Z':histStage===2?hour+'21:15:00.000200Z':null,historyAffectedTradingDates:histStage>=2?['2020-01-02']:[],historyIntegrityPending:histStage===3,isPartial:histStage===3,bars:[{time:hour+'20:59:00Z',open:97,high:101,low:96,close:histStage===2?99:100,volume:55}]})
   }
+  if(path.endsWith('/bars')&&url.searchParams.get('range')==='ALL')return json({range:'ALL',source:'alpaca',feed:'iex',coverageStatus:'provider',adjustment:'raw',sessionFilter:'provider_bar',timeframe:'1Month',bars:[{time:'2017-12-01T05:00:00Z',close:90},{time:'2024-05-01T04:00:00Z',close:93}]})
   if(path.endsWith('/bars'))return json({range:url.searchParams.get('range'),source:'alpaca',feed:'iex',adjustment:'raw',coverageStatus:'cached_on_error',isPartial:true,sparse:true,bars:[0,1,2].map((v)=>({time:'2020-01-02T16:0'+v+':00Z',open:90,low:89,high:93,close:90+v,volume:100}))})
   if(path.endsWith('/search'))return json({items:[{symbol:'BB',name:'Fixture B',market:'US',exchange:'Test'}]})
   if(path.endsWith('/profile'))return json({source:'finnhub',profile:{name:'Fixture A',currency:'USD',marketCapUnit:'million',marketCapitalization:10}})
@@ -76,6 +77,9 @@ try{
   await page.reload();await page.getByRole('heading',{name:'盘后成交'}).waitFor();assert.equal(await page.getByLabel('涨跌配色',{exact:true}).inputValue(),'red-up')
   await page.getByLabel('涨跌配色',{exact:true}).selectOption('green-up')
   await page.getByRole('button',{name:'1周',exact:true}).click();await page.getByText('alpaca / iex / raw').waitFor();await page.getByRole('button',{name:'K线',exact:true}).click()
+  await page.getByRole('button',{name:'全部',exact:true}).click();await page.getByText(/2017-12-01 至 2024-05-01/).waitFor()
+  const coverage=await page.getByLabel('历史覆盖').innerText();assert(coverage.includes('月线 2 根')&&coverage.includes('不代表上市以来')&&coverage.includes('未按常规盘另行筛选')&&coverage.includes('未复权'))
+  await page.getByRole('button',{name:'1周',exact:true}).click()
   await page.getByRole('button',{name:'公司资料与新闻'}).click();await page.getByText('Fixture A').waitFor();await page.getByText('市值币种与单位未经来源核实，暂不展示',{exact:true}).waitFor();assert.equal(await page.getByText('10 百万 USD',{exact:true}).count(),0);await page.getByText(/未能刷新，显示缓存/).waitFor()
   await page.getByRole('button',{name:'返回自选列表',exact:false}).click();await page.getByRole('button',{name:'查看 AA 详情'}).waitFor()
   await page.getByRole('button',{name:'管理自选',exact:true}).click();await page.getByRole('searchbox').fill('BB');await page.getByRole('button',{name:/BB Fixture B/}).click()

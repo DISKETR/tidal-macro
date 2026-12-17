@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {mergeQuote,mergeIntraday} from '../ui/watchlist.js'
-import {regularReference,extendedChange,historyCoverage} from '../ui/watchDetailModel.js'
+import {regularReference,extendedChange,historyCoverage,closeSyncKey} from '../ui/watchDetailModel.js'
 const base={symbol:'AA',source:'alpaca',feed:'iex',price:102,session:'post',tradingDate:'2020-01-03',eventTime:'2020-01-03T22:00:00Z',
  regularClose:100,regularCloseReconciled:true,regularCloseAsOf:'2020-01-03T21:00:00Z',regularCloseDate:'2020-01-03',regularCloseBasis:'iex_last_regular_minute',regularClosePriceTime:'2020-01-03T20:59:00Z'}
 test('regular close reference cannot be labelled consolidated or mixed across feeds',()=>{
@@ -86,4 +86,25 @@ test('pure unknown-minute closing control retires formerly verified close withou
  assert.equal(mergeQuote(blocked,snapshot).regularClose,undefined)
  const confirmed=mergeQuote(blocked,{...snapshot,regularClose:99,regularCloseIntegrityAt:'2020-01-03T22:30:00.011000Z'})
  assert.equal(confirmed.regularClose,99)
+})
+
+test('history states the displayed NY year/date, bucket count and session/adjustment evidence, never a listing-to-date claim',()=>{
+ const h={range:'ALL',source:'alpaca',feed:'iex',adjustment:'raw',timeframe:'1Month',sessionFilter:'provider_bar',coverageStatus:'cached',bars:[
+  {time:'2024-05-01T04:00:00Z',close:101},{time:'2017-12-01T05:00:00Z',close:99},{time:'2001-02-03T00:00:00Z',close:null},{time:'2017-12-01T05:00:00Z',close:100}]}
+ const s=historyCoverage(h).join('；');assert.match(s,/2017-12-01 至 2024-05-01/);assert.match(s,/月线 2 根/);assert.match(s,/未按常规盘另行筛选/);assert.match(s,/未复权/);assert.match(s,/不代表上市以来/)
+ for(const range of ['1D','1W','1M','3M','6M','YTD','1Y','5Y','ALL']){
+   const regular=['1D','1W'].includes(range),x=historyCoverage({...h,range,sessionFilter:regular?'regular':'provider_bar'}).join(' ')
+   assert(x.includes(regular?'仅常规交易时段':'未按常规盘另行筛选'));assert.equal(x.includes('不代表上市以来'),range==='ALL')
+ }
+ const incomplete=historyCoverage({...h,feed:'unverified'}).join(' ');assert(!incomplete.includes('IEX'));assert(!incomplete.includes('未复权'))
+ assert.match(historyCoverage({...h,sessionFilter:null,adjustment:'unknown',bars:[]}).join(' '),/时段口径未核实.*复权口径未核实.*没有可展示的数据桶/)
+})
+
+test('only a newer same-symbol verified 1D regular history permits one targeted closing-quote reread',()=>{
+ const h={symbol:'AA',source:'alpaca',feed:'iex',range:'1D',sessionFilter:'regular',timeframe:'1Min',coverageStatus:'provider',isPartial:false,
+    postCloseReconciled:true,historyIntegrityPending:false,tradingDate:base.tradingDate,asOf:'2020-01-03T22:01:00.000101Z',bars:[{time:base.regularClosePriceTime,close:100}]}
+ const q={...base,regularCloseIntegrityAt:'2020-01-03T22:01:00.000100Z'}
+ assert.match(closeSyncKey('AA',h,q),/AA\|2020-01-03/);assert.equal(closeSyncKey('AA',h,{...q,regularCloseIntegrityAt:h.asOf}),null)
+ for(const m of [{symbol:'AB'},{range:'ALL'},{sessionFilter:'provider_bar'},{postCloseReconciled:false},{historyIntegrityPending:true},{isPartial:true},{bars:[]},{coverageStatus:'stale_calendar'},{feed:'sip'}])assert.equal(closeSyncKey('AA',{...h,...m},q),null)
+ for(const m of [{symbol:'AB'},{session:'pre'},{invalidateQuote:true},{feed:'sip'},{tradingDate:'2020-01-04'}])assert.equal(closeSyncKey('AA',h,{...q,...m}),null)
 })

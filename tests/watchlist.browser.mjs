@@ -23,7 +23,7 @@ const server=createServer(async(req,res)=>{
   if(path.endsWith('/quotes'))return json({items:url.searchParams.get('symbols').split(',').map(symbol=>({symbol,price:91,previousClose:100,eventTime:'2020-01-02T21:00:05Z',receivedAt:'2020-01-02T21:00:06Z',currency:'USD',source:'alpaca',session:'post',tradingDate:'2020-01-02',marketNow:'post',baselineDate:'2019-12-31',regularClose:90,regularCloseDate:'2020-01-02',regularCloseBasis:'iex_last_regular_minute',regularCloseReconciled:true,regularCloseAsOf:'2020-01-02T21:00:00Z',regularClosePriceTime:'2020-01-02T20:59:00Z',feed:'iex',open:100,high:102,low:90,volume:1200}))})
   if(historyCase&&path.endsWith('/bars')&&url.searchParams.get('range')==='1D'){
     if(histStage===1)await new Promise(r=>{holdHistory=r})
-    const hour='2020-01-02T';return json({symbol:path.split('/').at(-2),source:'alpaca',feed:'iex',range:'1D',timeframe:'1Min',tradingDate:'2020-01-02',coverageStatus:'provider',adjustment:'raw',requestedStart:hour+'14:30:00Z',requestedEnd:hour+'21:00:00Z',fetchedThrough:hour+'21:00:00Z',asOf:histStage===2?hour+'21:15:00.000300Z':hour+'21:00:01Z',historyIntegrityAt:histStage===2?hour+'21:15:00.000200Z':null,historyAffectedTradingDates:histStage===2?['2020-01-02']:[],historyIntegrityPending:false,isPartial:false,bars:[{time:hour+'20:59:00Z',open:97,high:101,low:96,close:histStage===2?99:100,volume:55}]})
+    const hour='2020-01-02T';return json({symbol:path.split('/').at(-2),source:'alpaca',feed:'iex',range:'1D',timeframe:'1Min',tradingDate:'2020-01-02',coverageStatus:'provider',adjustment:'raw',requestedStart:hour+'14:30:00Z',requestedEnd:hour+'21:00:00Z',fetchedThrough:hour+'21:00:00Z',refreshError:histStage===3?'history_original_minute_unverified':null,historyPendingTradingDates:histStage===3?['2020-01-02']:[],asOf:histStage>=2?hour+'21:15:00.000300Z':hour+'21:00:01Z',historyIntegrityAt:histStage===3?hour+'21:15:00.000400Z':histStage===2?hour+'21:15:00.000200Z':null,historyAffectedTradingDates:histStage>=2?['2020-01-02']:[],historyIntegrityPending:histStage===3,isPartial:histStage===3,bars:[{time:hour+'20:59:00Z',open:97,high:101,low:96,close:histStage===2?99:100,volume:55}]})
   }
   if(path.endsWith('/bars'))return json({range:url.searchParams.get('range'),source:'alpaca',feed:'iex',adjustment:'raw',coverageStatus:'cached_on_error',isPartial:true,sparse:true,bars:[0,1,2].map((v)=>({time:'2020-01-02T16:0'+v+':00Z',open:90,low:89,high:93,close:90+v,volume:100}))})
   if(path.endsWith('/search'))return json({items:[{symbol:'BB',name:'Fixture B',market:'US',exchange:'Test'}]})
@@ -101,7 +101,7 @@ try{
   await page.getByRole('button',{name:'1日',exact:true}).click();await page.getByText(/来源已返回/).waitFor()
   const priceText=await page.locator('.watch-hero-price').innerText()
   const calls=()=>requests.filter(x=>x.includes('F39/bars?range=1D')).length,beforeCalls=calls()
-  const notice=(symbol,date,seq)=>currentSocket.send(JSON.stringify({type:'history-invalidate',epoch:1,seq,symbol,source:'alpaca',feed:'iex',sessionFilter:'regular',affectedTradingDate:date,historyIntegrityAt:'2020-01-02T21:15:00.000200Z'}))
+  const notice=(symbol,date,seq,ts='2020-01-02T21:15:00.000200Z')=>currentSocket.send(JSON.stringify({type:'history-invalidate',epoch:1,seq,symbol,source:'alpaca',feed:'iex',sessionFilter:'regular',affectedTradingDate:date,historyIntegrityAt:ts}))
   notice('AA','2020-01-02',90);notice('F39','2019-12-31',91)
   currentSocket.send(JSON.stringify({type:'status',stream:'offline',epoch:1,seq:92}))
   await page.getByText('私人行情 · 行情源离线',{exact:true}).waitFor();assert.equal(calls(),beforeCalls)
@@ -112,6 +112,9 @@ try{
   histStage=2;holdHistory();await page.getByText(/来源已返回/).waitFor()
   await page.locator('.watch-section .watch-chart svg').focus();await page.keyboard.press('ArrowLeft')
   await page.getByText(/收 99.00/).waitFor();assert.equal(await page.locator('.watch-hero-price').innerText(),priceText)
+  histStage=3;notice('F39','2020-01-02',94,'2020-01-02T21:15:00.000400Z')
+  await page.getByText(/来源不能证实原成交分钟/).waitFor();await page.getByText('此区间暂无可用走势',{exact:true}).waitFor()
+  assert.equal(await page.locator('.watch-hero-price').innerText(),priceText)
   assert(requests.some(x=>x.includes('range=1W')));assert(sends>0);assert.deepEqual(errors,[])
   console.log(width+'px: private list/detail/chart/return/edit/conflict; public routes made no private requests');await page.close()
  }

@@ -33,3 +33,13 @@ test('hold until coverage/asOf exceed event; reconciled close99 beats old stream
  const confirmed=guardedHistory(ready,byDay);assert.equal(mergeIntraday(confirmed,[live],null)[0].close,99)
  const later={...live,bar:bar(d,102,'17:16')};assert.equal(mergeIntraday(confirmed,[live,later],null).at(-1).close,102)
 })
+
+test('unknown original minute keeps only the pending day/overlapping bucket masked, not effectively cleared by a last-bar change',()=>{
+ const day1='2025-11-24',day2='2025-11-25',day3='2025-11-26',at=day3+'T17:15:00.000101Z'
+ const v={...h,range:'1W',timeframe:'5Min',requestedStart:day1+'T14:30:00Z',bars:[bar(day1,78),bar(day2,79),bar(day3,85)],
+   historyAffectedTradingDates:[day1,day2],historyPendingTradingDates:[day2],historyIntegrityAt:at,asOf:day3+'T17:16:00Z',historyIntegrityPending:true,isPartial:true,refreshError:'history_original_minute_unverified'}
+ const marks={[day1]:at,[day2]:at}
+ assert.deepEqual(guardedHistory(v,marks).bars.map(b=>b.close),[78,85])
+ assert.deepEqual(guardedHistory({...v,bars:[bar(day1,79),bar(day2,999),bar(day3,102)]},marks).bars.map(b=>b.close),[79,102])
+ const afterDeadline={...v,asOf:day3+'T17:14:00Z'};assert.deepEqual(guardedHistory(afterDeadline,marks).bars.map(b=>b.close),[85])
+})

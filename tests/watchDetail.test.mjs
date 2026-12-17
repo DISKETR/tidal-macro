@@ -76,3 +76,14 @@ test('canonical microseconds, both arrival orders, invalid and absent control cl
  assert.equal(mergeQuote(c,simultaneous).regularClose,undefined)
  assert.equal(mergeQuote(mergeQuote(c,simultaneous),confirmed).regularClose,undefined)
 })
+
+test('pure unknown-minute closing control retires formerly verified close without clearing price; stale full response cannot revive percentages',()=>{
+ const snapshot={...base,regularCloseUnavailableReason:null,regularCloseIntegrityAt:'2020-01-03T22:30:00.010100Z'}
+ const prior=mergeQuote(null,snapshot)
+ const control={symbol:base.symbol,regularCloseUnavailableReason:'history_original_minute_unverified',regularCloseIntegrityAt:'2020-01-03T22:30:00.010700Z'}
+ const blocked=mergeQuote(prior,control)
+ assert.equal(blocked.regularClose,undefined);assert.equal(blocked.price,102);assert.equal(extendedChange(blocked),null)
+ assert.equal(mergeQuote(blocked,snapshot).regularClose,undefined)
+ const confirmed=mergeQuote(blocked,{...snapshot,regularClose:99,regularCloseIntegrityAt:'2020-01-03T22:30:00.011000Z'})
+ assert.equal(confirmed.regularClose,99)
+})

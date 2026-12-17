@@ -31,19 +31,23 @@ export function guardedHistory(h,signals){
  if(!h)return null
  const known=h.source==='alpaca'&&h.feed==='iex'
  if(!known)return h
- const matching=historyDays(h,signals),latest=matching.map(([,t])=>t).sort().at(-1)
- const declared=h.historyAffectedTradingDates
- const validated=latest&&utcKey(h.historyIntegrityAt)>=latest&&utcKey(h.asOf)>latest&&
-    h.historyIntegrityPending===false&&h.isPartial===false&&!h.refreshError&&['provider','cached'].includes(h.coverageStatus)&&
-    matching.every(([d])=>Array.isArray(declared)&&declared.includes(d))&&(!h.requestedEnd||Date.parse(h.fetchedThrough)>=Date.parse(h.requestedEnd))
- const waiting=!!h.historyIntegrityPending||!!(latest&&!validated)
- if(!waiting){
-   const anchor=utcKey(h.historyIntegrityAt),asOf=utcKey(h.asOf)
-   if(anchor&&asOf>anchor&&h.historyIntegrityPending===false&&!h.refreshError&&Array.isArray(declared))
-     return {...h,displayVerifiedDays:declared.filter(dayOK),displayVerifiedAsOf:h.asOf}
+ const matching=historyDays(h,signals),declared=h.historyAffectedTradingDates
+ const anchor=utcKey(h.historyIntegrityAt),asOf=utcKey(h.asOf)
+ const historyPending=h.historyIntegrityPending===true
+ const explicit=Array.isArray(h.historyPendingTradingDates)?h.historyPendingTradingDates.filter(dayOK):null
+ const knownIntegrityError=['history_trade_reverification_pending','history_original_minute_unverified'].includes(h.refreshError)
+ const fullBounds=!h.requestedEnd||Date.parse(h.fetchedThrough)>=Date.parse(h.requestedEnd)
+ const reliable=!!anchor&&!!asOf&&fullBounds&&['provider','cached'].includes(h.coverageStatus)&&
+   ((h.historyIntegrityPending===false&&h.isPartial===false&&!h.refreshError)||
+    (historyPending&&explicit?.length&&knownIntegrityError))
+ const confirmed=(d,t)=>reliable&&anchor>=t&&asOf>t&&Array.isArray(declared)&&declared.includes(d)&&!explicit?.includes(d)
+ const unresolved=matching.filter(([d,t])=>!confirmed(d,t)).map(([d])=>d)
+ const pending=historyPending?(explicit?.length?explicit:Array.isArray(declared)?declared.filter(dayOK):[]):[]
+ const days=[...new Set([...unresolved,...pending])]
+ if(!historyPending&&!days.length){
+   if(reliable&&Array.isArray(declared))return {...h,displayVerifiedDays:declared.filter(dayOK),displayVerifiedAsOf:h.asOf}
    return h
  }
- const days=[...new Set([...(validated?[]:matching.map(([d])=>d)),...(h.historyIntegrityPending&&Array.isArray(declared)?declared.filter(dayOK):[])])]
  const tf=h.timeframe,canFilter=days.length&&['1Min','5Min','1Day','1Week','1Month'].includes(tf)
  const bad=new Set(days.map(d=>bucket(d,tf)))
  // Without an authoritative date/frame we cannot identify a safe partial series.

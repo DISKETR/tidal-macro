@@ -18,9 +18,9 @@ export function createHistoryHook(React){
   // the signalled part of the graph. Never carry a series across stocks/ranges.
   const data=guardedHistory(current?.forbidden?null:(current?.data||(stamp?prior:null)),signals)
   React.useEffect(()=>{
-   if(!scope||!data?.historyIntegrityPending||retry>=4||globalThis.document?.hidden)return
+   if(!scope||!data?.historyIntegrityPending||data.refreshError==='history_original_minute_unverified'||retry>=4||globalThis.document?.hidden)return
    const tm=setTimeout(()=>setRetry(n=>n+1),[15000,30000,60000,120000][retry]);return ()=>clearTimeout(tm)
-  },[scope,!!data?.historyIntegrityPending,retry])
+  },[scope,!!data?.historyIntegrityPending,data?.refreshError,retry])
   React.useEffect(()=>setRetry(0),[scope])
   return {data,error:current?.error&&!data?current.error:null}
  }

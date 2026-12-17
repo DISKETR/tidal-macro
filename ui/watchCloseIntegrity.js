@@ -1,5 +1,6 @@
 // Control timestamps, not trade timestamps, order withdrawal/reverification of an
 // IEX closing reference. An ordinary trade must not release a held reference.
+const holds=new Set(['history_trade_reverification_pending','history_original_minute_unverified'])
 export function mergeCloseIntegrity(row,prior,incoming){
   if(!incoming||incoming.isMock===true)return row
   // Backend clocks use UTC microseconds. Date.parse alone collapses distinct
@@ -9,13 +10,13 @@ export function mergeCloseIntegrity(row,prior,incoming){
     return m[1]+'.'+(m[2]||'').padEnd(6,'0')+'Z'
   }
   const nt=date(incoming.regularCloseIntegrityAt)
-  const pending=incoming.regularCloseUnavailableReason==='history_trade_reverification_pending'
+  const pending=holds.has(incoming.regularCloseUnavailableReason)
   const pure=pending&&nt!=null&&!Object.hasOwn(incoming,'price')&&!Object.hasOwn(incoming,'eventTime')&&
     (!incoming.source||incoming.source==='alpaca')&&(!incoming.feed||incoming.feed==='iex')
   if(!row&&pure)row={symbol:incoming.symbol}
   if(!row||row.symbol!==incoming.symbol)return row
   if(prior?.symbol!==row.symbol)prior=null
-  const pt=date(prior?.regularCloseIntegrityAt),hold=prior?.regularCloseUnavailableReason==='history_trade_reverification_pending'
+  const pt=date(prior?.regularCloseIntegrityAt),hold=holds.has(prior?.regularCloseUnavailableReason)
   if(!pure&&(incoming.invalidateQuote||row.invalidateQuote))
     return hold?{...row,regularCloseUnavailableReason:prior.regularCloseUnavailableReason,regularCloseIntegrityAt:prior.regularCloseIntegrityAt}:row
   if(!pure&&((incoming.quoteRevision??0)<(prior?.quoteRevision??0)||incoming.source!=='alpaca'||incoming.feed!=='iex'))return row

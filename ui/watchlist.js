@@ -115,9 +115,10 @@ export function streamStatus(old,m,allowed){
 }
 const nyDate=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'})
 export function mergeIntraday(history,live,quote){
-  if(quote?.invalidateQuote)return []
+  if(quote?.invalidateQuote||history?.displayUnverifiedCalendarWindow)return []
   if(history?.historyIntegrityPending===true)return history.displayMaskedDays&&!history.displayMaskAll?normalBars(history.bars):[]
   const base=normalBars(history?.bars)
+  if(history?.coverageStatus==='stale_calendar')return base // never overlay today's stream onto a different cached session
   if(!history || history.range!=='1D')return base
   // A completed post-close verification is authoritative for its own day.
   // Keep accepting next-day regular observations, not superseded bars/trades.

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {bj} from '../lib/events.ts'
+import {storeFixture} from './storeFixture.mjs'
 
 async function focusVisible(locator) {
   assert(await locator.evaluate(async el=>{
@@ -10,7 +11,7 @@ async function focusVisible(locator) {
   }),String(locator))
 }
 
-export async function checkHeadlines(browser,base,news,clock) {
+export async function checkHeadlines(browser,base,news,clock,publication) {
   const page=await browser.newPage({viewport:{width:320,height:280},hasTouch:true,isMobile:true,
     timezoneId:browser.browserType().name()==='webkit'?'Asia/Tokyo':'America/New_York'})
   page.setDefaultTimeout(7500)
@@ -34,9 +35,9 @@ export async function checkHeadlines(browser,base,news,clock) {
     await page.route('https://**/*',r=>r.abort())
     // Install the fixture before first navigation. Reloading during the
     // initial version fetch can cancel that request in WebKit.
-    if (!news.items.some(s=>s.raw===raw)) {
-      await page.route('**/store/news.json',r=>r.fulfill({json:{...news,items:[item]}}))
-    }
+    const fixture=storeFixture(publication)
+    if (!news.items.some(s=>s.raw===raw)) fixture.set('news',{...news,items:[item]})
+    await fixture.install(page,base)
     const loaded=page.waitForResponse('**/store/news.json')
     await page.goto(base+'#news')
     await (await loaded).finished()
@@ -82,7 +83,7 @@ export async function checkHeadlines(browser,base,news,clock) {
     // Keep the same dateline, URL and stale cached translation, replace raw only.
     const enforcement={...item,source:'SEC',topic:'sec',score:1,
       url:'https://example.org/sec/charges',raw:"SEC Charges Co-Founders, Former CFO, and Tennessee-Based Whiskey Company Uncle Nearest for Fraudulently Inflating Millions of Dollars of Revenue to Attract Private Investors"}
-    await page.route('**/store/news.json',r=>r.fulfill({json:{...news,items:[{...item,raw:revised},enforcement]}}))
+    fixture.set('news',{...news,items:[{...item,raw:revised},enforcement]})
     await page.reload()
     await story.getByText(revised,{exact:true}).waitFor()
     assert.equal(await source.getAttribute('href'),item.url)

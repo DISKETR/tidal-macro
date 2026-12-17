@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {bjTime} from '../ui/freshness.js'
+import {storeFixture} from './storeFixture.mjs'
 
 // Capture the first committed UI and each visible transition, including
 // changes before the first animation frame. Ignore the empty HTML shell.
@@ -38,7 +39,7 @@ function recordHome(offline) {
   requestAnimationFrame(frame)
 }
 
-export async function checkStartup(browser,base,root,market,snapshot) {
+export async function checkStartup(browser,base,root,market,snapshot,publication) {
   const engine=browser.browserType().name()
   const time=Math.max(Date.parse('2026-12-15T13:09:50Z'),Date.parse(market.asOf)+1000)
   // With TIDAL_SNAPSHOT use the actual Mac response unchanged. In the
@@ -89,6 +90,9 @@ export async function checkStartup(browser,base,root,market,snapshot) {
       }))
       await page.addInitScript(recordHome,mode==='offline')
       const local=mode==='file' || mode==='offline'
+      const fixture=storeFixture(publication)
+      if (!snapshot) fixture.set('market',mode==='partial'?partial:fresh)
+      if (!local) await fixture.install(page,base)
       let fetches=0
       page.on('request',r=>{if (r.url().includes('/store/')) fetches++})
       const first=local ? null : await hold(mode==='version-timeout'?'version':'market')
@@ -115,7 +119,7 @@ export async function checkStartup(browser,base,root,market,snapshot) {
         if (mode==='partial') await page.clock.setSystemTime(new Date(time+31000))
         if (mode.endsWith('timeout')) await page.clock.fastForward(8100)
         else if (mode==='failure') await request.abort()
-        else await request.fulfill({json:mode==='fresh'?fresh:partial})
+        else await fixture.fulfill(request,'market')
         await page.locator('.conditionGrid').waitFor()
         const expected=mode.endsWith('timeout') || mode==='failure' ? 'local' : mode
         await check('loading',expected)
@@ -125,26 +129,29 @@ export async function checkStartup(browser,base,root,market,snapshot) {
         }
         if (mode.endsWith('timeout')) {
           // Late responses cannot start another fetch or lift the failure
-          // fence. The next periodic sync can recover normally.
+          // fence. Keep the original invalid late marker stimulus, and
+          // sign the separate held-market fixture exactly as served.
           const count=fetches
-          await request.fulfill({json:mode==='timeout'?fresh:{hash:'late'}})
+          if (mode==='version-timeout') await request.fulfill({json:{hash:'late'}})
+          else await fixture.fulfill(request,'market')
           await check('loading','local')
           assert.equal(fetches,count)
           const retry=await hold('market')
           await page.clock.fastForward(60000)
           const marketRequest=await retry.pending
           await check('loading','local')
-          await marketRequest.fulfill({json:fresh})
+          await fixture.fulfill(marketRequest,'market')
           await page.locator('[data-condition=labor] summary').filter({hasText:'分歧 · 同降'}).waitFor()
           await check('loading','local','fresh')
         }
         if (mode==='partial') {
+          fixture.set('market',fresh)
           const retry=await hold('market')
           await page.getByRole('button',{name:'同步缓存'}).tap()
           const marketRequest=await retry.pending
           await page.clock.fastForward(8100)
           await check('loading','partial')
-          await marketRequest.fulfill({json:fresh})
+          await fixture.fulfill(marketRequest,'market')
           await page.locator('[data-condition=labor] summary').filter({hasText:'分歧 · 同降'}).waitFor()
           await check('loading','partial','fresh')
         }

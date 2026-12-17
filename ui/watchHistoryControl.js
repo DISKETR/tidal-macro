@@ -36,10 +36,23 @@ export function guardedHistory(h,signals){
  const historyPending=h.historyIntegrityPending===true
  const explicit=Array.isArray(h.historyPendingTradingDates)?h.historyPendingTradingDates.filter(dayOK):null
  const knownIntegrityError=['history_trade_reverification_pending','history_original_minute_unverified'].includes(h.refreshError)
- const fullBounds=!h.requestedEnd||Date.parse(h.fetchedThrough)>=Date.parse(h.requestedEnd)
- const reliable=!!anchor&&!!asOf&&fullBounds&&['provider','cached'].includes(h.coverageStatus)&&
+ const end=utcKey(h.requestedEnd),through=utcKey(h.fetchedThrough),start=utcKey(h.requestedStart)
+ const fullBounds=!h.requestedEnd||!!(end&&through&&through>=end)
+ const stale1D=h.range==='1D'&&h.coverageStatus==='stale_calendar'
+ const inOwnWindow=!stale1D||dayOK(h.tradingDate)&&start&&end&&start<end&&nyDay(h.requestedStart)===h.tradingDate&&
+   nyDay(new Date(Date.parse(h.requestedEnd)-1).toISOString())===h.tradingDate&&Array.isArray(h.bars)&&h.bars.every(b=>{
+     const bt=utcKey(b.time);return bt&&bt>=start&&bt<end&&nyDay(b.time)===h.tradingDate
+   })
+ if(!inOwnWindow)return {...h,bars:[],displayUnverifiedCalendarWindow:true}
+ // A failed calendar request is not a new canceled trade. Only the previously
+ // post-close-verified, fully covered original session can retain its cached bars.
+ const oldCalendarProof=stale1D&&h.isCached===true&&h.isPartial===true&&h.refreshError==='calendar_failed'&&
+   h.sessionFilter==='regular'&&h.timeframe==='1Min'&&h.postCloseReconciled===true&&h.historyIntegrityPending===false&&
+   explicit?.length===0&&fullBounds
+
+ const reliable=!!anchor&&!!asOf&&fullBounds&&(oldCalendarProof||(['provider','cached'].includes(h.coverageStatus)&&
    ((h.historyIntegrityPending===false&&h.isPartial===false&&!h.refreshError)||
-    (historyPending&&explicit?.length&&knownIntegrityError))
+    (historyPending&&explicit?.length&&knownIntegrityError))))
  const confirmed=(d,t)=>reliable&&anchor>=t&&asOf>t&&Array.isArray(declared)&&declared.includes(d)&&!explicit?.includes(d)
  const unresolved=matching.filter(([d,t])=>!confirmed(d,t)).map(([d])=>d)
  const pending=historyPending?(explicit?.length?explicit:Array.isArray(declared)?declared.filter(dayOK):[]):[]

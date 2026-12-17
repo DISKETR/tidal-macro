@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import {common,fmt,pct,signed,names,palette} from '../lib/research.ts'
+import {storeFixture} from './storeFixture.mjs'
 
 // Use a real navigation clock. Faking window.performance (including via
 // Playwright Clock) removes the distinction between navigate and reload.
-export async function checkDesk(browser,base,market) {
+export async function checkDesk(browser,base,market,publication) {
   const engine=browser.browserType().name()
   const share='#home?days=365&assets=btc%2Cnasdaq'
   const keys=['btc','nasdaq']
@@ -156,7 +157,10 @@ export async function checkDesk(browser,base,market) {
       points:[['2026-12-14',105],['2026-12-15',100]]
     })
     await page.clock.setFixedTime(new Date(overnight.asOf))
-    await page.route('**/store/market.json',r=>r.fulfill({json:overnight}),{times:1})
+    const fixture=storeFixture(publication)
+    fixture.set('market',overnight)
+    await fixture.install(page,base,{bodies:false})
+    await page.route('**/store/market.json',r=>fixture.fulfill(r,'market'),{times:1})
     await page.goto(base+'#home')
     await brief.waitFor()
     await page.locator('.provenance summary').tap()

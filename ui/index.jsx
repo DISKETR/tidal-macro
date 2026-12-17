@@ -119,7 +119,7 @@ export function createViews(api) {
     return {series,goldWindow,now:nowAtSync,loading:loading && !local,local,setLocal,beginSync}
   }
   const useRoute = createRouter(React, pages)
-  const {Search,ChartDialog,Modal,useSearchLanding} = createDialogs(api)
+  const {Search,ChartDialog,Modal,useSearchLanding,useSearchSession,isSearchShortcut} = createDialogs(api)
   const visits=createVisitControls(React)
   const Atlas=createAtlas({...api,useValue:visits.useValue})
   const Comparison = createComparison({...api,ChartDialog})
@@ -178,7 +178,7 @@ export function createViews(api) {
   const findSearch=(series,stories,query)=>searchGroups({
     links:api.links,series,indicators:api.indicators,stories,headlineTerms,
   },query)
-  return {Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
+  return {Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...createHistoryChart(React,api.Chart),
     ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}

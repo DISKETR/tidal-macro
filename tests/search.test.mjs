@@ -189,7 +189,7 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
   landingCode??=(async()=>{
     const [{build},{fileURLToPath}]=await Promise.all([import('esbuild'),import('node:url')])
     const data=await build({stdin:{resolveDir:fileURLToPath(new URL('../',import.meta.url)),
-      contents:"export {createRouter} from './ui/state.js'; export {createDialogs} from './ui/dialogs.jsx'; export {createHome} from './ui/home.jsx'"},
+      contents:"export {createRouter} from './ui/state.js'; export {createDialogs} from './ui/dialogs.jsx'; export {createHome} from './ui/home.jsx'; export {backTo} from './ui/visit.js'"},
       bundle:true,write:false,format:'esm',target:'es2022'})
     return 'data:text/javascript;base64,'+Buffer.from(data.outputFiles[0].text).toString('base64')
   })()
@@ -204,7 +204,8 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
   const events=new Map(), docEvents=new Map(), frames=new Map(), seen=[]
   let frameId=0, at=0, mode='accept', active, missing=loading, slot=0, controls
   let searchOpen=false, mountedModal=null, owner=null, overrideReturn=null, routeLoading=false
-  let beforeReturn=null, initialValue=''
+  let beforeReturn=null, afterDismiss=null, initialValue='', hiddenLauncher=false, otherModal=false
+  let deferredBack=false, pendingBack
   const rows=[{href:'https://fixture.invalid/tidal-macro/'+start,state:{tidalEntry:'source',known:'preserve'}}]
   const emit=(map,type,event)=>{for(const listener of [...(map.get(type)||[])])listener({type,...event})}
   const on=(map,type,fn)=>{if(!map.has(type))map.set(type,new Set());map.get(type).add(fn)}
@@ -229,16 +230,20 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
     pushState(state,_title,path){add(new URL(path,location.href).href,state)},
     back(){
       if(!at)return
-      at--
-      active=body // the detail document's focused control was removed
-      emit(events,'popstate',{})
-      emit(events,'hashchange',{})
+      const arrive=()=>{
+        at--
+        active=body // the detail document's focused control was removed
+        emit(events,'popstate',{})
+        emit(events,'hashchange',{})
+      }
+      if(deferredBack)pendingBack=arrive
+      else arrive()
     }}
   const body={name:'BODY'}
   const node=(name,y)=>({
     name,isConnected:true,dataset:{return:name},
-    getBoundingClientRect:()=>({top:y,bottom:y+45,height:45,width:180,left:100}),
-    focus(){active=this;seen.push(['focus',name]);emit(docEvents,'focusin',{target:this})},
+    getBoundingClientRect:()=>({top:y,bottom:y+45,height:45,width:180,left:100,right:280}),
+    focus(options){this.focusOptions=options;active=this;seen.push(['focus',name]);emit(docEvents,'focusin',{target:this})},
     blur(){if(active===this)active=body},
     scrollIntoView(){seen.push(['target-scroll',name])},
     closest:()=>null,contains(target){return target===this},
@@ -252,7 +257,7 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
     seen.push([type,target.name,target.value])
     emit(docEvents,type,{target,isTrusted})
   }
-  const dialog={open:false,
+  const dialog={open:false,isConnected:true,contains(el){return [this,input,result].includes(el)},
     querySelector(selector){return selector==='input'?input:null},
     showModal(){
       owner=active
@@ -269,19 +274,21 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
       if(returned?.isConnected)returned.focus()
     }}
   active=button
-  const document={readyState:'complete',body,get activeElement(){return active},
+  const document={readyState:'complete',body,get activeElement(){return active},get defaultView(){return window},
     getElementById:id=>id==='global-search'?button:null,
     querySelector(selector){
-      if(selector==='dialog[open]'||selector==='dialog.searchDialog[open]')return dialog.open?dialog:null
+      if(selector==='dialog[open]')return dialog.open?dialog:otherModal||null
+      if(selector==='dialog.searchDialog[open]')return dialog.open?dialog:null
       if(selector==='header.top h1')return top
       if(selector==='.viewport [data-page-title]' && !missing && [landingAsset,landingStory].includes(location.hash))return title
       if(selector==='.viewport h2' && missing && location.hash===landingAsset)return placeholder
       return null
     },
-    querySelectorAll:selector=>selector==='.viewport [data-return]'&&location.hash.startsWith('#home')&&reasoning.dataset.return?[reasoning]:[],
-    elementFromPoint:()=>active,
+    querySelectorAll:selector=>selector==='dialog[open]'?[dialog.open&&dialog,otherModal].filter(Boolean):
+      selector==='.viewport [data-return]'&&location.hash.startsWith('#home')&&reasoning.dataset.return?[reasoning]:[],
+    elementFromPoint:(x,y)=>x===190&&y===42.5&&!hiddenLauncher?button:active,
     addEventListener:(type,fn)=>on(docEvents,type,fn),removeEventListener:(type,fn)=>docEvents.get(type)?.delete(fn)}
-  const window={scrollTo(){seen.push(['route-scroll',location.hash])},scrollBy(){},
+  const window={innerWidth:1440,innerHeight:900,scrollTo(){seen.push(['route-scroll',location.hash])},scrollBy(){},
     addEventListener:(type,fn)=>on(events,type,fn),removeEventListener:(type,fn)=>events.get(type)?.delete(fn)}
   const bindings={location,history,document,window,innerHeight:900,
     requestAnimationFrame(fn){frames.set(++frameId,fn);return frameId},cancelAnimationFrame(id){frames.delete(id)}}
@@ -308,9 +315,9 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
     assert(button,'bind the real named five-dimension CTA')
     return button
   }
-  const {useSearchLanding,Modal,Search}=api.createDialogs({React})
+  const {useSearchLanding,Modal,Search,isSearchShortcut}=api.createDialogs({React})
   const setOpen=value=>{searchOpen=value}
-  const onKey=Function('i','n','return '+shortcut)(()=>{},setOpen)
+  const onKey=Function('i','n','views','return '+shortcut)(()=>{},setOpen,{isSearchShortcut})
   const flushEffects=()=>{for(const effect of effects.splice(0))effect()}
   function mount(){
     slot=100
@@ -341,6 +348,10 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
       hooks[index]?.cleanup?.()
       delete hooks[index]
     }
+    // Native settling can commit the old connected input after close()
+    // returns, before React removes this particular dialog.
+    afterDismiss?.()
+    if(dialog.contains(active))active=body
     mountedModal=null
   }
   const paint=()=>{
@@ -356,12 +367,19 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
   }
   try {
     paint()
-    await run({paint,top,reader,title,placeholder,button,input,history,location,seen,reasoning,
+    await run({paint,top,reader,title,placeholder,button,input,history,location,seen,reasoning,body,otherInput,
+      get open(){return dialog.open},
+      nativeBody(){active=body},
+      hideLauncher(){hiddenLauncher=true;button.getBoundingClientRect=()=>({top:-45,bottom:0,left:100,right:280,width:180,height:45})},
+      anotherDialog(){otherModal={open:true}},
+      waitForBack(){deferredBack=true;assert(api.backTo('home'));assert(pendingBack)},
+      finishBack(){pendingBack();paint()},
       reading(){const control=reasoningButton();reasoning.dataset.return=control.props['data-return'];reasoning.focus();control.props.onClick();paint()},
       setRouteLoading(value){routeLoading=value;paint()},
       get active(){return active},
-      shortcut(key){
-        reader.focus()
+      shortcut(key,{owner=reader}={}){
+        if(owner===body)active=body
+        else owner.focus()
         let blocked=false
         onKey({key:'k',ctrlKey:key==='Control',metaKey:key==='Meta',preventDefault(){blocked=true}})
         assert(blocked&&searchOpen)
@@ -390,14 +408,21 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
       },
       chooseResult(){searchControls().choice.props.onClick()},
       onCloseEvents(fn){beforeReturn=fn},
-      lateChange(){commit()},
-      escape(){
-        let propagationStopped=false
-        mountedModal.props.onKeyDown({key:'Escape',stopPropagation(){propagationStopped=true}})
+      onAfterDismiss(fn){afterDismiss=fn},
+      lateChange(node=input,isTrusted=true){commit(node,isTrusted)},
+      pointer(){emit(docEvents,'pointerdown',{target:reader,isTrusted:true})},
+      touch(){emit(docEvents,'touchstart',{target:reader,isTrusted:true})},
+      escape({trusted=false,composing=false,defer=false}={}){
+        let propagationStopped=false, prevented=false
+        const modal=mountedModal
+        modal.props.onKeyDown({key:'Escape',keyCode:27,currentTarget:dialog,
+          nativeEvent:{isTrusted:trusted,isComposing:composing},
+          preventDefault(){prevented=true},stopPropagation(){propagationStopped=true}})
         assert(propagationStopped)
-        dialog.close() // default Escape behavior; no search request is armed
-        mountedModal.props.onClose({currentTarget:dialog})
-        paint()
+        if(!prevented)dialog.close() // actual native end precedes the queued onClose
+        const finish=()=>{modal.props.onClose({currentTarget:dialog});paint()}
+        if(!defer)finish()
+        return {prevented,finish}
       },
       returnInstead(node){overrideReturn=node},
       clearNativeFocus(){active=body;emit(docEvents,'focusin',{target:body})},
@@ -675,4 +700,67 @@ test('S9 late readiness may restore an untouched CTA but never a reading positio
     assert.equal(f.active,interacted?f.reader:f.reasoning)
     assert.equal(f.focusCount('five-dimension analysis'),interacted?1:2)
   })
+})
+
+
+test('X07a ownerless Escape puts the next physical key on the visible launcher before native onClose',async()=>{
+  for(const modifier of ['Control','Meta'])await withSearchLanding({start:'#home'+landingQuery},f=>{
+    const start=f.location.href, entry=f.history.state.tidalEntry
+    f.shortcut(modifier,{owner:f.body}); f.type('unmatched')
+    assert.equal(f.active,f.input)
+    const closing=f.escape({trusted:true,defer:true})
+    assert(!f.open)
+    assert.equal(f.active,f.button,'the next key must reach the logical visible launcher immediately')
+    assert(closing.prevented)
+    assert.deepEqual(f.button.focusOptions,{preventScroll:true})
+    assert.equal(f.history.state.tidalEntry,entry)
+    assert.equal(f.location.href,start)
+    assert.equal(f.history.length,1)
+    assert(!f.seen.some(([event])=>event.includes('scroll')))
+    closing.finish()
+    assert.equal(f.focusCount('launcher'),1,'late native close cannot repeat the transfer')
+  })
+})
+
+test('X07a excludes real invoker, queued Back, local IME, hidden launcher and another dialog',async()=>{
+  for(const kind of ['opener','composing','hidden','other dialog','back'])await withSearchLanding(
+    {start:'#home'+landingQuery},f=>{
+      if(kind==='back'){
+        f.launch(); f.type('MU'); f.chooseInput(); f.paint()
+        f.waitForBack()
+      }
+      f.shortcut('Control',{owner:kind==='opener'?f.reader:f.body})
+      if(kind==='hidden')f.hideLauncher()
+      if(kind==='other dialog')f.anotherDialog()
+      const prev=f.focusCount('launcher')
+      const close=f.escape({trusted:true,composing:kind==='composing',defer:true})
+      assert(!close.prevented)
+      assert.equal(f.focusCount('launcher'),prev)
+      if(kind==='opener')assert.equal(f.active,f.reader)
+      close.finish()
+      if(kind==='back')f.finishBack()
+    })
+})
+
+test('X07a only the confirmed ownerless original text may settle after the native close stack',async()=>{
+  for(const kind of ['exact','wrong field','different value','untrusted','pointer','touch','owner','left visit'])await withSearchLanding(
+    {start:'#home'+landingQuery},f=>{
+      f.shortcut('Control',{owner:kind==='owner'?f.reader:f.body})
+      f.type('MU')
+      f.onCloseEvents(()=>{}) // model the deferred browser commit, not a synchronous duplicate.
+      f.onAfterDismiss(()=>{
+        f.nativeBody()
+        if(kind==='different value')f.input.value='other'
+        if(kind==='pointer')f.pointer()
+        if(kind==='touch')f.touch()
+        if(kind==='left visit')f.sameAddressDifferentVisit()
+        f.lateChange(kind==='wrong field'?f.otherInput:f.input,kind!=='untrusted')
+      })
+      assert(f.chooseInput())
+      f.paint()
+      assert.equal(f.location.hash,landingAsset)
+      assert.equal(f.focusCount('title'),kind==='exact'?1:0,kind)
+      if(kind==='exact')assert.equal(f.active,f.title)
+      assert.equal(f.captureCount(),0)
+    })
 })

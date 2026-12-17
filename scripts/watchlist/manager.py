@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import getpass
 import http.client
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -251,6 +252,58 @@ def health(port):
     except (ValueError,OSError,http.client.HTTPException): return False
     finally: c.close()
 
+class Capabilities(HTMLParser):
+    def __init__(self):
+        super().__init__();self.in_head=False;self.saw_head=False;self.closed=False;self.tags={};self.misplaced=False
+    def handle_starttag(self,tag,attrs):
+        if tag=='head' and not self.saw_head: self.in_head=self.saw_head=True
+        if tag=='meta':
+            a=dict(attrs);key=a.get('name')
+            if key in ('tidal-watchlist-ui','tidal-watchlist-mode'):
+                if not self.in_head or len(attrs)!=len(a): self.misplaced=True
+                self.tags.setdefault(key,[]).append(a.get('content'))
+    def handle_endtag(self,tag):
+        if tag=='head' and self.in_head: self.in_head=False;self.closed=True
+
+def capabilities(html,private):
+    p=Capabilities();p.feed(html);p.close()
+    return (p.closed and not p.misplaced and p.tags.get('tidal-watchlist-ui')==['1']
+            and p.tags.get('tidal-watchlist-mode',[])==(['private-v1'] if private else []))
+
+def get_local(port,path,limit):
+    c=http.client.HTTPConnection('127.0.0.1',port,timeout=3)
+    try:
+        c.request('GET',path)
+        r=c.getresponse()
+        if r.status!=200: fail('Candidate private path unavailable: '+path)
+        data=r.read(limit+1)
+        if len(data)>limit: fail('Unexpected candidate response size')
+        return data
+    finally: c.close()
+
+def assert_contract(gen,port):
+    # The public capability declares UI support, not permission. Only the private service injects mode.
+    public=gen/'public/index.html';regular(public)
+    if public.stat().st_size>16_000_000 or not capabilities(public.read_text(),False):
+        fail('Missing watchlist UI capability or private mode present in public build')
+    page=get_local(port,'/tidal-macro/',16_000_000).decode()
+    if not capabilities(page,True): fail('Private server did not serve the expected watchlist UI')
+    w=json.loads(get_local(port,'/api/v1/watchlist',16384))
+    if not isinstance(w,dict) or type(w.get('version')) is not int or not isinstance(w.get('symbols'),list):
+        fail('Candidate watchlist API contract mismatch')
+    # Use the reviewed release's installed dependency to validate a real websocket handshake.
+    # No subscriptions, keys, symbol list, account lookup, or upstream network traffic.
+    probe=(
+        "import json,sys;from websockets.sync.client import connect;"
+        "p=sys.argv[1];s=connect('ws://127.0.0.1:'+p+'/ws/v1/quotes',"
+        "origin='http://127.0.0.1:'+p,proxy=None,open_timeout=3,close_timeout=2,max_size=16384);"
+        "m=json.loads(s.recv(timeout=3));s.close();"
+        "sys.exit(0 if (m.get('type')=='status' and m.get('stream')=='idle' "
+        "and m.get('seq')==1 and m.get('epoch')) else 1)"
+    )
+    run([str(gen/'.venv/bin/python'),'-I','-c',probe,str(port)],timeout=10)
+    if not health(port): fail('Candidate failed post-handshake health check')
+
 def preflight(gen,db):
     """Only a *copy* of the DB, zero provider credentials, and loopback."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -271,6 +324,7 @@ def preflight(gen,db):
                     time.sleep(0.2)
                 else: fail('Credential-free candidate health timed out; current and data unchanged')
                 if p.poll() is not None or not health(port): fail('Candidate health failed; current and data unchanged')
+                assert_contract(gen,port)
             finally:
                 if p.poll() is None:
                     p.terminate()
@@ -343,7 +397,34 @@ def prepare_target(base, sha, source=None, digest=None):
     if not SHA.fullmatch(sha): fail('Provide a full lowercase reviewed main SHA')
     private_dir(gen)
     stamp=prepare(sha,gen,source,digest)
-    (gen/'build-info.json').write_text(json.dumps({'sha':sha,'snapshot':stamp})+'\n')
+    (gen/'build-info.json').write_text(json.dumps({'sha':sha,'snapshot':stamp,'codeGeneration':gen.name})+'\n')
+    return gen
+
+def offline_target(base, prev, current):
+    """Reuse the previous installation, including its original non-relocated venv."""
+    meta=json.loads((prev/'build-info.json').read_text())
+    code=meta.get('codeGeneration','')
+    if not GEN.fullmatch(code) or code[:40]!=prev.name[:40] or meta['sha']!=code[:40]:
+        fail('Previous generation identity mismatch')
+    src=base/'generations'/code
+    secure_chain(src)
+    if not src.is_dir(): fail('Previous immutable release is unavailable')
+    # Bind only explicit internal code directories, never credentials or an old database.
+    for n in ('backend','.venv','scripts','public'):
+        if (src/n).is_symlink() or not (src/n).is_dir(): fail('Invalid retained release layout')
+    regular(src/'.venv/pyvenv.cfg');regular(src/'public/index.html')
+    gen=base/'generations'/(code[:40]+'-'+uuid.uuid4().hex[:12]);private_dir(gen)
+    for n in ('backend','.venv','scripts'):
+        (gen/n).symlink_to(os.path.relpath(src/n,gen),target_is_directory=True)
+    # The deployed public tree contains only regular files from git archive; do not follow links.
+    if any(p.is_symlink() or not (p.is_dir() or p.is_file()) for p in (src/'public').rglob('*')):
+        fail('Unexpected linked or special public file; refusing rollback')
+    shutil.copytree(src/'public',gen/'public')
+    snapshot=verify_snapshot(current/'public/store')
+    cur_meta=json.loads((current/'build-info.json').read_text())
+    if cur_meta.get('snapshot')!=snapshot: fail('Current public snapshot verification failed')
+    for n in SNAP: shutil.copyfile(current/'public/store'/n,gen/'public/store'/n)
+    (gen/'build-info.json').write_text(json.dumps({'sha':code[:40],'snapshot':snapshot,'codeGeneration':code})+'\n')
     return gen
 
 def deploy(base,action,sha=None,source=None,digest=None):
@@ -361,14 +442,7 @@ def deploy(base,action,sha=None,source=None,digest=None):
     with lock(base,'service.lock'):
         port_free()
         if action=='rollback':
-            # Rebuild from the reviewed previous commit and carry the latest DB forward.
-            sha=prev.name[:40];gen=prepare_target(base,sha)
-            # Carry the active public snapshot forward as well; do not roll back market time.
-            prv=verify_snapshot(current/'public/store')
-            meta=json.loads((current/'build-info.json').read_text())
-            if meta['snapshot']!=prv: fail('Previous snapshot verification failed')
-            for n in SNAP: shutil.copyfile(current/'public/store'/n,gen/'public/store'/n)
-            (gen/'build-info.json').write_text(json.dumps({'sha':sha,'snapshot':prv})+'\n')
+            sha=prev.name[:40];gen=offline_target(base,prev,current)
         else: gen=prepare_target(base,sha,source,digest)
         if current:
             old=verify_snapshot(current/'public/store');new=verify_snapshot(gen/'public/store')
@@ -450,7 +524,14 @@ def register(base):
         p=agent_plist();secure_chain(p);p.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         with p.open('xb') as f: plistlib.dump(plist_content(base),f)
     bootstrap(base)
-    print('LaunchAgent registered. Verify status and open your private watchlist.')
+    if cfg.get('WATCHLIST_ORIGIN',DEFAULT_ORIGIN)!=DEFAULT_ORIGIN:
+        print('LaunchAgent registered; check health on the authorized private HTTPS origin (not checked here).')
+        return
+    for _ in range(25):
+        if health(PORT):
+            print('LaunchAgent registered; loopback backend health observed. Provider feed not tested.');return
+        time.sleep(.2)
+    fail('LaunchAgent registered, but loopback backend health was NOT confirmed. Run status.sh / doctor.sh')
 
 def main():
     if sys.version_info<(3,11): fail('Python 3.11+ is required')

@@ -28,9 +28,12 @@ class ManagerTests(unittest.TestCase):
         m.layout(self.base)
         self.config=self.base/'config/backend.env'
     def fake_prepare(self,sha,gen,source,digest):
+        for n in ('backend','.venv','scripts'): (gen/n).mkdir()
+        (gen/'.venv/pyvenv.cfg').write_text('test-only')
         d=gen/'public/store';d.mkdir(parents=True);s='2025-03-06T10:00:00Z'
         vals=[{'checked':s},{'asOf':s,'series':{}},{'checked':s},{'reports':[]},
               {'snapshot':'d'*40,'marketAt':s,'newsAt':s}]
+        (gen/'public/index.html').write_text('<!doctype html><title>fixture</title>')
         for k,v in zip(m.SNAP,vals): (d/k).write_text(json.dumps(v))
         return m.verify_snapshot(d)
     def deploy(self,op,sha=None,preflight=None):
@@ -90,6 +93,15 @@ class ManagerTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT * FROM entries').fetchall(),[('before-update',),('after-update',)])
         self.assertTrue(d.is_file());self.assertTrue(m.db_for(self.base,second).is_file())
         self.assertEqual(len(list((self.base/'backups').glob('*.sqlite3'))),2)
+    def test_rollback_reuses_original_venv_without_git_or_pypi(self):
+        self.deploy('install',A);original=m.selected(self.base)
+        self.deploy('update',B)
+        with patch.object(self,'fake_prepare',side_effect=AssertionError('unexpected reinstall')):
+            self.deploy('rollback')
+        previous_code=m.selected(self.base)
+        self.assertEqual((previous_code/'.venv').resolve(),(original/'.venv').resolve())
+        self.assertEqual((previous_code/'backend').resolve(),(original/'backend').resolve())
+        self.assertNotEqual(m.db_for(self.base,previous_code),m.db_for(self.base,original))
     def test_refuse_schema_downgrade_no_switch(self):
         self.deploy('install',A);self.write_db(m.db_for(self.base,m.selected(self.base)),['saved'])
         self.deploy('update',B);current=m.selected(self.base);db=m.db_for(self.base,current)
@@ -124,14 +136,18 @@ class ManagerTests(unittest.TestCase):
             with self.assertRaises(m.Problem):m.materialize(ref,self.home)
     def test_public_bundle_preflight_matches_real_repo(self):
         self.assertIn('marketAt',m.verify_snapshot(ROOT/'public/store'))
-    @unittest.skipUnless(importlib.util.find_spec('uvicorn') and importlib.util.find_spec('fastapi'),
+    @unittest.skipUnless(importlib.util.find_spec('uvicorn') and importlib.util.find_spec('fastapi') and importlib.util.find_spec('websockets') and importlib.util.find_spec('websockets.sync'),
                          'optional real child process test needs uvicorn and fastapi')
     def test_child_uses_bound_socket_and_no_inherited_secrets(self):
         gen=self.home/'runtime';(gen/'.venv/bin').mkdir(parents=True)
         (gen/'.venv/bin/python').symlink_to(sys.executable)
         (gen/'backend').mkdir();(gen/'backend/__init__.py').touch()
+        (gen/'public').mkdir()
+        (gen/'public/index.html').write_text('<html><head><meta name="tidal-watchlist-ui" content="1"></head></html>')
         (gen/'backend/main.py').write_text("""import contextlib,os,sqlite3
-from fastapi import FastAPI
+from fastapi import FastAPI,WebSocket
+from fastapi.responses import HTMLResponse
+from pathlib import Path
 def create_app():
     assert not any(os.environ.get(k) for k in ('ALPACA_API_KEY','ALPACA_SECRET_KEY','FINNHUB_API_KEY'))
     with contextlib.closing(sqlite3.connect(os.environ['WATCHLIST_DB_PATH'])) as c:
@@ -139,11 +155,44 @@ def create_app():
     app=FastAPI()
     @app.get('/api/v1/health')
     def health(): return {'db':'ok','apiVersion':1}
+    @app.get('/api/v1/watchlist')
+    def wl():return {'version':0,'symbols':[]}
+    @app.get('/tidal-macro/')
+    def ui():
+        page=(Path(os.environ['WATCHLIST_PUBLIC_DIR'])/'index.html').read_text()
+        return HTMLResponse(page.replace('</head>','<meta name="tidal-watchlist-mode" content="private-v1"></head>'))
+    @app.websocket('/ws/v1/quotes')
+    async def ws(sock:WebSocket):
+        assert sock.headers['origin']==os.environ['WATCHLIST_ORIGIN']
+        await sock.accept()
+        await sock.send_json({'type':'status','stream':'idle','epoch':'test-only','seq':1})
+        await sock.close()
     return app
 """)
         with patch.dict(os.environ,{'ALPACA_API_KEY':'UNIT_ONLY_SENTINEL'},clear=False):
             result=m.preflight(gen,None)
         self.assertEqual(result[0][0][1],'entries')
+        (gen/'public/index.html').write_text('<html><head></head></html>')
+        with self.assertRaisesRegex(m.Problem,'Missing watchlist UI'):m.preflight(gen,None)
+    def test_public_capability_is_not_private_authorization(self):
+        public='<head><meta name="tidal-watchlist-ui" content="1"></head>'
+        private=public.replace('</head>','<meta name="tidal-watchlist-mode" content="private-v1"></head>')
+        self.assertTrue(m.capabilities(public,False));self.assertFalse(m.capabilities(public,True))
+        self.assertTrue(m.capabilities(private,True));self.assertFalse(m.capabilities(private,False))
+        self.assertFalse(m.capabilities(private.replace('content="1"','content="2"'),True))
+        self.assertFalse(m.capabilities(public+'<meta name="tidal-watchlist-mode" content="private-v1">',False))
+    def test_preflight_rejects_incomplete_private_server(self):
+        with tempfile.TemporaryDirectory() as t:
+            gen=Path(t);(gen/'public').mkdir()
+            full='<head><meta name="tidal-watchlist-ui" content="1"><meta name="tidal-watchlist-mode" content="private-v1"></head>'
+            plain=full.replace('<meta name="tidal-watchlist-mode" content="private-v1">','')
+            (gen/'public/index.html').write_text(plain)
+            with patch.object(m,'get_local',return_value=plain.encode()):
+                with self.assertRaisesRegex(m.Problem,'Private server'):m.assert_contract(gen,8765)
+            with patch.object(m,'get_local',side_effect=[full.encode(),b'{"version": 0}']):
+                with self.assertRaisesRegex(m.Problem,'API contract'):m.assert_contract(gen,8765)
+            with patch.object(m,'get_local',side_effect=[full.encode(),b'{"version": 0,"symbols":[]}']),patch.object(m,'run',side_effect=m.Problem('no websocket')):
+                with self.assertRaisesRegex(m.Problem,'websocket'):m.assert_contract(gen,8765)
     def test_real_bin_wrappers_refuse_linux_without_creating_home_files(self):
         if sys.platform=='darwin': self.skipTest('Linux boundary check')
         empty=self.home/'empty';empty.mkdir()

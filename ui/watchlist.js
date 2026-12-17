@@ -1,3 +1,4 @@
+import {mergeCloseIntegrity} from './watchCloseIntegrity.js'
 export const symbolOK = s => typeof s==='string' && /^[A-Z][A-Z0-9]{0,8}(?:[.-][A-Z0-9]{1,3})?$/.test(s)
 export const validList = x => Number.isSafeInteger(x?.version) && x.version>=0 &&
   Array.isArray(x.symbols) && x.symbols.length<=100 && x.symbols.every(symbolOK) && new Set(x.symbols).size===x.symbols.length
@@ -13,7 +14,11 @@ export function move(xs,from,to) {
 export const safeNews = value => {
   try {const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password?url.href:null}catch{return null}
 }
-export function mergeQuote(previous, next) {
+export function mergeQuote(previous,next){
+  if(!next||!symbolOK(next.symbol)||next.isMock===true)return previous
+  return mergeCloseIntegrity(mergeTrade(previous,next),previous,next)
+}
+function mergeTrade(previous, next) {
   if (!next || !symbolOK(next.symbol) || next.isMock===true) return previous
   // A provider cancellation outranks event timestamps. A verified replacement
   // can legitimately be older than the cancelled latest trade.
@@ -109,11 +114,18 @@ export function streamStatus(old,m,allowed){
 }
 const nyDate=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'})
 export function mergeIntraday(history,live,quote){
+  if(quote?.invalidateQuote||history?.displayUnverifiedCalendarWindow)return []
+  if(history?.historyIntegrityPending===true)return history.displayMaskedDays&&!history.displayMaskAll?normalBars(history.bars):[]
   const base=normalBars(history?.bars)
+  if(history?.coverageStatus==='stale_calendar')return base // never overlay today's stream onto a different cached session
   if(!history || history.range!=='1D')return base
-  const rows=live.filter(m=>m.session==='regular' && m.feed===history.feed && m.source===history.source && /^\d{4}-\d{2}-\d{2}$/.test(m.tradingDate||'') && num(m.bar?.close)&&Number.isFinite(Date.parse(m.bar?.time))&&nyDate.format(Date.parse(m.bar.time))===m.tradingDate)
+  // A completed post-close verification is authoritative for its own day.
+  // Keep accepting next-day regular observations, not superseded bars/trades.
+  const fixed=history.postCloseReconciled===true?(history.tradingDate||(base.length?nyDate.format(Date.parse(base.at(-1).time)):'')||null):null
+  const verified=history.displayVerifiedDays||[],asOf=Date.parse(history.displayVerifiedAsOf)
+  const rows=live.filter(m=>(!fixed||m.tradingDate>fixed)&&(!verified.includes(m.tradingDate)||Date.parse(m.bar?.time)>=asOf)).filter(m=>m.session==='regular' && m.feed===history.feed && m.source===history.source && /^\d{4}-\d{2}-\d{2}$/.test(m.tradingDate||'') && num(m.bar?.close)&&Number.isFinite(Date.parse(m.bar?.time))&&nyDate.format(Date.parse(m.bar.time))===m.tradingDate)
   const day=(base.length?nyDate.format(Date.parse(base.at(-1).time)):'')
-  const recentQ=quote?.feed===history.feed&&quote?.source===history.source&&quote?.session==='regular'&&!quote?.isStale&&!quote?.unavailable&&num(quote?.price)&&Number.isFinite(Date.parse(quote?.eventTime))&&nyDate.format(Date.parse(quote.eventTime))===quote?.tradingDate?quote:null
+  const recentQ=(!fixed||quote?.tradingDate>fixed)&&(!verified.includes(quote?.tradingDate)||Date.parse(quote?.eventTime)>asOf)&&quote?.feed===history.feed&&quote?.source===history.source&&quote?.session==='regular'&&!quote?.isStale&&!quote?.unavailable&&num(quote?.price)&&Number.isFinite(Date.parse(quote?.eventTime))&&nyDate.format(Date.parse(quote.eventTime))===quote?.tradingDate?quote:null
   const latest=[day,...rows.map(x=>x.tradingDate),recentQ?.tradingDate||''].sort().at(-1)
   const map=new Map()
   const bucket=t=>Math.floor(Date.parse(t)/60000)*60000

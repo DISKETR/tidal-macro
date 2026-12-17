@@ -129,6 +129,7 @@ def quote(s, trade, baseline, daybar, cal, now):
             "tradeUpdate": trade.get("u"),
             "feed": "iex",
             "currency": "USD",
+            "venueCode": trade.get("x") if trade.get("x") == "V" else None,
             "price": p,
             "previousClose": number(baseline.get("c"), positive=True)
             if prior_valid

@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from backend.config import Settings
 from backend.main import create_app
 from backend.market import instant
-from backend.providers import Providers
+from backend.providers import Providers, Upstream
 
 
 ORIGIN = "http://127.0.0.1:8765"
@@ -37,6 +37,7 @@ class Week52(unittest.TestCase):
         self.response_symbol = None
         self.calls = []
         self.invalid = False
+        self.problem = None
         self.p = Providers(self.cfg, transport=httpx.MockTransport(self.source))
         self.client = TestClient(
             create_app(self.cfg, self.p), base_url=ORIGIN, client=("127.0.0.1", 4020)
@@ -56,8 +57,12 @@ class Week52(unittest.TestCase):
         assert req.url.params["metric"] == "all"
         symbol = req.url.params["symbol"]
         self.calls.append(symbol)
+        if self.problem:
+            raise self.problem("fixture-only network outcome", request=req)
         if self.invalid:
             return httpx.Response(200, content=b"broken json")
+        if self.status == 302:
+            return httpx.Response(302, headers={"Location": "https://never-follow.invalid"})
         return httpx.Response(
             self.status,
             json={
@@ -136,3 +141,94 @@ class Week52(unittest.TestCase):
         self.invalid = True
         self.assertEqual(self.get().json(), {"error": "metric_incomplete"})
         self.assertNotIn(("week52", "MU"), self.p.cache)
+
+    def test_redirect_and_not_found_do_not_follow_or_return_stale(self):
+        for code, error in ((302, "provider_redirect_rejected"), (404, "metric_not_available")):
+            self.status = 200
+            self.assertEqual(self.get().json()["status"], "fresh")
+            self.expire("MU")
+            before = len(self.calls)
+            self.status = code
+            result = self.get()
+            self.assertEqual(result.json(), {"error": error})
+            self.assertEqual(len(self.calls), before + 1)
+            self.assertNotIn(("week52", "MU"), self.p.cache)
+
+    def test_only_timeout_is_a_stale_opportunity_not_other_transport_failures(self):
+        self.assertEqual(self.get().json()["status"], "fresh")
+        self.expire("MU")
+        self.problem = httpx.ReadTimeout
+        self.assertEqual(self.get().json()["status"], "stale")
+        self.problem = httpx.ConnectError
+        self.assertEqual(self.get().json(), {"error": "metric_request_rejected"})
+        self.assertNotIn(("week52", "MU"), self.p.cache)
+
+
+class Week52AuthorizationRace(unittest.IsolatedAsyncioTestCase):
+    async def run_race(self, late_status, denial, other_warm):
+        import asyncio
+
+        with tempfile.TemporaryDirectory() as temp:
+            cfg = Settings(Path(temp) / "watch.sqlite", finnhub="fixture-only")
+            entered, release = asyncio.Event(), asyncio.Event()
+            stage = [None]
+            calls = []
+
+            def reference(symbol):
+                return httpx.Response(200, json={"symbol": symbol, "metric": FIELDS})
+
+            async def source(req):
+                ticker = req.url.params.get("symbol") or "profile-fixture"
+                calls.append((req.url.path, ticker))
+                if req.url.path.endswith("profile2"):
+                    if stage[0] == "profile-denied":
+                        return httpx.Response(401)
+                    return httpx.Response(200, json={"ticker": ticker})
+                if stage[0] is None:
+                    return reference(ticker)
+                if req.url.path == "/api/v1/stock/metric" and ticker == "TSLA":
+                    if not entered.is_set():
+                        entered.set()
+                        await release.wait()
+                        return reference(ticker) if late_status == 200 else httpx.Response(late_status)
+                    return httpx.Response(denial)
+                return reference(ticker)
+
+            p = Providers(cfg, transport=httpx.MockTransport(source))
+            async with p.client:
+                with patch("backend.providers.clock", return_value=MOCK_QUERY_AT):
+                    await p.week52("MU")
+                    await p.week52("TSLA")
+                    await p.profile("MU")
+                    _, old = p.cache[("week52", "TSLA")]
+                    p.cache[("week52", "TSLA")] = (time.monotonic() - 2, old)
+                    stage[0] = "race"
+                    task = asyncio.create_task(p.week52("TSLA"))
+                    try:
+                        await asyncio.wait_for(entered.wait(), timeout=1)
+                        with self.assertRaises(Upstream) as err:
+                            await p.week52("TSLA")
+                        self.assertEqual(err.exception.kind, "provider_auth" if denial == 401 else "feed_not_entitled")
+                    finally:
+                        release.set()
+                    with self.assertRaises(Upstream) as err:
+                        await task
+                    self.assertEqual(err.exception.kind, "provider_auth" if denial == 401 else "feed_not_entitled")
+                    self.assertNotIn(("week52", "TSLA"), p.cache)
+                    self.assertNotIn(("week52", "MU"), p.cache)
+                    self.assertEqual(("profile", "MU") in p.cache, other_warm)
+                    stage[0] = None
+                    n = len(calls)
+                    self.assertEqual((await p.week52("MU"))["status"], "fresh")
+                    self.assertEqual(len(calls), n + 1)
+                    stage[0] = "profile-denied"
+                    with self.assertRaises(Upstream) as err:
+                        await p.profile("NVDA")
+                    self.assertEqual(err.exception.kind, "provider_auth")
+                    self.assertNotIn(("week52", "MU"), p.cache)
+
+    async def test_late_200_after_token_denial_and_unrelated_previously_warm_stock(self):
+        await self.run_race(200, 401, False)
+
+    async def test_late_503_after_endpoint_denial_keeps_separate_profile_scope_only(self):
+        await self.run_race(503, 403, True)

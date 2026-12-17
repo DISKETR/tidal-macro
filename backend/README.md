@@ -41,6 +41,14 @@ SQLite v2 以标的、来源、feed、周期、复权、时段及 UTC 区间隔�
 时间准入：REST 和 WebSocket 均拒收超过服务 UTC 时钟的观测，避免其压住后续真实成交。领先不超过 2 秒只诊断为轻微时钟偏差（不提前展示或落库）；大于 2 秒或时钟无法解析均记无效。已有同类错误时间的报价不参与排序，可由下一条有效观测替换。
 
 收盘校正返回空行时不永久封存为空，回显 empty_correction_retained，并在有界冷却后允许重新查询。对于常规参考时间，未校正旧分钟和可核对的较新常规成交按实际时间分开显示；只对覆盖该笔成交的已校正分钟使用分钟收盘值。
+
+### 常规、盘前与盘后（可选字段）
+
+`/api/v1/quotes` 另带 `sessionDate`、`sessionDateBasis`、`sessionQuotes.{regular,pre,post}` 和各项 `sessionQuoteStatus`。保留每股顶层最新成交与通用涨跌字段的既有行为；各时段是不同时间观察，不会拿同一笔填三栏。新增 SQLite v3 表只留各股各日各时段最后一笔；只从同一固定 Alpaca IEX 数据源已有快照或单上游实时通道取数，不增加供应商请求、订阅或密钥权限。成交需有 IEX 市场代码 V、明确 UTC 时间，匹配新鲜交易日历和纽约时间。NYSE/Nasdaq 是上市交易所，不是这里核对的成交渠道。不支持 OTC 或提供全美综合行情；盘前后无可核对成交不证明供应商无权限或没有市场成交。
+
+常规交易由供应商日历核对，正常时段额外依据 [IEX equities 时刻](https://www.iex.io/resources/trading/trading-hours-holidays)（正常 08:00 开盘前、17:00 盘后结束）及 [IEX 市场标识](https://www.utpplan.com/DOC/UtpBinaryOutputSpec_3.0.pdf#page=43)。遇提前收盘或特殊开市安排，未核对到该日的延长时段时不推断；节假日显示最近交易日，同时带原日期。所有计算保持原数据源。常规和盘前比较前一个经日历核实的交易日，盘后比较同日常规。可比较值只用已经成功校正、距离正常闭市不超过五分钟的同源最后常规分钟价，明确不是官方集合竞价。仅有未经校正的末笔可以列出为参考，但 `change`、`changePercent` 为空并指明原因，也不会将分组缺失填为 0。跨拆并股或分红不能将未复权变化称为总收益。
+
+分时值仅供私人同源界面，当前运行保留已有行情接口、权限与连接状态；离线冷启动若未复核当日交易日历，则留空各时段并标原因，不宣称实时或重新标记旧交易日期。验证新库前须备份现有 SQLite，v3 只增加表，不需要触碰 Mac 上既有宏观采集。
 #### 成交撤销与更正
 
 及早处理 [Alpaca 快照的成交状态](https://docs.alpaca.markets/us/reference/stocksnapshotsingle) 和[自动附送的 WebSocket 更正、撤销/错误通道](https://docs.alpaca.markets/us/docs/real-time-stock-pricing-data#trade-corrections)。快照原始成交及明确 corrected 可读，canceled、incorrect 和不认识的状态不能作为有效价格。实时修订以标的、交易所、纽约交易日及原成交 ID 做精确关联；修订通知不是新成交，绝不以通知时间或价格替换行情。跨天同 ID 不自动关联；无法验证的相同 ID 替换保持隔离。已证实的旧成交撤销不会移除更新的其他成交。找不到可靠替代时立即撤下最新价格，在现有同源请求预算内合并重查。不同成交 ID 的授权数据可以确认替代，不按撤销的旧成交价填补。被拒身份和撤下版本存私有 SQLite；进程重启不回灌，旧响应不能盖过新版本。
@@ -67,6 +75,9 @@ for these prices; `queriedAt` records this service's observation, not the provid
 as-of. These values are never IEX chart points or an Alpaca quote comparator.
 The cleaned object is memory-only, fresh for 15 minutes. Temporary source failure
 or throttling can retain a clearly labeled previous result for at most six hours
-from successful query. Authentication/permission failure, malformed or incomplete
-payloads, and a different symbol do not fall back. No raw fundamentals set, EPS,
+from successful query. Only upstream timeouts, rate limits and 5xx qualify.
+A Finnhub 401 revokes that token's cached results and invalidates older in-flight
+responses. A 403 invalidates the whole requested endpoint's cache and older
+responses without affecting separately scoped endpoints. Redirects, missing
+endpoints, malformed or incomplete payloads and a different symbol do not fall back. No raw fundamentals set, EPS,
 market cap, or credential is returned.

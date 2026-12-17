@@ -61,6 +61,7 @@ class Hub:
         self.checked = {}
         self.last_flush = 0
         self.history = None
+        self.session_quotes = None
         self.reconnect_after = 0.0
         self.integrity = TradeIntegrity(db)
         self.refresh_needed = set()
@@ -171,6 +172,8 @@ class Hub:
             return old
         if revision and not trade_ref:
             return old
+        if self.session_quotes:
+            self.session_quotes.record(q, clock())
         if self.history and trade_ref:
             self.history.remember_original(
                 trade_ref, instant(q["eventTime"]), q["price"]
@@ -203,6 +206,8 @@ class Hub:
         if self.dirty:
             self.db.write_quotes(list(self.dirty.values()))
             self.dirty.clear()
+        if self.session_quotes:
+            self.session_quotes.flush()
         self.last_flush = time.monotonic()
 
     def reject_trade(self, s, rejection, *, notice=False):
@@ -228,6 +233,7 @@ class Hub:
                 )
         hide = same or possible or (not notice and not old)
         key = rejection.ref
+        was_invalid = self.integrity.invalid(key)
         rev = self.integrity.mark(s, key, rejection.reason, hide)
         if self.history and (key or not notice):
             day = key.day if key else str(rejection.event_at.astimezone(NY).date())
@@ -280,6 +286,11 @@ class Hub:
                             p.emit(
                                 {"type": "snapshot", "items": [dict(symbol=s, **ctrl)]}
                             )
+        if self.session_quotes and not was_invalid and key:
+            item = dict(symbol=s, **self.session_quotes.display(s, clock()))
+            for p in self.peers:
+                if s in p.symbols:
+                    p.emit({"type": "snapshot", "items": [item]})
         if rev is None or before:
             return False
         self.dirty.pop(s, None)
@@ -410,13 +421,24 @@ class Hub:
                 self.checked = {s: v for s, v in self.checked.items() if v[0] > check}
             items = []
             for s in syms:
+                current = clock()
                 pending = self.integrity.packet(s)
                 if pending:
-                    items.append(pending)
+                    scoped = (
+                        self.session_quotes.display(s, current)
+                        if self.session_quotes
+                        else {}
+                    )
+                    items.append(dict(pending, **scoped))
                     continue
                 q = self.get(s)
+                scoped = (
+                    self.session_quotes.display(s, current)
+                    if q and self.session_quotes
+                    else {}
+                )
                 if q and self.history:
-                    q.update(self.history.closed_observation(s, q, clock()))
+                    q.update(self.history.closed_observation(s, q, current))
                 q = public_quote(q) if q else q
                 reason = self.checked[s][1]
                 if (
@@ -427,9 +449,11 @@ class Hub:
                 if not q:
                     items.append({"symbol": s, "error": reason or "no_data"})
                 elif reason:
-                    items.append(dict(q, isStale=True, isCached=True, error=reason))
+                    items.append(
+                        dict(q, isStale=True, isCached=True, error=reason, **scoped)
+                    )
                 else:
-                    items.append(dict(q, isCached=s not in delivered))
+                    items.append(dict(q, isCached=s not in delivered, **scoped))
             return items
 
     async def _wait_retry(self):
@@ -468,8 +492,9 @@ class Hub:
         old = self.get(s)
         date = str(t.astimezone(NY).date())
         ts = iso(t)
-        if old and old["eventTime"] >= ts:
+        if old and old["eventTime"] == ts:
             return
+        publish = not old or old["eventTime"] < ts
         current = old if old and old["tradingDate"] == date else {}
         q = self.save(
             dict(
@@ -479,6 +504,7 @@ class Hub:
                 previousClose=current.get("previousClose"),
                 baselineDate=current.get("baselineDate"),
                 currency="USD",
+                venueCode=x.get("x") if x.get("x") == "V" else None,
                 feed="iex",
                 source="alpaca",
                 tradeId=x.get("i"),
@@ -493,7 +519,7 @@ class Hub:
                 delaySeconds=None,
             )
         )
-        if not q or q["eventTime"] != ts:
+        if not publish or not q or q["eventTime"] != ts:
             return
         for p in self.peers:
             if s in p.symbols:

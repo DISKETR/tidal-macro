@@ -1,0 +1,53 @@
+import {money,timeLabel,symbolOK,validList,errorLabel} from './watchlist.js'
+import {regularReference,extendedChange,historyCoverage} from './watchDetailModel.js'
+export function createWatchDetailParts(React) {
+  function Sessions({q}){
+    const ref=regularReference(q),ext=extendedChange(q)
+    if(!q)return null
+    return <section className="watch-section" aria-label="分时段报价">
+      <h3>常规收盘参考</h3>{ref?<><p><b>{money(ref.value)} {q.currency||'USD'}</b> · {ref.date}</p><small>{ref.basis}，非全市场官方收盘。{timeLabel(ref.observed)}。{ref.checked?'已做收盘后校正':'尚未校正'}</small></>:<p>{q.regularCloseUnavailableReason==='history_original_minute_unverified'?'来源不能证实原成交分钟，无法核验常规收盘参考。':q.regularCloseUnavailableReason==='history_trade_reverification_pending'?'来源正在重新核验历史成交，旧收盘参考已隐藏。':'当前来源未给出可核实的常规收盘参考。'}</p>}
+      {['pre','post'].includes(q.session)&&<><h3>{q.session==='pre'?'盘前成交':'盘后成交'}</h3>
+        <p>{money(q.price)} {q.currency||'USD'} · {timeLabel(q.eventTime)}</p>
+        <small>{ext?'相比'+ext.baseline+'（'+ext.date+'）：'+(ext.value>0?'+':'')+ext.value.toFixed(2)+'%':'未取得匹配日期和来源的常规基准，暂不计算此时段涨跌。'}</small></>}
+    </section>
+  }
+  function Coverage({history}){
+    const parts=historyCoverage(history);return parts.length>0?<p className="watch-muted" aria-label="历史覆盖">{parts.join(' · ')}</p>:null
+  }
+  function ProfileFields({profile,source}){
+    if(!profile||source!=='finnhub')return null
+    return <dl><div><dt>行业</dt><dd>{profile.finnhubIndustry||'来源未提供'}</dd></div><div><dt>公司市值</dt><dd>市值币种与单位未经来源核实，暂不展示</dd></div>
+      <div><dt>资料来源</dt><dd>{source==='finnhub'?'Finnhub':'来源待核'}</dd></div></dl>
+  }
+  function Membership({client,id,value,apply}){
+    const [pending,setPending]=React.useState(false),[err,setErr]=React.useState(''),[conflict,setConflict]=React.useState(false)
+    const inFlight=React.useRef(null)
+    React.useEffect(()=>()=>inFlight.current?.abort(),[])
+    if(!value || !symbolOK(id))return null
+    const selected=value.symbols.includes(id),full=!selected&&value.symbols.length>=100
+    async function toggle(){
+      if(inFlight.current || conflict || full)return
+      const c=inFlight.current=new AbortController()
+      setPending(true);setErr('')
+      try{
+        const symbols=selected?value.symbols.filter(s=>s!==id):[...value.symbols,id]
+        const out=await client.put({version:value.version,symbols},c.signal)
+        if(!validList(out))throw Error()
+        if(!c.signal.aborted)apply(out)
+      }catch(e){if(!c.signal.aborted){setErr(errorLabel(e));if(e.status===409)setConflict(true)}}
+      finally{inFlight.current=null;if(!c.signal.aborted)setPending(false)}
+    }
+    async function resync(){
+      if(inFlight.current)return
+      const c=inFlight.current=new AbortController();setPending(true)
+      try{const out=await client.list(c.signal);if(!validList(out))throw Error()
+        if(!c.signal.aborted){apply(out);setConflict(false);setErr('')}
+      }catch(e){if(!c.signal.aborted)setErr(errorLabel(e))}
+      finally{inFlight.current=null;if(!c.signal.aborted)setPending(false)}
+    }
+    return <div className="watch-membership"><button aria-pressed={selected} disabled={pending||conflict||full} onClick={toggle}>{selected?'从自选移除':full?'自选已满 100 只':'加入自选'}</button>
+      {err&&<p role="alert">{err}。未覆盖其他设备的列表。</p>}
+      {conflict&&<button disabled={pending} onClick={resync}>同步最新列表后重试</button>}</div>
+  }
+  return {Sessions,Coverage,ProfileFields,Membership}
+}

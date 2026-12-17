@@ -146,7 +146,12 @@ class HistoryStore:
     def review(self, s, day, reference, received, minute, price):
         with self.store.tx():
             wrote = self.db.execute(
-                "INSERT OR IGNORE INTO history_trade_review VALUES(?,?,?,?,?,?)",
+                """INSERT INTO history_trade_review VALUES(?,?,?,?,?,?)
+                ON CONFLICT DO UPDATE SET notice_at=excluded.notice_at,minute_at=excluded.minute_at,
+                rejected_price=excluded.rejected_price
+                WHERE (history_trade_review.minute_at IS NULL OR history_trade_review.rejected_price IS NULL)
+                AND excluded.minute_at IS NOT NULL AND excluded.rejected_price IS NOT NULL
+                AND excluded.notice_at>=history_trade_review.notice_at""",
                 (s, day, reference, received, minute, price),
             ).rowcount
             if wrote:

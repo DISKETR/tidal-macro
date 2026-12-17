@@ -51,3 +51,5 @@ Alpaca 成交 ID 按 uint64 精确保存在服务端；SQLite 高半区以可逆
 历史复核控制用 `regularCloseUnavailableReason` 与 `regularCloseIntegrityAt`（UTC）。恢复出具明确 null 原因、较新的复核时间及新确认的常规参考；缺历史参考的推送不能自动复原旧浏览器缓存。
 
 处于盘中的历史复核另外推送 `history-invalidate`：限定原股票、纽约受影响交易日、固定 IEX 来源以及持久化的 UTC 复核锚点 `historyIntegrityAt`，不携带任何价格或前日收盘指令。图表只对重叠交易日主动重查；即使乱序收到旧查询，也不能在 `asOf` 晚于本锚点且 `historyIntegrityPending=false` 前恢复这一已受影响区间。
+
+若通知未提供可核实的原执行分钟与成交价，整个受影响交易日（以及覆盖它的汇总桶）暂停显示并返回 `history_original_minute_unverified`，不因请求成功、尾栏变化或同范围价格恰好更新而自动解除。其他交易日可继续读取；`historyPendingTradingDates` 单独列出现仍待定的日期。不会针对这种无法由行情棒证明的情况在 1D 循环重试。仅在官方原成交的同日、同场所、同 ID 执行证据成立后，再重取完整受影响窗口；若相关分钟仍含被撤销价格，继续隐藏而非猜测。最近有限的认证成交身份只留内存用于关联，不额外采集或提交逐笔数据。

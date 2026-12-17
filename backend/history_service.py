@@ -3,6 +3,8 @@
 import asyncio
 import datetime as dt
 from dataclasses import dataclass, replace
+from collections import OrderedDict
+import calendar as month_calendar
 from .market import NY, RANGES, clock, instant, iso, number
 from .providers import Upstream
 from .history_store import HistoryStore
@@ -10,6 +12,8 @@ from .history_store import HistoryStore
 FETCH_TIMEOUT_SECONDS = 35
 EMPTY_CORRECTION = "empty_correction_retained"
 EMPTY_RETRY_SECONDS = 120
+UNKNOWN_MINUTE = "history_original_minute_unverified"
+RECENT_TRADE_IDENTITIES = 4096
 TICK = {"1Min": 60, "5Min": 300, "1Day": 86400, "1Week": 604800, "1Month": 31 * 86400}
 
 
@@ -109,6 +113,7 @@ class History:
         self.signal = asyncio.Event()
         self.tick = 0
         self.old_calendar_date, self.old_rows = self.db.calendar()
+        self.originals = OrderedDict()
 
     async def calendar(self, now):
         from .market import sessions
@@ -144,6 +149,23 @@ class History:
                     return old
                 raise
 
+    def remember_original(self, key, original, price):
+        # A bounded, memory-only identity ledger. It records already validated
+        # executions, not notice t or rejected snapshots, and never writes ticks.
+        if not key or not original or number(price, positive=True) is None:
+            return
+        observation = (original, price)
+        if key in self.originals and self.originals[key] != observation:
+            # Contradictory duplicate identity is not adequate execution proof.
+            observation = None
+        self.originals[key] = observation
+        self.originals.move_to_end(key)
+        if len(self.originals) > RECENT_TRADE_IDENTITIES:
+            self.originals.popitem(last=False)
+
+    def original_trade(self, key):
+        return self.originals.get(key)
+
     def record_trade_review(self, s, day, key, received, original=None, price=None):
         minute = iso(original.replace(second=0, microsecond=0)) if original else None
         if self.db.review(
@@ -160,65 +182,71 @@ class History:
             str(instant(w.end).astimezone(NY).date()),
         )
 
+    @staticmethod
+    def unknown(hold):
+        return not hold["minute_at"] or hold["rejected_price"] is None
+
+    @staticmethod
+    def bucket_dates(w, t):
+        day = t.astimezone(NY).date()
+        last = day
+        if w.timeframe == "1Week":
+            last = day + dt.timedelta(days=6)
+        if w.timeframe == "1Month":
+            day = day.replace(day=1)
+            last = day.replace(day=month_calendar.monthrange(day.year, day.month)[1])
+        return str(day), str(last)
+
+    def bar_blockers(self, w, b, cov, holds):
+        stamp = instant(b["time"])
+        lo, hi = self.bucket_dates(w, stamp)
+        # The original timestamp (never notice.t) establishes the only known
+        # affected minute. While it is unknown the entire covered day is held.
+        prices = (b.get("open"), b.get("high"), b.get("low"), b.get("close"))
+        return {
+            v["trading_day"]
+            for v in holds
+            if lo <= v["trading_day"] <= hi
+            and (
+                self.unknown(v)
+                or not cov
+                or cov["refreshed_at"] <= v["notice_at"]
+                or (
+                    w.timeframe in ("1Min", "5Min")
+                    and stamp
+                    <= instant(v["minute_at"])
+                    < stamp + dt.timedelta(seconds=TICK[w.timeframe])
+                    and v["rejected_price"] in prices
+                )
+            )
+        }
+
     def checked_bars(self, w, bars, cov, holds):
-        if not holds or not bars:
+        if not holds:
             return bars
-        out = []
-        for b in bars:
-            stamp = instant(b["time"])
-            day = str(stamp.astimezone(NY).date())
-            relevant = [v for v in holds if v["trading_day"] == day]
-            if any(not cov or cov["refreshed_at"] <= v["notice_at"] for v in relevant):
-                continue
-            # An unchanged affected minute still can't attest that the revoked
-            # price was removed. Do not use it as the latest regular close.
-            if w.timeframe in ("1Min", "5Min") and any(
-                v["minute_at"]
-                and v["rejected_price"] is not None
-                and stamp
-                <= instant(v["minute_at"])
-                < stamp + dt.timedelta(seconds=TICK[w.timeframe])
-                and b["close"] == v["rejected_price"]
-                for v in relevant
-            ):
-                continue
-            out.append(b)
-        return out
+        return [b for b in bars if not self.bar_blockers(w, b, cov, holds)]
 
     def checked_close(self, w, close, cov, holds):
         if not close:
             return None
-        if not self.checked_bars(w, [close], cov, holds):
-            return None
-        # The notice date can be verified even when its original execution
-        # minute cannot. Do not infer the unnamed execution minute from t.
-        if any(
-            v["minute_at"] is None and v["rejected_price"] == close["close"]
-            for v in holds
-            if v["trading_day"] == str(instant(close["time"]).astimezone(NY).date())
-        ):
-            return None
-        return close
+        return close if self.checked_bars(w, [close], cov, holds) else None
 
     def build(self, w, cal, state, error=None):
         cov = self.db.coverage(w)
         raw = self.db.bars(w.key, w.start, w.end)
         holds = self.reviewed_windows(w)
         rows = self.checked_bars(w, raw, cov, holds)
-        integrity_pending = bool(
-            holds
-            and (
-                len(rows) < len(raw)
-                or not cov
-                or any(cov["refreshed_at"] <= v["notice_at"] for v in holds)
-                or (
-                    bool(raw)
-                    and w.range == "1D"
-                    and not self.checked_close(w, raw[-1], cov, holds)
-                )
-            )
-        )
-        if integrity_pending and not error:
+        pending_days = {
+            v["trading_day"]
+            for v in holds
+            if self.unknown(v) or not cov or cov["refreshed_at"] <= v["notice_at"]
+        }
+        for bar in raw:
+            pending_days.update(self.bar_blockers(w, bar, cov, holds))
+        integrity_pending = bool(pending_days)
+        if any(self.unknown(v) for v in holds) and not error:
+            error = UNKNOWN_MINUTE
+        elif integrity_pending and not error:
             error = "history_trade_reverification_pending"
         # If before a new open or moved into the next window, an earlier cache is never re-labelled as current.
         gap = (
@@ -249,6 +277,7 @@ class History:
             "historyIntegrityPending": integrity_pending,
             "historyIntegrityAt": max((v["notice_at"] for v in holds), default=None),
             "historyAffectedTradingDates": sorted({v["trading_day"] for v in holds}),
+            "historyPendingTradingDates": sorted(pending_days),
             "sparse": _sparse(w, rows, cal),
             "postCloseReconciled": bool(
                 cov and cov["reconciled"] and not integrity_pending
@@ -294,12 +323,29 @@ class History:
             _, close = cal[dt.date.fromisoformat(w.trading_day)]
             closed_due = now >= close + dt.timedelta(minutes=20)
         holds = self.reviewed_windows(w)
+        if w.range == "1D" and any(self.unknown(v) for v in holds):
+            # Full re-downloads of unauthenticated minute position don't prove
+            # which original trade should not contribute. Keep the private
+            # cached evidence and do not spend more provider budget on guesswork.
+            return None if scheduled else self.build(w, cal, "withheld", UNKNOWN_MINUTE)
         newer_notice = bool(
             holds
-            and (not cov or any(cov["refreshed_at"] <= v["notice_at"] for v in holds))
+            and (
+                not cov
+                or any(
+                    not self.unknown(v) and cov["refreshed_at"] <= v["notice_at"]
+                    for v in holds
+                )
+            )
         )
-        last = self.db.last_bar(w) if holds else None
-        still_unsafe = bool(last and not self.checked_close(w, last, cov, holds))
+        still_unsafe = bool(
+            holds
+            and any(
+                self.bar_blockers(w, b, cov, holds)
+                - {v["trading_day"] for v in holds if self.unknown(v)}
+                for b in self.db.bars(w.key, w.start, w.end)
+            )
+        )
         if (
             cov
             and still_unsafe

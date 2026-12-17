@@ -483,6 +483,172 @@ class HistoryCase(unittest.IsolatedAsyncioTestCase):
             late.set()
             await h.close()
 
+    async def test_unknown_original_minute_cannot_be_released_by_unrelated_later_bar(
+        self,
+    ):
+        from backend.realtime import Hub
+
+        self.at = instant("2025-11-28T16:25:00Z")
+        requests = []
+        response = [
+            dict(record("2025-11-28T15:59:00Z"), close=100),
+            dict(record("2025-11-28T16:19:00Z"), close=101),
+        ]
+
+        async def bars(w, cal):
+            requests.append(w)
+            return [row for row in response if w.start <= row["time"] < w.end]
+
+        self.p.history_bars = bars
+        self.assertEqual(
+            [row["close"] for row in (await self.h.get("MU", "1D"))["bars"]], [100, 101]
+        )
+        h = Hub(self.p, self.store, 3)
+        h.history = self.h
+        mu, ab = h.add(), h.add()
+        mu.symbols = ["MU"]
+        ab.symbols = ["AB"]
+        h.confirmed = {"MU", "AB"}
+        self.at = instant("2025-11-28T16:30:00Z")
+        try:
+            with patch("backend.realtime.clock", side_effect=lambda: self.at):
+                # We have a prior aggregated minute but never received original ID7 itself.
+                h.trade(
+                    {
+                        "T": "t",
+                        "S": "MU",
+                        "i": 90,
+                        "x": "V",
+                        "p": 102,
+                        "t": "2025-11-28T16:19:15Z",
+                    }
+                )
+                h.trade_notice(
+                    {
+                        "T": "x",
+                        "S": "MU",
+                        "i": 7,
+                        "x": "V",
+                        "a": "C",
+                        "p": 100,
+                        "t": iso(self.at),
+                    }
+                )
+                saw = [r for r in mu.queue._queue if r["type"] == "history-invalidate"]
+                self.assertEqual(len(saw), 1)
+                self.assertFalse(
+                    any(r["type"] == "history-invalidate" for r in ab.queue._queue)
+                )
+                self.at += dt.timedelta(seconds=3)
+                blocked = await self.h.get("MU", "1D")
+                self.assertTrue(
+                    blocked["historyIntegrityPending"],
+                    "tail 101 cannot prove earlier original minute",
+                )
+                self.assertEqual(blocked["bars"], [])
+                self.assertEqual(blocked["historyPendingTradingDates"], ["2025-11-28"])
+                self.assertEqual(
+                    blocked["refreshError"], "history_original_minute_unverified"
+                )
+                self.assertEqual(h.get("MU")["price"], 102)
+                # Even mutating both bars cannot prove which trade the notice described.
+                response[0]["close"] = 99
+                response[1]["close"] = 98
+                self.at += dt.timedelta(minutes=6)
+                again = await self.h.get("MU", "1D")
+                self.assertTrue(again["historyIntegrityPending"])
+                self.assertEqual(again["bars"], [])
+                self.assertEqual(
+                    len(requests), 1, "unknown minute must not spin provider requests"
+                )
+                control = await self.h.get("AB", "1D")
+                self.assertFalse(control["historyIntegrityPending"])
+                self.assertEqual([r["close"] for r in control["bars"]], [99, 98])
+        finally:
+            await h.close()
+
+    async def test_unknown_hold_persists_and_same_identity_proof_then_forces_full_refetch(
+        self,
+    ):
+        from backend.realtime import Hub
+        from backend.trade_integrity import Rejected, ref
+
+        requests = []
+        bad = dict(record("2025-11-28T15:59:00Z"), close=100, high=101)
+        tail = dict(record("2025-11-28T16:19:00Z"), close=101, high=102)
+        previous = dict(record("2025-11-26T16:00:00Z"), close=81, high=82)
+        rows = [previous, bad, tail]
+
+        async def bars(w, cal):
+            requests.append(w)
+            return [v for v in rows if w.start <= v["time"] < w.end]
+
+        self.p.history_bars = bars
+        self.at = instant("2025-11-28T16:25:00Z")
+        await self.h.get("MU", "1D")
+        await self.h.get("MU", "1W")
+        self.at = instant("2025-11-28T16:30:00Z")
+        h = Hub(self.p, self.store, 3)
+        h.history = self.h
+        a = h.add()
+        a.symbols = ["MU"]
+        h.confirmed = {"MU"}
+        with patch("backend.realtime.clock", side_effect=lambda: self.at):
+            h.trade(dict(T="t", S="MU", x="V", i=90, p=102, t="2025-11-28T16:19:12Z"))
+            h.trade_notice(
+                dict(T="x", S="MU", x="V", i=7, p=100, a="C", t=iso(self.at))
+            )
+        await h.close()
+        self.store.close()
+        self.store = Store(self.path)
+        self.h = History(self.store, self.p, lambda: self.at)
+        self.at += dt.timedelta(seconds=2)
+        earlier = await self.h.get("MU", "1D")
+        self.assertEqual(earlier["refreshError"], "history_original_minute_unverified")
+        self.assertEqual(earlier["bars"], [])
+        week = await self.h.get("MU", "1W")
+        self.assertEqual([b["close"] for b in week["bars"]], [81])
+        self.assertEqual(week["historyPendingTradingDates"], ["2025-11-28"])
+        wr = plan("MU", "5Y", self.at, self.p.cal)
+        other_buckets = [
+            record("2025-11-17T05:00:00Z"),
+            record("2025-11-24T05:00:00Z"),
+            record("2025-12-01T05:00:00Z"),
+        ]
+        kept = self.h.checked_bars(wr, other_buckets, None, self.h.reviewed_windows(wr))
+        self.assertEqual(
+            [q["time"] for q in kept],
+            [other_buckets[0]["time"], other_buckets[2]["time"]],
+        )
+        h = Hub(self.p, self.store, 3)
+        h.history = self.h
+        original = instant("2025-11-28T15:59:58Z")
+        key = ref("MU", "V", 7, original)
+        try:
+            self.at += dt.timedelta(seconds=1)
+            with patch("backend.realtime.clock", side_effect=lambda: self.at):
+                # Formal REST record for the exact revoked ID establishes its execution minute.
+                h.reject_trade("MU", Rejected(key, original, "trade_canceled", 100))
+                self.assertEqual(h.get("MU")["price"], 102)
+            self.at += dt.timedelta(seconds=1)
+            rows[1] = dict(
+                bad, close=99, high=100
+            )  # unchanged revoked number still appears in the candle.
+            masked = await self.h.get("MU", "1D")
+            self.assertTrue(masked["historyIntegrityPending"])
+            self.assertEqual([b["close"] for b in masked["bars"]], [101])
+            requests_before = len(requests)
+            self.at += dt.timedelta(seconds=121)
+            rows[1] = dict(bad, close=99, high=99)
+            valid = await self.h.get("MU", "1D")
+            self.assertEqual(len(requests), requests_before + 1)
+            self.assertEqual(requests[-1].start, iso(instant("2025-11-28T14:30:00Z")))
+            self.assertFalse(valid["historyIntegrityPending"])
+            self.assertEqual(valid["historyPendingTradingDates"], [])
+            self.assertEqual([b["close"] for b in valid["bars"]], [99, 101])
+        finally:
+            await h.close()
+
     async def test_maintenance_rotates_and_restarts_without_refetching_closed_sessions(
         self,
     ):

@@ -4,8 +4,7 @@
 @import "./storyRelease.css";
 @import "./spot.css";
 @import "./chartContext.css";
-
-:root { --mt:#adbed1 }
+@import "./palette.css";
 
 /* Touch targets shared by the shell, comparison and report. */
 .top :is(.icon,.searchBtn,.status),.side nav button,.daily-report .rp-tools button,
@@ -22,7 +21,7 @@
 .compare .legend .inline { flex-wrap:nowrap; min-width:0; gap:2px }
 .compare .legend button:first-child { text-align:left; flex-wrap:wrap; overflow-wrap:anywhere }
 .compare .legend .removeSeries { flex:0 0 44px; justify-content:center; color:#b3cde0; font-size:20px; border-radius:8px }
-.compare .legend .removeSeries:is(:hover,:focus-visible) { background:#1c3346; color:#fff }
+.compare .legend .removeSeries:is(:hover,:focus-visible) { background:var(--selected); color:var(--text) }
 .compare .selectAdd select { height:100% }
 .compare .selectAdd { min-width:92px; min-height:46px }
 .compare .foot label { display:inline-flex; align-items:center; gap:5px }
@@ -47,26 +46,26 @@
 
 body:has(dialog[open]) { overflow:hidden }
 dialog:is(.searchDialog,.chartDialog) { padding:0; color:var(--text); border:none; background:var(--panel); overscroll-behavior:contain }
-dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop-filter:blur(4px) }
+dialog:is(.searchDialog,.chartDialog)::backdrop { background:var(--scrim); backdrop-filter:blur(4px) }
 .searchDialog { width:min(560px,94vw); max-width:none; max-height:84dvh; margin:6dvh auto auto; border-radius:12px }
 .searchDialog .searchBox { width:100%; margin:0; padding:0 12px 10px; max-height:none; overflow:visible; box-shadow:none }
-.searchBox .row { position:sticky; top:0; background:var(--panel); padding:8px 0; border-bottom:1px solid #2b4152 }
+.searchBox .row { position:sticky; top:0; background:var(--panel); padding:8px 0; border-bottom:1px solid var(--line) }
 .searchBox .row svg { flex-shrink:0 }
 .searchBox .row input { min-width:0; min-height:44px; font-size:16px }
 .searchBox .icon { width:44px; height:44px; flex-shrink:0 }
 .searchBox .searchResult { min-height:44px; width:100%; display:grid; grid-template-columns:max-content minmax(0,1fr) max-content;
   align-items:center; gap:10px; text-align:left; padding:6px 8px; overflow-wrap:anywhere; white-space:normal; scroll-margin-block:68px 8px }
-.searchBox .searchResult:is(:hover,:focus-visible) { background:#162735 }
-.searchBox .searchResult>small:first-child { color:#a9c2da }
-.searchBox .searchGroup h3 { font-size:12px; color:#b3bfd2; margin:8px 8px 2px }
-.searchBox .searchStatus { color:#b3bfd2; padding:8px }
-.searchIdentity { color:#a9c2da; font-size:12px }
+.searchBox .searchResult:is(:hover,:focus-visible) { background:var(--selected) }
+.searchBox .searchResult>small:first-child { color:var(--accent) }
+.searchBox .searchGroup h3 { font-size:12px; color:var(--mt); margin:8px 8px 2px }
+.searchBox .searchStatus { color:var(--mt); padding:8px }
+.searchIdentity { color:var(--accent); font-size:12px }
 .searchBox .clearFilter,.app .clearFilter { min-height:44px }
 @media (max-width:470px) {
   .searchBox .searchResult { grid-template-columns:max-content minmax(0,1fr); column-gap:8px; row-gap:0 }
   .searchBox .searchResult .searchIdentity { grid-column:2 }
 }
-.expandChart,.chartDialog button,.chartControls button { padding:6px 12px; border:1px solid #345065; border-radius:8px; background:#132737; color:var(--teal); min-height:44px; font-size:14px }
+.expandChart,.chartDialog button,.chartControls button { padding:6px 12px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--accent); min-height:44px; font-size:14px }
 .chartDialog { width:100vw; height:100dvh; max-height:none; max-width:none; margin:0 }
 .chartSheet { width:min(100%,1600px); margin:auto; padding:0 max(16px,3vw) max(20px,env(safe-area-inset-bottom)); font-variant-numeric:tabular-nums }
 .chartHeading,.chartControls,.chartBounds,.chartBounds label { display:flex; gap:8px; align-items:center }
@@ -74,14 +73,14 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .chartHeading h2 { font-size:18px }
 .chartControls { margin:12px 0 }
 .chartControls button { white-space:nowrap; min-width:60px; scroll-margin-block:70px 10px }
-.chartControls button[aria-disabled=true] { color:#96a9ba; background:#10202c; cursor:default }
+.chartControls button[aria-disabled=true] { color:var(--mt); background:var(--input); cursor:default }
 .chartDialog .chartOrigin { color:#b5c8db; line-height:1.6; margin:6px 0; font-size:14px }
 .chartDialog .chartPeriod { color:#d6e7f5; margin:8px 0; font-size:14px }
 .chartBounds { gap:4px 24px; flex-wrap:wrap }
-.chartBounds label { flex:1 1 320px; color:#c7d9e8 }
-.chartBounds input { min-width:0; flex:1; min-height:44px; accent-color:var(--teal); scroll-margin-block:72px 10px }
+.chartBounds label { flex:1 1 320px; color:var(--accent) }
+.chartBounds input { min-width:0; flex:1; min-height:44px; accent-color:var(--control-edge); scroll-margin-block:72px 10px }
 .chartSheet table { width:100%; table-layout:fixed; font-size:14px; margin:8px 0 14px; overflow-wrap:anywhere }
-.chartSheet :is(td,th) { text-align:right; padding:8px 2px; border-bottom:1px solid #2b4152; font-weight:400 }
+.chartSheet :is(td,th) { text-align:right; padding:8px 2px; border-bottom:1px solid var(--line); font-weight:400 }
 .chartSheet thead th { color:#b5c8db }
 .chartSheet time { display:block; font-size:13px }
 .chartSheet th:first-child { text-align:left }
@@ -116,7 +115,7 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .sectorCursor { background:#132431; padding:10px 14px; margin:8px 0 18px; border-radius:9px }
 .sectorCursor button { padding:4px 10px; color:var(--teal); background:#18363c; border-radius:6px }
 .sectorCursor button:disabled { opacity:.5 }
-.sectorCursor input { width:100%; margin:0; accent-color:var(--teal); min-height:36px }
+.sectorCursor input { width:100%; margin:0; accent-color:var(--control-edge); min-height:44px }
 .sectorCursor [aria-live] { display:flex; gap:6px 20px; flex-wrap:wrap; font-size:14px }
 .sectorSources { border-top:1px solid var(--line); padding-top:12px; line-height:1.7; color:#c4d5e4 }
 .sectorSources summary { color:var(--teal); cursor:pointer; min-height:34px }
@@ -156,13 +155,13 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .story summary, .story .textlink { min-height:44px; line-height:1.6; padding-block:11px }
 .story a.textlink { display:inline-block }
 .story summary, .headlineTerms strong { color:var(--teal) }
-.story summary:focus-visible { outline:2px solid var(--teal); outline-offset:2px }
+.story summary:focus-visible { outline:2px solid var(--focus); outline-offset:2px }
 .panel .head, .compare .foot, .brief .head { flex-wrap:wrap }
 .panel .seg { flex-wrap:wrap; overflow:visible }
 .seg button { min-height:32px }
 .panel .legend button[aria-pressed=false] { opacity:.58; text-decoration:line-through }
 .legend .inline { flex-wrap:wrap; max-width:100% }
-.selectAdd:focus-within { outline:2px solid var(--teal) }
+.selectAdd:focus-within { outline:2px solid var(--focus) }
 
 /* Current observations, with level and change kept separate */
 .conditions { scroll-margin-top:84px; min-width:0; margin:16px 0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
@@ -171,7 +170,7 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .conditionGrid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; align-items:start }
 .conditions .condition { margin:0; scroll-margin-top:84px; border:1px solid #2b414f; background:#101e2a; border-radius:10px; color:#c2d2e1 }
 .conditions summary { cursor:pointer; line-height:1.55; color:var(--teal) }
-.conditions summary:focus-visible,.conditions a:focus-visible { outline:2px solid var(--teal); outline-offset:2px; border-radius:6px }
+.conditions summary:focus-visible,.conditions a:focus-visible { outline:2px solid var(--focus); outline-offset:2px; border-radius:6px }
 .condition summary { display:block; list-style:none; padding:13px 16px 9px; color:#c2d2e1 }
 .condition summary::-webkit-details-marker { display:none }
 .conditions .condition:is(:hover,[open]) { border-color:#39857c }
@@ -237,7 +236,7 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 /* Personal dashboard */
 .dashboard { min-width:0; overflow-wrap:anywhere; font-size:14px; color:#c6d5e5 }
 .dashboard :is(button,select) { min-height:44px; scroll-margin-block:86px 120px }
-.dashboard :is(button,select):focus-visible { outline:2px solid var(--teal); outline-offset:2px }
+.dashboard :is(button,select):focus-visible { outline:2px solid var(--focus); outline-offset:2px }
 .boardHeading,.boardHint,.boardActions,.boardChoices { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px }
 .boardHeading,.boardHint { justify-content:space-between }
 .boardHeading h2 { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; color:var(--text); font-size:17px; margin:0 }
@@ -247,8 +246,8 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .boardFeedback:not(:empty),.boardEmpty { margin:8px 0; line-height:1.6 }
 .boardFeedback { color:var(--teal) }
 .boardFeedback.warning { color:#f2cb88 }
-.boardToggle,.boardEditor button,.boardEditor select { padding:6px 12px; background:#172b3a; border:1px solid #31485b; border-radius:8px; color:#e4eef8; font-size:14px }
-.boardToggle,.boardChoices button { color:var(--teal) }
+.boardToggle,.boardEditor button,.boardEditor select { padding:6px 12px; background:var(--surface); border:1px solid var(--line); border-radius:8px; color:var(--text); font-size:14px }
+.boardToggle,.boardChoices button { color:var(--accent) }
 .boardEditor { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); gap:16px 32px; padding-bottom:0; margin-top:8px }
 .boardEditor h3 { margin:0; font-size:15px }
 .boardEditor p { margin:8px 0 12px; line-height:1.65; color:var(--mt) }
@@ -258,13 +257,13 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .boardEditor li { display:grid; grid-template-columns:minmax(0,1fr) 58px repeat(3,46px); align-items:center; gap:5px; padding:5px 0; border-top:1px solid var(--line) }
 .boardEditor li small { display:block; color:#f2cb88 }
 .boardEditor li button { padding:4px 0 }
-.boardEditor button[aria-pressed=true] { color:var(--teal); background:#14373a; border-color:#2b8f84 }
-.boardEditor button:hover:not([aria-disabled=true]):not(:disabled),.boardToggle:hover { border-color:var(--teal) }
-.boardEditor :is([aria-disabled=true],:disabled) { color:#8d9eb1; background:#12202c; cursor:default }
+.boardEditor button[aria-pressed=true] { color:var(--text); background:var(--selected); border-color:var(--control-edge) }
+.boardEditor button:hover:not([aria-disabled=true]):not(:disabled),.boardToggle:hover { border-color:var(--control-edge) }
+.boardEditor :is([aria-disabled=true],:disabled) { color:var(--mt); background:var(--input); cursor:default }
 .boardActions { position:sticky; bottom:0; z-index:2; grid-column:1/-1; justify-content:flex-end; padding:10px 0 max(10px,env(safe-area-inset-bottom)); background:var(--panel); border-top:1px solid var(--line) }
 .boardActions span { flex:1; min-width:120px }
 .boardActions span:empty { min-width:0 }
-.boardActions .boardSave { background:var(--teal); color:#0e2025; font-weight:600 }
+.boardActions .boardSave { background:var(--action); color:var(--action-ink); font-weight:600 }
 .tile .tileName { display:flex; flex-wrap:wrap; align-items:center; gap:4px }
 .tileName small { color:var(--teal); font-weight:500 }
 .dashboard .customGrid { grid-template-columns:repeat(auto-fit,minmax(min(100%,174px),1fr)) }
@@ -303,7 +302,7 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .sourceLedger .textlink { display:block }
 .signals { margin-top:14px }
 .signals :is(a,summary) { scroll-margin-block:84px 10px }
-.signals :is(a,summary):focus-visible { outline:2px solid var(--teal); outline-offset:2px }
+.signals :is(a,summary):focus-visible { outline:2px solid var(--focus); outline-offset:2px }
 .signals summary,.pairSource .textlink { min-height:44px; line-height:1.6; padding-block:11px; white-space:normal }
 .goldPair { margin:10px 0 0; padding-top:14px; border-top:1px solid var(--line); overflow-wrap:anywhere; line-height:1.6; font-size:14px }
 .goldPair h4 { margin:0 0 5px; font-size:15px }
@@ -330,7 +329,7 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
   .sourceLedger>div { grid-template-columns:1fr; gap:5px }
 }
 
-.agenda article[aria-current=true] { border-left:2px solid var(--teal); padding-left:12px }
+.agenda article[aria-current=true] { border-left:2px solid var(--action); padding-left:12px }
 .casePage { display:grid; gap:16px; min-width:0 }
 .casePage>.panel { min-width:0; overflow-wrap:anywhere }
 .casePage .row, .casePage .head, .casePage .seg { flex-wrap:wrap; gap:8px }
@@ -412,7 +411,7 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .candleEnd strong { text-align:right }
 .candleEvents details { border-bottom:1px solid #2a4254 }
 .candleEvents summary { cursor:pointer; color:var(--teal); padding:12px 0 }
-.candleEvents summary:focus-visible { outline:2px solid var(--teal); outline-offset:2px }
+.candleEvents summary:focus-visible { outline:2px solid var(--focus); outline-offset:2px }
 .candleEvents ol { padding:0; list-style:none }
 .candleEvents li { display:flex; flex-direction:column; gap:2px; padding:10px 8px 0; border-top:1px solid #233546 }
 @media(max-width:660px) {
@@ -424,14 +423,14 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 }
 
 .casePage .picked { color:var(--teal) }
-.casePage .audit li:focus { outline:2px solid var(--teal); outline-offset:2px }
+.casePage .audit li:focus { outline:2px solid var(--focus); outline-offset:2px }
 
 /* Historical comparisons */
 .matches { display:grid; gap:16px; font-variant-numeric:tabular-nums; min-width:0 }
 .matches .panel { min-width:0; margin:0; overflow-wrap:anywhere }
 .matches .row, .matchLinks { flex-wrap:wrap; gap:8px }
 .matches .textlink, .matchLinks button { min-height:34px; white-space:normal }
-.matchQuery { border-top:2px solid var(--teal); background:linear-gradient(110deg,#11262b,var(--panel) 65%) }
+.matchQuery { border-top:2px solid var(--line); background:var(--panel) }
 .matchFilters, .matchFilters form, .matchFilters label { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px }
 .matchFilters form, .matchFilters label { font-size:14px; min-width:0 }
 .matchFilters input { color-scheme:dark; max-width:100%; min-height:34px; padding:5px 10px; color:#e4f0fd; border:1px solid #375565; background:#10202c; border-radius:6px }
@@ -517,10 +516,10 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .evidence strong { font-size:17px; color:var(--teal) }
 :is(.brief,.daily-report,.evidence) :is(a,button,select,summary) { scroll-margin-block:84px 10px }
 :is(.brief,.daily-report,.evidence) :is(a,button,select,h2,h3,summary):focus-visible {
-  outline:2px solid var(--teal); outline-offset:2px; border-radius:4px
+  outline:2px solid var(--focus); outline-offset:2px; border-radius:4px
 }
 .daily-report .rp-quotes a:focus-visible,.daily-report .rp-layout nav button:focus-visible { outline-offset:-3px }
-.daily-report .rp-quotes>div { min-width:0; padding:10px; background:#0d151f; line-height:1.55 }
+.daily-report .rp-quotes>div { min-width:0; padding:10px; background:var(--input); line-height:1.55 }
 .daily-report .rp-quotes>div strong,.daily-report .rp-quotes>div small { display:block }
 .daily-report .rp-quotes>* { overflow-wrap:anywhere }
 .daily-report .rp-quotes a>div { flex-wrap:wrap; gap:2px 6px; font-size:14px }
@@ -528,7 +527,7 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .daily-report .rp-hint,.daily-report .rp-asof,.daily-report .rp-time { font-size:13px; color:#b7c8da }
 .daily-report .rp-layout nav button { scroll-margin-inline:6px }
 .daily-report .rp-links { gap:0 16px }
-.daily-report .rp-links a[data-evidence] { color:var(--teal) }
+.daily-report .rp-links a[data-evidence] { color:var(--accent) }
 .daily-report .rp-hero>div:first-child:nth-last-child(2) { grid-column:1/-1 }
 @media(max-height:540px) { .daily-report .rp-layout nav { position:static } }
 @media(max-width:410px) {
@@ -540,7 +539,7 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 /* Keep the study sections reachable without horizontal scrolling. */
 .learning .lr-tabs { flex-wrap:wrap; gap:5px; padding:4px 2px 12px }
 .learning .lr-tabs button { min-height:44px; font-size:14px }
-.learning .lr-tabs button[aria-pressed=true] { border-color:#377a70 }
+.learning .lr-tabs button[aria-pressed=true] { border-color:var(--control-edge) }
 .learning .lr-tabs small { color:inherit; font-size:14px }
 .learning .publicStudy { color:#c3d2df; overflow-wrap:anywhere }
 .learning .publicStudy h2 { margin:0 0 8px }
@@ -549,7 +548,7 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .learning .publicStudy b { color:#b7c9d8; margin-right:10px }
 .learning .publicStudy a,.learning .publicStudy summary { min-height:44px; font-size:14px; color:var(--lg) }
 .learning .publicStudy summary { line-height:44px; cursor:pointer; border-radius:4px }
-.learning .publicStudy summary:focus-visible { outline:2px solid var(--lg); outline-offset:2px }
+.learning .publicStudy summary:focus-visible { outline:2px solid var(--focus); outline-offset:2px }
 .learning .studyExamples { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin-top:14px }
 .learning .studyExamples article { display:flex; flex-direction:column; min-width:0; align-items:flex-start }
 .learning .studyExamples h3 { margin-bottom:8px }

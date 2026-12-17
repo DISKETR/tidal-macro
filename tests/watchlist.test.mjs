@@ -47,3 +47,16 @@ test('intraday trade without volume is provisional; official minute replaces it 
  assert.deepEqual(mergeIntraday({...hist,range:'1W'},[b],q),[old])
  assert.deepEqual(mergeIntraday(hist,[{...b,feed:'sip'}],{...q,feed:'sip'}),[old])
 })
+
+test('first trade of a new New York trading date does not inherit prior OHLCV or baseline',()=>{
+ const base={symbol:'AA',source:'alpaca',feed:'iex',name:'A',exchange:'X',currency:'USD',price:140,previousClose:130,
+  baselineDate:'2026-12-15',eventTime:'2026-12-16T20:59:01Z',tradingDate:'2026-12-16',open:125,high:145,low:122,volume:50000,
+  regularClose:141,regularCloseDate:'2026-12-15',isCached:true,error:'upstream_error'}
+ const first={type:'trade',symbol:'AA',source:'alpaca',feed:'iex',price:155,previousClose:null,tradingDate:'2026-12-17',eventTime:'2026-12-17T10:00:20Z',session:'pre'}
+ const q=mergeQuote(mergeQuote(null,base),first)
+ for(const k of ['open','high','low','volume','regularClose','baselineDate'])assert.equal(q[k],undefined,k)
+ assert.equal(q.change,null);assert.equal(q.name,'A');assert.equal(q.isCached,false);assert.equal(q.unavailable,false)
+ const s=mergeQuote(q,{...first,open:156,high:158,low:155,volume:300,eventTime:'2026-12-17T14:30:00Z',session:'regular'})
+ const nxt=mergeQuote(s,{...first,price:157,eventTime:'2026-12-17T14:30:02Z',session:'regular'})
+ assert.deepEqual([nxt.open,nxt.high,nxt.low,nxt.volume],[156,158,155,300])
+})

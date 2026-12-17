@@ -19,7 +19,13 @@ export function mergeQuote(previous, next) {
     {...previous,symbol:next.symbol,unavailable:true,isStale:true}:previous
   const same=previous && previous.symbol===next.symbol && previous.source===next.source && previous.feed===next.feed
   if (same && Date.parse(previous.eventTime)>Date.parse(next.eventTime)) return previous
-  const q={...(same?previous:{}),...next,unavailable:!!next.error,isStale:!!(next.isStale||next.error)}
+  // A first premarket trade may lack today's OHLCV and validated baseline.
+  // Never copy those fields from the previous New York trading date.
+  const day=q=>q.tradingDate || nyDate.format(Date.parse(q.eventTime))
+  const sameDay=same && day(previous)===day(next)
+  const stable=same?{name:previous.name,exchange:previous.exchange,currency:previous.currency}:{}
+  const q={...(sameDay?previous:stable),...next,error:next.error??null,isCached:!!next.isCached,
+    unavailable:!!next.error,isStale:!!(next.isStale||next.error)}
   q.change=num(q.previousClose)&&q.previousClose>0 ? q.price-q.previousClose : null
   q.changePercent=q.change==null ? null : q.change/q.previousClose*100
   return q

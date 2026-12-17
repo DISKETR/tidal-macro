@@ -9,7 +9,8 @@ export function createQuoteHook(React) {
     React.useLayoutEffect(()=>{newest.current=watch;syncRef.current?.()},[watch])
     const [rows,setRows]=React.useState({})
     const [bars,setBars]=React.useState({}),[historySignals,setHistorySignals]=React.useState({})
-    const histories=React.useRef({})
+    const histories=React.useRef({}),oneRef=React.useRef(null)
+    const syncDetail=React.useCallback(id=>oneRef.current?.(id),[])
     const [state,setState]=React.useState({label:'无活动订阅',active:[]})
     React.useEffect(()=>{
       let done=false,ws=null,timer,monitor,attempt=0,epoch=null,seq=null,seen=0
@@ -31,6 +32,10 @@ export function createQuoteHook(React) {
           const batch=ids.slice(i,i+25),{items}=await client.quotes(batch,ctrl.signal);commit(items)
         }}catch(e){if(!done && [401,403].includes(e.status)){setRows({});label('无访问权限')}}
         finally {snapshotting=false;if(queued&&!done){queued=false;snapshots()}}
+      }
+      oneRef.current=id=>{
+        if(done||ids.length!==1||ids[0]!==id||document.hidden||!navigator.onLine)return false
+        snapshots();return true
       }
       function connect(){
         clearTimeout(timer)
@@ -92,10 +97,10 @@ export function createQuoteHook(React) {
       setRows(old=>Object.fromEntries(Object.entries(old).filter(([k])=>allowed.has(k))))
       if(ids.length){reset();monitor=setInterval(()=>{if(ws?.readyState===1 && Date.now()-seen>60000)reset()},15000)}else label('无活动订阅')
       window.addEventListener('offline',reset);window.addEventListener('online',reset);document.addEventListener('visibilitychange',reset)
-      return ()=>{done=true;syncRef.current=null;ctrl.abort();clearTimeout(timer);clearInterval(monitor)
+      return ()=>{done=true;syncRef.current=null;oneRef.current=null;ctrl.abort();clearTimeout(timer);clearInterval(monitor)
         window.removeEventListener('offline',reset);window.removeEventListener('online',reset);document.removeEventListener('visibilitychange',reset)
         if(ws){ws.onclose=null;ws.close()}}
     },[client,key,refresh])
-    return {rows,bars,historySignals,...state}
+    return {rows,bars,historySignals,syncDetail,...state}
   }
 }

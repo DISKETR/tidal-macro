@@ -1,3 +1,4 @@
+import {utcKey} from './watchHistoryControl.js'
 // A session slot is not inferred from the latest print or a listing exchange.
 const names=['pre','regular','post']
 const positive=x=>Number.isFinite(x)&&x>0
@@ -21,15 +22,15 @@ export function sessionPanel(q){
   const known=q.sessionProvider==='alpaca'&&q.sessionFeed==='iex'&&q.sessionVenue==='IEXG'&&q.sessionZone==='America/New_York'
   const sd=date.test(q.sessionDate||'')?q.sessionDate:null
   const slots=names.map(phase=>{
-    const status=q.sessionQuoteStatus[phase],o=q.sessionQuotes[phase],t=stamp(o?.eventTime)
+    const status=q.sessionQuoteStatus[phase],o=q.sessionQuotes[phase],t=stamp(o?.eventTime),tk=utcKey(o?.eventTime)
     const fail=s=>({phase,price:null,status:s})
     if(!known)return fail('来源或成交场所未核实')
     if(status!=='observed')return fail(unavailable[status]||'时段状态未核实')
-    if(!sd||!o||o.tradingDate!==sd||o.session!==phase||stampDay(t)!==sd||!positive(o.price)||
+    if(!sd||!tk||!o||o.tradingDate!==sd||o.session!==phase||stampDay(t)!==sd||!positive(o.price)||
       o.source!=='alpaca'||o.feed!=='iex'||o.venue!=='IEXG'||o.currency!=='USD'||o.basis!=='observed_iex_trade')return fail('成交日期、价格或来源未核实')
-    const bt=stamp(o.baselineTime),bd=o.baselineDate
+    const bt=stamp(o.baselineTime),bk=utcKey(o.baselineTime),bd=o.baselineDate
     const eligible=o.baselineKind==='iex_reconciled_last_regular_minute'&&positive(o.baselinePrice)&&date.test(bd||'')&&
-      stampDay(bt)===bd&&bt<=t&&(phase==='post'?bd===sd:bd<sd)&&o.comparisonUnavailableReason===null
+      stampDay(bt)===bd&&bk&&bk<=tk&&(phase==='post'?bd===sd:bd<sd)&&o.comparisonUnavailableReason===null
     const delta=o.price-o.baselinePrice,pct=delta/o.baselinePrice*100
     const consistent=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=1e-8*Math.max(1,Math.abs(a),Math.abs(b))
     const agreed=eligible&&consistent(o.change,delta)&&consistent(o.changePercent,pct)
@@ -40,16 +41,12 @@ export function sessionPanel(q){
 }
 
 const sessionFields=['sessionDate','sessionDateBasis','sessionFeed','sessionProvider','sessionVenue','sessionZone','sessionQuotes','sessionQuoteStatus','sessionQuotesAt']
-const ck=s=>{
- const m=typeof s==='string'&&/^(\d{4}-\d{2}-\d{2}T\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?Z$/.exec(s)
- return m&&Number.isFinite(stamp(s))?m[1]+'.'+(m[2]||'').padEnd(6,'0')+'Z':null
-}
 const verifiedEnvelope=q=>q?.sessionProvider==='alpaca'&&q.sessionFeed==='iex'&&q.sessionVenue==='IEXG'&&q.sessionZone==='America/New_York'&&
  q.sessionQuoteStatus&&q.sessionQuotes&&names.every(n=>typeof q.sessionQuoteStatus[n]==='string'&&Object.hasOwn(q.sessionQuotes,n))
 export function mergeSessionEvidence(row,prior,msg){
   if(!msg||msg.isMock===true)return row
   if(prior?.symbol!==msg.symbol)prior=null
-  const pt=ck(prior?.sessionQuotesAt),nt=ck(msg.sessionQuotesAt),has=nt&&verifiedEnvelope(msg)
+  const pt=utcKey(prior?.sessionQuotesAt),nt=utcKey(msg.sessionQuotesAt),has=nt&&verifiedEnvelope(msg)
   const voided=msg.invalidateQuote===true&&row?.invalidateQuote===true,hold=prior?.sessionEvidenceHeld===true
   const rev=msg.quoteRevision??0,prevRev=prior?.quoteRevision??0
   if(msg.quoteRevision!=null&&rev<prevRev)return row

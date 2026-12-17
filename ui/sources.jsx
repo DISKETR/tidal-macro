@@ -64,6 +64,16 @@ export function createSources(React) {
     </div>
   }
 
+  function MarketBatch({time,state}) {
+    const iso=sourceIsoUTC(time)
+    const label=state==='pending'?'等待本轮核验，仍展示当前快照。':
+      state==='local'?'当前为保留快照，未确认本轮联网更新。':'当前已读取的行情快照。'
+    return <p className="desc" data-market-batch="" data-state={state}>
+      <strong>当前行情快照的批次时间：</strong>{iso?<time dateTime={iso}>{iso} UTC</time>:'未收录有效时刻'}
+      <span>　{label} 这不是单个指标的观测日或现货报价时间。</span>
+    </p>
+  }
+
   function SourceTiles({items,kind}) {
     const calendar=kind==='calendar'
     return <>
@@ -158,5 +168,5 @@ export function createSources(React) {
     </div>
   }
 
-  return {MarketSource,SourceTiles,ProviderDirectory,WatchEvidence,StorySource,snapshotWatch:watchForView,legacyReportReference}
+  return {MarketBatch,MarketSource,SourceTiles,ProviderDirectory,WatchEvidence,StorySource,snapshotWatch:watchForView,legacyReportReference}
 }

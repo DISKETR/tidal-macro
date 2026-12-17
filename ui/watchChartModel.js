@@ -28,3 +28,15 @@ export function quoteChartBaseline(history,quote) {
     /^\d{4}-\d{2}-\d{2}$/.test(quote.baselineDate||'')&&quote.baselineDate<history.tradingDate&&num(quote.previousClose)&&quote.previousClose>0?quote.previousClose:null
 }
 export function lineBasis(range,previous,first){return range==='1D'&&num(previous)&&previous>0?previous:first}
+
+export function chartSelection(b,symbol,range,kind){
+  if(!b)return null
+  return {symbol,range,kind,first:Date.parse(b.timeStart||b.time),last:Date.parse(b.time)}
+}
+export function checkedChartSelection(samples,pick,symbol,range,kind){
+  const same=pick?.symbol===symbol&&pick?.range===range&&pick?.kind===kind
+  const acceptable=b=>kind==='candles'?completeOHLC(b):kind!=='volume'||(num(b.volume)&&b.volume>=0)
+  const eligible=samples.filter(acceptable)
+  const index=same&&!pick.unavailable?eligible.findIndex(b=>Date.parse(b.time)===pick.last&&Date.parse(b.timeStart||b.time)===pick.first):-1
+  return {same,index,eligible,bar:eligible[index]||null}
+}

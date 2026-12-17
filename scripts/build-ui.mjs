@@ -23,6 +23,17 @@ for (const [name, entry] of [['UI','ui/index.jsx'], ['CSS','ui/styles.css']]) {
   assert(left<=right)
   html = html.slice(0,left)+'\n'+output.outputFiles[0].text+html.slice(right)
 }
+// The two admitted archive objects are parsed only on their exact report routes.
+const {buildReportArchive}=await import('./report-archive.mjs')
+const archiveStart='<!-- TIDAL_REPORT_ARCHIVE_START -->'
+const archiveEnd='<!-- TIDAL_REPORT_ARCHIVE_END -->'
+assert.equal(html.split(archiveStart).length,2)
+assert.equal(html.split(archiveEnd).length,2)
+const archiveLeft=html.indexOf(archiveStart)+archiveStart.length
+const archiveRight=html.indexOf(archiveEnd)
+assert(archiveLeft<=archiveRight && archiveRight<html.indexOf('/* TIDAL_UI_START */'))
+html=html.slice(0,archiveLeft)+'\n'+await buildReportArchive()+'\n'+html.slice(archiveRight)
+
 if (process.argv.includes('--check')) {
   assert(html===source,'Inline dashboard is out of date. Run npm run build:ui.')
 } else if (html!==source) {

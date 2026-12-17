@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {chromium} from 'playwright'
+import {publicationAt,storeFixture} from './storeFixture.mjs'
 import {bj,events} from '../lib/events.ts'
 
 const store=process.env.TIDAL_NAV_STORE || 'public/store'
@@ -56,25 +57,27 @@ async function check(width) {
   page.on('pageerror',err=>errors.push(err.message))
   await page.clock.setFixedTime(new Date(Date.parse(market.asOf)+1000))
   let servedNews, servedMarket, servedCalendar, servedVersion, holdNews, holdMarket, revision=0
+  const publication=publicationAt(store)
+  function fixtureForState() {
+    const fixture=storeFixture({...publication,meta:servedVersion || publication.meta})
+    for (const [k,v] of Object.entries({news:servedNews,market:servedMarket,calendar:servedCalendar}))
+      if (v) fixture.set(k,v)
+    return fixture
+  }
   await page.route('**/*',async r=>{
     const url=r.request().url().split('?')[0].split('#')[0]
     if (url===entry) return r.fulfill({path:'public/index.html',contentType:'text/html; charset=utf-8'})
-    const file=url.slice(entry.length+'store/'.length)
-    if (url===entry+'store/version.json' && servedVersion) return r.fulfill({json:servedVersion})
-    if (url===entry+'store/news.json' && servedNews) {
-      const payload=servedNews, gate=holdNews
-      if (gate) await gate
-      return r.fulfill({json:payload})
-    }
-    if (url===entry+'store/calendar.json' && servedCalendar) return r.fulfill({json:servedCalendar})
-    if (url===entry+'store/market.json') {
-      const payload=servedMarket, gate=holdMarket
-      if (gate) await gate
-      if (payload) return r.fulfill({body:JSON.stringify(payload),contentType:'application/json'})
-    }
-    if (url.startsWith(entry+'store/') && /^(version|market|calendar|news|report)\.json$/.test(file))
-      return r.fulfill({path:join(store,file),contentType:'application/json'})
-    return r.abort()
+    const name=url.startsWith(entry+'store/') && /^(version|market|calendar|news|report)\.json$/.exec(url.slice(entry.length+'store/'.length))?.[1]
+    if (!name) return r.abort()
+    const fixture=fixtureForState()
+    const body=name==='version' && servedVersion?.files ? Buffer.from(JSON.stringify(servedVersion)):fixture.body(name)
+    const date=fixture.date()
+    // Snapshot the original response bytes before releasing the controlled
+    // stale lane. Do not transparently answer with a later fixture.
+    const gate=name==='news'?holdNews:name==='market'?holdMarket:null
+    if (gate) await gate
+    return r.fulfill({body,headers:{Date:date},contentType:'application/json'})
+
   })
   let actions=0, traversals=0
   const loc=selector=>page.locator(selector)

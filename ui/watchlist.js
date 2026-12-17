@@ -1,3 +1,4 @@
+import {mergeSessionEvidence} from './watchSessionModel.js'
 import {mergeCloseIntegrity} from './watchCloseIntegrity.js'
 export const symbolOK = s => typeof s==='string' && /^[A-Z][A-Z0-9]{0,8}(?:[.-][A-Z0-9]{1,3})?$/.test(s)
 export const validList = x => Number.isSafeInteger(x?.version) && x.version>=0 &&
@@ -16,7 +17,7 @@ export const safeNews = value => {
 }
 export function mergeQuote(previous,next){
   if(!next||!symbolOK(next.symbol)||next.isMock===true)return previous
-  return mergeCloseIntegrity(mergeTrade(previous,next),previous,next)
+  return mergeSessionEvidence(mergeCloseIntegrity(mergeTrade(previous,next),previous,next),previous,next)
 }
 function mergeTrade(previous, next) {
   if (!next || !symbolOK(next.symbol) || next.isMock===true) return previous

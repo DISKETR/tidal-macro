@@ -158,8 +158,10 @@ test('plot selection binds ticker, range, kind and original time instead of posi
  // The picked aggregate must keep both original-time bounds; an insertion
  // that regrouped raw candles may not inherit a former aggregate's selection.
  redrawn([A,B,C]).type('折线')
- const many=Array.from({length:352},(_,i)=>bar(i,100+i))
- ui=redrawn(many);press(ui,'ArrowRight');assert.match(redrawn(many).text,/收 451\.00.*按段聚合/)
+ // #50 keeps the first raw point separately, so use an odd count to make
+ // the last plotted bucket a two-point aggregate under this policy.
+ const many=Array.from({length:353},(_,i)=>bar(i,100+i))
+ ui=redrawn(many);press(ui,'ArrowRight');assert.match(redrawn(many).text,/收 452\.00.*按段聚合/)
  const changedStart=[...many.slice(0,-2),{...many.at(-2),time:new Date(Date.parse(many.at(-2).time)+1000).toISOString()},many.at(-1)]
  assert.doesNotMatch(redrawn(changedStart).text,/收 /)
 })

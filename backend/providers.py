@@ -11,13 +11,13 @@ import httpx
 import websockets
 from .market import (
     NY,
-    RANGES,
     SYMBOL,
     UTC,
     bar,
     clock,
     instant,
     iso,
+    number,
     quote,
     session,
     sessions,
@@ -218,7 +218,10 @@ class Providers:
             if why:
                 at = instant(trade.get("t"))
                 out.rejected[s] = Rejected(
-                    ref(s, trade.get("x"), trade.get("i"), at), at, why
+                    ref(s, trade.get("x"), trade.get("i"), at),
+                    at,
+                    why,
+                    number(trade.get("p"), positive=True),
                 )
                 continue
             q = quote(s, trade, obj("prevDailyBar"), obj("dailyBar"), cal, now)
@@ -238,88 +241,70 @@ class Providers:
             self.cache.popitem(last=False)
         return result
 
-    async def history(self, s, r):
-        async def load():
-            now = clock()
-            d = now.astimezone(NY).date()
-            days, frame = RANGES[r]
-            cal = {}
-            if r in ("1D", "1W"):
-                cal = await self.calendar(now)
-                started = [(day, pair) for day, pair in cal.items() if pair[0] <= now]
-                if not started:
-                    raise Upstream("calendar_unavailable")
-                last, (op, cl) = max(started)
-                start = (
-                    op
-                    if r == "1D"
-                    else dt.datetime.combine(last - dt.timedelta(days=6), dt.time(), NY)
-                )
-                end = min(now, cl)
-            else:
-                first = (
-                    dt.date(d.year, 1, 1)
-                    if r == "YTD"
-                    else dt.date(2016, 1, 1)
-                    if r == "ALL"
-                    else d - dt.timedelta(days=days)
-                )
-                start = dt.datetime.combine(first, dt.time(), NY)
-                end = now
-            params = {
-                "symbols": s,
-                "timeframe": frame,
-                "feed": "iex",
-                "adjustment": "raw",
-                "start": iso(start),
-                "end": iso(end),
-                "limit": 1000,
-                "sort": "asc",
-            }
-            seen = set()
-            clean = {}
-            for _ in range(50):
-                data = await self.get("bars", params)
-                if not isinstance(data, dict) or not isinstance(data.get("bars"), dict):
-                    raise Upstream("invalid_history")
-                page = data["bars"].get(s, [])
-                if not isinstance(page, list):
-                    raise Upstream("invalid_history")
-                for x in page:
-                    b = bar(x) if isinstance(x, dict) else None
-                    if not b:
-                        continue
-                    t = instant(b["time"])
-                    if (
-                        t < start
-                        or t > end
-                        or (r in ("1D", "1W") and session(t, cal) != "regular")
-                    ):
-                        continue
-                    clean[b["time"]] = b
-                token = data.get("next_page_token")
-                if not token:
-                    break
-                if not isinstance(token, str) or len(token) > 2048 or token in seen:
-                    raise Upstream("invalid_pagination")
-                seen.add(token)
-                params["page_token"] = token
-            else:
-                raise Upstream("history_page_limit")
-            return {
-                "symbol": s,
-                "range": r,
-                "source": "alpaca",
-                "feed": "iex",
-                "adjustment": "raw",
-                "timeframe": frame,
-                "bars": [clean[k] for k in sorted(clean)],
-                "requestedStart": iso(start),
-                "requestedEnd": iso(end),
-                "sessionFilter": "regular" if r in ("1D", "1W") else "provider_bar",
-            }
+    async def history_bars(self, w, cal):
+        start, end = instant(w.start), instant(w.end)
+        params = {
+            "symbols": w.symbol,
+            "timeframe": w.timeframe,
+            "feed": w.feed,
+            "adjustment": w.adjustment,
+            "start": w.start,
+            "end": w.end,
+            "limit": 1000,
+            "sort": "asc",
+        }
+        seen = set()
+        clean = {}
+        for _ in range(50):
+            data = await self.get("bars", params)
+            if not isinstance(data, dict) or not isinstance(data.get("bars"), dict):
+                raise Upstream("invalid_history")
+            page = data["bars"].get(w.symbol, [])
+            if not isinstance(page, list):
+                raise Upstream("invalid_history")
+            for x in page:
+                b = bar(x) if isinstance(x, dict) else None
+                if b is None:
+                    raise Upstream("invalid_history_row")
+                t = instant(b["time"])
+                if (
+                    t < start
+                    or t >= end
+                    or (w.session_filter == "regular" and session(t, cal) != "regular")
+                ):
+                    continue
+                clean[b["time"]] = b
+            token = data.get("next_page_token")
+            if not token:
+                break
+            if not isinstance(token, str) or len(token) > 2048 or token in seen:
+                raise Upstream("invalid_pagination")
+            seen.add(token)
+            params["page_token"] = token
+        else:
+            raise Upstream("history_page_limit")
+        return [clean[k] for k in sorted(clean)]
 
-        return await self.cached(("bars", s, r), 30 if r == "1D" else 300, load)
+    async def history(self, s, r):
+        # Backward-compatible standalone provider method; application requests use History.
+        from .history_service import plan
+
+        now = clock()
+        cal = await self.calendar(now) if r in ("1D", "1W") else {}
+        w = plan(s, r, now, cal)
+        rows = await self.history_bars(w, cal)
+        return {
+            "symbol": s,
+            "range": r,
+            "source": w.source,
+            "feed": w.feed,
+            "adjustment": w.adjustment,
+            "timeframe": w.timeframe,
+            "bars": rows,
+            "requestedStart": w.start,
+            "requestedEnd": w.end,
+            "sessionFilter": w.session_filter,
+        }
 
     async def profile(self, s):
         async def load():

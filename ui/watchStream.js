@@ -56,8 +56,8 @@ export function createQuoteHook(React) {
           if(m.epoch!=null && epoch!=null && m.epoch!==epoch){seq=null;snapshots()}
           if(m.epoch!=null)epoch=m.epoch
           if(Number.isSafeInteger(m.seq)){if(seq!=null&&m.seq<=seq)return;if(seq!=null&&m.seq>seq+1)snapshots();seq=m.seq}
-          if(m.type==='trade'||m.type==='quote') commit([m])
-          if(m.type==='snapshot') commit(m.items || [])
+          if(m.type==='trade'||m.type==='quote'){commit([m]);if(m.invalidateQuote===true)snapshots()}
+          if(m.type==='snapshot'){commit(m.items || []);if(Array.isArray(m.items)&&m.items.some(v=>v?.invalidateQuote===true))snapshots()}
           if(m.type==='status'||m.type==='ack')setState(old=>streamStatus(old,m,allowed))
           if(m.type==='bar'&&allowed.has(m.symbol)&&m.session==='regular'&&Number.isFinite(Date.parse(m.bar?.time))){
             setBars(old=>{

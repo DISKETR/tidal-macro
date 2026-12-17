@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import {chromium} from 'playwright'
 const html=readFileSync('public/index.html','utf8'),bracket='<meta name="tidal-watchlist-mode" content="private-v1">'
 let privatePage=false,list,conflict,requests=[],sends=0,withSessions=false
-const sessionSample={sessionDate:"2020-01-02",sessionDateBasis:"previous_calendar_session",sessionProvider:"alpaca",sessionFeed:"iex",sessionVenue:"IEXG",sessionZone:"America/New_York",sessionQuotes:{pre:null,regular:null,post:{session:"post",tradingDate:"2020-01-02",price:91,eventTime:"2020-01-02T21:00:05Z",basis:"observed_iex_trade",source:"alpaca",feed:"iex",currency:"USD",venue:"IEXG",baselinePrice:90,baselineDate:"2020-01-02",baselineTime:"2020-01-02T20:59:00Z",baselineKind:"iex_reconciled_last_regular_minute",comparisonUnavailableReason:null,change:1,changePercent:100/90}},sessionQuoteStatus:{pre:"no_observed_iex_trade",regular:"no_observed_iex_trade",post:"observed"}}
+const sessionSample={sessionQuotesAt:'2020-01-02T21:01:00.000100Z',sessionDate:"2020-01-02",sessionDateBasis:"previous_calendar_session",sessionProvider:"alpaca",sessionFeed:"iex",sessionVenue:"IEXG",sessionZone:"America/New_York",sessionQuotes:{pre:null,regular:null,post:{session:"post",tradingDate:"2020-01-02",price:91,eventTime:"2020-01-02T21:00:05Z",basis:"observed_iex_trade",source:"alpaca",feed:"iex",currency:"USD",venue:"IEXG",baselinePrice:90,baselineDate:"2020-01-02",baselineTime:"2020-01-02T20:59:00Z",baselineKind:"iex_reconciled_last_regular_minute",comparisonUnavailableReason:null,change:1,changePercent:100/90}},sessionQuoteStatus:{pre:"no_observed_iex_trade",regular:"no_observed_iex_trade",post:"observed"}}
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://local'),path=url.pathname
   const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(body))}
@@ -51,8 +51,16 @@ try{
   await page.getByText('推送已确认',{exact:true}).waitFor()
   currentSocket.send(JSON.stringify({type:'trade',symbol:'AA',source:'alpaca',feed:'iex',currency:'USD',price:105,previousClose:100,eventTime:'2020-01-02T21:03:01Z',receivedAt:'2020-01-02T21:03:02Z',session:'post',tradingDate:'2020-01-02',epoch:1,seq:3}))
   await page.getByText('105.00',{exact:true}).waitFor()
-  currentSocket.send(JSON.stringify({type:'status',stream:'offline',epoch:1,seq:4}))
-  currentSocket.send(JSON.stringify({type:'ack',active:[],pending:['AA'],epoch:1,seq:5}))
+  const push=(seq,item)=>currentSocket.send(JSON.stringify({type:'snapshot',epoch:1,seq,items:[{symbol:'AA',...item}]}))
+  push(4,{invalidateQuote:true,quoteRevision:1,error:'provider_cancel'})
+  await page.getByText('原成交已撤销 · 等待核验',{exact:true}).waitFor()
+  assert.equal(await page.getByText('105.00',{exact:true}).count(),0)
+  const clean={source:'alpaca',feed:'iex',currency:'USD',quoteRevision:2,quoteIntegrity:'verified',price:88.25,eventTime:'2020-01-02T15:58:00Z'}
+  push(5,{...clean,quoteRevision:0,price:105});push(6,{...clean,quoteRevision:1,price:105})
+  push(7,clean);await page.getByText('88.25',{exact:true}).waitFor()
+  push(8,{invalidateQuote:true,quoteRevision:1});assert.equal(await page.getByText('原成交已撤销 · 等待核验').count(),0)
+  currentSocket.send(JSON.stringify({type:'status',stream:'offline',epoch:1,seq:9}))
+  currentSocket.send(JSON.stringify({type:'ack',active:[],pending:['AA'],epoch:1,seq:10}))
   await page.getByText('私人行情 · 行情源离线',{exact:true}).waitFor()
   assert.equal(await page.getByText('推送已确认',{exact:true}).count(),0)
   await page.getByRole('button',{name:'查看 AA 详情'}).click();await page.waitForURL('**/#stock?symbol=AA')
@@ -91,6 +99,13 @@ try{
   assert.equal(await panel.getByText('未记录到该时段的 IEX 成交',{exact:true}).count(),2)
   await panel.getByText(/90.00 USD.*1.11%/).waitFor()
   assert.equal(await page.getByRole('heading',{name:'盘后成交',exact:true}).count(),0)
+  const phasePayload=(seq,x)=>currentSocket.send(JSON.stringify({type:'snapshot',seq,epoch:1,items:[{symbol:'F39',...x}]}))
+  const hold={...sessionSample,sessionQuotesAt:'2020-01-02T21:01:00.000200Z',sessionQuoteStatus:{...sessionSample.sessionQuoteStatus,post:'trade_reverification_pending'},sessionQuotes:{...sessionSample.sessionQuotes,post:null}}
+  phasePayload(900,hold);await panel.getByText('原成交已撤销，等待来源复核',{exact:true}).waitFor()
+  phasePayload(901,sessionSample);phasePayload(902,{...hold,sessionQuotesAt:'2020-01-02T21:01:00.000250Z'})
+  assert.equal(await panel.getByText(/90.00 USD.*1.11%/).count(),0)
+  phasePayload(903,{...sessionSample,sessionQuotesAt:'2020-01-02T21:01:00.000300Z'})
+  await panel.getByText(/90.00 USD.*1.11%/).waitFor()
   assert(requests.some(x=>x.includes('range=1W')));assert(sends>0);assert.deepEqual(errors,[])
   console.log(width+'px: private list/detail/chart/return/edit/conflict; public routes made no private requests');await page.close()
  }

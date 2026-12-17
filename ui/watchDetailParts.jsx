@@ -6,7 +6,7 @@ export function createWatchDetailParts(React) {
     const ref=regularReference(q),ext=extendedChange(q),panel=sessionPanel(q)
     if(!q)return null
     return <section className="watch-section" aria-label="分时段报价">
-      <h3>常规收盘参考</h3>{ref?<><p><b>{money(ref.value)} {q.currency||'USD'}</b> · {ref.date}</p><small>{ref.basis}，非全市场官方收盘。{timeLabel(ref.observed)}。{ref.checked?'已做收盘后校正':'尚未校正'}</small></>:<p>当前来源未给出可核实的常规收盘参考。</p>}
+      <h3>常规收盘参考</h3>{ref?<><p><b>{money(ref.value)} {q.currency||'USD'}</b> · {ref.date}</p><small>{ref.basis}，非全市场官方收盘。{timeLabel(ref.observed)}。{ref.checked?'已做收盘后校正':'尚未校正'}</small></>:<p>{q.regularCloseUnavailableReason==='history_trade_reverification_pending'?'来源正在重新核验历史成交，旧收盘参考已隐藏。':'当前来源未给出可核实的常规收盘参考。'}</p>}
       {panel&&<div className="watch-session-day"><h3>分时段成交</h3><p>{panel.date?(panel.previous?'最近已开始的交易日：':'交易日：')+panel.date:'交易日未核实'} · 美东 · 仅 Alpaca IEX 成交场所</p><small>分时段记录来自最近一次快照，各时段仅列实际观察到的成交。</small>
         {panel.slots.map(o=><div key={o.phase}><h4>{{pre:'盘前',regular:'常规时段',post:'盘后'}[o.phase]}</h4>
          {o.price==null?<p>{o.status}</p>:<><p><b>{money(o.price)} USD</b> · {timeLabel(o.observed)}</p>

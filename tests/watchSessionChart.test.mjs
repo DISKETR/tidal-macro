@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import {mergeQuote} from '../ui/watchlist.js'
 import {sessionPanel} from '../ui/watchSessionModel.js'
 import {compactBars,lineBasis,completeOHLC,quoteChartBaseline} from '../ui/watchChartModel.js'
 const dt='2025-11-26',prior='2025-11-25'
@@ -30,4 +31,25 @@ test('long range color starts with observed first close; 1D previous close only 
  const h={range:'1D',feed:'iex',source:'alpaca',tradingDate:dt},q={...h,baselineDate:prior,previousClose:123}
  assert.equal(quoteChartBaseline(h,q),123)
  for(const z of [{feed:'sip'},{tradingDate:prior},{baselineDate:dt},{baselineDate:null}])assert.equal(quoteChartBaseline(h,{...q,...z}),null)
+})
+
+test('independent session controls honor NYC day, microsecond ordering and no-top-price snapshots',()=>{
+ const quote={symbol:'AA',source:'alpaca',feed:'iex',currency:'USD',price:111,eventTime:dt+'T21:20:00Z',tradingDate:dt,...data,sessionQuotesAt:dt+'T21:22:00.000100Z'}
+ const dirty={symbol:'AA',...data,sessionQuotesAt:dt+'T21:22:00.000200Z',sessionQuoteStatus:{...data.sessionQuoteStatus,post:'trade_reverification_pending'},sessionQuotes:{...data.sessionQuotes,post:null}}
+ const q=mergeQuote(null,quote),masked=mergeQuote(q,dirty)
+ assert.equal(masked.price,111);assert.equal(masked.sessionQuotes.post,null);assert.match(sessionPanel(masked).slots[2].status,/撤销/)
+ assert.equal(mergeQuote(masked,quote).sessionQuotes.post,null)
+ const conflict=mergeQuote(masked,{...quote,sessionQuotesAt:dirty.sessionQuotesAt})
+ assert.equal(conflict.sessionQuotes.post,null);assert.match(sessionPanel(conflict).slots[2].status,/冲突/)
+ const restored=mergeQuote(conflict,{...quote,sessionQuotesAt:dt+'T21:22:00.000300Z',eventTime:dt+'T21:01:00Z'})
+ assert.equal(restored.price,111);assert.equal(restored.sessionQuotes.post.price,102)
+ const bare=mergeQuote(q,{symbol:'AA',quoteRevision:1,invalidateQuote:true})
+ assert(bare.sessionEvidenceHeld);assert.equal(bare.sessionQuotes,undefined)
+ const delayed=mergeQuote(bare,{...data,symbol:'AA',sessionQuotesAt:dt+'T21:22:00.000150Z'});assert.equal(delayed.sessionQuotes,undefined)
+ const safe=mergeQuote(delayed,dirty);assert(safe.invalidateQuote);assert.equal(safe.sessionQuotes.post,null)
+ const first=mergeQuote(null,dirty);assert.equal(first.price,undefined);assert.equal(first.sessionQuoteStatus.post,'trade_reverification_pending')
+})
+test('pending regular reference does not hide an independently still valid after-hours price',()=>{
+ const o=slot(data,{baselineKind:null,baselinePrice:null,change:null,changePercent:null,comparisonUnavailableReason:'baseline_reverification_pending'})
+ assert.equal(o.price,102);assert.equal(o.percent,null);assert.match(o.reason,/基准正在重新核验/)
 })

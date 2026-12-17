@@ -1,6 +1,7 @@
 import {evidenceHref,snapshotRecord,sourceUrl} from './evidence.js'
+import {marketSource} from '../lib/sourceRecords.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
-import {revealFocus} from './focus.js'
+import {focusForExplicitScroll,revealFocus} from './focus.js'
 import {ranges} from './state.js'
 import {factorReturnAnchor} from './visit.js'
 import {bj} from '../lib/events.ts'
@@ -12,6 +13,7 @@ import {freshness,bjTime} from './freshness.js'
 import {createConditions} from './conditionCards.jsx'
 import {calendarSource,scheduleOrder} from './eventContext.js'
 import {observations, riskContext, nextEvent} from './insights.js'
+import {signedReadingClass} from './signedInk.js'
 
 const labels={nasdaq:'纳指',vix:'VIX',us10y:'10Y 美债',real:'10Y 实际利率',
   oi:'OKX 名义持仓额',etf:'BTC ETF 净流量',usd:'美元指数',btc:'BTC'}
@@ -19,6 +21,34 @@ const keyName = key => labels[key] || names[key] || key
 const factorAnalysisAnchor='home:factor-analysis'
 const evidenceKeys = ['nasdaq','vix','real','etf','us10y','btc','eth','usd','gold','spx',
   'oi','longliq','fear','liquidity','m2','cpi']
+
+// A pinch-zoomed visual viewport can stay panned even after a layout scroll.
+// Only the explicit home shortcut owns this synchronous native alignment.
+function revealZoomedHomeAnchor(focused,returning=false) {
+  const viewport=window.visualViewport
+  if (!Number.isFinite(viewport?.scale) || viewport.scale<=1) return
+  const {offsetLeft,offsetTop,width,height}=viewport
+  if (![offsetLeft,offsetTop,width,height].every(Number.isFinite) || width<=0 || height<=0) return
+  const target=returning ? focused : focused.querySelector('.head h2')
+  if (!target) return
+  const {left,right,top,bottom}=target.getBoundingClientRect()
+  if (!(right>left && bottom>top)) return
+  const header=target.closest('main')?.querySelector('header.top')
+  const clearTop=Math.max(offsetTop,header?.getBoundingClientRect().bottom ?? 0)
+  const oversized=right-left>width
+  // At 4× a whole box may not fit. Prefer the CTA's label before its arrow,
+  // or the heading's title after its decorative leading icon.
+  const needLeft=oversized && !returning ? right-width : left
+  const needRight=oversized && returning ? left+width : right
+  const visibleX=needLeft>=offsetLeft-1 && needRight<=offsetLeft+width+1
+  const visibleY=top>=clearTop && bottom<=offsetTop+height
+  if (visibleX && visibleY) return
+  target.scrollIntoView({
+    block:visibleY?'nearest':returning && bottom>height?'end':'center',
+    inline:visibleX || !oversized?'nearest':returning?'start':'end',
+    behavior:'instant',
+  })
+}
 
 export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, CalendarIcon, LiveSpot,
   Comparison, Calendar, News, FedWatch, FlowIcon, DerivativesIcon, Stats, Scenario}) {
@@ -37,6 +67,14 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       !start.get('assets') || (navigation ? navigation.type!=='navigate' : performance.navigation?.type!==0)) {
     landing=null
   }
+  function focusComparison(root,manual=false) {
+    const plot=root?.querySelector('.compare')
+    if (!plot) return false
+    plot.focus({preventScroll:true})
+    plot.scrollIntoView({block:'start',behavior:'instant'})
+    if (manual && document.activeElement===plot) revealZoomedHomeAnchor(plot)
+    return true
+  }
   function useChartLanding(ready,selection) {
     const root=React.useRef(null)
     React.useLayoutEffect(()=>{
@@ -53,11 +91,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       landing=null
       if (hash!==location.hash || history.state?.evidenceLink || window.scrollY || document.hidden ||
           document.activeElement!==document.body || !start.get('assets').split(',').some(id=>selection.assets.includes(id))) return
-      const plot=root.current?.querySelector('.compare')
-      if (plot) {
-        plot.focus({preventScroll:true})
-        plot.scrollIntoView({block:'start',behavior:'instant'})
-      }
+      focusComparison(root.current)
     },[ready])
     return root
   }
@@ -74,11 +108,12 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
           const s=m[key]
           if (!s) return null
           const status=freshness(key,s,now)
+          const source=marketSource(key,s)
           return <div key={key} data-series={key}>
             <div>
               <b>{s.name}</b>
               {s.source && sourceUrl(s.url)
-                ? <a className="textlink" href={s.url} rel="noreferrer" target="_blank">{s.source} ↗</a>
+                ? <a className="textlink" href={source?.url || s.url} rel="noreferrer" target="_blank">{source?.title || s.source} ↗</a>
                 : <small>{s.source || '来源未收录'} · 暂无可靠链接</small>}
             </div>
             <div>
@@ -113,15 +148,14 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const missing=!Number.isFinite(value)
     const amount=flow ? signed(value,1,'') : fmt(value)+(id==='real'?'%':'')
     const delta=flow ? '' : status.usable ? change(s) : '—'
-    const tone=number=>number.startsWith('-')?'neg':number.startsWith('+')?'pos':''
     const body=<>
       <span className="readingName">{keyName(id)}{record && <span aria-hidden="true">↗</span>}</span>
       <span className="readout">
-        <strong className={flow && record?tone(amount):''}>
+        <strong className={flow && record?signedReadingClass(amount):undefined}>
           {record ? amount : '—'}
           {flow && record && <span> 百万美元</span>}
         </strong>
-        {record ? <span className={flow?'flowUnit':tone(delta)}>{flow?'日终净额':delta}</span> :
+        {record ? <span className={flow?'flowUnit':signedReadingClass(delta)}>{flow?'日终净额':delta}</span> :
           <span className="attention">{missing?'缺测':'待核实'}</span>}
       </span>
       {!missing && <small className="factDate">
@@ -190,9 +224,20 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const {m,now,calendar,go,selection,loading}=props
     useReturnFocus(React,!loading,m,calendar)
     const root=useChartLanding(!loading,selection)
+    const jumpButton=React.useRef(null)
+    const [manualChart,setManualChart]=React.useState(false)
+    const visitChart=()=>{
+      if (focusComparison(root.current,true)) setManualChart(true)
+    }
     const backToBrief=()=>{
-      root.current.focus({preventScroll:true})
+      // A wide resize can hide the narrow trigger while reading the chart.
+      const trigger=manualChart && jumpButton.current?.getClientRects().length ? jumpButton.current : null
+      if (trigger) focusForExplicitScroll(trigger)
+      else root.current?.focus({preventScroll:true})
       window.scrollTo({top:0,behavior:'instant'})
+      // Do not queue another reveal or reassert layout y=0 after native pan.
+      if (trigger && document.activeElement===trigger) revealZoomedHomeAnchor(trigger,true)
+      if (manualChart) setManualChart(false)
     }
     const keys=['nasdaq','vix','real','etf']
     // Use the same verified snapshot for the headline, link and assessment.
@@ -209,7 +254,12 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const rateChange=rate && change(m.real)
     return <div className={loading?'deskPending':'brief'} onFocus={e=>revealFocus(e.target)}
       ref={root} tabIndex={-1} role="region" aria-label="行情与今日研判">
-      {loading ? <HomeLoading/> : <small className="deskStamp">快照采集 · {asOf} 北京时间</small>}
+      {loading ? <HomeLoading/> : <div className="deskStampRow">
+        <small className="deskStamp">快照采集 · {asOf} 北京时间</small>
+        <button type="button" className="homeChartJump" ref={jumpButton} onClick={visitChart}>
+          跳到联动图 <span aria-hidden="true">↓</span>
+        </button>
+      </div>}
       <div className="marketStrip">
         <div className="spotGroup"><LiveSpot go={go}/></div>
         {!loading && <div className="facts" role="group" aria-label="日线观测与日终净额">
@@ -232,7 +282,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
             </section>
             <Event now={now} calendar={calendar} go={go}/>
           </div>
-          <Comparison {...props} backToBrief={backToBrief}/>
+          <Comparison {...props} backToBrief={backToBrief} briefReturnLabel={manualChart?'返回顶部 ↑':undefined}/>
         </div>
         <div className="briefSources">
           <Provenance m={m} now={now}/>
@@ -287,7 +337,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
         return <button key={key} className="factor" disabled={!m[key]} data-return={anchor || undefined}
           onClick={()=>go('asset',key,undefined,anchor,true)}>
           <span>{group}</span><small>{label}</small>
-          <b className={value.startsWith('-')?'neg':value.startsWith('+')?'pos':''}>{value}</b>
+          <b className={signedReadingClass(value)}>{value}</b>
           <small>{status.period} · {status.label}</small>
         </button>
       })}
@@ -304,6 +354,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const status=freshness('etf',s,now)
     const recent=points.slice(-5)
     const complete=recent.length===5 && recent.every(row=>Number.isFinite(row[1]))
+    const amount=signed(value,1,' M')
     return <section className="panel etfPanel">
       <div className="row head">
         <h2><FlowIcon/>现货 ETF 资金流</h2>
@@ -311,7 +362,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       </div>
       {!Number.isFinite(value) ? <p>— 暂无日终净额，缺测不代表零。</p> : <>
         <div className="row">
-          <strong className={'big '+(value>0?'pos':value<0?'neg':'')}>{signed(value,1,' M')}</strong>
+          <strong className={['big',signedReadingClass(amount)].filter(Boolean).join(' ')}>{amount}</strong>
           <small>{status.period} · {status.label} · 百万美元</small>
         </div>
         <HomeChart dates={points.map(row=>row[0])} values={[points.map(row=>row[1])]}

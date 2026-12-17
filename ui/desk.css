@@ -10,12 +10,17 @@
   --text:#edf0f4;
   --mt:#aab2bf;
   --accent:#d7dce5; /* Secondary actions and evidence links are neutral. */
-  --action:#f6cf55;
-  --action-ink:#202329;
-  --focus:var(--action);
+  --action:#fcd535;
+  --action-ink:#202630;
+  --action-hover:#d0b133; /* 80% primary action over the solid panel. */
+  --emphasis:#f0b90b;
+  --focus:var(--emphasis);
   --scrim:#0c0e14d9;
-  --teal:#46dbad;
-  --red:#ff8292;
+  --teal:#46dbad; /* Non-market feedback is not a signed value. */
+  --market-up:#2ebd85;
+  --market-down:#f6465d;
+  --market-down-surface:var(--bg);
+  --red:#ff8292; /* Non-market feedback may sit on a lighter surface. */
   --attention:#f4c781;
   --corner:10px;
   --sp:16px;
@@ -41,7 +46,7 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 .app .side nav button.active { position:relative; background:var(--selected); color:var(--text) }
 .app .side nav button.active::before {
   content:""; position:absolute; inset-block:9px; inset-inline-start:0;
-  border-inline-start:3px solid var(--action); pointer-events:none
+  border-inline-start:3px solid var(--emphasis); pointer-events:none
 }
 .app .sideFoot { color:var(--mt); padding:16px 22px }
 .app .sideFoot small { font-size:15px; font-family:var(--number-font); letter-spacing:.06em }
@@ -93,7 +98,7 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 
 /* The two intraday tickers have their own clock. Keep the four daily
    observations separate, with their own dates, status and pinned links. */
-.deskStamp { display:none }
+.deskStampRow { display:none }
 .marketStrip {
   display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr);
   background:var(--panel); border:1px solid var(--line); border-radius:var(--corner)
@@ -333,7 +338,14 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   .app .viewport { padding:8px 12px 12px }
   .app .panel h2 { font-size:15px }
   .app .top .searchBtn { background:transparent }
-  .deskStamp { display:block; margin:0 2px 8px; color:#b4c0d0; font-size:12px }
+  .deskStampRow { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:0 0 4px }
+  .deskStamp { min-width:0; margin:0 2px; color:var(--mt); font-size:12px }
+  .app .homeChartJump {
+    display:inline-flex; align-items:center; justify-content:center; flex:none; gap:4px;
+    min-width:44px; min-height:44px; max-width:60%; padding:5px 8px; border:1px solid var(--line);
+    border-radius:7px; background:transparent; color:var(--accent); font-size:13px;
+  }
+  .app .homeChartJump:hover:not(:disabled) { background:var(--surface); color:var(--text) }
   .marketStrip { overflow-wrap:anywhere }
   .spotGroup:empty { min-height:112px }
   .spotGroup .liveSpot:not(.localQuote) { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto auto }

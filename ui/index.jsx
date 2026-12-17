@@ -1,12 +1,15 @@
+import {createWatchlist} from './watchlistView.jsx'
+import {privateMode} from './watchlist.js'
 import {hasStudyDeparture,createVisitControls,backTo,factorReturnReceipt} from './visit.js'
 import {createAtlas} from './atlas.jsx'
 import {searchGroups,filterMarketRows,searchIdentity} from './search.js'
 import {createEvidence} from './evidenceView.jsx'
 import {createReport} from './report.jsx'
+import {createReader,createSnapshotRefresh} from './refresh.js'
 import {reviewStory} from '../lib/news.js'
 import {headlineTerms} from '../lib/headlines.js'
 import {revealFocus} from './focus.js'
-import {bj} from '../lib/events.ts'
+import {createSources} from './sources.jsx'
 import {fedLiquidityState,fedRatePoints,readMarketSeries} from './market.js'
 import {createLiveSpot} from './spotView.jsx'
 import {createHome} from './home.jsx'
@@ -29,6 +32,8 @@ export {expandFrozenMarket} from './frozenMarket.js'
 // chart renderer, source links and the exact calendar / replay catalog.
 export function createViews(api) {
   const {React, pages} = api
+  const sources=createSources(React)
+  const {StorySource}=sources
   const offline=()=>location.protocol==='file:' || navigator.onLine===false
   function useMarketSeries(snapshot) {
     const [view,save]=React.useState(null)
@@ -41,7 +46,7 @@ export function createViews(api) {
     function beginSync() {
       const id=generation.current
       const signal=initial.current?.signal
-      return {signal,active:()=>id===generation.current && !signal?.aborted}
+      return {signal,generation:id,active:()=>id===generation.current && !signal?.aborted}
     }
     const setLocal=React.useCallback(failed=>{
       // One initial deadline, even if a manual sync overlaps startup. Only
@@ -118,6 +123,9 @@ export function createViews(api) {
     },[until,deadline])
     return {series,goldWindow,now:nowAtSync,loading:loading && !local,local,setLocal,beginSync}
   }
+  pages.watchlist='自选股'; pages.stock='个股详情'
+  if (privateMode() && Array.isArray(api.links) && !api.links.some(([page])=>page==='watchlist')) api.links.push(['watchlist','自选股',api.CompareIcon])
+  const Watchlist=createWatchlist(React)
   const useRoute = createRouter(React, pages)
   const {Search,ChartDialog,Modal,useSearchLanding} = createDialogs(api)
   const visits=createVisitControls(React)
@@ -130,7 +138,9 @@ export function createViews(api) {
   const Home=createHome({...api,Comparison,Calendar,LiveSpot})
   const Navigation=createNavigation({...api,Modal})
   const evidence=createEvidence(api)
-  const Report=createReport(api,evidence)
+  const readStore=createReader()
+  const useSnapshotRefresh=createSnapshotRefresh(React,readStore)
+  const Report=createReport({...api,readStore},evidence)
 
   // The embedded snapshot may be days old. Check its age on the first
   // render, including when offline, before effects or a refresh can run.
@@ -169,8 +179,7 @@ export function createViews(api) {
       {story.raw && story.title!==story.raw && <details>
         <summary>标题译文 · 展开英文原题</summary><p lang="en">{story.raw}</p>
       </details>}
-      <p><a href={story.url} target="_blank" rel="noreferrer" className="textlink">{story.source} 原文 ↗</a>
-        {'　'}{bj(story.iso)} 北京时间</p>
+      <StorySource key={story.url} story={story}/>
       <span className="tag">{story.label || label || '综合'}</span>
       <p className="desc">仅收录标题，全文待核验。</p>
       {terms && <p className="headlineTerms"><strong>缩写常见释义</strong>　{terms}</p>}
@@ -181,8 +190,8 @@ export function createViews(api) {
   const findSearch=(series,stories,query)=>searchGroups({
     links:api.links,series,indicators:api.indicators,stories,headlineTerms,
   },query)
-  return {Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
+  return {Watchlist,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
-    ...createHistoryChart(React,api.Chart),
+    ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),
     ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
+import {publicationAt,storeFixture} from './storeFixture.mjs'
 import {chromium} from 'playwright'
 
 const base='https://disketr.github.io/tidal-macro/'
@@ -13,6 +14,8 @@ const html=readFileSync('public/index.html')
 const store=process.env.TIDAL_NAV_STORE || 'public/store'
 const files=Object.fromEntries(['version','market','news','calendar','report'].map(k=>[k+'.json',readFileSync(join(store,k+'.json'))]))
 const market=JSON.parse(files['market.json']), news=JSON.parse(files['news.json'])
+const receipt=storeFixture(publicationAt(store))
+files['version.json']=receipt.body('version')
 const version=JSON.parse(files['version.json'])
 assert.equal(Object.keys(market.series).length,68,'use the audited December 16 TIDAL_NAV_STORE')
 assert.equal(news.items.filter(item=>item.source==='CoinDesk').length,59,'use the real CoinDesk audit fixture')
@@ -32,7 +35,7 @@ async function scene(width,gate,publication) {
         const batch=publication?.()
         if (file==='market.json' && gate) await gate
         if (file==='news.json' && batch?.gate) await batch.gate
-        return r.fulfill({body:batch?.files[file] ?? files[file],contentType:'application/json'})
+        return r.fulfill({body:batch?.files[file] ?? files[file],headers:{Date:receipt.date()},contentType:'application/json'})
       }
     }
     return r.abort()

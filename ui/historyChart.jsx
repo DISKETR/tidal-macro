@@ -88,7 +88,7 @@ export function createHistoryChart(React,Chart) {
     const dates=points.map(([date])=>date)
     const years=historyYearMarks(dates)
     const suffix=unit==='%' ? '%' : unit ? ' '+unit : ''
-    return <div className="historyChart">
+    return <div className="historyChart" data-market-flow={bar && seriesId==='etf'?'':undefined}>
       {(count>0 || showEmpty) && <p className="historySpan"><b>实际 {count} 期</b>
         {count < period && <> / 请求 {period} 期</>}
         {from && <> · {from}{to!==from && ' 至 '+to}</>}

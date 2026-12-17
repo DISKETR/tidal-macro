@@ -1,3 +1,4 @@
+import {symbolOK} from './watchlist.js'
 import {cancelStudyVisit,completeStudyVisit,focusRouteHeading,mayRestore,prepareStudyVisit,pushVisit,rememberVisit,restoreVisit,saveVisit,studyReturn,syncVisit,useRestoreGuard,visitIdentity,writingNativeFragment} from './visit.js'
 import {hypothesis} from './replayTraining.js'
 import {sectorOptions} from './sectors.js'
@@ -15,6 +16,10 @@ export function readRoute(hash) {
   const query=rest.join('?')
   const [page, encoded] = path.split('/')
   try {
+    if (page==='stock') {
+      const symbol=(new URLSearchParams(query).get('symbol')??decodeURIComponent(encoded||'')).toUpperCase()
+      return [page,symbolOK(symbol)?symbol:'','']
+    }
     return [page || 'home', decodeURIComponent(encoded || ''), query]
   } catch {
     return ['home', '', '']
@@ -82,6 +87,8 @@ export function comparisonState(page, focus, query, series, observed) {
 }
 
 export function routeHash(page, focus, state) {
+  if (page==='stock') return '#stock'+(symbolOK(focus)?'?symbol='+encodeURIComponent(focus):'')
+  if (page==='watchlist') return '#watchlist'
   const q = new URLSearchParams()
   if (state) {
     q.set('days', state.days)

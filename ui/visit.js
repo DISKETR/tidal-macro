@@ -421,7 +421,8 @@ export function rememberVisit(page,key,url) {
   if (!target) return
   const top=target.getBoundingClientRect().top
   const open=Array.from(document.querySelectorAll('details[open][data-panel]'),el=>el.dataset.panel)
-  const collection=page==='news' && key!=='global-search' ? 'news' : key.startsWith('match:') ? 'matches' : undefined
+  const collection=page==='news' && key!=='global-search' ? 'news' : key.startsWith('match:') ? 'matches'
+    : page==='watchlist' && key.startsWith('watch-') ? 'watchlist' : undefined
   // An origin has one latest trigger. Do not let an older evidence link
   // compete with a newer chart/search/control return for the same entry.
   const kind=page==='home' && assetOrigin(key)
@@ -584,6 +585,7 @@ export function newsSourceChoices(stories,selected) {
 }
 
 const notices={
+  watchlist:{missing:'刚查看的股票已不在当前自选列表。'},
   news:{
     missing:'刚查看的消息已不在当前快照中。已保留原筛选，可调整条件查看其他消息。',
     filtered:'刚查看的消息已不符合当前筛选。已保留原筛选，可调整条件重新查找。',

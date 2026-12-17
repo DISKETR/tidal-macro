@@ -616,6 +616,10 @@ async function checkDisclosureScroll(browser,base,clock,width) {
         if(phone)await from.tap()
         else await page.keyboard.press('Enter')
         await to.waitFor()
+        // The real render has committed while all candidate RAF work is
+        // held. The very first browser frame must not observe BODY here.
+        assert(await to.evaluate(el=>el===document.activeElement),'commit focus before a held repaint: '+fromName)
+        assert(await readable(to),'commit geometry before a held repaint: '+fromName)
         await page.evaluate(()=>window.studyFrames.step())
         assert(await readable(to),fromName)
         assert(await to.evaluate(el=>el===document.activeElement))

@@ -144,7 +144,7 @@ export function createViews(api) {
   }
 
   const labels={graph:'传导图',atlas:'原指标',fed:'联储政策',asset:'行情详情',
-    btc:'比特币分析',replay:'相似案例',sources:'数据与来源',story:'新闻详情',home:'市场总览'}
+    btc:'比特币分析',replay:'相似案例',sources:'数据与来源',story:'新闻详情',home:'市场总览',learn:'交易学习'}
   function ReturnLink({page,focus}) {
     const from=history.state?.tidalFrom?.page
     const label=labels[from]

@@ -6,7 +6,7 @@ import {atlas} from '../content/atlas.ts'
 import {bj} from '../lib/events.ts'
 import {candleSeries} from '../ui/candles.js'
 import {pathFor,verdict} from '../ui/cpi.js'
-import {checklistDestination} from '../ui/studyPlan.js'
+import {checklistDestination,createStudyVisits} from '../ui/studyPlan.js'
 import {readRoute,routeHash,comparisonState,carryHypothesis,createRouter} from '../ui/state.js'
 import {createTrainingChains,fixedWindow,selectedCloses,cpiSignals,hypotheses,hypothesis,openTraining,restoreTraining,selectedSignals,trainingReadiness} from '../ui/replayTraining.js'
 
@@ -147,6 +147,35 @@ test('T05: all twelve checked-in labels identify their actual destination',()=>{
   }
   assert.equal(new Set(decisions.map(d=>d.label)).size,12)
   assert.equal(checklistDestination(1,0,'bogus',atlas),undefined)
+})
+
+test('T05/T06: learning controls live in one document and require the exact original or receipted visit',()=>{
+  const first=createStudyVisits(),fork=createStudyVisits()
+  const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+  const path='#learn'+query,notes='#learn/notes'+query
+  const a={hash:path,entry:'A'},b={hash:path,entry:'B'},c={hash:notes,entry:'C'}
+  const clean={tab:0,puzzle:null,note:'',course:null,answer:null}
+  assert.deepEqual(first.read(a.entry),clean)
+  first.update(a.entry,{tab:1,puzzle:'fed'})
+  first.update(a.entry,{course:4,answer:2})
+  assert.deepEqual(first.read(b.entry),clean)
+  assert.deepEqual(fork.read(a.entry),clean) // retained History keys after reload are not a session
+  assert.equal(first.update(null,{puzzle:'war'}),false)
+  assert.equal(first.arrive('A','notes',undefined,c,{note:'not owned'}),false)
+  assert.equal(first.arrive('A','notes',{...c,entry:'A'},c,{note:'source reused'}),false)
+  assert.equal(first.arrive('A','notes',c,{...c,entry:'D'},{note:'different visit'}),false)
+  assert.equal(first.arrive('A','notes',c,{...c,hash:notes.replace('days=7','days=30')},{note:'different query'}),false)
+  assert.equal(first.arrive('A','notes',b,b,{note:'wrong section'}),false)
+  assert.deepEqual(first.read(c.entry),clean)
+  assert.equal(first.arrive('A','notes',c,c,{note:'this specific public exercise key'}),true)
+  assert.deepEqual(first.read(c.entry),{...clean,note:'this specific public exercise key'})
+  assert.equal(first.arrive('C','',b,b,{tab:3}),true)
+  assert.deepEqual(first.read(b.entry),{...clean,tab:3})
+  assert.deepEqual(first.read(a.entry),{...clean,tab:1,puzzle:'fed',course:4,answer:2})
+  first.update(a.entry,{puzzle:null})
+  assert.equal(first.read(a.entry).puzzle,null)
+  assert.equal(first.read(b.entry).puzzle,null)
+  assert.deepEqual(fork.read(c.entry),clean)
 })
 
 test('T03 + N01 + C01: ordinary navigation carries neither legacy reference nor private choice or disclosure',()=>{
@@ -325,6 +354,75 @@ const plainNode=(tag,props,...children)=>({tag,props:props||{},children})
 const elements=node=>Array.isArray(node)?node.flatMap(elements):node?.tag?[node,...elements(node.children)]:[]
 const wording=node=>Array.isArray(node)?node.map(wording).join(''):typeof node==='string'?node:node?.children?wording(node.children):''
 
+test('T05/T06: built learning hook and router keep the original pane, question and course without sharing them',()=>{
+  const where='#learn'+exactQuery, slots=[{hash:where,state:{tidalEntry:'source'}}]
+  let at=0,block=false
+  const push=next=>slots.splice(++at,Infinity,next)
+  const location={get hash(){return slots[at].hash},set hash(hash){if(!block&&hash!==this.hash)push({hash,state:null})},
+    get href(){return 'https://example.invalid/tidal-macro/'+this.hash}}
+  const entry=(state,url)=>({hash:new URL(url,location.href).hash,state:structuredClone(state)})
+  const history={get state(){return slots[at].state},
+    pushState(state,_title,url){push(entry(state,url))},
+    replaceState(state,_title,url){slots[at]=entry(state,url)}}
+  const keys=['study-puzzle-note:etf','study-lesson-case:4','study-checklist:2:3']
+  const anchors=keys.map(key=>({dataset:{return:key},getBoundingClientRect:()=>({top:168})}))
+  const document={readyState:'complete',body:{},activeElement:null,
+    querySelector:()=>null,querySelectorAll:selector=>selector.startsWith('.viewport ')?anchors:[]}
+  const React={createElement:plainNode,Fragment:'fragment',useState:init=>[typeof init==='function'?init():init,()=>{}],
+    useLayoutEffect(){},useEffect(){},useRef:current=>({current})}
+  function documentApp(id){
+    const ui=runBundle({document,location,history,window:{location,scrollTo(){}},crypto:{randomUUID:()=>id}})
+    const replay=Object.fromEntries(ui.events.map(item=>[item.id,{iso:item.iso}]))
+    return ui.createViews({React,events:ui.events,replay,pages:{home:1,learn:1,atlas:1,graph:1},indicators:atlas})
+  }
+  const app=documentApp('learning-doc'),market={btc:{},nasdaq:{},gold:{},usd:{}}
+  const route=()=>app.useRoute(market,false)
+  const view=()=>{const r=route();return app.useStudyTab(r.focus,r.navigate)}
+  assert.equal(view().tab,0);assert.equal(view().puzzle,null)
+  view().select(3)
+  assert.equal(view().tab,3)
+  const monthly=app.ChecklistTarget({go:route().navigate,period:2,index:3,id:'mstr'})
+  assert.equal(monthly.props['data-return'],keys[2])
+  monthly.props.onClick()
+  assert.equal(location.hash,'#learn/notes'+exactQuery)
+  assert.equal(history.state.tidalFrom.entry,'source')
+  --at
+  assert.equal(view().tab,3)
+  assert.equal(history.state.tidalSpot.key,keys[2])
+  view().select(0);view().pickCourse(4);view().pickAnswer(4,1)
+  view().lessonLink(4,'graph','msci',keys[1])
+  assert.equal(location.hash,'#graph/msci'+exactQuery)
+  --at
+  assert.equal(view().course,4);assert.equal(view().answer,1)
+  assert.equal(history.state.tidalSpot.key,keys[1])
+  view().select(1);view().pickPuzzle('etf')
+  const noteKey='an identified topic, no note body'
+  block=true
+  view().openNote(noteKey,keys[0])
+  assert.equal(location.hash,where);assert.equal(view().puzzle,'etf');assert.equal(view().note,'')
+  block=false
+  view().openNote(noteKey,keys[0])
+  assert.equal(location.hash,'#learn/notes'+exactQuery)
+  assert.equal(history.state.tidalFrom.entry,'source')
+  assert.equal(view().note,noteKey)
+  assert(!JSON.stringify(slots).includes(noteKey))
+  for(const row of slots) for(const key of ['tab','puzzle','course','answer','note'])
+    assert.equal(row.state?.[key],undefined)
+  --at
+  assert.equal(view().puzzle,'etf');assert.equal(view().tab,1)
+  assert.equal(history.state.tidalSpot.key,keys[0])
+  ++at
+  assert.equal(view().note,noteKey)
+  route().navigate('learn')
+  assert.equal(location.hash,where);assert.notEqual(history.state.tidalEntry,'source')
+  assert.equal(view().puzzle,null);assert.equal(view().tab,0)
+  at=0
+  assert.equal(view().puzzle,'etf')
+  const next=documentApp('new-document'),r=next.useRoute(market,false),fresh=next.useStudyTab(r.focus,r.navigate)
+  assert.equal(history.state.tidalEntry,'source')
+  assert.equal(fresh.tab,0);assert.equal(fresh.puzzle,null);assert.equal(fresh.note,'')
+})
+
 test('T04: built analogy controls name the historical case, observable and separate BJT/NY clock',()=>{
   const ui=runBundle({location:{href:'http://127.0.0.1/tidal-macro/#graph',hash:'#graph',protocol:'http:',
     origin:'http://127.0.0.1',pathname:'/tidal-macro/'},performance:{now:()=>0,getEntriesByType:()=>[]},
@@ -430,7 +528,8 @@ function caseModel({graph=false,onGo}={}) {
     for(const effect of effects.splice(0))effect()
   }
   render()
-  return {history,location,press(name){const b=buttons.get(name);assert(b&&!b.disabled,name);b.node.props.onClick({currentTarget:b});render()},
+  return {history,location,press(name,beforeCommit){const b=buttons.get(name);assert(b&&!b.disabled,name)
+    b.node.props.onClick({currentTarget:b});beforeCommit?.();render()},
     focus(name){buttons.get(name).focus()},pointer(){isKeyboard=false},
     userScroll(at,type){if(type)emit(type);y=at},outside(){control('reader next',false).focus()},
     frame(){for(const [id,f] of [...callbacks])if(callbacks.delete(id))f()},
@@ -451,9 +550,10 @@ test('T01/T02: the actual managed frame shows replacement but never recaptures a
     if(from===hide)f.press(submit)
     if(modality!=='key')f.pointer()
     if(modality!=='unfocused')f.focus(from)
-    f.frame();f.frame();f.press(from)
-    if(input==='geometry')f.userScroll(850)
-    if(input==='earlyWheel')f.userScroll(850,'wheel')
+    f.frame();f.frame();f.press(from,()=>{
+      if(input==='geometry')f.userScroll(850)
+      if(input==='earlyWheel')f.userScroll(850,'wheel')
+    })
     f.frame()
     const moved=input==='earlyWheel'||modality==='unfocused'?'BODY':to
     assert.equal(f.status().focus,moved,[from,input].join(':'))
@@ -463,6 +563,41 @@ test('T01/T02: the actual managed frame shows replacement but never recaptures a
     f.frame();f.frame();f.frame()
     assert.deepEqual(f.status(),{focus:input==='outside'?'reader next':moved,
       y:expected,scrolls:input==='geometry'?[[to,850]]:[],pending:0},[from,input].join(':'))
+  }
+})
+
+test('T03: replay commits its replacement focus before the first paint and cancels any borrowed turn',()=>{
+  const browse='仅查看 · 揭晓实际结果与行情',hide='隐藏后续行情'
+  const normal=caseModel()
+  normal.focus(browse)
+  normal.press(browse,()=>assert.equal(normal.status().focus,browse))
+  // No animation frame has been flushed. The actual built layout callback
+  // has already focused the replacement rather than leaving it on BODY.
+  assert.equal(normal.status().focus,hide)
+  normal.userScroll(850,'wheel')
+  normal.frame();normal.frame();normal.frame()
+  assert.deepEqual(normal.status(),{focus:hide,y:850,scrolls:[],pending:0})
+  normal.press(hide)
+  assert.equal(normal.status().focus,browse)
+  normal.frame();normal.frame();normal.frame()
+  assert.equal(normal.status().pending,0)
+  for(const takeControl of ['focus','touch','route']) {
+    const interrupted=caseModel()
+    interrupted.focus(browse)
+    interrupted.press(browse,()=>{
+      if(takeControl==='focus')interrupted.outside()
+      if(takeControl==='touch')interrupted.userScroll(850,'touchstart')
+      if(takeControl==='route') {
+        interrupted.history.state={tidalEntry:'another slot'}
+        interrupted.location.hash='#learn'+exactQuery
+      }
+    })
+    interrupted.frame();interrupted.frame();interrupted.frame()
+    // This virtual route deliberately keeps the stale component mounted
+    // until its own render: the old still-connected control must not be
+    // displaced by the previous route's managed request.
+    assert.deepEqual(interrupted.status(),{focus:takeControl==='focus'?'reader next':takeControl==='route'?browse:'BODY',
+      y:takeControl==='touch'?850:0,scrolls:[],pending:0},takeControl)
   }
 })
 

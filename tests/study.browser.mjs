@@ -2,6 +2,26 @@ import assert from 'node:assert/strict'
 import {atlas} from '../content/atlas.ts'
 import study from '../content/study-cases.json' with {type:'json'}
 
+const visit=page=>page.evaluate(()=>({url:location.href,entry:history.state?.tidalEntry,
+  key:window.navigation?.currentEntry?.key??null}))
+async function returnStudy(page,original,source,back=()=>page.goBack()) {
+  assert(original.entry)
+  await back()
+  await page.waitForURL(original.url)
+  assert.deepEqual(await visit(page),original)
+  await source.waitFor()
+  const target=await source.elementHandle()
+  try {
+    await page.waitForFunction(el=>{
+      if (el!==document.activeElement) return false
+      const rect=el.getBoundingClientRect()
+      const sticky=document.querySelector('header.top').getBoundingClientRect().bottom
+      const center=document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)
+      return rect.top>=sticky-1 && rect.bottom<=innerHeight+1 && el.contains(center)
+    },target)
+  } finally {await target.dispose()}
+}
+
 export async function checkStudy(browser,base) {
   const page=await browser.newPage({viewport:{width:320,height:280},isMobile:true,hasTouch:true})
   page.setDefaultTimeout(12000)
@@ -91,15 +111,18 @@ export async function checkStudy(browser,base) {
         const isCalendar=id==='calendar',isNotes=id==='notes'
         const label=isCalendar?'查看经济日历':isNotes?'查看历史研究笔记':'查看'+atlas.find(metric=>metric.id===id).name
         assert.equal((await destinations.nth(i).innerText()).trim(),label+' ↗')
-        await destinations.nth(i).tap()
+        const origin=await visit(page)
+        const source=destinations.nth(i)
+        assert.equal(await source.getAttribute('data-return'),'study-checklist:'+Math.floor(i/4)+':'+i%4)
+        if(width===390) await source.tap()
+        else await source.press('Enter')
         const target=isCalendar?'calendar':isNotes?'learn/notes':'atlas/'+id
         await page.waitForURL(base+'#'+target+query)
         if (isCalendar) await page.locator('.agenda').waitFor()
         else if (isNotes) await page.locator('.lr-saved').filter({hasText:'2026-01-02'}).waitFor()
         else await page.locator('.atlas section').getByRole('heading',{name:atlas.find(metric=>metric.id===id).name,exact:true}).first().waitFor()
-        if (isNotes && width===390) break
-        await page.goBack()
-        await tab('观察清单').tap()
+        await returnStudy(page,origin,source)
+        assert.equal(await tab('观察清单').getAttribute('aria-pressed'),'true')
       }
     }
     await tab('反常行情').tap()
@@ -112,19 +135,21 @@ export async function checkStudy(browser,base) {
     const question=await firstFaq.locator('[aria-expanded]').evaluate(el=>
       [...el.childNodes].filter(node=>node.nodeType===3).map(node=>node.textContent.trim()).join(''))
     assert(question)
+    const origin=await visit(page)
     await writeReason.tap()
     await page.waitForURL(base+'#learn/notes'+query)
     await page.locator('.learning textarea').waitFor()
     assert((await page.locator('.learning h3').last().innerText()).includes(question))
-    await page.goBack()
-    await tab('反常行情').tap()
+    await returnStudy(page,origin,writeReason)
     assert.equal(await firstFaq.locator('[aria-expanded]').getAttribute('aria-expanded'),'false')
     await firstFaq.locator('[aria-expanded]').tap()
     assert.match(await firstFaq.locator('.lr-explanation').innerText(),/信用危机/)
-    await firstFaq.locator('.lr-explanation').getByRole('button',{name:/^查看/}).tap()
+    const firstMetric=firstFaq.locator('.lr-explanation').getByRole('button',{name:/^查看/})
+    await firstMetric.tap()
     await page.waitForURL(base+'#atlas/fed'+query)
     await page.locator('.atlas').waitFor()
-    await page.goBack()
+    await returnStudy(page,origin,firstMetric)
+    assert.equal(await firstFaq.locator('[aria-expanded]').getAttribute('aria-expanded'),'true')
     await tab('学习路径').tap()
     await page.locator('.lr-lesson[aria-pressed=true]').filter({hasText:'02'}).waitFor()
     assert.deepEqual(await stored(),{...progress,notes:{'2026-01-02':'edited fixture'}})
@@ -133,6 +158,7 @@ export async function checkStudy(browser,base) {
     console.log(browser.browserType().name()+' 320–1440px OK · public cases, sources, focus, Back, refresh and local study state')
   } finally { await page.close() }
   for(const width of [1440,390])await checkAllStudyPuzzles(browser,base,width)
+  for(const width of [1440,390])await checkCourseReturns(browser,base,width)
 }
 
 async function checkAllStudyPuzzles(browser,base,width) {
@@ -170,48 +196,214 @@ async function checkAllStudyPuzzles(browser,base,width) {
       assert.equal(await puzzles.count(),8)
       assert.equal(await puzzles.locator('[aria-expanded=true],.lr-explanation').count(),0)
     }
+    const noteHeading=learn.locator('h3').last(),editor=learn.getByRole('textbox',{name:'研究笔记正文'})
+    const backInPage=()=>act(btn(/返回交易学习/,page.locator('.viewport')))
+    const openStudy=async()=>{
+      if(phone)await act(btn('打开菜单'))
+      await act(btn('交易学习',page.locator('nav:visible')))
+    }
     for(const mode of ['tab','course']) {
       await page.goto('about:blank')
       await page.goto(base+'#home'+query)
-      if(phone)await act(btn('打开菜单'))
-      await act(btn('交易学习',page.locator('nav:visible')))
+      await openStudy()
+      const preEntry=await visit(page)
       await enter(mode)
+      assert.deepEqual(await visit(page),preEntry) // ordinary tab and fifth lesson stay in this visit
       for(const [i,[question,answer,id]] of cases.entries()) {
-        const row=puzzles.nth(i),toggle=row.locator('button[aria-expanded]'),write=btn('写下我的解释',row)
+        const origin=await visit(page),row=puzzles.nth(i),toggle=row.locator('button[aria-expanded]')
+        const write=btn('写下我的解释',row)
+        const reveal=row.locator('.lr-explanation')
+        const marker='本地回返测试 '+width+' '+mode+' '+i+'\n第二行只留在笔记里。'
         assert((await toggle.innerText()).includes(question))
         assert.equal(await toggle.getAttribute('aria-expanded'),'false')
-        assert.equal(await row.locator('.lr-explanation').count(),0)
+        assert.equal(await reveal.count(),0)
         assert(await write.isVisible())
-        if(mode==='tab') {
-          await act(write)
-          await page.waitForURL(base+'#learn/notes'+query)
-          await learn.locator('textarea').waitFor()
-          assert((await learn.locator('h3').last().innerText()).includes(question))
-          await page.goBack();await page.waitForURL(base+'#learn'+query);await enter(mode)
+        assert.equal(await write.getAttribute('data-return'),'study-puzzle-note:'+id)
+
+        if(i===0&&!phone) {
+          await toggle.focus()
+          await page.keyboard.press('Tab')
+          assert(await write.evaluate(el=>document.activeElement===el))
+          await page.keyboard.press('Enter')
+        }else if(!phone)await write.press('Enter')
+        else await act(write)
+        await page.waitForURL(base+'#learn/notes'+query)
+        await editor.waitFor()
+        assert((await noteHeading.innerText()).includes(question))
+        if(i===0||i===7) {
+          await editor.fill(marker)
+          assert.equal(await editor.inputValue(),marker)
+          assert(!await page.evaluate(text=>JSON.stringify(history.state).includes(text),marker))
+          assert(!page.url().includes(encodeURIComponent(marker)))
         }
-        await act(toggle)
+        await returnStudy(page,origin,write)
+        assert.equal(await tab('反常行情').getAttribute('aria-pressed'),'true')
+        assert.equal(await toggle.getAttribute('aria-expanded'),'false')
+        assert.equal(await reveal.count(),0)
+        if(i===0) {
+          await page.goForward()
+          await page.waitForURL(base+'#learn/notes'+query)
+          assert((await noteHeading.innerText()).includes(question))
+          assert.equal(await editor.inputValue(),marker)
+          await returnStudy(page,origin,write,backInPage)
+          assert.equal(await toggle.getAttribute('aria-expanded'),'false')
+        }
+
+        if(phone)await act(toggle)
+        else await toggle.press('Enter')
         assert.equal(await toggle.getAttribute('aria-expanded'),'true')
-        const reveal=row.locator('.lr-explanation')
         await reveal.waitFor()
         const explicitAnswer=await reveal.innerText()
         assert(explicitAnswer.includes(answer)&&explicitAnswer.includes('如何证伪'),question)
-        if(mode==='course') {
-          const item=atlas.find(row=>row.id===id)
-          assert(item,id)
-          const source=btn(/^查看/,reveal)
-          assert((await source.innerText()).includes('查看'+item.name))
-          await act(source)
-          await page.waitForURL(base+'#atlas/'+id+query)
-          await page.locator('.atlas section').getByRole('heading',{name:item.name,exact:true}).first().waitFor()
-          await page.goBack();await page.waitForURL(base+'#learn'+query);await enter(mode)
-        }else{
-          await act(toggle)
-          assert.equal(await toggle.getAttribute('aria-expanded'),'false')
-          assert.equal(await reveal.count(),0)
+        assert.equal(await puzzles.locator('.lr-explanation').count(),1)
+        if(i===0||i===7) {
+          if(phone)await act(write)
+          else await write.press('Enter')
+          await page.waitForURL(base+'#learn/notes'+query)
+          assert((await noteHeading.innerText()).includes(question))
+          assert.equal(await editor.inputValue(),marker)
+          await returnStudy(page,origin,write)
+          assert.equal(await toggle.getAttribute('aria-expanded'),'true')
+          assert((await reveal.innerText()).includes(answer))
         }
+
+        const item=atlas.find(row=>row.id===id)
+        assert(item,id)
+        const source=btn(/^查看/,reveal)
+        assert.equal(await source.getAttribute('data-return'),'study-puzzle-metric:'+id)
+        assert((await source.innerText()).includes('查看'+item.name))
+        if(phone)await act(source)
+        else await source.press('Enter')
+        await page.waitForURL(base+'#atlas/'+id+query)
+        const itemHeading=page.locator('.atlas section').getByRole('heading',{name:item.name,exact:true}).first()
+        await itemHeading.waitFor()
+        if(i===7) {
+          // Main navigation creates an independent entry at the exact old URL.
+          const metric=await visit(page)
+          await openStudy()
+          await page.waitForURL(origin.url)
+          const separate=await visit(page)
+          assert.notEqual(separate.entry,origin.entry)
+          if(origin.key)assert.notEqual(separate.key,origin.key)
+          await enter(mode)
+          await page.goBack()
+          await page.waitForURL(metric.url)
+          assert.deepEqual(await visit(page),metric)
+          await itemHeading.waitFor()
+        }
+        await returnStudy(page,origin,source)
+        assert.equal(await toggle.getAttribute('aria-expanded'),'true')
+        assert((await reveal.innerText()).includes(answer))
+        assert.equal(await puzzles.locator('.lr-explanation').count(),1)
+        if(i===7) {
+          await page.goForward()
+          await page.waitForURL(base+'#atlas/'+id+query)
+          await itemHeading.waitFor()
+          await returnStudy(page,origin,source,backInPage)
+        }
+        if(phone)await act(toggle)
+        else await toggle.press('Enter')
+        assert.equal(await toggle.getAttribute('aria-expanded'),'false')
+        assert.equal(await reveal.count(),0)
       }
+      await act(puzzles.first().locator('button[aria-expanded]'))
+      assert.equal(await puzzles.locator('.lr-explanation').count(),1)
+      const address=page.url()
+      await page.reload()
+      await enter(mode)
+      await act(puzzles.first().locator('button[aria-expanded]'))
+      assert.equal(await puzzles.locator('.lr-explanation').count(),1)
+      await page.goto('about:blank')
+      await page.goto(address)
+      await enter(mode)
     }
     assert.deepEqual(errors,[])
-    console.log(width+'px OK · every puzzle through both entry paths; optional notes and reveal, and the 8 exact metric targets')
+    console.log(width+'px OK · eight puzzles × two real entry paths; note/Atlas returns, same-URL isolation, fresh and reload blind, exact readable focus')
+  } finally {await page.close()}
+}
+
+async function checkCourseReturns(browser,base,width) {
+  const phone=width===390
+  const page=await browser.newPage({viewport:{width,height:phone?844:936},isMobile:phone,hasTouch:phone})
+  page.setDefaultTimeout(12000)
+  const errors=[]
+  page.on('pageerror',error=>errors.push(error.message))
+  try {
+    await page.route('https://**/*',route=>route.abort())
+    const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+    const learn=page.locator('.learning')
+    const act=target=>phone?target.tap():target.press('Enter')
+    const cases=[['replay','us22'],['replay','cut24'],['atlas','etf'],['replay','tariff'],['graph','msci']]
+    await page.goto(base+'#learn'+query)
+    assert.equal(await learn.locator('.lr-lesson').count(),5)
+    for(const [i,[route,id]] of cases.entries()) {
+      const lesson=learn.locator('.lr-lesson').nth(i)
+      await act(lesson)
+      const heading=await lesson.locator('strong').innerText()
+      const answer=learn.locator('.lr-quiz button').first()
+      await act(answer)
+      const selected=await answer.getAttribute('class')
+      assert.match(selected,/lr-ok|lr-no/)
+      const sameLesson=async()=>{
+        assert.equal(await lesson.getAttribute('aria-pressed'),'true')
+        assert.equal(await answer.getAttribute('class'),selected)
+      }
+      const origin=await visit(page)
+      const note=learn.locator('[data-return="study-lesson-note:'+i+'"]')
+      await act(note)
+      await page.waitForURL(base+'#learn/notes'+query)
+      await learn.getByRole('textbox',{name:'研究笔记正文'}).waitFor()
+      assert((await learn.locator('h3').last().innerText()).includes(heading))
+      await returnStudy(page,origin,note)
+      await sameLesson()
+
+      const related=learn.locator('[data-return="study-lesson-case:'+i+'"]')
+      await act(related)
+      await page.waitForURL(base+'#'+route+'/'+id+query)
+      if(route==='replay')assert.equal(await page.getByLabel('选择历史事件').inputValue(),id)
+      if(route==='atlas')await page.locator('.atlas').getByRole('heading',{name:atlas.find(m=>m.id===id).name,exact:true}).first().waitFor()
+      if(route==='graph')await page.locator('.graph').getByRole('button',{name:/MSCI/}).first().waitFor()
+      await returnStudy(page,origin,related)
+      await sameLesson()
+      if(i===0) {
+        const graph=learn.locator('[data-return="study-lesson-graph:0"]')
+        await act(graph)
+        await page.waitForURL(base+'#graph/cpi%3Aus22'+query)
+        assert.equal(await page.getByLabel('核验 CPI 事件').inputValue(),'us22')
+        await returnStudy(page,origin,graph,()=>act(page.getByRole('button',{name:/返回交易学习/})))
+        await sameLesson()
+      }
+    }
+    const checklist=learn.getByRole('group',{name:'学习栏目'}).getByRole('button',{name:'观察清单',exact:true})
+    await act(checklist)
+    for(const period of [0,1,2]) {
+      const record=learn.locator('[data-return="study-checklist-note:'+period+'"]')
+      const section=learn.locator('.lr-checks section').nth(period)
+      const title=await section.getByRole('heading',{level:3}).innerText()
+      const origin=await visit(page)
+      await act(record)
+      await page.waitForURL(base+'#learn/notes'+query)
+      await learn.getByRole('textbox',{name:'研究笔记正文'}).waitFor()
+      assert((await learn.locator('h3').last().innerText()).includes(title+'观察'))
+      await returnStudy(page,origin,record)
+      assert.equal(await checklist.getAttribute('aria-pressed'),'true')
+    }
+    const firstRecord=learn.locator('[data-return="study-checklist-note:0"]')
+    await act(firstRecord)
+    await page.waitForURL(base+'#learn/notes'+query)
+    const editor=learn.getByRole('textbox',{name:'研究笔记正文'})
+    const fixture='只有本地保留的研究笔记。\n刷新不会自动选中。'
+    const priorHeading=await learn.locator('h3').last().innerText()
+    await editor.fill(fixture)
+    assert.equal(await editor.inputValue(),fixture)
+    await page.reload()
+    await editor.waitFor()
+    assert.notEqual(await learn.locator('h3').last().innerText(),priorHeading)
+    assert.notEqual(await editor.inputValue(),fixture)
+    assert(!await page.evaluate(text=>JSON.stringify(history.state).includes(text),fixture))
+    await act(learn.locator('.lr-saved').filter({hasText:priorHeading}))
+    assert.equal(await editor.inputValue(),fixture)
+    assert.deepEqual(errors,[])
+    console.log(width+'px OK · course and period notes, real case destinations, both first-course routes, quiz/course/trigger restored')
   } finally {await page.close()}
 }

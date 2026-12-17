@@ -1,4 +1,5 @@
-import {checklistDestination} from './studyPlan.js'
+import {checklistDestination,createStudyVisits} from './studyPlan.js'
+import {visitIdentity} from './visit.js'
 import {revealFocus} from './focus.js'
 
 // Supplied by build-ui after checking all fields and the reviewed text.
@@ -7,24 +8,53 @@ const {profile,cases}=__TIDAL_PUBLIC_STUDY__
 const casesTab=2
 
 export function createStudy({React,indicators}) {
+  const visits=createStudyVisits()
   function useStudyTab(focus,go) {
-    const [lesson,setLesson]=React.useState(0)
+    const entry=visitIdentity(),hash=location.hash
+    const saved=visits.read(entry)
+    const [,redraw]=React.useState(0)
     const notesTab=4
     const active=focus==='cases' ? casesTab : focus==='notes' ? notesTab : null
+    const owns=()=>entry && entry===visitIdentity() && hash===location.hash
+    function remember(patch) {
+      if (owns() && visits.update(entry,patch)) redraw(value=>value+1)
+    }
+    function follow(section,key,patch) {
+      if (!owns()) return
+      const arrival=go('learn',section,undefined,key,!!patch)
+      if (patch && visits.arrive(entry,section,arrival,{entry:visitIdentity(),hash:location.hash},patch))
+        redraw(value=>value+1)
+    }
     function select(index) {
       if (index===casesTab || index===notesTab) {
-        if (index!==active) go('learn',index===casesTab?'cases':'notes')
-      } else {
-        setLesson(index)
-        if (active!==null) go('learn')
-      }
+        if (index!==active) follow(index===casesTab?'cases':'notes')
+      } else if (active===null) remember({tab:index})
+      else follow('',undefined,{tab:index})
     }
-    return [active??lesson,select]
+    function openNote(note,key,course) {
+      if (Number.isInteger(course)) remember({course})
+      if (active===notesTab) remember({note})
+      else follow('notes',key,{note})
+    }
+    function lessonLink(course,page,id,key) {
+      if (!owns()) return
+      remember({course})
+      go(page,id,undefined,key,true)
+    }
+    return {
+      tab:active??saved.tab,select,puzzle:saved.puzzle,note:saved.note,
+      course:saved.course,answer:saved.answer,openNote,lessonLink,
+      pickPuzzle:puzzle=>remember({puzzle}),
+      pickNote:note=>remember({note}),
+      pickCourse:course=>remember({course,answer:null}),
+      pickAnswer:(course,answer)=>remember({course,answer}),
+    }
   }
 
   function ChecklistTarget({go,period,index,id}) {
     const target=checklistDestination(period,index,id,indicators)
-    return target ? <button onClick={()=>go(target.page,target.id)}>{target.label} ↗</button>
+    const key='study-checklist:'+period+':'+index
+    return target ? <button data-return={key} onClick={()=>go(target.page,target.id,undefined,key,true)}>{target.label} ↗</button>
       : <small>对应指标未收录</small>
   }
 

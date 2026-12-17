@@ -279,7 +279,16 @@ export function createReplay(api) {
     const draftFailed=draftErrors.current.text || draftErrors.current.signals
     const readiness=cpi ? trainingReadiness(choice,text,signals) : null
     const disclosure=React.useRef(null)
+    const focusCommit=React.useRef(null)
     const replacement=()=>disclosure.current
+    function afterCommit(commit,cancel) {
+      focusCommit.current?.cancel()
+      const handoff={commit,cancel}
+      focusCommit.current=handoff
+      return ()=>{if (focusCommit.current===handoff) focusCommit.current=null}
+    }
+    React.useLayoutEffect(()=>{focusCommit.current?.commit()},[opened,entry])
+    React.useLayoutEffect(()=>()=>focusCommit.current?.cancel(),[])
     function showResult(mode,action) {
       const candidate=openTraining(mode,choice,text,signals,released)
       if (opened || !candidate || !stillHere()) return
@@ -294,7 +303,7 @@ export function createReplay(api) {
         // route. Leaving never has to manufacture a copy on the destination.
         save(accepted)
         if (stillHere()) setLocal({saved:accepted})
-      },replacement)
+      },replacement,{afterCommit})
     }
     function conceal(action) {
       updateWithLocalFocus(action?.currentTarget,()=>{
@@ -306,7 +315,7 @@ export function createReplay(api) {
         if (!draftErrors.current.text) editText(readNote(noteKey,text))
         if (!draftErrors.current.signals) editSignals(selectedSignals(readNote(picksKey,signals.join(',')).split(',')))
         setLocal({})
-      },replacement)
+      },replacement,{afterCommit})
     }
     const audit=opened && cpi && cpiAudit(event,record,minutes,now,submitted?.direction??null)
     const topic=event.id==='tariff'?'oi':['hike26','dec26'].includes(event.id)?'hike':event.topic

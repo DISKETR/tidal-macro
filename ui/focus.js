@@ -43,61 +43,84 @@ export function revealFocus(target,track) {
 
 // A deliberate local action may remove its focused control. Preserve the
 // reader's place without taking control of a later keyboard or scroll action.
-export function updateWithLocalFocus(trigger,update,next,{moveFromRetained=false}={}) {
+export function updateWithLocalFocus(trigger,update,next,{moveFromRetained=false,afterCommit}={}) {
   const root=trigger?.ownerDocument,view=root?.defaultView
   const entry=view && root.activeElement===trigger ? visitIdentity() : null
   if (!entry) return update()
   const before=view.location.href
-  let pending,done=false
+  let pending,unsubscribe,expected,started=false,done=false
+  function clearPending() {
+    if (pending!=null) view.cancelAnimationFrame?.(pending)
+    pending=null
+    const dispose=unsubscribe
+    unsubscribe=null
+    dispose?.()
+  }
   function stop() {
     if (done) return
     done=true
-    if (pending!=null) view.cancelAnimationFrame?.(pending)
+    clearPending()
     guard.stop()
   }
   const guard=watchRestore(root,{formInput:true,onCancel:stop})
   guard.target=trigger
+  function checked(run) {
+    if (done) return
+    try {run()} catch(error) {stop();throw error}
+  }
   function frame(run) {
     if (done) return
     pending=view.requestAnimationFrame(()=>{
       pending=null
-      if (done) return
-      try {run()} catch(error) {stop();throw error}
+      checked(run)
+    })
+  }
+  const sameVisit=()=>!done && view.location.href===expected && visitIdentity()===entry
+  function handoff() {
+    if (started || done) return
+    started=true
+    clearPending()
+    const active=root.activeElement
+    const removed=!trigger.isConnected && active===root.body
+    const deliberate=moveFromRetained && active===trigger && expected!==before
+    if ((!removed && !deliberate) || !sameVisit()) return stop()
+    const target=next()
+    if (!target?.isConnected || target.ownerDocument!==root || target.disabled ||
+        !mayRestore(guard,target,root)) return stop()
+    guard.target=target // The native focusin from our own handoff is not new reader intent.
+    handoffRevision.set(target,{})
+    const prior=managedTarget
+    managedTarget=target
+    try {target.focus({preventScroll:true})} finally {managedTarget=prior}
+    // Only this deliberate handoff can reveal a pointer-focused control.
+    // Keep the browser's input modality and normal focus-ring rules intact.
+    const canRecheck=()=>sameVisit() && target.isConnected && !target.disabled &&
+      root.activeElement===target && target.tabIndex>=0 && mayRestore(guard,target,root)
+    if (!canRecheck()) return stop()
+    revealPosition(target)
+    // Keep the native double-frame recovery, but carry the intent and
+    // route guard through it. Cancel its remaining frame as soon as the
+    // reader interacts again, without removing focus from the control.
+    frame(()=>{
+      if (!canRecheck()) return stop()
+      frame(()=>{
+        try {if (canRecheck()) revealPosition(target)} finally {stop()}
+      })
     })
   }
   try {
     update()
-    const expected=view.location.href
-    const sameVisit=()=>!done && view.location.href===expected && visitIdentity()===entry
-    frame(()=>{
-      const active=root.activeElement
-      const removed=!trigger.isConnected && active===root.body
-      const deliberate=moveFromRetained && active===trigger && expected!==before
-      if ((!removed && !deliberate) || !sameVisit()) return stop()
-      const target=next()
-      if (!target?.isConnected || target.ownerDocument!==root || target.disabled ||
-          !mayRestore(guard,target,root)) return stop()
-      guard.target=target // The native focusin from our own handoff is not new reader intent.
-      handoffRevision.set(target,{})
-      const prior=managedTarget
-      managedTarget=target
-      try {target.focus({preventScroll:true})} finally {managedTarget=prior}
-      // Only this deliberate handoff can reveal a pointer-focused control.
-      // Keep the browser's input modality and normal focus-ring rules intact.
-      const canRecheck=()=>sameVisit() && target.isConnected && !target.disabled &&
-        root.activeElement===target && target.tabIndex>=0 && mayRestore(guard,target,root)
-      if (!canRecheck()) return stop()
-      revealPosition(target)
-      // Keep the native double-frame recovery, but carry the intent and
-      // route guard through it. Cancel its remaining frame as soon as the
-      // reader interacts again, without removing focus from the control.
-      frame(()=>{
-        if (!canRecheck()) return stop()
-        frame(()=>{
-          try {if (canRecheck()) revealPosition(target)} finally {stop()}
-        })
-      })
-    })
+    expected=view.location.href
+    const dispose=afterCommit?.(()=>checked(()=>{
+      // Ignore an unrelated commit. The opt-in caller must have replaced
+      // this exact trigger before its DOM is eligible for a handoff.
+      if (!trigger.isConnected && next()?.isConnected) handoff()
+    }),stop)
+    if (started || done) dispose?.()
+    else {
+      unsubscribe=dispose
+      frame(handoff) // Non-React or late commits retain the existing fallback.
+    }
   } catch(error) {
     stop()
     throw error

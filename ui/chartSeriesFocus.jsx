@@ -112,9 +112,34 @@ export function createChartSeriesFocus(React) {
   }
 
   function SeriesFocus({controller,keys,labels}) {
-    const group=React.useId()
-    if(!controller.enabled)return null
-    const {key,missing,drawing,select}=controller
+    const group=React.useId(), press=React.useRef(null)
+    const {enabled,key,missing,drawing,select}=controller
+    const cancelSpace=()=>{press.current=null}
+    React.useLayoutEffect(()=>cancelSpace,[enabled,missing])
+    if(!enabled)return null
+    // Some browsers dispatch neither click nor change for Space on an already
+    // checked radio. Supply only that exact activation while memory is latent;
+    // complete it on release like a native control, without moving focus.
+    function isLocalSpace(event) {
+      const input=event.currentTarget
+      return missing&&event.key===' '&&event.isTrusted&&!event.defaultPrevented
+        &&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.nativeEvent?.isComposing
+        &&event.target===input&&input.checked&&!input.disabled&&input.ownerDocument.activeElement===input
+    }
+    function beginSpace(event) {
+      if(!isLocalSpace(event)){cancelSpace();return}
+      if(event.repeat&&press.current!==event.currentTarget)return
+      press.current=event.currentTarget
+      event.preventDefault()
+    }
+    function finishSpace(event) {
+      if(event.key!==' ')return
+      const started=press.current
+      cancelSpace()
+      if(started!==event.currentTarget||event.repeat||!isLocalSpace(event))return
+      event.preventDefault()
+      select('')
+    }
     const name=key?labels[keys.indexOf(key)]:'全部曲线'
     return <div className="chartSeriesFocus">
       <details>
@@ -124,7 +149,9 @@ export function createChartSeriesFocus(React) {
           {/* Native change does not fire when the visible All radio is already
               checked. A deliberate activation can still clear hidden memory. */}
           <label><input type="radio" name={group} value="" checked={!key} onChange={()=>select('')}
-            onClick={missing?()=>select(''):undefined}/>全部曲线</label>
+            onClick={missing?()=>{cancelSpace();select('')}:undefined}
+            onKeyDown={missing?beginSpace:undefined} onKeyUp={missing?finishSpace:undefined}
+            onBlur={missing?cancelSpace:undefined}/>全部曲线</label>
           {keys.map((id,i)=><label key={id}>
             <input type="radio" name={group} value={id} checked={key===id} onChange={()=>select(id)}/>
             {labels[i]}

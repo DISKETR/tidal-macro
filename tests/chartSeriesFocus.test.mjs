@@ -97,7 +97,9 @@ test('X06 native groups survive committed media changes without sharing identity
   const force='(forced-colors: active)', light='(prefers-color-scheme: light)'
   const media=mediaFixture({[light]:true})
   const lifecycle=hookFixture()
-  const React={...lifecycle,createElement:(type,props,...children)=>({type,props:props||{},children})}
+  const React={...lifecycle,useRef:current=>lifecycle.useState(()=>({current}))[0],
+    createElement:(type,props,...children)=>({type,props:props||{},children}),
+  }
   const {useSeriesFocus,SeriesFocus}=createChartSeriesFocus(React)
   const labels=six.map(id=>names[id])
   assert(labels.every(Boolean))
@@ -200,7 +202,7 @@ test('X06 native groups survive committed media changes without sharing identity
     // The click on its enabled control/label clears only the hidden memory.
     const all=radios(pending.tree)[0]
     assert.equal(typeof all.props.onClick,'function','an explicit activation of checked All must clear pending emphasis')
-    assert.equal(all.props.onKeyDown,undefined,'Space remains a native radio activation')
+    assert.equal(typeof all.props.onKeyDown,'function','only the already-checked pending All can need a Space fallback')
     all.props.onClick()
     const cleared=left.render(withoutGold)
     assert(!cleared.trace.missing&&!cleared.trace.active)
@@ -232,4 +234,90 @@ test('X06 native groups survive committed media changes without sharing identity
       }
     }
   }
+})
+
+test('only a complete standard Space on the focused checked All can reset hidden emphasis',()=>{
+  const hooks=hookFixture(), instance=hooks.instance()
+  const React={...hooks,useRef:current=>hooks.useState(()=>({current}))[0],
+    createElement:(type,props,...children)=>({type,props:props||{},children}),
+  }
+  const {SeriesFocus}=createChartSeriesFocus(React)
+  const document={activeElement:null}, input={checked:true,disabled:false,ownerDocument:document}
+  document.activeElement=input
+  const nodes=node=>Array.isArray(node)?node.flatMap(nodes):node?.type?[node,...nodes(node.children)]:[]
+  const selections=[]
+  const select=key=>selections.push(key)
+  const render=(key='',missing=true,enabled=true)=>{
+    const tree=instance.render(()=>SeriesFocus({controller:{key,missing,enabled,drawing:true,select},keys:six,labels:six}))
+    instance.commit()
+    return nodes(tree).filter(n=>n.type==='input').map(n=>n.props)
+  }
+  function event(method,props,overrides={}){
+    const data={key:' ',currentTarget:input,target:input,isTrusted:true,nativeEvent:{isComposing:false},
+      repeat:false,altKey:false,ctrlKey:false,shiftKey:false,metaKey:false,defaultPrevented:false,
+      preventDefault(){this.defaultPrevented=true},...overrides,
+    }
+    assert.equal(typeof props[method],'function',method+' is available in the narrowly scoped pending case')
+    props[method](data)
+    return data.defaultPrevented
+  }
+  const [pending,...others]=render()
+  try{
+    assert(pending.checked)
+    for(const props of others)assert(!props.onKeyDown&&!props.onKeyUp&&!props.onBlur)
+    for(const props of [render('btc',false)[0],render('',false)[0]]){
+      assert(!props.onKeyDown&&!props.onKeyUp&&!props.onBlur,'normal radios use the browser default')
+    }
+    const [all]=render()
+    const down=props=>event('onKeyDown',all,props), up=props=>event('onKeyUp',all,props)
+    assert.equal(up(),false,'unarmed release has no effect')
+    assert.equal(down({repeat:true}),false,'an unarmed autorepeat does not become a press')
+    assert.equal(up(),false)
+    for(const modifiers of [{shiftKey:true},{altKey:true},{ctrlKey:true},{metaKey:true},{nativeEvent:{isComposing:true}},
+      {key:'ArrowRight'},{key:'Enter'},{key:'Tab'},{key:'Escape'},{target:{}},{isTrusted:false}]){
+      assert.equal(down(modifiers),false,'unrelated or modified input is not consumed')
+      assert.equal(up(modifiers),false)
+    }
+    assert.deepEqual(selections,[])
+
+    assert.equal(down(),true)
+    assert.equal(down({repeat:true}),true,'browser repeat may be prevented only while legitimately armed')
+    assert.equal(down({repeat:true}),true)
+    assert.deepEqual(selections,[],'neither initial keydown nor holding commits early')
+    assert.equal(up(),true)
+    assert.deepEqual(selections,[''],'one Space release clears the hidden memory exactly once')
+    assert.equal(up(),false)
+
+    assert.equal(down(),true)
+    assert.equal(typeof all.onBlur,'function')
+    all.onBlur();assert.equal(up(),false,'blur cancels even if the same node later regains focus')
+    assert.equal(down(),true)
+    assert.equal(down({key:'Shift',shiftKey:true}),false)
+    assert.equal(up(),false,'pressing then releasing a modifier cancels the pending sequence')
+    assert.equal(down(),true)
+    assert.equal(up({metaKey:true}),false)
+    assert.equal(down(),true)
+    document.activeElement={}
+    assert.equal(up(),false,'focus lost before keyup cannot clear a remembered series')
+    document.activeElement=input
+    assert.equal(down(),true)
+    input.disabled=true
+    assert.equal(up(),false,'a disabled control cancels an armed activation')
+    assert.equal(down(),false,'disabled does not consume space')
+    input.disabled=false
+    input.checked=false
+    assert.equal(down(),false,'unchecked and normal native behavior stays untouched')
+    input.checked=true
+    assert.deepEqual(selections,[''])
+
+    assert.equal(down(),true)
+    render('btc',false)
+    const [reopened]=render()
+    assert.equal(event('onKeyUp',reopened),false,'a committed pending-state change cancels even if later rearmed UI is shown')
+    assert.deepEqual(selections,[''])
+    assert.equal(event('onKeyDown',reopened),true)
+    reopened.onClick() // pointer activation during the physical key hold
+    assert.equal(event('onKeyUp',reopened),false)
+    assert.deepEqual(selections,['',''],'pointer and a delayed keyboard release do not post twice')
+  }finally{instance.dispose()}
 })

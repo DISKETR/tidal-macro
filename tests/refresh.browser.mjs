@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {chromium} from 'playwright'
 import {bjTime} from '../ui/freshness.js'
-import {appendIssue} from '../lib/restoreReports.js'
-import recovered from '../content/recovered-reports.json' with {type:'json'}
+import {issueRecord} from '../ui/evidence.js'
+import {readFileSync} from 'node:fs'
 import seed from '../public/store/report.json' with {type:'json'}
 import market from '../public/store/market.json' with {type:'json'}
 import news from '../public/store/news.json' with {type:'json'}
@@ -15,7 +15,11 @@ const base='http://127.0.0.1:37665/tidal-macro/'
 const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
 const start=Date.parse('2026-12-16T03:00:00Z')
 const time=i=>new Date(start+(i-1)*60000).toISOString()
-const [a,b]=recovered
+const authentic=process.env.TIDAL_NAV_STORE?
+  JSON.parse(readFileSync(process.env.TIDAL_NAV_STORE+'/report.json')):seed
+const a=authentic.reports[0],b=authentic.reports.find(row=>row.day!==a.day)
+const expected=issueRecord(a)
+assert(expected,'the original stored issue must keep its exact identity')
 const sha=raw=>createHash('sha256').update(raw).digest('hex')
 const retryAt=text=>{
   const match=/最早可于 (\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) 北京时间/.exec(text)
@@ -46,7 +50,7 @@ try {
     page.setDefaultTimeout(12000)
     page.on('pageerror',e=>errors.push(e.message))
     await page.clock.install({time:new Date(start)})
-    let issue=appendIssue(seed,a),batch=0,fault='',staleCalendar,lateNews
+    let issue={reports:authentic.reports},batch=0,fault='',staleCalendar,lateNews
     let packet=release(batch,issue)
     const revise=()=>{packet=release(batch,issue)}
     await page.route('**/*',route=>{
@@ -59,7 +63,7 @@ try {
         route.fulfill({status:429,headers:{'Retry-After':'300'},body:''}))
       if (file===fault) return route.fulfill({status:429,headers:{'Retry-After':'180'},body:''})
       return route.fulfill({body:file==='calendar' && staleCalendar ? staleCalendar:packet[file],
-        contentType:'application/json; charset=utf-8'})
+        headers:{Date:new Date(Math.max(start,Date.parse(time(batch)))).toUTCString()},contentType:'application/json; charset=utf-8'})
     })
     const fire=locator=>mobile?locator.tap():locator.press('Enter')
     const button=name=>page.getByRole('button',{name,exact:true})
@@ -140,7 +144,7 @@ try {
     await open('每日研报')
     const permalink=page.locator('.rp-asof a')
     await fire(permalink)
-    await page.waitForURL(/hash=23838133/)
+    await page.waitForURL(new RegExp('hash='+expected.hash))
     const pinned=page.url()
     const spx=page.locator('#quote-3')
     await fire(spx)
@@ -148,7 +152,9 @@ try {
     await detail.getByRole('heading',{name:/标普 500/}).waitFor()
     const spxUrl=page.url()
     const reading=a.metrics.find(m=>m.key==='spx')
-    issue={...appendIssue(issue,b),retained:true}
+    // Keep the original dated issue without inventing a parallel version.
+    if (b) issue={reports:issue.reports.map(row=>row===b?{...b,note:b.note+' 夹具未改原签发稿'}:row)}
+    else issue={reports:[a]}
     revise()
     fault='report'
     await page.clock.fastForward(301000)
@@ -170,8 +176,9 @@ try {
     fault=''
     await page.clock.fastForward(185000)
     await sync()
-    await page.locator('.rp-notice').filter({hasText:'本轮未能生成新日报'}).waitFor()
-    await page.locator('.rp-versions').filter({hasText:'当日已更新至 10:26:53'}).waitFor()
+    await button('导出 Markdown').waitFor()
+    await page.locator('.rp-notice').filter({hasText:/429|校验失败/}).waitFor({state:'hidden'})
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('hash'),expected.hash)
     assert.equal(page.url(),pinned)
     assert((await spx.innerText()).includes(reading.value))
     await check()

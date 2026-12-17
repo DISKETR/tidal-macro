@@ -1,6 +1,7 @@
 import evidence from '../content/cpi-evidence.json' with {type:'json'}
 import {bj, cpiProfiles} from '../lib/events.ts'
 import {newYork} from './freshness.js'
+import {cpiSignals,hypotheses,hypothesis} from './replayTraining.js'
 import {fmt, pct, signed} from '../lib/research.ts'
 
 export const windows = {5:'5 分钟',60:'1 小时',240:'4 小时',1440:'24 小时',10080:'7 天'}
@@ -140,21 +141,27 @@ function absentPoint(gap,end,now,before) {
 export const missing='数据不足'
 export function verdict(expected,observed) {
   if (!Number.isFinite(observed)) return missing
-  if (observed===0) return '待确认'
+  if (expected===null) return '仅观察'
+  if (observed===0 && expected!==0) return '待确认'
   return Math.sign(observed)===expected ? '符合' : '背离'
 }
 export const quoteText = point => point ? fmt(point.value)+' USDT · '+bj(point.stamp)+' 分钟收盘' : '未收录'
 
-export function pathFor(lower) {
-  const sign=lower ? -1 : 1
-  return ['整体 CPI',...gaps.map(g=>g.name),'BTC/USDT'].map((name,i)=>{
-    const direction=i<4 ? sign : -sign
-    const expect=i===0 ? (lower?'低于预期':'高于预期') : (direction>0?'上行':'下行')
+// Keep the archive's original boolean API for older unit callers. Views
+// use explicit strings or null: null means no prediction, not higher CPI.
+const directionOf=choice=>choice===true ? 'lower' : choice===false ? 'higher' : hypothesis(choice)
+export function pathFor(choice) {
+  const known=directionOf(choice)
+  const sign=known==='higher' ? 1 : known==='lower' ? -1 : known==='same' ? 0 : null
+  return ['整体 CPI',...cpiSignals].map((name,i)=>{
+    const direction=i===0 || sign===null ? sign : sign===0 ? null : i<4 ? sign : -sign
+    const expect=i===0 ? (known ? hypotheses[known] : '未选预判') : direction===null
+      ? (known==='same'?'不预设方向':'待选预判') : direction>0?'上行':'下行'
     return {name,expect,direction}
   })
 }
 
-export function cpiAudit(event,record,minutes,now,lower=false,manifest=evidence) {
+export function cpiAudit(event,record,minutes,now,choice=false,manifest=evidence) {
   if (!isCpiCase(event) || !Number.isInteger(minutes) || !Object.hasOwn(windows,minutes)) return null
   const {forecast,profile}=priorFacts(event,now)
   const release=releaseFacts(event,now)
@@ -166,7 +173,7 @@ export function cpiAudit(event,record,minutes,now,lower=false,manifest=evidence)
   const span=Number.isFinite(anchor) ? bj(anchor)+' 至 '+bj(end) : '事件时点待核实'
   const aligned=Number.isFinite(anchor) && Number.isFinite(now)
   const target=aligned && now>=anchor ? [minuteOpen(anchor),minuteOpen(end)] : null
-  const cards=pathFor(lower).map((step,i)=>{
+  const cards=pathFor(choice).map((step,i)=>{
     if (i===0) return {...step,status:verdict(step.direction,release?.surprise),
       before:forecast || '预期未核实', after:release?.result || '结果未核实',
       span:profile.date+' 预期快照 → '+(profile.iso===event.iso ? bj(event.iso)+' 公布' : '公布时点待核实'),
@@ -184,9 +191,13 @@ export function cpiAudit(event,record,minutes,now,lower=false,manifest=evidence)
       detail:!aligned ? '公布时点待核实，暂不判断窗口。' : now<anchor ? '尚未公布，暂不判断窗口。' : gap.detail}
   })
   const first=cards.find(card=>card.status==='背离')
-  const summary=first ? '首个可核实的背离出现在'+first.name+'，请重新检查这一假设及后续环节。'
+  const known=directionOf(choice)
+  const summary=!known ? '仅查看事实与观测，未提交盲测，不核对方向。'
+    : first ? '首个可核实的背离出现在'+first.name+'，请重新检查这一假设及后续环节。'
     : cards[0].status==='待确认' ? '公布值与预期相同，方向假设没有得到确认。'
-    : cards[0].status===missing ? '缺少起点依据，无法确认假设。' : '公布值支持起点假设，中间四个环节仍缺少证据。'
+    : cards[0].status===missing ? '缺少起点依据，无法确认假设。'
+    : known==='same' ? '公布值与预期相同；不据此预判其他资产方向。'
+    : '公布值支持起点假设，中间四个环节仍缺少证据。'
   return {cards,summary,target,control:Number.isFinite(control) ? {base:ethBase,to:ethTo,move:control,
     links:archiveLinks([ethBase,ethTo])} : null}
 }

@@ -1,3 +1,5 @@
+import {checklistDestination,createStudyVisits} from './studyPlan.js'
+import {forgetStudyVisit,studyReturn,visitIdentity} from './visit.js'
 import {revealFocus} from './focus.js'
 
 // Supplied by build-ui after checking all fields and the reviewed text.
@@ -5,19 +7,59 @@ import {revealFocus} from './focus.js'
 const {profile,cases}=__TIDAL_PUBLIC_STUDY__
 const casesTab=2
 
-export function createStudy(React) {
+export function createStudy({React,indicators}) {
+  const visits=createStudyVisits()
   function useStudyTab(focus,go) {
-    const [lesson,setLesson]=React.useState(0)
-    const active=focus==='cases'
-    function select(index) {
-      if (index===casesTab) {
-        if (!active) go('learn','cases')
-      } else {
-        setLesson(index)
-        if (active) go('learn')
-      }
+    const entry=visitIdentity(),hash=location.hash
+    const current=visits.read(entry),back=studyReturn()
+    const restored=back && current.returned!==back.token ? {...back.view,returned:back.token,
+      ...(back.view.course!==undefined && back.view.course!==current.course ? {answer:null} : {})} : null
+    const saved=restored ? {...current,...restored} : current
+    const [,redraw]=React.useState(0)
+    const notesTab=4
+    const active=focus==='cases' ? casesTab : focus==='notes' ? notesTab : null
+    const owns=()=>entry && entry===visitIdentity() && hash===location.hash
+    React.useLayoutEffect(()=>{if (restored && owns()) visits.update(entry,restored)},[entry,back])
+    function remember(patch) {
+      if (owns() && visits.update(entry,patch)) redraw(value=>value+1)
     }
-    return [active?casesTab:lesson,select]
+    function follow(section,key,patch) {
+      if (!owns()) return
+      const arrival=go('learn',section,undefined,key,!!patch,key?{puzzle:saved.tab===1?saved.puzzle:null}:undefined)
+      if (patch && visits.arrive(entry,section,arrival,{entry:visitIdentity(),hash:location.hash},patch))
+        redraw(value=>value+1)
+    }
+    function select(index) {
+      if (index===casesTab || index===notesTab) {
+        if (index!==active) follow(index===casesTab?'cases':'notes')
+      } else if (active===null) {if (index!==saved.tab && owns()) forgetStudyVisit();remember({tab:index})}
+      else follow('',undefined,{tab:index})
+    }
+    function openNote(note,key,course) {
+      if (Number.isInteger(course)) remember({course})
+      if (active===notesTab) remember({note})
+      else follow('notes',key,{note})
+    }
+    function lessonLink(course,page,id,key) {
+      if (!owns()) return
+      remember({course})
+      go(page,id,undefined,key,true,{})
+    }
+    return {
+      tab:active??saved.tab,select,puzzle:saved.puzzle,note:saved.note,
+      course:saved.course,answer:saved.answer,openNote,lessonLink,
+      pickPuzzle:puzzle=>{if (puzzle!==saved.puzzle && owns()) forgetStudyVisit();remember({puzzle})},
+      pickNote:note=>remember({note}),
+      pickCourse:course=>{if (course!==saved.course && owns()) forgetStudyVisit();remember({course,answer:null})},
+      pickAnswer:(course,answer)=>remember({course,answer}),
+    }
+  }
+
+  function ChecklistTarget({go,period,index,id}) {
+    const target=checklistDestination(period,index,id,indicators)
+    const key='study-checklist:'+period+':'+index
+    return target ? <button data-return={key} onClick={()=>go(target.page,target.id,undefined,key,true,{})}>{target.label} ↗</button>
+      : <small>对应指标未收录</small>
   }
 
   function StudyTabs({tabs,index,select}) {
@@ -60,5 +102,5 @@ export function createStudy(React) {
     </section>
   }
 
-  return {useStudyTab,StudyTabs,PublicCases}
+  return {useStudyTab,StudyTabs,PublicCases,ChecklistTarget}
 }

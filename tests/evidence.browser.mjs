@@ -26,21 +26,13 @@ export async function checkEvidence(browser,base,market,reports,clock,publicatio
   const errors=[]
   page.on('pageerror',err=>errors.push(err.message))
   let editions=reports,current=market
-  if (!publication) {
-    const entries=await Promise.all(['market','news','calendar','report','version'].map(async key=>{
-      const response=await fetch(new URL('store/'+key+'.json',base))
-      assert(response.ok,key)
-      return [key,Buffer.from(await response.arrayBuffer())]
-    }))
-    const raw=Object.fromEntries(entries)
-    publication={raw,meta:JSON.parse(raw.version)}
-  }
+  assert(publication,'the original private QA site artifacts are required')
   const fixture=storeFixture(publication)
-  const publishEditions=next=>{
+  const publish=next=>{
     editions=next
-    if (next) fixture.set('report',{reports:next})
+    if (next===reports) fixture.reset('report')
+    else if (next) fixture.set('report',{reports:next})
   }
-  publishEditions(editions)
   const seed=reports.at(-1), latest=reports[0]
   const archive=page.getByLabel('历史日报')
   const detail=page.locator('.evidence')
@@ -137,23 +129,23 @@ export async function checkEvidence(browser,base,market,reports,clock,publicatio
     assert((await detail.innerText()).includes(latest.metrics[0].value))
 
     // Simulate the producer replacing today's edition on the next poll.
-    publishEditions([{...latest,created:new Date(Date.parse(latest.created)+1000).toISOString()},seed])
+    publish([{...latest,created:new Date(Date.parse(latest.created)+1000).toISOString()},seed])
     await page.clock.fastForward(301000)
     await gap('日报存档')
     await archive.selectOption(seed.day)
     await page.locator('.rp-quotes').waitFor()
     const partial=structuredClone(seed)
     partial.metrics.find(m=>m.key==='nasdaq').url=''
-    publishEditions([partial])
+    publish([partial])
     await page.reload()
     await page.locator('.rp-quotes').getByText(/缺少可回溯依据/).waitFor()
     assert.equal(await ref.count(),0)
     await page.goto(saved)
     await gap('日报存档')
-    publishEditions([latest])
+    publish([latest])
     await page.reload()
     await gap('日报存档')
-    publishEditions(null)
+    publish(null)
     await page.goto(base+'#report/'+latest.day)
     await page.reload()
     await gap('日报存档')
@@ -209,14 +201,14 @@ export async function checkEvidence(browser,base,market,reports,clock,publicatio
         await open(url,detail.locator('strong'))
       }
     }
-    publishEditions(reports)
+    publish(reports)
     await page.goto(saved)
     await page.reload()
     await detail.locator('strong').waitFor()
     await invalidPins(saved,'日报存档')
     const amended=structuredClone(seed)
     amended.metrics.find(m=>m.key==='nasdaq').value='25,000.00'
-    publishEditions([amended])
+    publish([amended])
     await page.reload()
     await gap('日报存档')
     await open(issueUrl,heading)
@@ -231,7 +223,7 @@ export async function checkEvidence(browser,base,market,reports,clock,publicatio
     assert.match(await detail.innerText(),/25,000\.00/)
     const wrong=structuredClone(seed)
     Object.assign(wrong.metrics.find(m=>m.key==='us10y'),{name:'美国2年期国债收益率',value:'4.74%'})
-    publishEditions([wrong])
+    publish([wrong])
     await page.goto(dated)
     await page.reload()
     const mismatched=page.locator('.rp-quotes>*').filter({hasText:'美国2年期'})

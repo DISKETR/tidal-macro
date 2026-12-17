@@ -1,0 +1,21 @@
+.spotGroup .spotButton { text-align:left; cursor:pointer; background:transparent; border:0; font:inherit }
+.spotButton small span { display:block }
+.spotDialog {
+  background:var(--panel); color:var(--text); padding:0; border:1px solid var(--line);
+  margin:auto; border-radius:var(--corner); width:min(430px,calc(100vw - 28px)); max-height:90dvh;
+  overscroll-behavior:contain; overflow-wrap:anywhere
+}
+.spotDialog::backdrop { background:var(--scrim); backdrop-filter:blur(4px) }
+.spotDialog section { padding:8px clamp(16px,4vw,24px) 22px; font-size:14px; line-height:1.55 }
+.spotDialog .row { justify-content:space-between; flex-wrap:wrap }
+.spotDialog h2 { font-size:17px; margin:0 }
+.spotDialog p { margin:3px 0 8px }
+.spotDialog .spotPrice { font:600 26px/1.35 var(--number-font); letter-spacing:-.02em }
+.spotDialog :is(small,dt) { font-size:13px; color:var(--mt) }
+.spotDialog dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:5px 12px; padding:12px 0; border-block:1px solid var(--line) }
+.spotDialog dd { margin:0; text-align:right; font-family:var(--number-font) }
+.spotDialog :is(a,button) { display:inline-flex; align-items:center; justify-content:center; min-height:44px; min-width:44px; color:var(--accent); font-size:14px }
+.spotDialog a { text-decoration:underline; text-underline-offset:3px }
+.spotLinks { display:flex; flex-wrap:wrap; gap:0 20px; margin-top:8px }
+.spotDaily { border-top:1px solid var(--line); margin-top:18px }
+.spotDaily small { display:block }

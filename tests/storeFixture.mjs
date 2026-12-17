@@ -42,9 +42,14 @@ export function storeFixture(publication=storedPublication()) {
     }
     return marker
   }
-  const fulfill=(route,name)=>route.fulfill({contentType:'application/json; charset=utf-8',body:body(name)})
+  const date=()=>{
+    const time=Date.parse(built)
+    assert(Number.isFinite(time),'a complete fixture has a known original build time')
+    return new Date(time).toUTCString()
+  }
+  const fulfill=(route,name)=>route.fulfill({contentType:'application/json; charset=utf-8',headers:{Date:date()},body:body(name)})
   return {
-    body,fulfill,
+    body,fulfill,date,
     setBuilt(value) {
       built=value
       marker=null

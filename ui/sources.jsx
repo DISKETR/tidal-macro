@@ -1,12 +1,33 @@
-import {bjTime} from './freshness.js'
-import {dayValue,fedOfficial,fedMirror,fedDistribution,marketSource,netflowInputs,netflowReconciliation,safeSource,snapshotWatch,sourceCategory,sourceHost} from '../lib/sourceRecords.js'
+import {bjTime,newYork} from './freshness.js'
+import {dayValue,fedOfficial,fedMirror,fedDistribution,legacyReportReference,marketSource,netflowInputs,netflowReconciliation,safeSource,snapshotWatch,sourceCategory,sourceHost,sourceIsoUTC} from '../lib/sourceRecords.js'
 
 const rateBand=bp=>(bp/100).toFixed(2)+'% 至 '+((bp+25)/100).toFixed(2)+'%'
+
+// Classify this saved selection by US Eastern calendar day, not by the
+// snapshot's trade date or by assuming an intraday meeting outcome.
+function watchForView(snapshot,now=Date.now()) {
+  const watch=snapshotWatch(snapshot,now)
+  if (!watch) return watch
+  const nyDay=Number.isFinite(now) && Number.isFinite(new Date(now).getTime()) ? newYork(now).date : null
+  return {...watch,viewNyDay:nyDay}
+}
+function watchHorizon(meeting,nyDay) {
+  if (!dayValue(nyDay)) return ['unknown','当前会期时点未能核对 · 保留采集时快照']
+  if (meeting<nyDay) return ['historical','已过会期 · 历史预期']
+  if (meeting===nyDay) return ['today','美国东部今日会期 · 快照不区分会前与会后']
+  return ['later','快照中的后续会期']
+}
 
 export function createSources(React) {
   function External({url,children,...props}) {
     const href=safeSource(url)
     return href?<a {...props} href={href} rel="noreferrer" target="_blank">{children} ↗</a>:null
+  }
+
+  function FlowClock({at,name}) {
+    const utc=sourceIsoUTC(at)
+    return utc ? <time data-flow-clock={name} dateTime={utc}>{utc.slice(0,-1).replace('T',' ')} UTC</time> :
+      <>有效时刻未收录</>
   }
 
   function MarketSource({m,id}) {
@@ -21,19 +42,36 @@ export function createSources(React) {
     return <div className="sourceProof" data-source-key={id}>
       <small>{s.source} · {s.frequency} · {guide.raw ? <>UTC 观测日 <time dateTime={guide.raw[0]}>{guide.raw[0]}</time>
         {' · 快照原值 '+guide.raw[1]+' '+guide.unit}</>:'缺少可核实读数'}{s.cached && ' · 缓存'}
-        {id==='netflow' && guide.raw && !basis && ' · 同日净额待核验'}</small>
+        {basis?.cached && ' · 使用缓存输入计算'}{id==='netflow' && guide.raw && !basis && ' · 同日净额待核验'}</small>
       <External className="source" url={guide.url}>{guide.title}</External>
       <details>
         <summary>口径与来源</summary>
         <p>{guide.note}</p>
-        {basis && <p>{netflowReconciliation(guide.raw[1],basis.inflow,basis.outflow)}</p>}
+        {basis && <>
+          <p>{netflowReconciliation(guide.raw[1],basis.inflow,basis.outflow)}</p>
+          <p data-flow-leg="inflow">流入采集标记：<FlowClock at={basis.inflowAt} name="inflow"/>
+            {m.inflow.cached===true?' · 沿用缓存':''}</p>
+          <p data-flow-leg="outflow">流出采集标记：<FlowClock at={basis.outflowAt} name="outflow"/>
+            {m.outflow.cached===true?' · 沿用缓存':''}</p>
+        </>}
         {id==='netflow' && !basis && <p>当前快照的同日输入、采集时点或净额比对未通过核验，未重算。</p>}
         <p>来源观测：{dayValue(s.asOf)?s.asOf+' UTC（未收录时分秒）':bjTime(s.asOf)+' 北京时间'} ·
-          {s.derived?'计算':'采集'}标记：{bjTime(s.retrievedAt)} 北京时间。</p>
+          {id==='netflow'?<>{s.derived?'净额计算标记':'净额采集标记'}：<FlowClock at={s.retrievedAt} name="netflow"/>。</>:
+            <>{s.derived?'计算':'采集'}标记：{bjTime(s.retrievedAt)} 北京时间。</>}</p>
         {s.delay && <p>{s.delay}</p>}
         {guide.alternatives.map(({url,label})=><External key={url} className="source" url={url}>{label}</External>)}
       </details>
     </div>
+  }
+
+  function MarketBatch({time,state}) {
+    const iso=sourceIsoUTC(time)
+    const label=state==='pending'?'等待本轮核验，仍展示当前快照。':
+      state==='local'?'当前为保留快照，未确认本轮联网更新。':'当前已读取的行情快照。'
+    return <p className="desc" data-market-batch="" data-state={state}>
+      <strong>当前行情快照的批次时间：</strong>{iso?<time dateTime={iso}>{iso} UTC</time>:'未收录有效时刻'}
+      <span>　{label} 这不是单个指标的观测日或现货报价时间。</span>
+    </p>
   }
 
   function SourceTiles({items,kind}) {
@@ -75,9 +113,11 @@ export function createSources(React) {
 
   function WatchEvidence({watch,selected}) {
     const current=watch && selected && {...watch,...selected}
+    const [scope,status]=watchHorizon(selected?.meeting,watch?.viewNyDay)
     return <div className="watchEvidence">
       {fedDistribution(current)?<>
-        <small>{current.date} 交易日 · 美国会议日 {current.meeting}{watch.cached && ' · 沿用缓存'}</small>
+        <small>{current.date} 交易日 · 美国会议日 {current.meeting}{watch.cached && ' · 沿用缓存'}
+          {' · '}<span data-watch-horizon={scope}>{status}</span></small>
         <details>
           <summary>站内同步快照与来源</summary>
           <p>降息 {current.cut}% · 持平 {current.hold}% · 加息 {current.hike}%。这是期货定价，不是联储承诺。</p>
@@ -128,5 +168,5 @@ export function createSources(React) {
     </div>
   }
 
-  return {MarketSource,SourceTiles,ProviderDirectory,WatchEvidence,StorySource,snapshotWatch}
+  return {MarketBatch,MarketSource,SourceTiles,ProviderDirectory,WatchEvidence,StorySource,snapshotWatch:watchForView,legacyReportReference}
 }

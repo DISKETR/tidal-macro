@@ -1,0 +1,48 @@
+.homePlot {
+  position:relative;
+  box-sizing:border-box;
+  padding:0;
+  border:0;
+}
+.homePlot > svg {
+  display:block;
+  overflow:hidden;
+  touch-action:pan-y pinch-zoom;
+}
+/* Only axis and event labels; leave event markers, cursor, bars and data strokes alone. */
+.homePlot > svg > :is(.homePlotX,.homePlotY,text) { fill:var(--mt) }
+@media (forced-colors:active) {
+  .homePlot > svg > :is(.homePlotX,.homePlotY,text) { fill:CanvasText }
+}
+.homePlotTip {
+  position:absolute;
+  z-index:2;
+  box-sizing:border-box;
+  max-width:100%;
+  pointer-events:none;
+  overflow-wrap:anywhere;
+  border:1px solid var(--line);
+  border-radius:4px;
+  padding:6px 9px;
+  background:var(--surface);
+  color:var(--text);
+  font-size:12px;
+  line-height:1.45;
+  box-shadow:1px 2px 10px var(--scrim);
+}
+.homePlotTipRow {
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:12px;
+}
+.homePlotTipRow span { min-width:0 }
+.homePlotTipRow i {
+  display:inline-block;
+  width:8px;
+  height:8px;
+  margin-right:5px;
+  border-radius:50%;
+}
+.homePlotTipRow b { font-variant-numeric:tabular-nums; white-space:nowrap }
+@media print { .homePlotTip { display:none } }

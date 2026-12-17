@@ -1,9 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {appendIssue} from '../lib/restoreReports.js'
-import {issueRecord,readReportArchive,reportLinks} from '../ui/evidence.js'
-import recovered from '../content/recovered-reports.json' with {type:'json'}
+import {issueRecord,reportLinks} from '../ui/evidence.js'
 import seed from '../public/store/report.json' with {type:'json'}
 import {createRateNotice,createReader,createReportViewState,createSnapshotRefresh,readBatch,readPublishedReport,rateMessage,retryTime,snapshotMessage} from '../ui/refresh.js'
 
@@ -111,7 +109,7 @@ test('48-hour countdown is not shortened for an existing reader, reload or newly
 const channels=['market','news','calendar']
 const bytes=value=>JSON.stringify(value,null,2)+'\n'
 const sha=value=>createHash('sha256').update(value).digest('hex')
-function release(data,report={reports:[{title:'本期'}]}) {
+function release(data,report={reports:seed.reports}) {
   const raw=Object.fromEntries([...channels,'report'].map(key=>[key,bytes(key==='report'?report:data[key])]))
   const version={...data.version,hash:sha(Object.values(raw).join('')),
     files:Object.fromEntries(channels.map(key=>[key,sha(raw[key])])),reportHash:sha(raw.report)}
@@ -370,16 +368,16 @@ test('legacy markers work before upgrade; a malformed marker or old format canno
 })
 
 test('reports use one marker and one raw digest: reject substitutions, downgrade or rollback without fetching dashboard slices',async()=>{
-  const old=release(batch(0),{reports:[{title:'旧稿'}]}),next=release(batch(1))
+  const old=release(batch(0),{reports:[{...seed.reports[0],theme:'旧稿'}]}),next=release(batch(1))
   const read=(networkRead,options={})=>readPublishedReport({read:networkRead,url:'report',versionUrl:'version',
-    previousRelease:old.version,active:()=>true,validate:data=>data,...options})
+    previousRelease:old.version,active:()=>true,...options})
   const calls=[]
   assert.deepEqual(await read(network({...next,subtle:null,calls})),{
     archive:next.report,release:{built:next.version.built,reportHash:next.version.reportHash}})
   assert.deepEqual(calls,['version','report'])
   await assert.rejects(read(network({...next,raw:{...next.raw,report:old.raw.report}})),/checksum mismatch/)
-  await assert.rejects(read(network({...next,version:meta(1)})),/Invalid report release/)
-  await assert.rejects(read(network(old),{previousRelease:next.version}),/Invalid report release/)
+  await assert.rejects(read(network({...next,version:meta(1)})),/Report receipt disappeared|Older report release/)
+  await assert.rejects(read(network(old),{previousRelease:next.version}),/Report receipt disappeared|Older report release/)
   const legacy=await read(network({...next,version:meta(1)}),{previousRelease:undefined})
   assert.deepEqual(legacy,{archive:next.report,release:undefined})
   assert.deepEqual(await read(network(next),{versionUrl:'',previousRelease:undefined}),{archive:next.report,release:undefined})
@@ -412,41 +410,35 @@ test('an abort after fetch started cannot commit a late body, but an already rec
   await assert.rejects(call,/Superseded/)
 })
 
-test('report transport distinguishes missing receipt, corrupt proof and restored exact original while dashboard remains independent',async()=>{
-  const [a,b]=recovered
-  const base=appendIssue(seed,a)
-  const next=appendIssue(base,b)
-  const before=release(batch(20),base),after=release(batch(21),next)
-  const validate=prior=>(data,built)=>readReportArchive(data,prior,{built})
+test('report transport distinguishes missing receipt, corrupted directory and restored original while dashboard remains independent',async()=>{
+  const a=seed.reports[0], pin=issueRecord(a)
+  const before=release(batch(20),{reports:[a]})
+  const after=release(batch(21),{reports:[{...a,theme:a.theme+' 阅读更新'}]})
   const read=(net,prior,options={})=>readPublishedReport({read:net,versionUrl:'version',url:'report',
-    active:()=>true,previousRelease:prior?.release,validate:validate(prior?.archive),...options})
+    active:()=>true,previousRelease:prior?.release,publicationClock:prior?.publication?.clock,...options})
   const first=await read(network(before))
-  const pin=issueRecord(a)
-  const pinMatches=archive=>[...archive.reports,...archive.revisions,...archive.recovered]
-    .some(issue=>issueRecord(issue).hash===pin.hash && reportLinks(issue).quotes.size===8)
-  assert(pinMatches(first.archive))
+  assert.deepEqual(issueRecord(first.archive.reports[0]),pin)
+  assert.equal(reportLinks(first.archive.reports[0]).quotes.size,reportLinks(a).quotes.size)
   const markerMissing=createReader({storage:()=>null,request:async key=>{
-    assert.equal(key,'version','a missing marker must not fall back to an unbound new archive')
+    assert.equal(key,'version')
     return new Response('',{status:404})
   }})
   await assert.rejects(read(markerMissing,first),error=>error.missingReceipt && error.status===404)
-  const oldMarker={...before.version}
-  delete oldMarker.reportHash
-  delete oldMarker.files
-  await assert.rejects(read(network({...before,version:oldMarker})),error=>error.missingReceipt)
-  await assert.rejects(read(network({...before,version:oldMarker}),first),/Invalid report release/)
-
-  const edits=structuredClone(next)
-  edits.reports[0].sections.flatMap(section=>section.rows).find(row=>row.links.length).links[0].proof=null
-  const bad=release(batch(21),edits)
+  const weak={...before.version}
+  delete weak.reportHash
+  delete weak.files
+  const initial=await read(network({...before,version:weak}))
+  assert.deepEqual(issueRecord(initial.archive.reports[0]),pin)
+  await assert.rejects(read(network({...before,version:weak}),first),/Report receipt disappeared/)
+  const invalid=release(batch(21),{reports:[{...a,sections:[]} ]})
   const calls=[]
-  await assert.rejects(read(network({...bad,calls}),first),error=>
-    error.inconsistent && /Invalid daily issues/.test(error.message))
+  await assert.rejects(read(network({...invalid,calls}),first),error=>error.inconsistent && /Unreadable/.test(error.message))
   assert.deepEqual(calls,['version','report'])
-  assert(pinMatches(first.archive))
-  assert(pinMatches((await read(network(after),first)).archive))
-  assert.equal((await attempt(network(bad),{previous:before.data})).version.hash,bad.version.hash,
-    'a corrupt report proofs directory does not invalidate the independently verified market slices')
+  assert.deepEqual(issueRecord(first.archive.reports[0]),pin)
+  assert.equal((await attempt(network(invalid),{previous:before.data})).version.hash,invalid.version.hash)
+  const multi=release(batch(21),{reports:[a],revisions:[]})
+  await assert.rejects(read(network(multi),first),error=>error.inconsistent && error.unsupportedReportIndex)
+  assert.deepEqual(issueRecord(first.archive.reports[0]),pin)
 
   const future={...after.version,built:'2099-12-16T03:00:00Z'}
   const fakeClock=createReader({storage:()=>null,request:async key=>{
@@ -456,44 +448,35 @@ test('report transport distinguishes missing receipt, corrupt proof and restored
   await assert.rejects(read(fakeClock,first),error=>error.inconsistent && /publication clock/.test(error.message))
   let active=true
   const from=network(after)
-  // The inactive generation must not adopt a decoded archive.
-  await assert.rejects(read(from,first,{active:()=>active,validate:()=>{
-    active=false
-    return first.archive
-  }}),/Superseded/)
+  const wrapper=Object.assign((...args)=>from(...args),from,{
+    consume(url,signal,decode){
+      return from.consume(url,signal,async response=>{
+        const result=await decode(response)
+        if (url==='report') active=false
+        return result
+      })
+    }
+  })
+  await assert.rejects(read(wrapper,first,{active:()=>active}),/Superseded/)
 })
 
-test('a proof-free legacy archive can load, but the Q30 proof schema cannot enter through a reports-only downgrade',async()=>{
-  const payload={reports:seed.reports}
-  const original=release(batch(20),payload)
-  const piece=structuredClone(payload)
-  piece.reports[0].sections.flatMap(section=>section.rows).find(row=>row.links.length).links[0].proof=null
-  const forged=release(batch(21),piece)
-  const oldMarker={...original.version}
-  delete oldMarker.reportHash
-  delete oldMarker.files
-  const read=(net,prior)=>readPublishedReport({read:net,url:'report',versionUrl:'version',active:()=>true,
-    previousRelease:prior?.release,validate:(doc,built)=>readReportArchive(doc,prior?.archive,{built})})
-  const accepted=await read(network({...original,version:oldMarker}))
-  const pin=issueRecord(accepted.archive.reports[0])
-  assert.equal(accepted.archive.versioned,false)
-  assert.equal(accepted.release,undefined)
-  const calls=[]
-  await assert.rejects(read(network({...forged,calls}),accepted),error=>
-    error.inconsistent && !error.missingReceipt && /proofs require a verified versioned report archive/.test(error.message))
-  assert.deepEqual(calls,['version','report'])
-  assert.deepEqual(issueRecord(accepted.archive.reports[0]),pin)
-  const restored=await read(network(original),accepted)
-  assert.deepEqual(issueRecord(restored.archive.reports[0]),pin)
+test('raw checksum cannot grant a detached proof an editorial identity on the older date-only transport',async()=>{
+  const a=seed.reports[0],pin=issueRecord(a)
+  const raw={reports:[structuredClone(a)]}
+  raw.reports[0].sections.flatMap(section=>section.rows).flatMap(row=>row.links)[0].proof={kind:'oi',sentinel:987654321.25}
+  const report=release(batch(21),raw)
+  const confirmed=await readPublishedReport({read:network(report),url:'report',versionUrl:'version',active:()=>true})
+  assert.notEqual(issueRecord(confirmed.archive.reports[0]).hash,pin.hash,'the parsed bytes carry their own date-only identity')
+  assert.equal(confirmed.archive.reports[0].sections.flatMap(section=>section.rows).flatMap(row=>row.links)[0].proof.sentinel,987654321.25,
+    'keep raw history immutable; the actual report view and export reject authority separately')
 })
-
 test('remount reads the latest failure instead of a superseded recovery notice, without replacing the trusted original',()=>{
   const state=createReportViewState(()=>seed.reports)
   assert.equal(state.view().loading,true)
   state.reject('本次尚无发布凭据')
   assert.equal(state.view().reports,seed.reports)
   assert.equal(state.failed,true)
-  const a=recovered[0],received=iso(15),pin=issueRecord(a)
+  const a=seed.reports[0],received=iso(15),pin=issueRecord(a)
   const archive={reports:[a],received}
   state.accept(archive,'在线存档已恢复')
   assert.equal(state.view().notice,'在线存档已恢复')

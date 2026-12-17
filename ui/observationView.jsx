@@ -1,5 +1,6 @@
 import {fmt} from '../lib/research.ts'
 import {bjTime,validDay} from './freshness.js'
+import {signedReadingClass} from './signedInk.js'
 
 export function createObservationView(React) {
   function Times({record:r}) {
@@ -27,7 +28,7 @@ export function createObservationView(React) {
       </div>
       <strong className="big">{r.issue ? '—' : fmt(value,r.key==='funding'?6:2)} {item.unit}</strong>
       {r.reason ? <p>变化 — · {r.reason}</p> : <p>
-        {move} <b className={r.delta.startsWith('-')?'neg':r.delta.startsWith('+')?'pos':''}>{r.delta}</b>
+        {move} <b className={signedReadingClass(r.delta)}>{r.delta}</b>
         {' · '}{r.from} → {r.date}
       </p>}
       {cutoff && cutoff!==r.date && <p className="trustWarning">仅展示截至 {cutoff} 的历史序列。</p>}

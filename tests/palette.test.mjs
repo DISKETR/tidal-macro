@@ -35,3 +35,15 @@ test('keyboard and slider cues have visual contrast even on raised surfaces',()=
   }
   atLeast('action','input',3)
 })
+
+test('the embedded SVG forced-color fallback is confined to chart text',()=>{
+  const context=readFileSync(new URL('../ui/chartContext.css',import.meta.url),'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g,'')
+  // A named renderer host and one text-only declaration are the contract.
+  // Browser fixtures separately exercise SVG axes, icons and series paths.
+  const blocks=[...context.matchAll(/@media\s*\(forced-colors\s*:\s*active\)\s*\{\s*([^{}]+?)\s*\{\s*([^{}]+?)\s*\}\s*\}/g)]
+  assert.deepEqual(blocks.map(([,selector,property])=>[selector,property]),[
+    ['div[role="img"][_echarts_instance_] svg text','fill:CanvasText'],
+  ])
+  assert.equal([...context.matchAll(/\[_echarts_instance_\]/g)].length,1)
+})

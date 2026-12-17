@@ -35,3 +35,10 @@
 .historyLookup input { width:min(100%,12em); min-width:0; font-size:16px }
 .historyReadings :is(input,button,summary) { scroll-margin-top:84px }
 .historyReadingNotice { margin:6px 0; overflow-wrap:anywhere }
+
+/* The embedded renderer's SVG label fills are presentation attributes,
+   unaffected by system colors. Limit the override to chart text, never
+   observation strokes, bars, event lines, or ordinary SVG icons. */
+@media (forced-colors:active) {
+  div[role="img"][_echarts_instance_] svg text { fill:CanvasText }
+}

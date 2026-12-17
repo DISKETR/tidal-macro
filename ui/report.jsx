@@ -83,7 +83,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
         return <Tag key={i} {...(linked ? linkProps(m,'quote-'+i) : {})}>
           <span>{m.name || '名称未收录'}{linked && ' ↗'}</span>
           <strong>{m.value || '未收录'}</strong>
-          <div><b className={m.move.startsWith('-')?'loss':'gain'}>{m.move}</b>
+          <div><b className={/^[-−]/.test(m.move)?'loss':m.move.startsWith('+')?'gain':undefined}>{m.move}</b>
             <small>{validDay(m.date) ? m.date : '日期未收录'}</small></div>
           {!linked && <small>{m.source && m.source+' · '}缺少可回溯依据</small>}
         </Tag>

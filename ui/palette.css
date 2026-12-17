@@ -22,15 +22,23 @@
     border:2px solid var(--input); border-radius:50%; background:var(--emphasis);
   }
 
-  /* The reference red is readable on the market canvas, not on every
-     raised tile or hover surface. Keep full-contrast neutral backing on
-     the original reading without changing dimensions, signs or states. */
-  .app :is(.neg,.daily-report .loss) {
-    --red:var(--market-down);
-    background-color:var(--bg); border-radius:2px;
-    box-decoration-break:clone;
-  }
 }
+
+/* Apply reference inks only to signed numbers, not to labels such as replay
+   evidence, learning feedback or source/cache states. The red needs the
+   market canvas even while the containing card is selected or hovered. */
+.app :is(.facts,.factor,.etfPanel,.assetReading,.sectorRows,.outcome .results,.candleReadout,.matchMedian,.matchMoves) .pos {
+  --teal:var(--market-up);
+}
+.app :is(.facts,.factor,.etfPanel,.assetReading,.sectorRows,.outcome .results,.candleReadout,.matchMedian,.matchMoves) .neg,
+.app .daily-report .rp-quotes .loss,
+.app .dashboard .move .num[data-market-direction=down] {
+  --red:var(--market-down); background-color:var(--market-down-surface);
+  border-radius:2px; box-decoration-break:clone;
+}
+.app .dashboard .move .num[data-market-direction=up] { color:var(--market-up) }
+.app .dashboard .move .num[data-market-direction=down] { color:var(--market-down) }
+.app .goldPair .pairMove i { background:var(--market-up) }
 
 /* The number of dots is a headcount, not a signed change or a forecast line. */
 .app .dots span i { background:var(--mt) }
@@ -51,8 +59,8 @@
 .app .daily-report .rp-entry h4 span[data-kind] { background:var(--surface); color:var(--accent) }
 .app .daily-report .rp-entry h4 span:is([data-kind="假设"],[data-kind="推断"]) { color:var(--attention) }
 .app .daily-report .rp-links a { color:var(--accent) }
-.app .daily-report .gain { color:var(--teal) }
-.app .daily-report .loss { color:var(--red) }
+.app .daily-report .rp-quotes .gain { color:var(--market-up) }
+.app .daily-report .rp-quotes .loss { color:var(--red) }
 
 .app .learning {
   --lg:var(--accent); --lm:var(--mt); --lb:var(--line);
@@ -80,7 +88,13 @@
   .app a:not(.observation,.tileOpen) { text-decoration:underline; text-underline-offset:3px }
 }
 @media (forced-colors:active) {
-  :root { --focus:Highlight }
+  :root {
+    --focus:Highlight; --market-up:CanvasText; --market-down:CanvasText;
+    --market-down-surface:transparent;
+  }
+  /* Geometry and signed text still distinguish the marks without hue. */
+  .app .returnPlot i[data-market-direction],.app .goldPair .pairMove i,
+  .app .homePlotTip i.homeFlowMark { forced-color-adjust:none }
   .app .side nav button.active::before { border-inline-start-color:Highlight; forced-color-adjust:none }
   .app .dots span i { background:CanvasText; forced-color-adjust:none }
   .learning .lr-quiz button.lr-no { border-style:dashed }

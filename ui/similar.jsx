@@ -78,10 +78,13 @@ export function createSimilar({React,catalog,pickerTitle}) {
             {!n ? <p>没有完整结果窗</p> : <>
               <div className="matchMedian"><strong className={tint(median)}>{signed(median)}</strong> 中位数</div>
               <div className="returnPlot" role="img" aria-label={'各例收益 '+returns.map(x=>signed(x)).join('、')}>
-                {returns.map((v,i)=><div key={i} title={signed(v)}><i style={{
-                  background:v>0?'var(--teal)':v<0?'#f16f82':'#adbed1',
-                  left:(50+Math.min(0,v)/scale*49)+'%',width:Math.abs(v)/scale*49+'%',
-                }}/></div>)}
+                {returns.map((v,i)=>{
+                  const direction=v>0?'up':v<0?'down':undefined
+                  return <div key={i} title={signed(v)}><i data-market-direction={direction} style={{
+                    background:direction?'var(--market-'+direction+')':'#adbed1',
+                    left:(50+Math.min(0,v)/scale*49)+'%',width:Math.abs(v)/scale*49+'%',
+                  }}/></div>
+                })}
               </div>
               <dl>
                 <dt>收益区间</dt><dd>{signed(min)} 至 {signed(max)}</dd>

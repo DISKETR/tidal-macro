@@ -127,7 +127,8 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
       <Times record={status}/>
     </div>
     const quote=coin && dailyQuote(s)
-    const color=last(s)>last(s,1) ? '#46dbad' : last(s)<last(s,1) ? '#ff8292' : '#b1c2d3'
+    const direction=last(s)>last(s,1) ? 'up' : last(s)<last(s,1) ? 'down' : undefined
+    const color=direction ? 'var(--market-'+direction+')' : '#b1c2d3'
     const unit=s.unit==='%' ? '%' : Object.hasOwn(stocks,id) ? ' USD' : ''
     const prior=status.from
     const delta=status.usable
@@ -138,7 +139,7 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
         <strong>{fmt(last(s))}{unit}</strong>
         <span className="move">
           {delta ? <>
-            <span className="num" style={{color}}>{status.delta}</span>
+            <span className="num" data-market-direction={direction} style={direction?undefined:{color}}>{status.delta}</span>
             <Sparkline color={color} values={status.points.slice(-32).map(p=>p[1])}/>
           </> : <span className="movePlaceholder" aria-hidden="true">—</span>}
         </span>

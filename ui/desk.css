@@ -12,12 +12,14 @@
   --accent:#d7dce5; /* Secondary actions and evidence links are neutral. */
   --action:#fcd535;
   --action-ink:#202630;
-  --action-hover:color-mix(in srgb,var(--action) 80%,var(--panel));
+  --action-hover:#d0b133; /* 80% primary action over the solid panel. */
   --emphasis:#f0b90b;
   --focus:var(--emphasis);
   --scrim:#0c0e14d9;
-  --teal:#2ebd85;
+  --teal:#46dbad; /* Non-market feedback is not a signed value. */
+  --market-up:#2ebd85;
   --market-down:#f6465d;
+  --market-down-surface:var(--bg);
   --red:#ff8292; /* Non-market feedback may sit on a lighter surface. */
   --attention:#f4c781;
   --corner:10px;

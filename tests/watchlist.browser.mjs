@@ -76,14 +76,14 @@ try{
   await page.getByLabel('涨跌配色',{exact:true}).selectOption('red-up');assert.equal(await page.locator('.watch').getAttribute('data-watch-colors'),'red-up')
   await page.reload();await page.getByRole('heading',{name:'盘后成交'}).waitFor();assert.equal(await page.getByLabel('涨跌配色',{exact:true}).inputValue(),'red-up')
   await page.getByLabel('涨跌配色',{exact:true}).selectOption('green-up')
-  await page.getByRole('button',{name:'1周',exact:true}).click();await page.getByText('alpaca / iex / raw').waitFor();assert.equal(await page.locator('.watch-section svg path').first().getAttribute('stroke'),'var(--watch-up)');await page.getByRole('button',{name:'K线',exact:true}).click()
-  const svg=page.locator('.watch-section .watch-chart svg'), tip=page.locator('.watch-section .watch-chart > small')
+  await page.getByRole('button',{name:'1周',exact:true}).click();await page.getByText('alpaca / iex / raw').waitFor();await page.getByRole('button',{name:'折线',exact:true}).click();assert.equal(await page.locator('.watch-section svg path').first().getAttribute('stroke'),'var(--watch-up)');await page.getByRole('button',{name:'K线',exact:true}).click()
+  const svg=page.locator('.watch-section .watch-chart svg')
   await svg.scrollIntoViewIfNeeded()
   const box=await svg.boundingBox(),loc={x:box.x+box.width*.45,y:box.y+box.height*.42}
-  const marked=async flag=>page.waitForFunction(want=>document.querySelector('.watch-section .watch-chart > small')?.textContent.includes(' · 收 ')===want,flag)
+  const marked=async flag=>page.waitForFunction(want=>(document.querySelector('.watch-market-readout')?.dataset.picked==='true')===want,flag)
   if(width<500){const chrome=await page.context().newCDPSession(page)
     await chrome.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[loc]});await marked(true)
-    await chrome.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await marked(false);await chrome.detach()
+    await chrome.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{...loc,x:loc.x+29}]});await marked(true);await chrome.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await marked(false);await chrome.detach()
   }else{
     await page.mouse.move(loc.x,loc.y);await marked(true);await page.mouse.move(1,1);await marked(false)
   }
@@ -124,7 +124,7 @@ try{
   for(let n=0;n<100&&typeof holdHistory!=='function';n++)await new Promise(r=>setTimeout(r,20));assert.equal(typeof holdHistory,'function');assert.equal(calls(),beforeCalls+1)
   histStage=2;holdHistory();await page.getByText(/来源已返回/).waitFor()
   await page.locator('.watch-section .watch-chart svg').focus();await page.keyboard.press('ArrowLeft')
-  await page.getByText(/收 99.00/).waitFor();assert.equal(await page.locator('.watch-hero-price').innerText(),priceText)
+  await page.getByText('收 99',{exact:true}).waitFor();assert.equal(await page.locator('.watch-hero-price').innerText(),priceText)
   histStage=3;notice('F39','2020-01-02',94,'2020-01-02T21:15:00.000400Z')
   await page.getByText(/来源不能证实原成交分钟/).waitFor();await page.getByText('此区间暂无可用走势',{exact:true}).waitFor()
   assert.equal(await page.locator('.watch-hero-price').innerText(),priceText)

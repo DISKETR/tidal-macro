@@ -659,6 +659,15 @@ async function checkDisclosureScroll(browser,base,clock,width) {
 async function checkReceiptReentry(browser,base,clock,width) {
   const {page,act,button,nav,phone,errors}=await trainingPage(browser,clock,width)
   try {
+    // The original 65-series fixture has the registered MU identity but no
+    // quote. A real archived batch can exercise the populated detail instead.
+    const fixture=await page.request.get(new URL('store/market.json',base).href)
+    assert(fixture.ok())
+    const {series}=await fixture.json()
+    await fixture.dispose()
+    const hasMu=!!series.mu?.points?.length
+    const titleName=hasMu?'美光科技 MU':'MU · 快照暂缺'
+    const missingNote=series.mu?'本批未收录此标的的有效观测':'本批未收录此标的'
     await page.addInitScript(()=>{
       if(!window.navigation||!/^https?:$/.test(location.protocol))return
       localStorage.removeItem('hypous22');localStorage.removeItem('signals:us22')
@@ -702,6 +711,7 @@ async function checkReceiptReentry(browser,base,clock,width) {
       await input.fill('MU')
       const result=dialog.locator('[data-search-target="asset/mu"]')
       await result.waitFor()
+      assert.equal(await result.locator('.searchIdentity').innerText(),hasMu?'MU':'MU · 本批暂无行情')
       return ()=>phone?result.tap():input.press('Enter')
     }
     const sample=()=>page.evaluate(()=>window.ownVisit.state())
@@ -761,10 +771,29 @@ async function checkReceiptReentry(browser,base,clock,width) {
           assert(await button('提交盲测并核验',head).isDisabled())
         }
       } else {
-        const title=page.locator('.viewport [data-page-title]')
+        // Cold MU has a real destination as well, but uses the H2
+        // fallback and must not expose an invented quote or provider link.
+        const exactTitle=page.getByRole('heading',{level:2,name:titleName,exact:true})
+        const panel=page.locator('.viewport section.panel').filter({has:exactTitle})
+        const title=panel.getByRole('heading',{level:2,name:titleName,exact:true})
         await title.waitFor()
+        assert.equal(await title.count(),1)
+        assert.equal(await title.getAttribute('data-page-title')!==null,hasMu)
+        if (!hasMu) {
+          await panel.getByText(missingNote+'，暂无可核对的读数或变化。',{exact:true}).waitFor()
+          assert.equal(await panel.locator('a[href],[role=img],svg').count(),0)
+        }
         if(mode==='normal'||mode==='early'){
-          await page.waitForFunction(()=>document.activeElement===document.querySelector('.viewport [data-page-title]'))
+          const heading=await title.elementHandle()
+          try {
+            await page.waitForFunction(el=>document.activeElement===el,heading)
+            assert(await title.evaluate(el=>{
+              const rect=el.getBoundingClientRect()
+              const sticky=document.querySelector('header.top').getBoundingClientRect().bottom
+              const center=document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)
+              return rect.top>=sticky-1 && rect.bottom<=innerHeight+1 && el.contains(center)
+            }),'the focused MU heading should be readable in this viewport')
+          } finally {await heading.dispose()}
           if(mode==='normal')assert.equal(after.origin?.trigger,'global-search')
           else assert.equal(after.origin,null)
         }else{
@@ -775,7 +804,7 @@ async function checkReceiptReentry(browser,base,clock,width) {
       if(['cancel','same','other'].includes(mode))assert.deepEqual(after.scrolls,[],'no rejected turn may reset scroll')
     }
     assert.deepEqual(errors,[])
-    console.log(width+'px OK · real Search and Case callers, native repeated cancellations, owned fallback but no false origin or blind reveal')
+    console.log(width+'px OK · real Search and Case callers, native repeated cancellations, owned fallback but no false origin or blind reveal · '+Object.keys(series).length+' series / '+titleName)
   } finally {await page.close()}
 }
 
@@ -1038,18 +1067,82 @@ export async function checkReplayControls(browser,base,clock) {
     await page.reload()
     await blind()
     assert.equal(await modal.count(),0)
+    const currentVisit=()=>page.evaluate(()=>({
+      url:location.href,
+      entry:history.state?.tidalEntry??null,
+      nativeKey:window.navigation?.currentEntry?.key??null,
+      disclosure:history.state?.trainingReveal?.reveal??null
+    }))
+    const visibleWindow=async()=>({
+      window:await chart.locator('.candleInfo').textContent(),
+      readout:await chart.locator('.candleReadout').textContent(),
+      first:await start.getAttribute('aria-valuetext'),
+      last:await end.getAttribute('aria-valuetext'),
+      closes:await chart.locator('.candleEnd strong').allTextContents(),
+      selectedResult:await page.locator('.outcome .results [aria-current=true]').textContent()
+    })
+    const tag=page.locator('.caseHeader .tag')
     await reveal.tap()
     await open(true)
+    await check(0,24,25)
+    const original=await currentVisit()
+    const disclosed=await visibleWindow()
+    assert(original.entry)
+    assert.equal(original.disclosure?.mode,'browse')
+    assert.match(await tag.innerText(),/仅查看 · 未计入盲测/)
+    assert.match(await page.locator('.outcome h2').innerText(),/8\.3%/)
+    assert.match(disclosed.window,/事件固定窗口 5 分钟/)
+    assert.equal(disclosed.last,'2022-09-13 20:34 至 20:35')
+    assert.equal(disclosed.closes.at(-1),'21,913.52 USDT')
+
     await page.goto(base+'#replay/tariff?span=60')
     await modal.waitFor({state:'detached'})
     await page.locator('.caseHeader select').filter({has:page.locator('option:checked[value=tariff]')}).waitFor()
+    const tariff=await currentVisit()
+    assert(tariff.entry)
+    assert.notEqual(tariff.entry,original.entry)
+    if (original.nativeKey) assert.notEqual(tariff.nativeKey,original.nativeKey)
+    assert.equal(tariff.disclosure,null)
+    assert.match(await tag.innerText(),/当时已知/)
+    assert.equal(await page.locator('.casePage .outcome,.casePage .audit').count(),0)
     await page.setViewportSize({width:320,height:568})
     await open(false)
     assert.doesNotMatch(await modal.innerText(),/去杠杆|清算放大|100%/)
     assert.match(await modal.innerText(),/内嵌档案，未逐根复核/)
     await page.goBack()
     await modal.waitFor({state:'detached'})
+    // The same history slot restores an explicit disclosure, not its dialog.
+    assert.deepEqual(await currentVisit(),original)
+    await check(0,24,25)
+    assert.deepEqual(await visibleWindow(),disclosed)
+    assert.match(await tag.innerText(),/仅查看 · 未计入盲测/)
+    assert.match(await page.locator('.outcome h2').innerText(),/8\.3%/)
+    assert.equal(await modal.count(),0)
+
+    // Exercise the original full blind/chart check after a real concealment.
+    const samplesBeforeHide=await page.evaluate(()=>window.blindSamples.checked)
+    await hide.tap()
     await blind()
+    assert((await page.evaluate(()=>window.blindSamples.checked))>samplesBeforeHide)
+    assert.equal((await currentVisit()).disclosure,null)
+    assert.equal(await modal.count(),0)
+
+    // Reopen before leaving, so a fresh document at precisely the same URL
+    // cannot pass by inheriting an already-concealed training state.
+    await reveal.tap()
+    await check(0,24,25)
+    assert.equal((await currentVisit()).disclosure?.mode,'browse')
+    await page.goto('about:blank')
+    await page.goto(original.url)
+    await blind()
+    const fresh=await currentVisit()
+    assert.equal(fresh.url,original.url)
+    assert(fresh.entry)
+    assert.notEqual(fresh.entry,original.entry)
+    assert.equal(fresh.disclosure,null)
+    assert.equal(await page.locator('.conditional .seg [aria-pressed=true]').count(),0)
+    assert.equal(await modal.count(),0)
+    console.log('OK · plain Back restores exact revealed 5-minute replay without its dialog; true Hide and fresh same-URL document stay blind')
 
     await page.getByLabel('选择历史事件').selectOption('nov26')
     await button('7 天').tap()

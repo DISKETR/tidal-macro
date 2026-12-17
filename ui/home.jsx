@@ -37,6 +37,13 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       !start.get('assets') || (navigation ? navigation.type!=='navigate' : performance.navigation?.type!==0)) {
     landing=null
   }
+  function focusComparison(root) {
+    const plot=root?.querySelector('.compare')
+    if (!plot) return false
+    plot.focus({preventScroll:true})
+    plot.scrollIntoView({block:'start',behavior:'instant'})
+    return true
+  }
   function useChartLanding(ready,selection) {
     const root=React.useRef(null)
     React.useLayoutEffect(()=>{
@@ -53,11 +60,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       landing=null
       if (hash!==location.hash || history.state?.evidenceLink || window.scrollY || document.hidden ||
           document.activeElement!==document.body || !start.get('assets').split(',').some(id=>selection.assets.includes(id))) return
-      const plot=root.current?.querySelector('.compare')
-      if (plot) {
-        plot.focus({preventScroll:true})
-        plot.scrollIntoView({block:'start',behavior:'instant'})
-      }
+      focusComparison(root.current)
     },[ready])
     return root
   }
@@ -189,9 +192,17 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const {m,now,calendar,go,selection,loading}=props
     useReturnFocus(React,!loading,m,calendar)
     const root=useChartLanding(!loading,selection)
+    const jumpButton=React.useRef(null)
+    const [manualChart,setManualChart]=React.useState(false)
+    const visitChart=()=>{
+      if (focusComparison(root.current)) setManualChart(true)
+    }
     const backToBrief=()=>{
-      root.current.focus({preventScroll:true})
+      // A wide resize can hide the narrow trigger while reading the chart.
+      const trigger=manualChart && jumpButton.current?.getClientRects().length ? jumpButton.current : root.current
+      trigger?.focus({preventScroll:true})
       window.scrollTo({top:0,behavior:'instant'})
+      if (manualChart) setManualChart(false)
     }
     const keys=['nasdaq','vix','real','etf']
     // Use the same verified snapshot for the headline, link and assessment.
@@ -208,7 +219,12 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const rateChange=rate && change(m.real)
     return <div className={loading?'deskPending':'brief'} onFocus={e=>revealFocus(e.target)}
       ref={root} tabIndex={-1} role="region" aria-label="行情与今日研判">
-      {loading ? <HomeLoading/> : <small className="deskStamp">快照采集 · {asOf} 北京时间</small>}
+      {loading ? <HomeLoading/> : <div className="deskStampRow">
+        <small className="deskStamp">快照采集 · {asOf} 北京时间</small>
+        <button type="button" className="homeChartJump" ref={jumpButton} onClick={visitChart}>
+          跳到联动图 <span aria-hidden="true">↓</span>
+        </button>
+      </div>}
       <div className="marketStrip">
         <div className="spotGroup"><LiveSpot go={go}/></div>
         {!loading && <div className="facts" role="group" aria-label="日线观测与日终净额">
@@ -231,7 +247,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
             </section>
             <Event now={now} calendar={calendar} go={go}/>
           </div>
-          <Comparison {...props} backToBrief={backToBrief}/>
+          <Comparison {...props} backToBrief={backToBrief} briefReturnLabel={manualChart?'返回顶部 ↑':undefined}/>
         </div>
         <div className="briefSources">
           <Provenance m={m} now={now}/>

@@ -5,23 +5,41 @@
    forced colors, including its system-drawn rail and focus indicator. */
 @media (forced-colors:none) {
   .sectorCursor input[type=range] {
-    appearance:none; background:transparent; color:var(--action);
+    appearance:none; background:transparent; color:var(--emphasis);
   }
   .sectorCursor input[type=range]::-webkit-slider-runnable-track {
     height:4px; border-radius:2px; background:var(--control-edge);
   }
   .sectorCursor input[type=range]::-webkit-slider-thumb {
     appearance:none; box-sizing:border-box; width:16px; height:16px; margin-top:-6px;
-    border:2px solid var(--input); border-radius:50%; background:var(--action);
+    border:2px solid var(--input); border-radius:50%; background:var(--emphasis);
   }
   .sectorCursor input[type=range]::-moz-range-track {
     height:4px; border-radius:2px; background:var(--control-edge);
   }
   .sectorCursor input[type=range]::-moz-range-thumb {
     box-sizing:border-box; width:16px; height:16px;
-    border:2px solid var(--input); border-radius:50%; background:var(--action);
+    border:2px solid var(--input); border-radius:50%; background:var(--emphasis);
   }
+
 }
+
+/* Apply reference inks only to signed numbers, not to labels such as replay
+   evidence, learning feedback or source/cache states. The red needs the
+   market canvas even while the containing card is selected or hovered. */
+.app :is(.facts,.factor,.etfPanel,.assetReading,.sectorRows,.outcome .results,.candleReadout,.matchMedian,.matchMoves) .pos {
+  --teal:var(--market-up);
+}
+.app :is(.facts,.factor,.etfPanel,.assetReading,.sectorRows,.outcome .results,.candleReadout,.matchMedian,.matchMoves) .neg,
+.app .daily-report .rp-quotes .loss,
+.app .daily-report .rp-hero[data-btc-move=down] .rp-chart>div>span,
+.app .dashboard .move .num[data-market-direction=down] {
+  --red:var(--market-down); background-color:var(--market-down-surface);
+  border-radius:2px; box-decoration-break:clone;
+}
+.app .dashboard .move .num[data-market-direction=up] { color:var(--market-up) }
+.app .dashboard .move .num[data-market-direction=down] { color:var(--market-down) }
+.app .goldPair .pairMove i { background:var(--market-up) }
 
 /* The number of dots is a headcount, not a signed change or a forecast line. */
 .app .dots span i { background:var(--mt) }
@@ -42,13 +60,19 @@
 .app .daily-report .rp-entry h4 span[data-kind] { background:var(--surface); color:var(--accent) }
 .app .daily-report .rp-entry h4 span:is([data-kind="假设"],[data-kind="推断"]) { color:var(--attention) }
 .app .daily-report .rp-links a { color:var(--accent) }
-.app .daily-report .gain { color:var(--teal) }
-.app .daily-report .loss { color:var(--red) }
+.app .daily-report .rp-hero .rp-chart>div>span { color:var(--mt) }
+.app .daily-report .rp-hero[data-btc-move=up] .rp-chart>div>span,
+.app .daily-report .rp-quotes .gain { color:var(--market-up) }
+.app .daily-report .rp-hero[data-btc-move=down] .rp-chart>div>span,
+.app .daily-report .rp-quotes .loss { color:var(--red) }
 
 .app .learning {
   --lg:var(--accent); --lm:var(--mt); --lb:var(--line);
   --lc:var(--text); --lp:var(--panel);
 }
+/* The learning shell uses --lg for secondary actions as well as its old
+   ring. Override just the focus ink, not the accent or the ring geometry. */
+.app .learning :is(button,a,textarea,input,select):focus-visible { outline-color:var(--focus) }
 .learning :is(.lr-tabs small,.lr-progress,.lr-result) { background:var(--surface) }
 .learning :is(.lr-quiz,.lr-faq>div.lr-detail) { background:var(--input) }
 .learning .lr-quiz button { background:var(--surface); border-color:var(--line) }
@@ -60,16 +84,32 @@
 .learning .lr-quiz button.lr-ok { background:#18312b; border-color:#528674 }
 .learning .lr-quiz button.lr-no { background:#34272c; border-color:#aa6f7c }
 .learning button.lr-next { min-width:44px; min-height:44px }
+.app button.primary,.app button.primary:hover:not(:disabled),
 .learning button.lr-next,.learning button.lr-next:hover:not(:disabled) {
-  background:var(--action); color:var(--action-ink)
+  background:var(--action); color:var(--action-ink); filter:none
 }
+@media (hover:hover) {
+  .app button.primary:hover:not(:disabled),
+  .learning button.lr-next:hover:not(:disabled) { background:var(--action-hover) }
+}
+.app button.primary:disabled { background:var(--surface); color:var(--mt) }
 
 @media (prefers-contrast:more) {
   :root { --mt:#c5cbd5; --line:#898e99; --control-edge:#a0a5ae }
   .app a:not(.observation,.tileOpen) { text-decoration:underline; text-underline-offset:3px }
 }
 @media (forced-colors:active) {
-  :root { --focus:Highlight }
+  :root {
+    --focus:Highlight; --market-up:CanvasText; --market-down:CanvasText;
+    --market-down-surface:transparent;
+  }
+  /* Geometry and signed text still distinguish the marks without hue. */
+  .app .returnPlot i[data-market-direction],.app .goldPair .pairMove i,
+  .app .homePlotTip i.homeFlowMark { forced-color-adjust:none }
+  /* Only the ETF history adapter supplies this marker. Target its two
+     directions and neutral zero, not either color on other instruments. */
+  .app .historyChart[data-market-flow] [role="img"][_echarts_instance_] svg
+  :is(path,rect):is([fill="#2ebd85" i],[fill="#f6465d" i],[fill="#787e89" i]) { fill:CanvasText }
   .app .side nav button.active::before { border-inline-start-color:Highlight; forced-color-adjust:none }
   .app .dots span i { background:CanvasText; forced-color-adjust:none }
   .learning .lr-quiz button.lr-no { border-style:dashed }

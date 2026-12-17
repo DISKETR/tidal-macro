@@ -144,7 +144,7 @@ class HistoryStore:
         return dict(row) if row else None
 
     def review(self, s, day, reference, received, minute, price):
-        with self.store.tx():
+        with self.store.join_tx():
             wrote = self.db.execute(
                 """INSERT INTO history_trade_review VALUES(?,?,?,?,?,?)
                 ON CONFLICT DO UPDATE SET notice_at=excluded.notice_at,minute_at=excluded.minute_at,

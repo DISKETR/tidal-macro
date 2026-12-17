@@ -193,7 +193,7 @@ class Hub:
             if s in p.symbols:
                 p.emit({"type": "snapshot", "items": [item]})
 
-    def save(self, q, *, push_session=False):
+    def save(self, q, *, stream=False, push_session=False):
         s = q["symbol"]
         old = self.get(s)
         trade_ref = quote_ref(q)
@@ -204,23 +204,86 @@ class Hub:
             return old
         if revision and not trade_ref:
             return old
-        if self.session_quotes:
-            recorded = self.session_quotes.record(q, clock())
-            if recorded and push_session:
-                self.schedule_session_push(s)
+        observed = instant(q["eventTime"])
+        if trade_ref and (
+            (
+                quote_ref(old) == trade_ref
+                and instant(old["eventTime"]) == observed
+                and q["price"] != old["price"]
+                and "corrected" in (q.get("tradeUpdate"), old.get("tradeUpdate"))
+            )
+            or (
+                q.get("tradeUpdate") == "corrected"
+                and self.session_quotes
+                and self.session_quotes.conflicting_legacy_clock(q, trade_ref)
+            )
+        ):
+            # v3 did not retain the source sub-microsecond clock. Keep this
+            # identity withdrawn rather than asserting the equal clock is exact.
+            self.reject_trade(
+                s, Rejected(trade_ref, observed, "trade_corrected_pending")
+            )
+            return self.get(s)
+        undo_phase = self.session_quotes and self.session_quotes.record(
+            q, clock(), defer_flush=True
+        )
+        before = (self.quotes.get(s), self.dirty.get(s), self.checked.get(s))
+        prior_sync = self.last_sync
+        accepted = self._save_top(q, old, revision, stream=stream)
+        if (
+            blocked
+            or (self.session_quotes and len(self.session_quotes.pending) >= 180)
+            or (
+                accepted is q
+                and (time.monotonic() - self.last_flush >= 5 or len(self.dirty) > 256)
+            )
+        ):
+            try:
+                self.flush(recover=s if blocked else None)
+            except BaseException:
+                # A synchronous write failure must not let a previously queued
+                # projection acknowledge the partially staged event in memory.
+                for cache, prior in zip(
+                    (self.quotes, self.dirty, self.checked), before
+                ):
+                    if prior is None:
+                        cache.pop(s, None)
+                    else:
+                        cache[s] = prior
+                self.last_sync = prior_sync
+                if undo_phase:
+                    undo_phase()
+                raise
+        if len(self.quotes) > 512:
+            self.quotes.popitem(last=False)
         if self.history and trade_ref:
             self.history.remember_original(
                 trade_ref, instant(q["eventTime"]), q["price"]
             )
-        if old and old["eventTime"] > q["eventTime"]:
+        if undo_phase and push_session:
+            self.schedule_session_push(s)
+        return accepted
+
+    def _save_top(self, q, old, revision, *, stream):
+        s = q["symbol"]
+        if old and (
+            old["eventTime"] > q["eventTime"]
+            or (stream and old["eventTime"] == q["eventTime"])
+        ):
             return old
+        if old and old["eventTime"] == q["eventTime"]:
+            new_identity, previous_identity = quote_ref(q), quote_ref(old)
+            if (
+                new_identity or previous_identity
+            ) and new_identity != previous_identity:
+                # v3 only records microseconds. Different executions at an
+                # indistinguishable clock are not ordered by HTTP arrival.
+                return old
         if old and old.get("tradingDate") == q.get("tradingDate"):
             for k in ("previousClose", "baselineDate", "open", "high", "low", "volume"):
                 if q.get(k) is None:
                     q[k] = old.get(k)
         q = calc(q)
-        if blocked:
-            revision = self.integrity.recover(s)
         if revision:
             q.update(quoteRevision=revision, quoteIntegrity="verified")
             ttl, previous = self.checked.get(s, (0, None))
@@ -229,20 +292,36 @@ class Hub:
         self.quotes[s] = q
         self.quotes.move_to_end(s)
         self.dirty[s] = q
-        if len(self.quotes) > 512:
-            self.quotes.popitem(last=False)
         self.last_sync = q["receivedAt"]
-        if time.monotonic() - self.last_flush >= 5 or len(self.dirty) > 256:
-            self.flush()
         return q
 
-    def flush(self):
-        if self.dirty:
-            self.db.write_quotes(list(self.dirty.values()))
-            self.dirty.clear()
+    def _write_pending(self, *, hidden=None):
+        wanted = [
+            q
+            for s, q in self.dirty.items()
+            if s != hidden and not self.integrity.state(s)[1]
+        ]
+        if wanted:
+            self.db.write_quotes(wanted)
+        if self.session_quotes and self.session_quotes.pending:
+            self.session_quotes.write_pending()
+
+    def _finish_flush(self):
+        self.dirty.clear()
         if self.session_quotes:
-            self.session_quotes.flush()
+            self.session_quotes.pending.clear()
         self.last_flush = time.monotonic()
+
+    def flush(self, *, recover=None):
+        if self.dirty or (self.session_quotes and self.session_quotes.pending):
+            with self.db.tx():
+                if recover:
+                    revision = self.integrity.recover(recover)
+                    self.dirty[recover].update(
+                        quoteRevision=revision, quoteIntegrity="verified"
+                    )
+                self._write_pending()
+            self._finish_flush()
 
     def reject_trade(self, s, rejection, *, notice=False):
         if observation_fault(rejection.event_at, clock()):
@@ -268,7 +347,63 @@ class Hub:
         hide = same or possible or (not notice and not old)
         key = rejection.ref
         was_invalid = self.integrity.invalid(key)
-        rev = self.integrity.mark(s, key, rejection.reason, hide)
+        with self.db.tx():
+            rev = self.integrity.mark(s, key, rejection.reason, hide)
+            recorded = self._record_rejection(s, rejection, old, same, notice)
+            # Make the newer, now-invalid phase identity and history hold
+            # durable with the quote barrier before emitting either control.
+            self._write_pending(hidden=s if hide else None)
+        self._finish_flush()
+        if recorded:
+            day, integrity_at = recorded
+            history_event = {
+                "type": "history-invalidate",
+                "symbol": s,
+                "affectedTradingDate": day,
+                "historyIntegrityAt": iso(integrity_at),
+                "source": "alpaca",
+                "feed": "iex",
+                "sessionFilter": "regular",
+            }
+            for p in self.peers:
+                if s in p.symbols:
+                    p.emit(history_event)
+            ctrl = self.history.closed_observation(s, old or {}, integrity_at)
+            if ctrl.get("regularCloseUnavailableReason"):
+                for p in self.peers:
+                    if s in p.symbols:
+                        p.emit({"type": "snapshot", "items": [dict(symbol=s, **ctrl)]})
+        scoped = None
+        if self.session_quotes and not was_invalid and key:
+            pending = self.session_pushes.pop(s, None)
+            if pending:
+                pending.cancel()
+            scoped = self.session_control(s)
+        if rev is None or before:
+            if scoped:
+                for p in self.peers:
+                    if s in p.symbols:
+                        p.emit({"type": "snapshot", "items": [scoped]})
+            return False
+        self.dirty.pop(s, None)
+        self.quotes.pop(s, None)
+        self.checked.pop(s, None)
+        payload = self.integrity.packet(s)
+        if scoped:
+            # Send the new cancellation and the matching independent phase
+            # evidence together. Do not briefly restore an aborted reference.
+            payload.update(scoped)
+        for p in self.peers:
+            if s in p.symbols:
+                p.emit({"type": "snapshot", "items": [payload]})
+        if notice and s in self.desired():
+            self.refresh_needed.add(s)
+            if not self.refresh_task or self.refresh_task.done():
+                self.refresh_task = asyncio.create_task(self.refresh_integrity())
+        return True
+
+    def _record_rejection(self, s, rejection, old, same, notice):
+        key = rejection.ref
         if self.history and (key or not notice):
             day = key.day if key else str(rejection.event_at.astimezone(NY).date())
             prior = self.history.original_trade(key) if key else None
@@ -301,53 +436,8 @@ class Hub:
                 price,
             )
             if recorded:
-                history_event = {
-                    "type": "history-invalidate",
-                    "symbol": s,
-                    "affectedTradingDate": day,
-                    "historyIntegrityAt": iso(integrity_at),
-                    "source": "alpaca",
-                    "feed": "iex",
-                    "sessionFilter": "regular",
-                }
-                for p in self.peers:
-                    if s in p.symbols:
-                        p.emit(history_event)
-                ctrl = self.history.closed_observation(s, old or {}, integrity_at)
-                if ctrl.get("regularCloseUnavailableReason"):
-                    for p in self.peers:
-                        if s in p.symbols:
-                            p.emit(
-                                {"type": "snapshot", "items": [dict(symbol=s, **ctrl)]}
-                            )
-        scoped = None
-        if self.session_quotes and not was_invalid and key:
-            pending = self.session_pushes.pop(s, None)
-            if pending:
-                pending.cancel()
-            scoped = self.session_control(s)
-        if rev is None or before:
-            if scoped:
-                for p in self.peers:
-                    if s in p.symbols:
-                        p.emit({"type": "snapshot", "items": [scoped]})
-            return False
-        self.dirty.pop(s, None)
-        self.quotes.pop(s, None)
-        self.checked.pop(s, None)
-        payload = self.integrity.packet(s)
-        if scoped:
-            # Send the new cancellation and the matching independent phase
-            # evidence together. Do not briefly restore an aborted reference.
-            payload.update(scoped)
-        for p in self.peers:
-            if s in p.symbols:
-                p.emit({"type": "snapshot", "items": [payload]})
-        if notice and s in self.desired():
-            self.refresh_needed.add(s)
-            if not self.refresh_task or self.refresh_task.done():
-                self.refresh_task = asyncio.create_task(self.refresh_integrity())
-        return True
+                return day, integrity_at
+        return None
 
     def trade_notice(self, x):
         s = x.get("S")
@@ -537,7 +627,11 @@ class Hub:
         old = self.get(s)
         date = str(t.astimezone(NY).date())
         ts = iso(t)
-        if old and old["eventTime"] == ts:
+        if (
+            old
+            and old["eventTime"] == ts
+            and "corrected" not in (x.get("u"), old.get("tradeUpdate"))
+        ):
             return
         publish = not old or old["eventTime"] < ts
         current = old if old and old["tradingDate"] == date else {}
@@ -563,6 +657,7 @@ class Hub:
                 tradingDate=date,
                 delaySeconds=None,
             ),
+            stream=True,
             push_session=True,
         )
         if not publish or not q or q["eventTime"] != ts:

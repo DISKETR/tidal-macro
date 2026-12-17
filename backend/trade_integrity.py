@@ -104,7 +104,7 @@ class TradeIntegrity:
         )
 
     def mark(self, s, key, reason, hide):
-        with self.s.tx():
+        with self.s.join_tx():
             if key:
                 self.db.execute(
                     "INSERT OR IGNORE INTO invalid_iex_trades VALUES(?,?,?,?,?)",
@@ -123,7 +123,7 @@ class TradeIntegrity:
             return rev
 
     def recover(self, s):
-        with self.s.tx():
+        with self.s.join_tx():
             rev, reason = self.state(s)
             if reason:
                 rev += 1

@@ -160,6 +160,7 @@ export async function checkStudy(browser,base) {
   for(const width of [1440,390])await checkAllStudyPuzzles(browser,base,width)
   for(const width of [1440,390])await checkCourseReturns(browser,base,width)
   for(const width of [1440,390])await checkStudyVisitsReload(browser,base,width)
+  await checkEarlyStudyReturn(browser,base)
 }
 
 async function checkAllStudyPuzzles(browser,base,width) {
@@ -554,4 +555,155 @@ async function checkStudyVisitsReload(browser,base,width) {
     assert.deepEqual(errors,[])
     console.log(width+'px OK · real destination reload Back/Forward, direct reload/share stay blind, precise anchors and canceled/reentered origins')
   } finally {await context.close()}
+}
+
+export async function checkEarlyStudyReturn(browser,base,
+    modes=['tab','shift','idle','elsewhere','closed','checklist','generic']) {
+  const failures=[]
+  for(const width of [1440,390])for(const mode of modes) {
+    try {await exerciseEarlyStudyReturn(browser,base,width,mode)}
+    catch (error) {failures.push(new Error(width+'px / '+mode+': '+error.message,{cause:error}))}
+  }
+  assert.equal(failures.length,0,failures.map(error=>error.message).join('\n'))
+}
+
+async function exerciseEarlyStudyReturn(browser,base,width,mode) {
+  const phone=width===390
+  const context=await browser.newContext({viewport:{width,height:phone?844:936},isMobile:phone,hasTouch:phone})
+  const page=await context.newPage(),errors=[]
+  const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+  const version=/\/store\/version\.json(?:[?]|$)/
+  const phase=page.locator('header.top .status')
+  const learn=page.locator('.learning'),tab=name=>learn.getByRole('button',{name,exact:true})
+  const act=target=>phone?target.tap():target.click()
+  let held,release
+  page.setDefaultTimeout(12000)
+  page.on('pageerror',error=>errors.push(error.message))
+  try {
+    await context.addInitScript(()=>{
+      if(location.protocol==='http:'||location.protocol==='https:'){
+        window.studyEarlyDocument=crypto.randomUUID()
+        window.studyEarlyFocus=[]
+        document.addEventListener('focusin',event=>{
+          window.studyEarlyFocus.push(event.target.dataset?.return??event.target.id??'')
+        },true)
+      }
+    })
+    await page.route('https://**/*',route=>route.abort())
+    await page.route(version,async route=>{
+      if(held)await held
+      await route.continue()
+    })
+    await page.goto(base+'#home'+query)
+    await phase.locator('xpath=self::*[@data-state!="pending"]').waitFor()
+    if(phone)await act(page.getByRole('button',{name:'打开菜单'}))
+    await act(page.locator('nav:visible').getByRole('button',{name:'交易学习'}))
+    const origin=await visit(page)
+    const generic=mode==='generic',checklist=mode==='checklist',closed=mode==='closed'
+    const key=generic?'global-search':checklist?'study-checklist:2:1':closed?'study-puzzle-note:war':'study-puzzle-note:crowded'
+    const target=generic?page.locator('#global-search'):learn.locator('[data-return="'+key+'"]')
+    if(generic) {
+      await act(target)
+      const dialog=page.getByRole('dialog',{name:'站内搜索'})
+      await dialog.getByRole('textbox').fill('MU')
+      await act(dialog.locator('[data-search-target="asset/mu"]'))
+      await page.waitForURL(base+'#asset/mu'+query)
+      await page.getByRole('heading',{level:2,name:/MU/}).waitFor()
+    }else if(checklist){
+      await act(tab('观察清单'))
+      await act(target)
+      await page.waitForURL(base+'#atlas/jobs'+query)
+      await page.locator('.atlas').getByRole('heading',{name:atlas.find(item=>item.id==='jobs').name,exact:true}).first().waitFor()
+    }else{
+      await act(tab('反常行情'))
+      if(!closed)await act(learn.locator('.lr-faq').nth(7).locator('button[aria-expanded]'))
+      await act(target)
+      await page.waitForURL(base+'#learn/notes'+query)
+      await learn.getByRole('textbox',{name:'研究笔记正文'}).waitFor()
+    }
+    const snapshot=()=>page.evaluate(key=>{
+      const head=document.querySelector('header.top .status')
+      const active=document.activeElement
+      const node=key==='global-search'?document.getElementById(key)
+        : [...document.querySelectorAll('.learning [data-return]')].find(el=>el.dataset.return===key)
+      const task=active?.closest('.lr-faq')
+      const check=active?.closest('.lr-step')
+      const bounds=node?.getBoundingClientRect()
+      const top=document.querySelector('header.top')?.getBoundingClientRect().bottom??0
+      const correct=!!bounds && bounds.top>=top-2 && bounds.bottom<=innerHeight+2 &&
+        node.contains(document.elementFromPoint(bounds.left+bounds.width/2,bounds.top+bounds.height/2))
+      return {
+        doc:window.studyEarlyDocument,phase:head?.dataset.state,entry:history.state?.tidalEntry,
+        pending:history.state?.tidalStudyPending?.token??null,proof:history.state?.tidalFrom?.study?.token??null,
+        active:active?.dataset.return||active?.id||active?.tagName,label:active?.getAttribute('aria-label')||active?.innerText?.trim().slice(0,68),
+        tag:active?.tagName,task:task?[...document.querySelectorAll('.lr-faq')].indexOf(task):null,
+        check:check?[...document.querySelectorAll('.lr-step')].indexOf(check):null,toggle:active?.hasAttribute('aria-expanded')??false,
+        dialog:!!active?.closest('dialog[open]'),target:!!node,visible:correct,y:scrollY,pulses:window.studyEarlyFocus.slice(-15)
+      }
+    },key)
+    const beforeReload=await snapshot()
+    held=new Promise(resolve=>{release=resolve})
+    const requested=page.waitForRequest(request=>version.test(request.url()),{timeout:12000})
+    const response=await page.reload({waitUntil:'domcontentloaded'})
+    assert(response?.ok())
+    await requested
+    await page.waitForLoadState('load')
+    const destination=await snapshot()
+    assert(destination.doc && destination.doc!==beforeReload.doc)
+    assert.equal(destination.phase,'pending')
+    await page.goBack({waitUntil:'domcontentloaded'})
+    await page.waitForURL(origin.url)
+    assert.deepEqual(await visit(page),origin)
+    await target.waitFor({state:'visible'})
+    const beforeKey=await snapshot()
+    assert.equal(beforeKey.doc,destination.doc)
+    assert.equal(beforeKey.phase,'pending')
+    assert(beforeKey.target)
+    if(!generic)assert(beforeKey.pending && beforeKey.pending===destination.proof)
+
+    // Capture a real native Tab/Shift+Tab without focusing the expected
+    // target from this test or waiting for anything beyond its DOM commit.
+    if(mode==='tab'||mode==='closed'||checklist)await page.keyboard.press('Tab')
+    if(mode==='shift')await page.keyboard.press('Shift+Tab')
+    if(mode==='elsewhere'){
+      await act(page.locator('#global-search'))
+      await page.getByRole('dialog',{name:'站内搜索'}).getByRole('textbox').waitFor()
+    }
+    const afterKey=await snapshot()
+    assert.equal(afterKey.phase,'pending')
+    console.log('T29_EARLY_FOCUS',JSON.stringify({width,mode,beforeKey,afterKey}))
+    if(generic)assert.notEqual(beforeKey.active,'global-search','generic anchor must still wait for sync')
+    else{
+      assert.equal(beforeKey.active,key,'keyboard origin not acquired before pending data completed')
+      assert(beforeKey.visible,'exact pending focus is clipped or covered')
+    }
+    if(mode==='tab')assert.equal(afterKey.active,'study-puzzle-metric:crowded')
+    if(mode==='shift')assert(afterKey.toggle&&afterKey.task===7)
+    if(closed){
+      assert(afterKey.toggle&&afterKey.task===6,'normal Tab after a closed sixth question enters the seventh')
+      assert.equal(await learn.locator('.lr-explanation').count(),0)
+    }
+    if(checklist)assert.equal(afterKey.check,10,'native Tab lands on the next checklist row')
+    if(mode==='elsewhere')assert(afterKey.dialog&&afterKey.tag==='INPUT')
+
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+    const beforeSync=await snapshot()
+    held=null
+    release()
+    await phase.locator('xpath=self::*[@data-state!="pending"]').waitFor()
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+    const synced=await snapshot()
+    assert.notEqual(synced.phase,'pending')
+    assert.equal(synced.entry,origin.entry)
+    if(generic)assert.equal(synced.active,'global-search')
+    else{
+      assert.deepEqual(synced.pulses,beforeSync.pulses,'a late update refocused the original control')
+      assert.equal(synced.active,beforeSync.active)
+      assert.equal(synced.task,beforeSync.task)
+      assert.equal(synced.check,beforeSync.check)
+      assert(Math.abs(synced.y-beforeSync.y)<=2,'a late update moved the layout away from the reader')
+    }
+    assert.deepEqual(errors,[])
+    console.log('T29_EARLY_FOCUS_OK',width,mode,synced.phase)
+  } finally {held=null;release?.();await context.close()}
 }

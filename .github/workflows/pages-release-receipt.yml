@@ -75,6 +75,19 @@ jobs:
               return datetime.fromisoformat(value)
 
 
+          def report_issue_clock(value):
+              """Only report history permits an explicit numeric UTC offset."""
+              ensure(isinstance(value, str) and re.fullmatch(
+                  r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
+                  r'(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])', value),
+                  'Invalid original report issue clock')
+              try:
+                  created = datetime.fromisoformat(value).astimezone(timezone.utc)
+                  return created, (created + timedelta(hours=8)).date().isoformat()
+              except (ValueError, OverflowError):
+                  raise ValueError('Invalid original report issue clock') from None
+
+
           def now_utc():
               return datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
@@ -157,8 +170,7 @@ jobs:
               days = set()
               for item in document['reports']:
                   ensure(isinstance(item, dict), 'Invalid original legacy daily head')
-                  created = instant(item.get('created'))
-                  day = (created + timedelta(hours=8)).date().isoformat()
+                  created, day = report_issue_clock(item.get('created'))
                   ensure(item.get('day') == day and day not in days and created <= built
                          and isinstance(item.get('sections'), list) and len(item['sections']) == 7,
                          'Original report date, sections or daily head does not match')
@@ -492,14 +504,14 @@ jobs:
               return made, expiry
 
 
-          def lookup_name(run, build_attempt, head_sha, aggregate, report_hash):
+          def lookup_name(run, build_attempt, head_sha, aggregate, report_hash, version_hash):
               """Projection for a future public metadata *content-witness* lookup."""
               ensure(all(api_number(n) for n in (run, build_attempt)) and build_attempt <= MAX_ATTEMPTS
-                     and hex_id(head_sha, 40) and hex_id(aggregate) and hex_id(report_hash),
+                     and hex_id(head_sha, 40) and hex_id(aggregate) and hex_id(report_hash) and hex_id(version_hash),
                      'Missing exact original build/byte identity for lookup')
-              fields = ('tidal-pages-edge-locator-v1', str(REPO_ID), str(WORKFLOW_ID), SITE,
-                        str(run), str(build_attempt), head_sha, aggregate, report_hash)
-              return 'tidal-pages-edge-v1-' + sha(('\n'.join(fields)+'\n').encode('ascii'))
+              fields = ('tidal-pages-edge-locator-v2', str(REPO_ID), str(WORKFLOW_ID), SITE,
+                        str(run), str(build_attempt), head_sha, aggregate, report_hash, version_hash)
+              return 'tidal-pages-edge-v2-' + sha(('\n'.join(fields)+'\n').encode('ascii'))
 
 
           def inspect_original(raw_zip, artifact):
@@ -568,7 +580,7 @@ jobs:
               except (ValueError, OSError):
                   return detail
               detail.update(schema='tidal-pages-edge-witness-v1',state='edge-matched',
-                            name=lookup_name(run,build_attempt,source_sha,meta['hash'],rh),
+                            name=lookup_name(run,build_attempt,source_sha,meta['hash'],rh,detail['payload']['versionSha256']),
                             observed={'start':begun,'end':ended,'scope':'fixed-origin-version-report-version'})
               return detail
 

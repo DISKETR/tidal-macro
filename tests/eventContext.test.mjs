@@ -220,7 +220,11 @@ function bundled(now,hookValues=[],{globals={},hooks={},pages={}}={}) {
   const source=shell.split('/* TIDAL_UI_START */')[1]?.split('/* TIDAL_UI_END */')[0]
   assert(source)
   class Clock extends Date { static now(){return now} }
-  const ui=vm.runInNewContext(source+';TidalUI',{Date:Clock,URL,URLSearchParams,TextEncoder,...globals})
+  // createLiveSpot reads location.protocol when createViews initializes.
+  const ui=vm.runInNewContext(source+';TidalUI',{Date:Clock,URL,URLSearchParams,TextEncoder,
+    location:new URL('https://example.org/tidal-macro/'),
+    ...globals,
+    fetch(){throw new Error('The isolated view test must not fetch.')}})
   const React={Fragment:'Fragment',createElement:(tag,props,...children)=>make(tag,{...props,children}),
     useState:init=>[hookValues.length?hookValues.shift():typeof init==='function'?init():init,()=>{}],
     useRef:current=>({current}),useEffect(){},...hooks}
@@ -241,10 +245,8 @@ test('E02: shipped story adapter keeps the release, survey and later IMF evidenc
     ot(){return {}},Qg(){return {}},i0:bj,nt:'Scenario',xR:{}
   })
   const build=(story,shownAt)=>{
-    // Expand the published StorySource and its nested link component, not
-    // only the SR shell. Do not synthesize an anchor from the test input.
+    // Run the shipped StorySource and its nested actual component.
     const expand=node=>tree(node).flatMap(item=>{
-      // React passes only props, never this harness's element tag.
       const {tag,...props}=item
       return typeof tag==='function' ? [item,...expand(tag(props))] : [item]
     })

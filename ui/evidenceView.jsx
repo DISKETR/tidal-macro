@@ -16,16 +16,25 @@ export function openAtTop(event) {
 
 // Pin the source edition before following a citation. Store the instance, not
 // just its metric: the same VIX may occur in several sections of one issue.
-export function rememberLink(event,origin) {
+export function rememberLink(event,origin,{preserveScroll=false}={}) {
   if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   const link=event.currentTarget
   const saved=saveVisit({tidalSpot:null,evidenceLink:link.id,evidenceTop:link.getBoundingClientRect().top},origin)
-  window.scrollTo(0,0)
-  if (!origin || !saved) return
+  if (!origin) {
+    // Router-driven buttons reset the destination, not the source position
+    // that the browser should restore on Back.
+    if (!preserveScroll) window.scrollTo(0,0)
+    return
+  }
+  if (!saved) return
   event.preventDefault()
-  const entry=visitIdentity()
-  location.hash=link.hash
+  const entry=visitIdentity(), start=location.hash, target=link.hash
+  if (!target || start===target) return
+  try {location.hash=target} catch {return}
+  // A native fragment can be active before it has an entry stamp.
+  if (location.hash!==target || visitIdentity()===entry) return
   saveVisit({tidalFrom:{page:'report',origin,entry}})
+  window.scrollTo(0,0)
 }
 
 // A withdrawn pin can still identify a reading location, never evidence.
@@ -132,15 +141,27 @@ export function createEvidence({React,OriginalAsset}) {
     const {m,focus:key,now,query,selection}=props
     const params=new URLSearchParams(query)
     const item=Object.hasOwn(m,key) && m[key]
-    if (!hasPin(query) && isKnownMarketSeries(key,m)) {
-      if (!Array.isArray(item?.points) || !item.points.length) return <section className="panel">
-        <h2>{marketSeriesName(key) || item?.name || key} · 快照暂缺</h2>
-        <p>{item ? '本批未收录此标的的有效观测' : '本批未收录此标的'}，暂无可核对的读数或变化。</p>
-        <button className="textlink" onClick={props.syncMarket}>重新同步行情</button>
-      </section>
-      const record=observation(key,item,now)
-      return <OriginalAsset {...props} historyPoints={record.points}
-        reading={<Reading record={record} item={item}/>}/>
+    const pinned=hasPin(query), registered=marketSeriesName(key)
+    const recognized=!pinned && isKnownMarketSeries(key,m)
+    // A newly published custom series qualifies only after this exact
+    // unpinned visit rendered trusted identity metadata, never from the URL.
+    const entry=pinned || registered ? null : visitIdentity()
+    const prior=React.useRef(null)
+    React.useLayoutEffect(()=>{
+      if (entry && recognized) prior.current={entry,key,label:item.name}
+      else if (prior.current?.entry!==entry || prior.current?.key!==key) prior.current=null
+    },[entry,key,recognized,item?.name])
+    const sameDynamic=entry && prior.current?.entry===entry && prior.current?.key===key
+    if (recognized || sameDynamic) {
+      const unavailable=!recognized || !Array.isArray(item?.points) || !item.points.length
+      const record=unavailable ? null : observation(key,item,now)
+      const missing=unavailable ? {label:registered || (recognized && item?.name) || prior.current?.label || key,
+        reason:(item ? '本批未收录此标的的有效观测' : '本批未收录此标的')+'，暂无可核对的读数或变化。'} : null
+      // Keep the original detail and its local reader mounted through a
+      // data gap. The inactive branch must not substitute e.btc or offer
+      // data-dependent links, values, units, or export for an absent row.
+      return <OriginalAsset {...props} key={key} missing={missing} historyPoints={record?.points ?? []}
+        reading={record && <Reading record={record} item={item}/>}/>
     }
     const back=evidenceHref('home','',selection)
     const record=snapshotRecord(key,item,now)

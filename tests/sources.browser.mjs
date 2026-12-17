@@ -1,12 +1,92 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
-import {marketSource,fedOfficial,fedMirror,oiDocs} from '../lib/sourceRecords.js'
+import {marketSource,fedOfficial,fedMirror,oiDocs,sourceIsoUTC} from '../lib/sourceRecords.js'
 import {reviewStory} from '../lib/news.js'
 import {reportLinks} from '../ui/evidence.js'
 import seed from '../public/store/report.json' with {type:'json'}
 
 const keys=['mvrv','addresses','btcSupply','exchange','issuance','transactions','fees','inflow','outflow','netflow']
 const selection='days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+
+const flowNames={inflow:'流入',outflow:'流出'}
+async function assertFlowCard(card,market,{cached=null,invalid=false}={}) {
+  const {netflow,inflow,outflow}=market.series, [day,value]=netflow.points.at(-1)
+  const source=await card.innerText()
+  assert(source.includes('UTC 观测日 '+day))
+  assert(source.includes('快照原值 '+value+' BTC'))
+  assert.equal(await card.locator('time[data-flow-clock="netflow"]').getAttribute('datetime'),sourceIsoUTC(netflow.retrievedAt))
+  const reused=Object.keys({inflow,outflow}).filter(key=>market.series[key]?.cached===true)
+  if (cached) assert.deepEqual(reused,[cached])
+  assert.equal(source.includes('使用缓存输入计算'),reused.length>0 && !invalid)
+  if (invalid) {
+    assert.match(source,/未通过核验，未重算/)
+    assert.doesNotMatch(source,/按已公布小数重算/)
+    assert.equal(await card.locator('[data-flow-leg]').count(),0)
+    return
+  }
+  for (const [key,leg] of Object.entries({inflow,outflow})) {
+    const row=card.locator('[data-flow-leg="'+key+'"]'), text=await row.innerText()
+    assert(text.includes(flowNames[key]+'采集标记'))
+    assert.equal(await row.locator('time').getAttribute('datetime'),sourceIsoUTC(leg.retrievedAt))
+    assert.equal(text.includes('沿用缓存'),reused.includes(key))
+  }
+  assert.match(source,/按已公布小数重算/)
+}
+
+// This interaction uses the suite's existing ephemeral local site only.
+// Keep original observations, match every delivered byte to the fixture
+// marker, and do not rely on a weak marker if the tested UI requires SHA.
+async function checkFlowControls(page,base,market,click,goto,fits) {
+  assert(['127.0.0.1','localhost','[::1]'].includes(new URL(base).hostname))
+  const url=key=>new URL('store/'+key+'.json',base).href
+  const names=['market','news','calendar','report','version']
+  const original={}
+  for(const key of names) {
+    const response=await page.request.get(url(key))
+    assert(response.ok(),key)
+    original[key]=await response.body()
+  }
+  assert.deepEqual(JSON.parse(original.market),market)
+  const baseMarker=JSON.parse(original.version)
+  const servedAt=new Date(baseMarker.built).toUTCString()
+  assert.notEqual(servedAt,'Invalid Date')
+  const sha=async bytes=>Buffer.from(await crypto.subtle.digest('SHA-256',bytes)).toString('hex')
+  let body,marker
+  const send=(route,bytes)=>route.fulfill({contentType:'application/json; charset=utf-8',headers:{Date:servedAt},body:bytes})
+  const readMarket=route=>send(route,body),readMarker=route=>send(route,marker)
+  await page.route(url('market'),readMarket)
+  await page.route(url('version'),readMarker)
+  try {
+    for(const cached of ['inflow','outflow','unverified']) {
+      const fixture=structuredClone(market)
+      for(const [key,amount] of [['inflow',1375],['outflow',2375]]) {
+        const leg=fixture.series[key]
+        leg.cached=cached===key
+        leg.retrievedAt=new Date(Date.parse(leg.retrievedAt)-amount).toISOString()
+      }
+      if(cached==='unverified') fixture.series.outflow.retrievedAt='2026-12-12T17:23:16'
+      body=Buffer.from(JSON.stringify(fixture))
+      marker=JSON.stringify({...baseMarker,
+        hash:await sha(Buffer.concat([body,original.news,original.calendar,original.report])),
+        marketAt:fixture.asOf,
+        files:{market:await sha(body),news:await sha(original.news),calendar:await sha(original.calendar)},
+        reportHash:await sha(original.report)})
+      await goto('btc')
+      await page.reload()
+      const evidence=page.locator('.statGrid').getByRole('button',{name:new RegExp('^'+fixture.series.netflow.name)})
+      await click(evidence)
+      await page.waitForURL(new RegExp('#asset/netflow(?:[?]|$)'))
+      const card=page.locator('[data-source-key="netflow"]')
+      await card.getByText(cached==='unverified'?'同日净额待核验':'使用缓存输入计算',{exact:false}).waitFor()
+      await click(card.locator('summary'))
+      await assertFlowCard(card,fixture,{cached:cached==='unverified'?null:cached,invalid:cached==='unverified'})
+      await fits()
+    }
+  } finally {
+    await page.unroute(url('market'),readMarket)
+    await page.unroute(url('version'),readMarker)
+  }
+}
 
 export async function checkSources(browser,base,{market,report,news,clock}) {
   for(const width of [1440,390]) {
@@ -57,7 +137,10 @@ export async function checkSources(browser,base,{market,report,news,clock}) {
         await click(card.locator('summary'))
         assert.match(await card.innerText(),/采集标记|计算标记/)
         assert.match(await card.innerText(),/可能需登录/)
-        if (key==='netflow') assert.match(await card.innerText(),/同日原值|当前快照的同日输入、采集时点或净额比对未通过核验/)
+        if (key==='netflow') {
+          assert.match(await card.innerText(),/同日原值|当前快照的同日输入、采集时点或净额比对未通过核验/)
+          await assertFlowCard(card,market)
+        }
         await click(card.locator('summary'))
       }
       await fits()
@@ -67,8 +150,15 @@ export async function checkSources(browser,base,{market,report,news,clock}) {
       assert.match(await page.locator('[data-source-key="btcSupply"]').innerText(),/SplyCur.*BTC/s)
       await fits()
 
+      await checkFlowControls(page,base,market,click,goto,fits)
+      // Drop the controlled packet before resuming the original source and
+      // report assertions, including all historical provenance checks.
+      await page.reload()
       await nav('美联储政策')
       const watch=market.fedwatch
+      const watchHeading=page.getByRole('heading',{name:'FedWatch 市场定价',exact:true})
+      await watchHeading.waitFor()
+      assert.equal(await page.getByRole('heading',{name:'下一次利率路径',exact:true}).count(),0)
       const chart=page.locator('.watchEvidence')
       await chart.getByRole('link',{name:/CME FedWatch · 官方当前窗口/}).waitFor()
       assert.equal(await chart.getByRole('link',{name:/官方当前窗口/}).getAttribute('href'),fedOfficial)
@@ -94,6 +184,26 @@ export async function checkSources(browser,base,{market,report,news,clock}) {
         try {await detail.getByRole('heading',{name:/522 Connection timed out/}).waitFor()}
         finally {await detail.close()}
         assert.equal(await chart.innerText(),before)
+        const stored=watch.meetings[0]
+        assert.equal(stored.meeting,'2027-01-27','real cold and frozen #139 fixtures carry the same first meeting')
+        for(const [time,phase] of [['2027-01-28T01:00:00Z','today'],['2027-01-28T05:00:00Z','historical']]) {
+          await page.clock.setFixedTime(new Date(time))
+          await page.reload()
+          await watchHeading.waitFor()
+          await options.selectOption(stored.meeting)
+          await chart.locator('[data-watch-horizon="'+phase+'"]').waitFor()
+          await click(chart.locator('summary'))
+          const report=await chart.innerText()
+          for(const token of [watch.date,stored.meeting,stored.cut+'%',stored.hold+'%',stored.hike+'%'])
+            assert(report.includes(token),token)
+          assert.match(report,phase==='today'?/美国东部今日会期/:/已过会期 · 历史预期/)
+          assert.doesNotMatch(report,/下一次|实时预期/)
+          assert.equal(await options.inputValue(),stored.meeting)
+          assert.equal(await chart.getByRole('link',{name:/官方当前窗口/}).getAttribute('href'),fedOfficial)
+          await fits()
+        }
+        await page.clock.setFixedTime(new Date(clock))
+        await page.reload()
       }
       await fits()
 
@@ -126,17 +236,42 @@ export async function checkSources(browser,base,{market,report,news,clock}) {
       await click(oi.locator('summary'))
       assert.equal(await oi.getByRole('link',{name:/OKX · BTC 合约未平仓额口径/}).getAttribute('href'),oiDocs)
       assert.match(await oi.innerText(),/交割合约与永续合约合计，不含期权或现货/)
-      const text=await oi.innerText()
-      const proof=report.sections[3].rows.flatMap(x=>x.links).find(x=>x.proof?.kind==='oi')?.proof
-      if (proof) for(const point of proof.points) assert(text.includes(point[0]+' UTC：'+point[1]))
-      if (proof) assert.match(text,/本期固化证据/)
-      const downloading=page.waitForEvent('download')
-      await click(page.getByRole('button',{name:'导出 Markdown'}))
-      const file=await downloading
-      const contents=new TextDecoder('utf-8',{fatal:true}).decode(await readFile(await file.path()))
-      assert((contents.includes(oiDocs) && contents.includes(fedOfficial) && contents.includes(report.asOf)))
-      assert(contents.includes(reportLinks(report).issue.hash))
-      if(proof) for(const point of proof.points) assert(contents.includes(String(point[1])))
+      assert.match(await oi.innerText(),/行情批次（UTC）/)
+      const doDownload=async ()=>{
+        const downloading=page.waitForEvent('download')
+        const action=page.getByRole('button',{name:'导出 Markdown'})
+        assert.equal(await action.getAttribute('aria-describedby'),'report-reading-edition')
+        await click(action)
+        const file=await downloading
+        assert.match(file.suggestedFilename(),/市场日报-\\d{4}-\\d{2}-\\d{2}\\.md$/)
+        return new TextDecoder('utf-8',{fatal:true}).decode(await readFile(await file.path()))
+      }
+      const contents=await doDownload()
+      for(const token of [oiDocs,fedOfficial,fedMirror,sourceIsoUTC(report.asOf),reportLinks(report).issue.hash,
+        '阅读版，可能含展示勘误','仅标识原始存档，不校验本导出文件']) assert(contents.includes(token),token)
+      await fits()
+
+      // The ordinary date index itself does not authenticate independently
+      // embedded proof. Use production-shaped local bytes with a visible
+      // sentinel so we can prove neither the view nor the actual Blob trusts it.
+      const untrusted=structuredClone(report)
+      const link=untrusted.sections[3].rows.flatMap(x=>x.links).find(x=>x.url===oiDocs || x.name==='OKX')
+      assert(link)
+      link.proof={kind:'oi',asOf:report.asOf,retrievedAt:report.asOf,cached:false,
+        points:[['2026-12-11',111],['2026-12-12',987654321.25]]}
+      const inject=r=>r.fulfill({json:{reports:[untrusted,seed.reports[0]]}})
+      await page.route('**/store/report.json',inject)
+      try {
+        await goto('report/'+untrusted.day)
+        await page.reload()
+        await click(oi.locator('summary'))
+        assert.match(await oi.innerText(),/来源凭据未通过核验/)
+        assert.doesNotMatch(await oi.innerText(),/987654321\\.25|本期固化证据/)
+        const reading=await doDownload()
+        assert(reading.includes(reportLinks(untrusted).issue.hash))
+        assert.match(reading,/来源凭据未通过核验/)
+        assert.doesNotMatch(reading,/987654321\\.25|本期固化证据/)
+      } finally {await page.unroute('**/store/report.json',inject)}
       await fits()
 
       const old=seed.reports[0]

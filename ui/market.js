@@ -1,3 +1,5 @@
+import {comparisonDeclaredUnit,comparisonIssues} from './compareReadiness.js'
+
 export const stocks={mu:'MU',sndk:'SNDK',soxx:'SOXX',qqq:'QQQ',nvda:'NVDA',tech:'XLK',mstr:'MSTR',ibit:'IBIT'}
 
 // Stable identities published by feeds/market.py (sources, outputs and
@@ -37,6 +39,44 @@ const publishedNames=Object.freeze({
 export function marketSeriesName(id) {
   if (Object.hasOwn(stocks,id)) return stocks[id]
   return Object.hasOwn(publishedNames,id) ? publishedNames[id] : ''
+}
+
+const fedLiquidityIds=['liquidity','walcl','rrp','tga','m2','globalm2']
+
+// Keep the original observations and order. A malformed window must not
+// become a chart with invented dates or numbers.
+function fedWindow(item,periods) {
+  const points=Array.isArray(item?.points) ? item.points.slice(-periods) : []
+  return points.every(row=>{
+    if (!Array.isArray(row) || typeof row[0]!=='string' ||
+        !/^\d{4}-\d\d-\d\d$/.test(row[0]) || !Number.isFinite(row[1])) return false
+    const day=Date.parse(row[0])
+    return Number.isFinite(day) && new Date(day).toISOString().slice(0,10)===row[0]
+  }) ? points : []
+}
+
+export function fedRatePoints(item,periods) {
+  if (item?.unit!=='%' || comparisonIssues({rate:item},['rate']).metadata.length) return []
+  return fedWindow(item,periods)
+}
+
+export function fedLiquidityState(market,saved) {
+  const explicit=fedLiquidityIds.includes(saved)
+  const id=explicit ? saved : 'liquidity'
+  const options=fedLiquidityIds.map(key=>{
+    const item=Object.hasOwn(market,key) ? market[key] : undefined
+    const name=typeof item?.name==='string' && item.name.trim() ? item.name : marketSeriesName(key)
+    const points=fedWindow(item,90)
+    const status=!points.length ? 'missing' : comparisonIssues({[key]:item},[key]).metadata.length ? 'metadata' : 'ready'
+    return {id:key,item,name,points,status}
+  })
+  const active=options.find(row=>row.id===id)
+  const unit=comparisonDeclaredUnit(active.item)
+  const notice=active.status==='ready' ? '' :
+    active.name+' · '+(active.status==='metadata' ? '口径待核实。' : (explicit ? '本批缺测。' : '默认指标本批缺测。'))+
+    (unit ? '快照标注单位：'+unit+'。' : '')+
+    (explicit ? '已保留原选择，可改选其他指标。' : '可改选其他指标；不会自动替换。')
+  return {...active,options,notice}
 }
 
 export function isKnownMarketSeries(id,series,observed) {

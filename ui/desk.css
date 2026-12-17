@@ -1,83 +1,93 @@
-/* Shared dark workspace. Keep price movement distinct from interaction
-   states and from the amber notices used for delayed or missing data. */
+/* Dark research workspace. Separate chrome, actions and data semantics. */
 :root {
-  --bg:#0a0d12;
-  --panel:#11161e;
-  --line:#28303c;
-  --text:#eef2f8;
+  --bg:#181a20;
+  --panel:#202329;
+  --surface:#272b33;
+  --selected:#30353e;
+  --input:#191c22;
+  --line:#383d47;
+  --control-edge:#787e89;
+  --text:#edf0f4;
+  --mt:#aab2bf;
+  --accent:#d7dce5; /* Secondary actions and evidence links are neutral. */
+  --action:#f6cf55;
+  --action-ink:#202329;
+  --focus:var(--action);
+  --scrim:#0c0e14d9;
   --teal:#46dbad;
   --red:#ff8292;
-  --accent:#9ccaff;
-  --selected:#1b324b;
-  --surface:#171e28;
   --attention:#f4c781;
   --corner:10px;
   --sp:16px;
   --number-font:"Inter","SF Pro Text","Segoe UI",Arial,var(--ui-font);
 }
 body { font-variant-numeric:tabular-nums }
-body :is(button,a,summary):focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+body :is(button,a,summary,input,select,textarea):focus-visible { outline:2px solid var(--focus); outline-offset:2px }
 body :is(button,summary) { touch-action:manipulation }
 body :is(button,input,select,textarea):disabled { cursor:default }
 @media (prefers-reduced-motion:reduce) {
   body :is(button,a,input,select,textarea) { transition:none }
 }
-.app .side { background:#0e1219; border-color:var(--line); overscroll-behavior:contain }
+.app .side { background:var(--panel); border-color:var(--line); overscroll-behavior:contain }
 .app .side nav { padding:4px 12px 16px }
 .app .side nav small {
   display:flex; align-items:center; gap:12px; font-size:12px; letter-spacing:.04em;
-  font-weight:500; margin:18px 10px 6px; color:#97a7bc
+  font-weight:500; margin:18px 10px 6px; color:var(--mt)
 }
 .app .side nav small::after { content:""; height:1px; background:var(--line); flex:1 }
-.app .side nav button { margin:0; font-size:14px; color:#c2cbd9; gap:12px; padding:9px 11px }
+.app .side nav button { margin:0; font-size:14px; color:var(--accent); gap:12px; padding:9px 11px }
 .app .side nav button svg { width:18px; height:18px }
 .app .side nav button:hover { background:var(--surface); color:var(--text) }
-.app .side nav button.active { background:var(--selected); color:#c6e1ff }
-.app .side nav button.active svg { color:var(--accent) }
-.app .sideFoot { color:#9faec2; padding:16px 22px }
+.app .side nav button.active { position:relative; background:var(--selected); color:var(--text) }
+.app .side nav button.active::before {
+  content:""; position:absolute; inset-block:9px; inset-inline-start:0;
+  border-inline-start:3px solid var(--action); pointer-events:none
+}
+.app .sideFoot { color:var(--mt); padding:16px 22px }
 .app .sideFoot small { font-size:15px; font-family:var(--number-font); letter-spacing:.06em }
-.menuDrawer { background:#0e1219; color:var(--text); border:0; padding:0; margin:0; height:100dvh; max-height:none;
+.menuDrawer { background:var(--panel); color:var(--text); border:0; padding:0; margin:0; height:100dvh; max-height:none;
   width:min(260px,84vw); max-width:none; overscroll-behavior:contain }
-.menuDrawer::backdrop { background:#03060bd6 }
+.menuDrawer::backdrop { background:var(--scrim) }
 .menuDrawer .side.on { position:static; width:100%; height:auto; min-height:100%; padding-bottom:env(safe-area-inset-bottom) }
 .drawerHead { display:flex; align-items:center; justify-content:space-between; padding:8px 12px 0 22px }
 .drawerHead .icon { width:44px; height:44px; color:var(--text) }
-.app .top { height:60px; padding-inline:clamp(16px,1.7vw,28px); background:#0a0d12f5; border-color:var(--line) }
+.app .top { height:60px; padding-inline:clamp(16px,1.7vw,28px); background:var(--bg); border-color:var(--line) }
 .app .top h1 { font-weight:620; letter-spacing:0 }
 .app .top .searchBtn { background:var(--panel); border-color:var(--line); font-size:13px }
-.app .top .searchBtn kbd { color:#b3bfd2; border-color:#394351; font-size:11px }
-.app .top .status { font-size:13px; gap:6px; color:#c0cbd9 }
-.app .top .status i { margin-left:4px; background:var(--teal); box-shadow:0 0 0 3px #46dbad1f }
-.app .top .status[data-state=local] i { background:var(--attention); box-shadow:0 0 0 3px #f4c7811f }
+.app .top .searchBtn kbd { color:var(--mt); border-color:var(--line); font-size:11px }
+.app .top .status { font-size:13px; gap:6px; color:var(--accent) }
+.app .top .status i { margin-left:4px; background:var(--mt) }
+.app .top .status[data-state=local] i { background:var(--attention) }
 .app .top .status[data-state=pending] i { background:var(--mt); box-shadow:none }
 .app .top :is(.icon,.searchBtn,.status):hover { color:var(--accent) }
 .app .chartDialog button,.app .conditionToggle { color:var(--accent) }
-.app .chartDialog button { background:var(--surface); border-color:#334154 }
+.app .chartDialog button { background:var(--surface); border-color:var(--line) }
 .app .chartDialog button[aria-disabled=true] { color:var(--mt) }
-.app .chartDialog button:hover:not([aria-disabled=true]) { background:var(--selected); border-color:var(--accent) }
+.app .chartDialog button:hover:not([aria-disabled=true]) { background:var(--selected); border-color:var(--control-edge) }
 .app .viewport { padding:18px clamp(16px,1.7vw,28px) 12px }
-.app .viewport footer { color:#9cabbf; font-size:12px }
+.app .viewport footer { color:var(--mt); font-size:12px }
 .app .panel,.app .tile { border-radius:var(--corner) }
 .app .panel h2 { color:var(--text); font-size:16px; letter-spacing:.01em; gap:9px }
 .app .panel h2 svg,.app .panel h3 svg { color:var(--accent) }
 .app .textlink { font-size:14px; color:var(--accent) }
-.app .textlink:hover,.app a:hover { color:#c7e1ff }
+.app .textlink:hover,.app a:hover { color:var(--text) }
 .app .textlink:focus-visible { text-decoration:underline; text-underline-offset:3px }
 .app .seg,.app .seg button { border-radius:7px }
-.app .seg { background:#0c1017; border:1px solid var(--line); padding:2px }
-.app .seg button { font-size:14px; color:#b5c2d1 }
-.app .seg button:hover:not(:disabled) { background:#202a39; color:var(--text) }
+.app .seg { background:var(--input); border:1px solid var(--line); padding:2px }
+.app .seg button { font-size:14px; color:var(--mt) }
+.app .seg button:hover:not(:disabled) { background:var(--surface); color:var(--text) }
 .app .seg button[aria-pressed=true],.app .pills button[aria-pressed=true] {
-  color:#c4e0ff; background:var(--selected); border-color:#385c84; font-weight:600
+  color:var(--text); background:var(--selected); border-color:var(--control-edge); font-weight:600
 }
-.app :is(select,input:not([type=range],[type=checkbox]),textarea) { background:#0c1017; border-color:#333e4e }
-.app :is(input[type=range],input[type=checkbox]) { accent-color:var(--accent) }
-.app .pills :is(button,a) { font-size:14px; color:#c6d0de; background:var(--surface); border:1px solid var(--line) }
+.app :is(select,input:not([type=range],[type=checkbox]),textarea) { background:var(--input); border-color:var(--control-edge) }
+.app input[type=range] { accent-color:var(--control-edge) }
+.app input[type=checkbox] { accent-color:var(--accent) }
+.app .pills :is(button,a) { font-size:14px; color:var(--accent); background:var(--surface); border:1px solid var(--line) }
 .app :is(.boardToggle,.expandChart,.rollNotice button,.sectorCursor button) {
-  background:var(--surface); color:var(--accent); border:1px solid #334154; border-radius:7px; font-size:14px
+  background:var(--surface); color:var(--accent); border:1px solid var(--line); border-radius:7px; font-size:14px
 }
 .app :is(.boardToggle,.expandChart,.rollNotice button,.sectorCursor button):hover:not(:disabled) {
-  border-color:var(--accent); color:var(--text); background:var(--selected)
+  border-color:var(--control-edge); color:var(--text); background:var(--selected)
 }
 .app :is(.boardToggle,.expandChart,.seg button,.pills button,.filters select,.filters input) { min-height:44px }
 
@@ -107,17 +117,17 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 .spotGroup .liveSpot .liveSpotLabel b { font-size:12px; font-weight:500; color:var(--mt) }
 .spotGroup .liveSpotLabel small { font-size:12px }
 .facts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.18fr); min-width:0 }
-.spotGroup .liveSpot a,.facts .observation {
+.spotGroup .liveSpot .spotButton,.facts .observation {
   min-width:0; display:flex; flex-direction:column; align-items:flex-start; justify-content:flex-start;
   padding:15px 16px 12px; line-height:1.45; overflow-wrap:anywhere; gap:2px;
   color:var(--text); border-left:1px solid var(--line)
 }
-.spotGroup .liveSpot a { padding-bottom:4px }
-.spotGroup .liveSpot a:first-of-type { border:0 }
-.spotGroup .liveSpot a>span,.facts .readingName { color:#c7d3e0; font-size:14px; font-weight:500 }
-.facts .readingName>span { color:#91a7c0; padding-left:5px; font-size:12px }
-.spotGroup .liveSpot a:hover,.facts a.observation[href]:hover { background:#1a2431; color:var(--text) }
-.spotGroup .liveSpot a:hover>span,.facts a[href]:hover .readingName { color:var(--accent) }
+.spotGroup .liveSpot .spotButton { padding-bottom:4px }
+.spotGroup .liveSpot .spotButton:first-of-type { border:0 }
+.spotGroup .liveSpot .spotButton>span,.facts .readingName { color:var(--accent); font-size:14px; font-weight:500 }
+.facts .readingName>span { color:var(--mt); padding-left:5px; font-size:12px }
+.spotGroup .liveSpot .spotButton:hover,.facts a.observation[href]:hover { background:var(--surface); color:var(--text) }
+.spotGroup .liveSpot .spotButton:hover>span,.facts a[href]:hover .readingName { color:var(--accent) }
 .spotGroup .liveSpot strong,.facts .observation strong {
   font:600 clamp(20px,1.65vw,26px)/1.3 var(--number-font);
   font-variant-numeric:tabular-nums; margin:3px 0; letter-spacing:-.025em
@@ -127,8 +137,8 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 .facts .factDate { display:flex; flex-direction:column; gap:2px }
 .facts .factDate time { white-space:nowrap }
 .facts .observation .flowUnit { color:var(--mt) }
-.spotGroup .liveSpot a small,.facts .observation small { line-height:1.45; font-size:12px; color:var(--mt) }
-.spotGroup .liveSpot a small { font-size:13px }
+.spotGroup .liveSpot .spotButton small,.facts .observation small { line-height:1.45; font-size:12px; color:var(--mt) }
+.spotGroup .liveSpot .spotButton small { font-size:13px }
 .spotGroup :is(.warn,.liveSpot .warn),.facts .observation .attention { color:var(--attention) }
 
 /* A single evidence surface: chart and event sit side by side on desktop.
@@ -211,7 +221,7 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 .app .boardHint { color:var(--mt) }
 .app .marketCards { gap:10px; align-items:stretch }
 .app .marketCards .tile { padding:13px 15px; border-color:var(--line); color:var(--text); justify-content:flex-start }
-.app .tile:has(.tileOpen:hover),.app .tile:focus-within { background:#18212d; border-color:#405777 }
+.app .tile:has(.tileOpen:hover),.app .tile:focus-within { background:var(--surface); border-color:var(--control-edge) }
 .tileOpen { display:flex; flex-direction:column; align-items:stretch; width:100%; text-align:left; padding:0;
   color:inherit; gap:1px; overflow-wrap:anywhere; line-height:1.45 }
 .tileOpen small { line-height:1.5 }
@@ -263,7 +273,7 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 .app .panel :is(.sectorGroups button,.matchFacts>div,.hypPath li,.audit dl,.statGrid button) {
   background:var(--surface); border-color:var(--line)
 }
-.app .panel .sectorGroups button[aria-pressed=true] { border-color:var(--accent); background:var(--selected); color:#c8e1ff }
+.app .panel .sectorGroups button[aria-pressed=true] { border-color:var(--control-edge); background:var(--selected); color:var(--text); font-weight:600 }
 .app .daily-report { --t:var(--accent); --l:var(--line); --m:var(--mt) }
 .app .lr-panel,.app .rp-hero,.app .rp-content,.app .rp-notice { border-radius:var(--corner) }
 .app .lr-panel,.app .rp-hero,.app .rp-content { border-color:var(--line); background:var(--panel) }
@@ -283,7 +293,7 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   .app .conditionGrid .condition:nth-child(n+2) { border-top:1px solid var(--line) }
 }
 @media(max-width:1230px) {
-  .spotGroup .liveSpot a,.facts .observation { padding-inline:12px }
+  .spotGroup .liveSpot .spotButton,.facts .observation { padding-inline:12px }
   .spotGroup .liveSpotLabel { padding-inline:12px }
   .app .marketCards .tile { padding-inline:11px }
 }
@@ -296,8 +306,8 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   .spotGroup:empty { min-height:92px }
   .spotGroup .liveSpot:not(.localQuote) { grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1.3fr); grid-template-rows:auto }
   .spotGroup .liveSpotLabel { grid-column:3; grid-row:1; flex-direction:column; justify-content:center; padding:10px 16px }
-  .spotGroup .liveSpot a { display:grid; grid-template-columns:auto auto; align-items:center; gap:0 12px; padding:10px 14px }
-  .spotGroup .liveSpot a small { grid-column:1/-1 }
+  .spotGroup .liveSpot .spotButton { display:grid; grid-template-columns:auto auto; align-items:center; gap:0 12px; padding:10px 14px }
+  .spotGroup .liveSpot .spotButton small { grid-column:1/-1 }
   .facts { border-top:1px solid var(--line) }
   .facts .observation:first-child { border-left:0 }
   .facts .observation { padding-block:12px }
@@ -328,8 +338,8 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   .spotGroup:empty { min-height:112px }
   .spotGroup .liveSpot:not(.localQuote) { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto auto }
   .spotGroup .liveSpotLabel { grid-column:1/-1; grid-row:2; flex-direction:row; justify-content:flex-start; padding:0 12px 9px; gap:0 8px }
-  .spotGroup .liveSpot a { display:flex; align-items:flex-start; padding:10px 12px 4px; gap:1px }
-  .spotGroup .liveSpot a small { font-size:12px }
+  .spotGroup .liveSpot .spotButton { display:flex; align-items:flex-start; padding:10px 12px 4px; gap:1px }
+  .spotGroup .liveSpot .spotButton small { font-size:12px }
   .facts { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .facts .observation { padding:8px 12px; gap:1px }
   .facts .observation .readout { flex-direction:row; align-items:baseline; gap:0 6px; flex-wrap:wrap; font-size:13px }
@@ -339,7 +349,7 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   .facts .observation:nth-child(n+3) { border-top:1px solid var(--line) }
   .facts .observation small { font-size:12px }
   .facts .observation strong,.spotGroup .liveSpot strong { font-size:20px; margin-block:1px }
-  .facts .readingName,.spotGroup .liveSpot a>span { font-size:13px }
+  .facts .readingName,.spotGroup .liveSpot .spotButton>span { font-size:13px }
   .deskAside { grid-template-columns:1fr; gap:0; border:1px solid var(--line); border-radius:var(--corner); background:var(--panel) }
   .app .deskAside .panel { padding:10px 12px; border:0; background:none }
   .app .deskAside .nextEvent { order:-1; border-bottom:1px solid var(--line); border-radius:0 }
@@ -382,7 +392,7 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   .app .top .status { font-size:11px }
   .app .top h1 { font-size:16px }
   .app .panel.compare { padding:12px }
-  .app .marketCards .tile,.facts .observation,.spotGroup .liveSpot a { padding-inline:10px }
+  .app .marketCards .tile,.facts .observation,.spotGroup .liveSpot .spotButton { padding-inline:10px }
   .facts .observation strong,.spotGroup .liveSpot strong { font-size:19px }
   .app .tile strong { font-size:17px }
 }
@@ -390,4 +400,19 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 @media(max-width:342px) {
   .facts .observation[data-series=etf] { padding-inline:6px }
   .spotGroup:empty { min-height:126px }
+}
+
+/* Indicator controls scroll locally instead of pulling the detail out of view. */
+.app .atlasDetail>*+* { margin-top:var(--sp) }
+.app .atlas .ilist { overscroll-behavior:contain; box-sizing:border-box; min-height:0; max-height:var(--atlas-list-limit,none) }
+.app .atlas .ilist button { min-height:44px }
+.app .atlas .ilist .searchIdentity { display:block }
+.app .metricFilterStatus,.app .sourceFilters { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px }
+.app .metricFilterStatus p,.app .sourceFilters p { color:#a9bad0; font-size:13px; margin:0 }
+.app .atlas .filterContext,.app .atlas p.empty { margin:0; text-align:left }
+.app .sourceFilters input { flex:1 1 170px; min-width:0; font-size:16px; min-height:44px }
+.app .srcRow .searchIdentity { white-space:normal }
+@media (max-width:1130px) {
+  .app .atlas :is(.metricFilterStatus,p.empty,.filterContext) { grid-column:1/-1 }
+  .app .atlas .ilist button { width:auto; text-align:start }
 }

@@ -1,32 +1,38 @@
-import {archivedDays} from '../lib/reportArchive.js'
-import {reportReference,sourceCategory} from '../lib/sourceRecords.js'
-import {createEditions} from './reportEditions.jsx'
-import {downloadReport} from './reportMarkdown.js'
-import {reportText} from './reportText.js'
+import {reviewArchive} from '../lib/news.js'
+import {legacyReportReference,sourceCategory} from '../lib/sourceRecords.js'
 import {bj} from '../lib/events.ts'
 import {fmt} from '../lib/research.ts'
 import {bjTime,validDay} from './freshness.js'
 import {stamp} from './closed.js'
-import {archiveFailure,decodeReportRelease,hasPin,evidenceHref,linkedMetric,linkedRelease,readReportPublication,reportLinks,reportRelease,selectArchive,sourceUrl,validMetric} from './evidence.js'
+import {evidenceHref,linkedMetric,linkedRelease,reportLinks,selectArchive,sourceUrl,validMetric} from './evidence.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {visitIdentity} from './visit.js'
 
+const readingEdition='阅读版，可能含展示勘误'
+const archiveIdentityNote='仅标识原始存档，不校验本导出文件。'
 const number=index=>String(index+1).padStart(2,'0')
 const text=value=>typeof value==='string'?value:''
 const list=value=>Array.isArray(value)?value.filter(x=>x && typeof x==='object'):[]
 
+// Older archives have narrative and links but no way to retrieve the original
+// market feed. Use only their own headlines for legacy read/export corrections.
+function readReports(archive) {
+  return list(archive).filter(r=>validDay(r.day) && r.sections?.length===7 && Array.isArray(r.sections))
+    .sort((a,b)=>b.day.localeCompare(a.day))
+}
+
 // Validate pins against the complete stored issue before read-time
 // headline corrections or removal of unsupported source links.
 function readIssue(r) {
-  return {...r,mode:text(r.mode),note:text(r.note),theme:text(r.theme),lead:text(r.lead),
+  return reviewArchive({...r,theme:text(r.theme),lead:text(r.lead),
     metrics:list(r.metrics).map(m=>({...m,name:text(m.name),unit:text(m.unit),value:text(m.value),
       move:text(m.move),url:sourceUrl(m.url)})),
     sections:r.sections.map(s=>({...s,rows:list(s?.rows).map(row=>({...row,
       title:text(row.title),body:text(row.body),check:text(row.check),
       links:list(row.links).filter(link=>text(link.name) && sourceUrl(link.url))
     }))}))
-  }
+  },[])
 }
 
 function chartAvailable(report) {
@@ -38,60 +44,36 @@ function chartAvailable(report) {
 }
 
 export function createReport(api,{Evidence,ArchiveEvidence}) {
-  const {React,events,replay,reportUrl,reportVersionUrl,embeddedReports,ReportChart,
+  const {React,events,replay,reportUrl,embeddedReports,ReportChart,exportReport,
     ReportIcon,CalendarIcon,DownIcon,DownloadIcon}=api
-  const Editions=createEditions(React)
-  let lastArchive,confirmedArchive,clock
-  const shown=notice=>lastArchive ? {...lastArchive,notice,provisional:!!clock?.tentative} :
-    notice?{reports:archivedDays(embeddedReports),notice}:{loading:true,reports:[]}
 
   function useReports() {
     const online=/^https?:$/.test(location.protocol)
-    const [state,set]=React.useState(()=>online ? shown() :
-      {reports:archivedDays(embeddedReports),notice:'本地内嵌存档'})
+    const [state,set]=React.useState(()=>online ? {loading:true,reports:[]} :
+      {reports:readReports(embeddedReports),notice:'本地内嵌存档'})
     React.useEffect(()=>{
       if (!online) return
-      let active=true, busy=false,controller
+      let active=true, busy=false
       async function refresh() {
         if (busy) return
         busy=true
-        controller=new AbortController()
+        const controller=new AbortController()
         const timer=setTimeout(()=>controller.abort(),12000)
-        let received=false
         try {
-          const options={cache:'no-store',redirect:'error',signal:controller.signal}
-          let release,serverDate
-          if (reportVersionUrl) {
-            const marker=await fetch(reportVersionUrl,options)
-            if (!marker.ok) throw Error()
-            received=true
-            serverDate=marker.headers.get('Date')
-            release=reportRelease(await marker.json(),serverDate)
-            if (!active) return
-            if (controller.signal.aborted) throw Error()
-            received=false
-          }
-          const response=await fetch(reportUrl,options)
-          if (!response.ok) throw Error()
-          received=true
-          const {data,built}=await decodeReportRelease(await response.arrayBuffer(),release)
-          if (!active) return
-          if (controller.signal.aborted) throw Error()
-          const next=readReportPublication(data,lastArchive,confirmedArchive,clock,{built,serverDate})
-          lastArchive=next.archive
-          clock=next.clock
-          if (next.attested) confirmedArchive=lastArchive
-          set(shown())
+          const response=await fetch(reportUrl,{cache:'no-store',signal:controller.signal})
+          const data=response.ok && await response.json()
+          if (!Array.isArray(data?.reports)) throw Error()
+          const reports=readReports(data.reports)
+          if (active) set({reports})
         } catch {
-          const invalid=received && !controller.signal.aborted
-          if (active) set(shown(lastArchive
-            ? invalid?'在线存档校验失败，保留上次读取的存档':'在线存档刷新失败，保留上次读取的存档'
-            : invalid?'在线存档校验失败，仅显示内嵌存档':'在线存档读取失败，仅显示内嵌存档'))
+          if (active) set(old=>old.loading
+            ? {reports:readReports(embeddedReports),notice:'在线存档读取失败，仅显示内嵌存档'}
+            : {...old,notice:'在线存档刷新失败，保留上次读取的存档'})
         } finally { clearTimeout(timer); busy=false }
       }
       refresh()
       const interval=setInterval(refresh,300000)
-      return ()=>{active=false;controller?.abort();clearInterval(interval)}
+      return ()=>{active=false;clearInterval(interval)}
     },[online])
     return state
   }
@@ -118,7 +100,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
       {row.links.map((link,i)=>{
         const metric=linkedMetric(report,row,link)
         const release=linkedRelease(report,row,link,events,now)
-        const provenance=reportReference(link,index,row,report)
+        const provenance=legacyReportReference(link,index,row,report)
         const trigger=id+'-'+i
         if (metric) return <a key={i} {...linkProps(metric,trigger)}>
           本期 · {metric.name} · {metric.date} ↗</a>
@@ -130,8 +112,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
             {provenance.extra.map(({url,label})=><a href={url} key={url} target="_blank" rel="noreferrer">{label} ↗</a>)}
           </details>
         </div>
-        const category=sourceCategory(link.url,row.kind==='日程'?'calendar':
-          link.name==='消息原文'?'news':'market')
+        const category=sourceCategory(link.url,row.kind==='日程'?'calendar':link.name==='消息原文'?'news':'market')
         return <React.Fragment key={i}>
           <a href={link.url} target="_blank" rel="noreferrer">
             {!release && ['推断','事实'].includes(row.kind) && '来源页 · '}{link.name} · {category} ↗</a>
@@ -161,7 +142,10 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
     return <>
       <header className="rp-hero">
         <div>
-          <div className="rp-time"><b>{report.mode}</b>　{bjTime(report.created)} 北京时间</div>
+          <div className="rp-time"><b>{report.mode}</b>　{bjTime(report.created)} 北京时间
+            <span id="report-reading-edition">　当前为{readingEdition}</span>
+            {issue && <small>　原始存档标识仅指向原始档。</small>}
+          </div>
           <h2>{report.theme}</h2>
           <p><b>推断</b>　{report.lead}</p>
         </div>
@@ -196,20 +180,19 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
   }
 
   return function Report({selection,query,focus:day,go,now}) {
-    const {loading,reports,notice,provisional,retained,revisions:ordinary=[],recovered=[]}=useReports()
-    const revisions=React.useMemo(()=>[...ordinary,...recovered],[ordinary,recovered])
-    const pinned=hasPin(query)
-    const selected=React.useMemo(()=>selectArchive(reports,day,query,revisions),[reports,day,query,revisions])
+    const {loading,reports,notice}=useReports()
+    const selected=React.useMemo(()=>selectArchive(reports,day,query),[reports,day,query])
     const raw=selected.report
-    const original=React.useMemo(()=>raw && readIssue(raw),[raw])
-    const {report,corrections}=React.useMemo(()=>original ? reportText(original) : {},[original])
+    const report=React.useMemo(()=>raw && readIssue(raw),[raw])
     const {issue,quotes}=React.useMemo(()=>reportLinks(raw),[raw])
     const metric=selected.metric && report.metrics.find(m=>m.key===selected.metric.key)
     const origin=report && evidenceHref('report',report.day,selection,issue)
     useReturnFocus(React,!metric && origin)
     if (loading) return <p role="status">正在读取日报存档…</p>
     const canExport=report && !metric && [report.created,report.asOf,report.newsAsOf].every(t=>Number.isFinite(stamp(t)))
-    const download=()=>downloadReport(original,selection,{issue,quotes})
+    const download=()=>exportReport({...report,
+      note:(report.note || '')+' '+readingEdition+'。行情数字取自本期存档。来源页可能已更新，外链不保证重现当时读数。'+
+        (issue?' 原始存档标识：'+issue.hash+'。'+archiveIdentityNote:'')})
     return <div className="daily-report" onFocus={e=>{
       if (!e.target.closest('.evidence')) revealFocus(e.target,e.target.closest('.rp-layout nav'))
     }}>
@@ -221,20 +204,13 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
             {reports.map((r,i)=><option key={i} value={r.day}>{r.day}</option>)}
           </select><DownIcon size={14}/>
         </label>
-        {canExport && <button type="button" onClick={download}><DownloadIcon size={15}/>导出 Markdown</button>}
+        {canExport && <button type="button" aria-describedby="report-reading-edition" onClick={download}><DownloadIcon size={15}/>导出 Markdown</button>}
       </div>
-      {retained && <p className="rp-notice" role="status">本轮未能生成新日报，{provisional?'沿用现有存档。':'沿用已核验的存档。'}
-        最近签发：{bjTime(reports[0]?.created)} 北京时间。其他行情可能已更新。</p>}
       {notice && <p className="rp-notice" role="status">{notice}</p>}
-      {provisional && <p className="rp-notice" role="status">存档文件已核对，发布时间尚无服务器时间佐证。</p>}
-      {issue && !metric && <Editions latest={reports.find(r=>r.day===raw.day)} pinned={pinned}
-        {...{raw,issue,day,go,selection,revisions,recovered}}/>}
-      {!!corrections?.length && !metric && <p className="rp-notice">
-        重点消息中有 {corrections.length} 条旧分类或推演已按当期标题勘误。原稿及其凭据未改，原文见导出附录。</p>}
       {!report ? <Evidence title="这条日报存档不可用" back={evidenceHref('report','',selection)} label="查看现有日报">
-        <p role="status">{validDay(day) && day+' 期'}{archiveFailure(reports,day,query,revisions,provisional)}可重新选择日期查看现存版本。</p>
+        <p role="status">{validDay(day) && day+' 期'}未找到匹配的存档内容。版本标识缺失、原记录已修订或日期不符时，固定链接不可用。可重新选择日期查看现存版本。</p>
       </Evidence> : metric ? <ArchiveEvidence report={report} metric={metric} back={origin}/> :
-        <Contents key={pinned?'pinned:'+issue.hash:'latest:'+report.day} {...{report,selection,now,origin,issue,quotes}}/>}
+        <Contents key={report.day} {...{report,selection,now,origin,issue,quotes}}/>}
     </div>
   }
 }

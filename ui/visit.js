@@ -1,3 +1,5 @@
+import {isStudyAnchor,studyPath,studyReturnView} from './studyPlan.js'
+
 // Public links describe the data. Only the current browser history entry
 // remembers transient controls, the exact invoking element and its position.
 // Do not capture form contents, replay notes or a history stack in the URL.
@@ -29,9 +31,78 @@ export function saveVisit(fields,url) {
   }
 }
 
-export function pushVisit(fields,url) {
+let nativeFragment
+export const writingNativeFragment=()=>nativeFragment!==undefined && nativeFragment===location.hash
+
+// Observe only the opt-in operation, not any subsequent metadata replace.
+function reportPush(change,url,stillWanted) {
+  if (!stillWanted()) return {owned:false,threw:false}
+  const navigation=globalThis.window?.navigation
+  let first,reentered=false,threw=false
+  const observe=navigation && (event=>{
+    if (event.navigationType!=='push' || !event.destination?.sameDocument) return
+    if (first) reentered=true
+    else first=event
+  })
+  navigation?.addEventListener('navigate',observe,true)
+  try { change() }
+  catch { threw=true }
+  finally { navigation?.removeEventListener('navigate',observe,true) }
+  // An earlier capture listener can enter another fragment before this
+  // observer even sees the original cancelled push.
+  return {threw,owned:stillWanted() && !reentered &&
+    (!first || (!first.defaultPrevented && new URL(first.destination.url).hash===url))}
+}
+
+function reportFragment(url,state,stillWanted) {
+  const before=nativeFragment
+  nativeFragment=url
   try {
-    history.pushState({...fields,tidalEntry:entryId()},'',url)
+    const result=reportPush(()=>{location.hash=url},url,stillWanted)
+    if (!result.owned || result.threw || location.hash!==url) return false
+    // A cold, read-only fallback can visibly arrive, but it does not
+    // establish the normal History API's relationship to its source.
+    if (!state) return !storedEntry()
+    try { history.replaceState(state,'',url) }
+    catch {
+      // On read-only files syncVisit can still report a soft identity.
+      return stillWanted() && location.hash===url && !storedEntry()
+    }
+    return stillWanted() && location.hash===url && storedEntry()===state.tidalEntry
+  } finally { nativeFragment=before }
+}
+
+export function pushVisit(fields,url,stillWanted) {
+  const state={...fields,tidalEntry:entryId()}
+  const changedFragment=()=>typeof url==='string' && url.startsWith('#') && url!==location.hash &&
+    new URL(url,location.href).hash===url
+  // A native fragment visit during initial load can replace the old entry.
+  // Prefer explicit pushes until load and for deliberate same-URL visits.
+  const complete=typeof document!=='undefined' && document.readyState==='complete'
+  if (stillWanted) {
+    if (complete && changedFragment()) return reportFragment(url,state,stillWanted)
+    const sourceHash=location.hash,sourceEntry=visitIdentity()
+    const result=reportPush(()=>history.pushState(state,'',url),url,stillWanted)
+    if (!result.owned) return false
+    if (!result.threw) return location.hash===url && storedEntry()===state.tidalEntry
+    // Only a denied write while still at its original visit warrants retry.
+    // A cancelled or redirected operation must not trigger a new navigation.
+    return changedFragment() && sourceHash===location.hash && sourceEntry===visitIdentity() &&
+      reportFragment(url,null,stillWanted)
+  }
+  if (complete && changedFragment()) {
+    const before=nativeFragment
+    nativeFragment=url
+    try {
+      location.hash=url
+      if (location.hash!==url) return false
+      history.replaceState(state,'',url)
+      return true
+    } catch { return false }
+    finally { nativeFragment=before }
+  }
+  try {
+    history.pushState(state,'',url)
     return true
   } catch {
     location.hash=url
@@ -56,9 +127,14 @@ export function syncVisit(cause) {
   const entry=visitIdentity()
   const previous=observed
   const moved=previous?.entry!==entry
-  const spot=history.state?.tidalSpot
+  const native=studyNative()
+  const from=studyDeparture(history.state?.tidalFrom,{hash,entry,native})
+  const recovery= cause==='popstate' && moved ? returnFromStudy(previous,{hash,entry,native})
+    : !moved && previous?.hash===hash ? previous.recovery : null
+  observed={hash,entry,native,studyFrom:from,recovery}
+  const rawSpot=history.state?.tidalSpot
+  const spot=studyReturn()?.spot ?? (isStudyAnchor(rawSpot?.key)?null:rawSpot)
   const sameAddress=!!previous && moved && previous.hash===hash && cause==='popstate'
-  observed={hash,entry}
   if (moved) {
     if (returning) {
       if (cause==='popstate' && (!returning.expected || returning.expected===entry)) returning.entry=entry
@@ -102,34 +178,151 @@ export function reportReturnOrigin(from) {
   return null
 }
 
-const trigger = key => Array.from(document.querySelectorAll('.viewport [data-return]'))
+const trigger = key => key==='global-search' ? document.getElementById('global-search')
+  : Array.from(document.querySelectorAll('.viewport [data-return]'))
   .find(el=>el.dataset.return===key)
+
+function studyNative() {
+  const item=globalThis.window?.navigation?.currentEntry
+  return {key:typeof item?.key==='string' ? item.key : null,
+    index:Number.isInteger(item?.index) && item.index>=0 ? item.index : null}
+}
+const studyToken=token=>typeof token==='string' && /^[A-Za-z0-9:-]{1,128}$/.test(token)
+function sourceStudy(intent,active) {
+  return !!active.entry && intent && studyToken(intent.token) && intent.entry===active.entry &&
+    intent.source===active.hash && intent.native===active.native.key &&
+    studyPath(intent.source)==='#learn' && Object.hasOwn(intent,'puzzle') && Number.isFinite(intent.top) &&
+    studyReturnView(intent.key,intent.target,intent.puzzle)
+}
+
+// Keep this separate from the ordinary return marker. A competing push may
+// win before the source slot can be touched again, leaving an unowned intent.
+export function prepareStudyVisit(key,target,puzzle) {
+  const entry=storedEntry(),source=location.hash, native=studyNative()
+  const control=trigger(key)
+  if (!entry || !control) return null
+  const intent={token:'study:'+entryId(),entry,source,native:native.key,target,key,puzzle,
+    top:control.getBoundingClientRect().top}
+  if (!sourceStudy(intent,{entry,hash:source,native})) return null
+  const previous=history.state?.tidalStudyPending??null
+  if (!saveVisit({tidalStudyPending:intent}) || visitIdentity()!==entry || location.hash!==source ||
+      history.state?.tidalStudyPending?.token!==intent.token) return null
+  return {intent,previous}
+}
+export function cancelStudyVisit(prepared) {
+  const {intent,previous}=prepared
+  const active={entry:storedEntry(),hash:location.hash,native:studyNative()}
+  if (sourceStudy(intent,active) && history.state?.tidalStudyPending?.token===intent.token)
+    saveVisit({tidalStudyPending:previous})
+}
+export function forgetStudyVisit() {
+  const pending=history.state?.tidalStudyPending
+  if (sourceStudy(pending,{entry:storedEntry(),hash:location.hash,native:studyNative()}))
+    saveVisit({tidalStudyPending:null})
+}
+
+// Only a successfully owned arrival writes a departing-page receipt. In
+// particular, the tentative native push itself never carries this receipt.
+export function completeStudyVisit(prepared) {
+  const {intent}=prepared
+  const entry=storedEntry(),native=studyNative()
+  if (!entry || entry===intent.entry || location.hash!==intent.target) return false
+  const study={token:intent.token,key:intent.key,source:intent.source,sourceNative:intent.native,
+    target:intent.target,entry,native:native.key}
+  return saveVisit({tidalFrom:{page:'learn',entry:intent.entry,study}}) &&
+    storedEntry()===entry && location.hash===intent.target && studyNative().key===native.key &&
+    history.state?.tidalFrom?.study?.token===study.token
+}
+
+function studyDeparture(from,active) {
+  const proof=from?.study
+  // Allow a view to change its range in place; an atlas/lesson ID change
+  // or a new History slot is not the destination that accepted the intent.
+  if (from?.page!=='learn' || !proof || !studyToken(proof.token) || !from.entry ||
+      from.entry===active.entry || proof.entry!==active.entry || proof.native!==active.native.key ||
+      studyPath(proof.source)!=='#learn' || !studyPath(active.hash) ||
+      studyPath(proof.target)!==studyPath(active.hash)) return null
+  const previous=active.native.index!==null && globalThis.window?.navigation?.entries?.()
+    .find(item=>item.index===active.native.index-1)
+  if (proof.sourceNative && previous &&
+      (previous.key!==proof.sourceNative || new URL(previous.url,location.href).hash!==proof.source)) return null
+  return {...proof,originEntry:from.entry}
+}
+function returnFromStudy(previous,active) {
+  const proof=previous?.studyFrom
+  const intent=history.state?.tidalStudyPending
+  const view=sourceStudy(intent,active)
+  if (!proof || !view || proof.originEntry!==intent.entry || proof.token!==intent.token ||
+      proof.key!==intent.key || proof.source!==intent.source || proof.sourceNative!==intent.native ||
+      proof.target!==intent.target || (previous.native.index!==null && active.native.index!==null &&
+        previous.native.index!==active.native.index+1)) return null
+  return {token:proof.token,target:intent.target,puzzle:intent.puzzle,view,spot:{key:intent.key,top:intent.top}}
+}
+export function hasStudyDeparture() {
+  return !!studyDeparture(history.state?.tidalFrom,
+    {entry:storedEntry(),hash:location.hash,native:studyNative()})
+}
+export function studyReturn() {
+  const back=observed?.recovery
+  const pending=history.state?.tidalStudyPending
+  if (back && observed.entry===visitIdentity() && observed.hash===location.hash &&
+      pending?.token===back.token && pending.key===back.spot.key &&
+      pending.target===back.target && pending.puzzle===back.puzzle && sourceStudy(pending,{entry:storedEntry(),hash:location.hash,native:studyNative()})) return back
+}
 
 export function rememberVisit(page,key,url) {
   const target=trigger(key)
   if (!target) return
   const top=target.getBoundingClientRect().top
   const open=Array.from(document.querySelectorAll('details[open][data-panel]'),el=>el.dataset.panel)
-  const collection=page==='news' ? 'news' : key.startsWith('match:') ? 'matches' : undefined
+  const collection=page==='news' && key!=='global-search' ? 'news' : key.startsWith('match:') ? 'matches' : undefined
   // An origin has one latest trigger. Do not let an older evidence link
   // compete with a newer chart/search/control return for the same entry.
   if (!saveVisit({tidalSpot:{key,top,open,collection},evidenceLink:null,evidenceTop:null},url)) return
-  return {page,entry:visitIdentity(),caseId:key.startsWith('replay:') ? key.slice(7) : undefined}
+  return {page,entry:visitIdentity(),...(key==='global-search' ? {trigger:key} : {}),caseId:key.startsWith('replay:') ? key.slice(7) : undefined}
 }
 
 // An asynchronous restore belongs to the current visit only. A real
 // interaction, or focus moving into another control, makes it the user's turn.
 const interactions=['keydown','pointerdown','focusin','wheel']
-export function watchRestore(root) {
-  const state={target:null,interacted:false}
-  const cancel=event=>{
-    if (event.type!=='focusin' || (event.target!==state.target && event.target!==root.body))
-      state.interacted=true
+let routeHeadingFocus=null
+
+// Mark only the router's synchronous fallback, never other focus on this
+// heading. A delayed view may replace this interim focus if still untouched.
+export function focusRouteHeading(heading,guard) {
+  const previous=routeHeadingFocus
+  routeHeadingFocus={target:heading,entry:visitIdentity()}
+  try {
+    guard.target=heading
+    heading.tabIndex=-1
+    heading.focus({preventScroll:true})
+  } finally {
+    routeHeadingFocus=previous
   }
-  for (const type of interactions) root.addEventListener(type,cancel,{capture:true,passive:true})
+}
+
+export function watchRestore(root,{routeHeading=false,formInput=false,modalReturn,modalCommit,onCancel}={}) {
+  const state={target:null,routeFallback:null,interacted:false}
+  const types=formInput ? [...interactions,'touchstart','input','change'] : interactions
+  const cancel=event=>{
+    if (event.type==='change' && modalCommit?.(event)) return
+    if (event.type==='focusin') {
+      const header=routeHeading && routeHeadingFocus?.target===event.target &&
+        routeHeadingFocus.entry===visitIdentity()
+      if (header || modalReturn?.(event.target)) {
+        if (!state.interacted) state.routeFallback=event.target
+        return
+      }
+    }
+    if (!state.interacted && (event.type!=='focusin' || (event.target!==state.target && event.target!==root.body))) {
+      state.interacted=true
+      onCancel?.()
+    }
+  }
+  for (const type of types) root.addEventListener(type,cancel,{capture:true,passive:true})
   state.stop=()=>{
     state.interacted=true
-    for (const type of interactions) root.removeEventListener(type,cancel,true)
+    for (const type of types) root.removeEventListener(type,cancel,true)
   }
   return state
 }
@@ -137,7 +330,7 @@ export function watchRestore(root) {
 export function mayRestore(state,target,root=document) {
   if (!state || state.interacted || root.querySelector('dialog[open]')) return false
   const active=root.activeElement
-  if (active && active!==root.body && active!==target && active!==state.target) {
+  if (active && active!==root.body && active!==target && active!==state.target && active!==state.routeFallback) {
     state.interacted=true
     return false
   }
@@ -192,6 +385,11 @@ export function restoreVisit(spot,guard) {
   const target=trigger(spot.key)
   if (!target || !mayRestore(guard,target)) return
   openPanels(document,spot.open)
+  if (spot.key==='global-search') {
+    guard.target=target
+    target.focus({preventScroll:true})
+    return document.activeElement===target
+  }
   return focusTrigger(target,spot.top,guard)
 }
 

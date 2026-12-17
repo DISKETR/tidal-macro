@@ -1,8 +1,6 @@
 import fs from 'node:fs/promises'
 import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
-import {checkedReportHash} from '../lib/restoreReports.js'
-let reportHash
 const dir='public/store/'
 const hash=createHash('sha256')
 const names=['market','news','calendar','report']
@@ -17,12 +15,11 @@ for(const k of names){
   if(Date.now()-Date.parse(v.asOf)>45*60000)console.warn('::warning::Market refresh delayed. Using latest saved quotes.')
  }else if(k==='report'){
   assert(v.reports?.[0]?.sections?.length===7)
-  reportHash=await checkedReportHash(dir,raw)
  }else{
   assert(v.items?.length>0)
   if(!Object.values(v.sources).some(src=>src.ok)) console.warn('::warning::No fresh '+k+' sources. Showing saved data.')
  }
 }
-const meta={hash:hash.digest('hex'),reportHash,built:new Date().toISOString()}
+const meta={hash:hash.digest('hex'),built:new Date().toISOString()}
 await fs.writeFile(dir+'version.json',JSON.stringify(meta))
 console.log('Checked all snapshots',meta)

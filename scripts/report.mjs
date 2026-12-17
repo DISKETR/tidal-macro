@@ -6,14 +6,94 @@ import {events,bj} from '../lib/events.ts'
 import {rankNews,diagnose,change,fmt,last,signed,diff} from '../lib/research.ts'
 import {reviewStory,headlineStatus} from '../lib/news.js'
 import {atlas} from '../content/atlas.ts'
+import {checkReportWrite,ReportWriteHold} from './reportWriteGuard.mjs'
 
 const store=fileURLToPath(new URL('../public/store/',import.meta.url))
-const read=async f=>JSON.parse(await fs.readFile(store+f+'.json','utf8'))
+// Keep the exact input bytes for the cutoff exception. The ordinary writer
+// decodes the same data as before and never performs a second read.
+const inputBytes={}
+const read=async f=>{
+  const raw=await fs.readFile(store+f+'.json')
+  inputBytes[f]=raw
+  return JSON.parse(raw.toString('utf8'))
+}
 const input=await read('market')
 const news=await read('news')
 const calendar=await read('calendar')
-const archive=await read('report').catch(e=>{if(e.code!=='ENOENT') throw e;return {reports:[]}})
-const now=Date.now(), day=bj(now).slice(0,10)
+
+// Only a genuinely absent archive permits first-run behavior. A broken link
+// also yields ENOENT on read, but replacing it would silently discard history.
+async function readArchiveBytes() {
+  const path=store+'report.json'
+  let entry
+  try {
+    entry=await fs.lstat(path)
+    if (entry.isFile()) return await fs.readFile(path)
+  } catch (error) {
+    if (!entry && error.code==='ENOENT') return undefined
+  }
+  throw new ReportWriteHold('REPORT_HOLD_HISTORY','已有日报存档无法读取，须核对原始存档')
+}
+
+// After JSON syntax validation every colon outside a string denotes one member.
+// Native parsing drops earlier duplicate keys, including escaped equivalents.
+function memberCount(text) {
+  let count=0, quoted=false
+  for (let i=0;i<text.length;i++) {
+    if (text[i]==='\\') i++
+    else if (text[i]==='"') quoted=!quoted
+    else if (!quoted && text[i]===':') count++
+  }
+  return count
+}
+
+function parseArchive(bytes) {
+  // A lossy UTF-8 read could turn damaged text into a new, signed U+FFFD.
+  // Keep any BOM in the input to JSON.parse, just as the original reader did.
+  try {
+    const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)
+    let retained=0
+    const archive=JSON.parse(text,(_,value)=>{
+      if (value && typeof value==='object' && !Array.isArray(value)) retained+=Object.keys(value).length
+      return value
+    })
+    if (memberCount(text)===retained) return archive
+  } catch {
+    // Never emit archive content or parser diagnostics in a workflow command.
+  }
+  throw new ReportWriteHold('REPORT_HOLD_HISTORY','已有日报存档无法解析或含重复字段，须核对原始存档')
+}
+
+let archive,now,issued
+try {
+  const archiveBytes=await readArchiveBytes()
+  inputBytes.report=archiveBytes
+  archive=archiveBytes===undefined ? {reports:[]} : parseArchive(archiveBytes)
+  now=Date.now()
+  issued=new Date(now).toISOString()
+  // A same-day no-op can still result in a Pages artifact. Check before that
+  // shortcut, any optional model call, and any change to the archive bytes.
+  checkReportWrite(archive,{issued,marketAt:input?.asOf,newsAt:news?.checked})
+} catch (error) {
+  if (error instanceof ReportWriteHold && error.mayVerifyPrior &&
+      process.env.GITHUB_ACTIONS==='true' && !process.argv.some(arg=>arg==='--dry-run'||arg==='--seed')) {
+    try {
+      const {keepVerifiedReport}=await import('./reportCarry.mjs')
+      if (await keepVerifiedReport({store,bytes:inputBytes,heldAt:issued})) {
+        console.log('已核实上次线上日报原件，保持原字节，等待本批版本复核。')
+        process.exit(0)
+      }
+    } catch (hold) {
+      const reason=hold?.code==='REPORT_CARRY_HELD'?hold.message:'无法加载异常沿用保护'
+      console.error('::error title=REPORT_HOLD_CARRY::'+reason+'。保留原存档，本次停止发布。')
+      process.exit(1)
+    }
+  }
+  if (error instanceof ReportWriteHold)
+    console.error('::error title='+error.code+'::'+error.message+'。保留原存档，本次停止发布。')
+  throw error
+}
+const day=bj(now).slice(0,10)
 const current=archive.reports.find(x=>x.day===day)
 const daily=86400000
 const S=input.series
@@ -154,7 +234,7 @@ if(configured&&!initial){
    note='模型只接收公开行情数值与主题分类。模型文字属于推断，事实和来源单独列示。'
  }catch{note='在线模型不可用或未通过格式检查，本期采用公开观测与规则分析。'}
 }
-const report={day,created:new Date(now).toISOString(),asOf:input.asOf,newsAsOf:news.checked,
+const report={day,created:issued,asOf:input.asOf,newsAsOf:news.checked,
  mode,note,theme,lead,metrics,sections,chart:S.btc?.points.slice(-30)??[]}
 if(!report.asOf||!report.newsAsOf||metrics.length<2||sections.length!==7)throw Error('输入不足，保留已有版本')
 if(preview){console.log(JSON.stringify(report));process.exit(0)}

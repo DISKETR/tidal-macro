@@ -28,7 +28,10 @@ const constants=[
 ]
 const rotate=(x,n)=>(x>>>n)|(x<<(32-n))
 export function sha256(text) {
-  const bytes=new TextEncoder().encode(text)
+  return sha256Bytes(new TextEncoder().encode(text))
+}
+
+export function sha256Bytes(bytes) {
   const buffer=new Uint8Array(Math.ceil((bytes.length+9)/64)*64)
   buffer.set(bytes)
   buffer[bytes.length]=0x80

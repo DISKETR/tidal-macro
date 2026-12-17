@@ -3,6 +3,7 @@
 // production store or changes to the user's own storage or sync process.
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {storeFixture} from './storeFixture.mjs'
 import {chromium} from 'playwright'
 import {stocks} from '../ui/market.js'
 import {clock,closes,sample} from './observationFixtures.mjs'
@@ -10,8 +11,7 @@ import {clock,closes,sample} from './observationFixtures.mjs'
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
 const base='http://127.0.0.1:3188/tidal-macro/'
 const home=base+'#home?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
-const files=new Map(['index.html','store/version.json','store/news.json','store/calendar.json'].map(
-  name=>[name,readFileSync('public/'+name)]))
+const html=readFileSync('public/index.html')
 try {
   for (const width of [1440,390]) {
     const phone=width===390
@@ -19,14 +19,16 @@ try {
     const errors=[]
     page.on('pageerror',e=>errors.push(e.message))
     let market=sample()
+    const fixture=storeFixture()
+    fixture.set('market',market)
     await page.clock.setFixedTime(new Date(clock))
     await page.route('**/*',route=>{
       const url=route.request().url()
       if (!url.startsWith(base)) return route.abort()
       const name=url.slice(base.length) || 'index.html'
-      if (name==='store/market.json') return route.fulfill({json:market})
-      if (!files.has(name)) return route.abort()
-      return route.fulfill({contentType:name==='index.html'?'text/html; charset=utf-8':'application/json',body:files.get(name)})
+      if (name==='index.html') return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
+      const key=/^store\/(version|news|calendar|market)\.json$/.exec(name)?.[1]
+      return key ? fixture.fulfill(route,key) : route.abort()
     })
     const press=async loc=>phone ? loc.tap() : loc.press('Enter')
     const click=(label,scope=page)=>press(scope.getByRole('button',{name:label,exact:typeof label==='string'}))
@@ -34,7 +36,10 @@ try {
       const items=['html','.assetReading','.quoteProvenance','.sectorSources','.compare','.dashboard','.chartSheet']
       return [...document.querySelectorAll(items.join(','))].filter(n=>n.scrollWidth>n.clientWidth+2).map(n=>n.className)
     }),[],section+' '+width+'px')
-    const sync=()=>click('同步缓存')
+    const sync=()=>{
+      fixture.set('market',market)
+      return click('同步缓存')
+    }
     const board=page.locator('.dashboard'), compare=page.locator('.compare'), sector=page.locator('.sectors')
     const quote=key=>board.locator('[data-asset='+key+']')
     await page.goto(home)
@@ -93,6 +98,7 @@ try {
     await sector.getByRole('status').filter({hasText:'SNDK · 快照未收录'}).waitFor()
     assert.equal(await sector.locator('.sectorRows').count(),0)
     market=sample(false)
+    fixture.set('market',market)
     await click('重新同步行情',sector)
     await sector.locator('.sectorRows').waitFor()
     assert.equal(await sector.locator('.trustNote').count(),0)

@@ -1,3 +1,4 @@
+import {selectedCloses} from './replayTraining.js'
 import {bj} from '../lib/events.ts'
 import {fmt,signed} from '../lib/research.ts'
 import {replayAxis} from './state.js'
@@ -49,6 +50,7 @@ export function createReplayChart({React,events,Kline,xAxis,yAxis,Modal}) {
     const rows=visible.map(bar=>bar.row)
     const groups=markerGroups(events,schedule,id,visible,revealed)
     const move=measure(visible)
+    const selected=selectedCloses(visible)
     const width=barMinutes[minutes]
     const labels=visible.map(({start})=>bj(start).slice(5))
     const sameDay=labels[0].slice(0,5)===labels.at(-1).slice(0,5)
@@ -59,7 +61,7 @@ export function createReplayChart({React,events,Kline,xAxis,yAxis,Modal}) {
       <RangeButtons {...range}/>
       <div className="candleInfo">
         <b>每根 {width} 分钟 · 显示 {visible.length} / {bars.length} 根</b>
-        <small>北京时间 · 横轴为开盘时刻</small>
+        <small>事件固定窗口 {windows[minutes]} · 北京时间，横轴为开盘时刻</small>
       </div>
       <Kline key={'plot-'+start+'-'+end} h={expanded?'var(--candle-height)':280}
         label={revealed?'事件锚点前后 BTC 分钟聚合 K 线':'仅事件前 BTC 分钟聚合 K 线'}
@@ -74,7 +76,7 @@ export function createReplayChart({React,events,Kline,xAxis,yAxis,Modal}) {
         }}/>
       <RangeInputs {...range} labels={bars.map(intervalText)}/>
       <div className="candleReadout">
-        <div className="row" role="status"><b>所选区间 · 收盘至收盘</b>
+        <div className="row" role="status"><b>可见区间 · 所选 K 线收盘 {intervalText(selected)}</b>
           <strong className={move>0?'pos':move<0?'neg':''}>{Number.isFinite(move)?signed(move,move && Math.abs(move)<0.005 ? 6 : 2):'数据不足'}</strong>
         </div>
         {[bars[start],bars[end]].map((bar,i)=><div className="candleEnd" key={i}>

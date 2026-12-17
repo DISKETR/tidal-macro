@@ -1,4 +1,4 @@
-import {createVisitControls,backTo} from './visit.js'
+import {hasStudyDeparture,createVisitControls,backTo} from './visit.js'
 import {createAtlas} from './atlas.jsx'
 import {searchGroups,filterMarketRows,searchIdentity} from './search.js'
 import {createEvidence} from './evidenceView.jsx'
@@ -144,13 +144,14 @@ export function createViews(api) {
   }
 
   const labels={graph:'传导图',atlas:'原指标',fed:'联储政策',asset:'行情详情',
-    btc:'比特币分析',replay:'相似案例',sources:'数据与来源',story:'新闻详情',home:'市场总览'}
+    btc:'比特币分析',replay:'相似案例',sources:'数据与来源',story:'新闻详情',home:'市场总览',learn:'交易学习'}
   function ReturnLink({page,focus}) {
     const from=history.state?.tidalFrom?.page
     const label=labels[from]
     // The news, replay, sector and archived-evidence views already provide
     // contextual return controls with safe fallbacks for direct entry.
-    if (!label || history.state?.tidalFrom?.trigger==='global-search' || (page==='replay' && focus==='similar') ||
+    if (!label || (from==='learn' && !hasStudyDeparture()) ||
+        history.state?.tidalFrom?.trigger==='global-search' || (page==='replay' && focus==='similar') ||
         (page==='cross' && focus==='sectors')) return null
     return <button className="textlink contextReturn" onClick={()=>backTo(from)}>← 返回{label}</button>
   }
@@ -180,5 +181,5 @@ export function createViews(api) {
   return {Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...createHistoryChart(React,api.Chart),
-    ...createStudy(React),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
+    ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

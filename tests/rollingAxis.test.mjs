@@ -12,7 +12,11 @@ import {cohortClock,cohortMarket} from './chartCohortFixture.mjs'
 const html=readFileSync('public/index.html','utf8')
 const start='/* TIDAL_UI_START */',end='/* TIDAL_UI_END */'
 const ui=html.slice(html.indexOf(start)+start.length,html.indexOf(end))
-const factory=ui.match(/function (\w+)\(\{React:\w+,Chart:\w+,ChartDialog:\w+,Source:\w+,CompareIcon:\w+,events:\w+\}\)/)[1]
+const name='[A-Za-z_$][A-Za-z0-9_$]*'
+const comparisonFactories=[...ui.matchAll(new RegExp(
+  `function (${name})\\(\\{React:${name},Chart:${name},ChartDialog:${name},Source:${name},CompareIcon:${name},events:${name}\\}\\)\\{`,'g'))]
+assert.equal(comparisonFactories.length,1,'locate exactly one shipped comparison factory')
+const factory=comparisonFactories[0][1]
 const exportOffset=ui.lastIndexOf('return ')
 const compiled=ui.slice(0,exportOffset)+'return {createComparison:'+factory+'};})();\nexport const {createComparison}=TidalUI;'
 const {createComparison}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'))

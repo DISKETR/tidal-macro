@@ -60,3 +60,18 @@ test('first trade of a new New York trading date does not inherit prior OHLCV or
  const nxt=mergeQuote(s,{...first,price:157,eventTime:'2026-12-17T14:30:02Z',session:'regular'})
  assert.deepEqual([nxt.open,nxt.high,nxt.low,nxt.volume],[156,158,155,300])
 })
+
+test('cancel immediately removes last trade and derived/session data; older revisions never restore or cancel a verified replacement',()=>{
+ const first={symbol:'AA',price:471,eventTime:'2025-12-01T21:12:00Z',source:'alpaca',feed:'iex',currency:'USD',previousClose:420,high:480,volume:900,sessionQuotes:{post:{price:471}},regularClose:460}
+ const original=mergeQuote(null,first), voided=mergeQuote(original,{symbol:'AA',invalidateQuote:true,quoteRevision:9,error:'provider_cancel'})
+ assert(voided.invalidateQuote);for(const k of ['price','eventTime','regularClose','high','volume','previousClose','change','sessionQuotes'])assert.equal(voided[k],undefined)
+ const good={...first,price:317,quoteRevision:10,quoteIntegrity:'verified',eventTime:'2025-12-01T21:00:00Z'};delete good.high;delete good.sessionQuotes;delete good.previousClose
+ for(const suspect of [first,{...good,quoteRevision:8},{...good,quoteRevision:9},{...good,error:'http_error'},{...good,quoteIntegrity:'cached'}])
+  assert.equal(mergeQuote(voided,suspect).price,undefined)
+ const pending=mergeQuote(voided,{...good,error:'not_verified_yet'});assert(pending.unavailable);assert.equal(pending.price,undefined);assert.equal(mergeQuote(pending,first),pending)
+ const recovered=mergeQuote(pending,{...good,isCached:true})
+ assert.equal(recovered.price,317);assert.equal(recovered.change,null);assert.equal(recovered.high,undefined);assert.equal(recovered.sessionQuotes,undefined);assert(!recovered.invalidateQuote)
+ for(const rev of [3,9,10])assert.equal(mergeQuote(recovered,{symbol:'AA',quoteRevision:rev,invalidateQuote:true}),recovered)
+ const laterError=mergeQuote(recovered,{...good,price:471,error:'failed_refresh'});assert.equal(laterError.price,317);assert(laterError.isStale)
+ assert.equal(mergeQuote(recovered,first),recovered);assert.equal(mergeQuote(original,good).price,317)
+})

@@ -4,6 +4,7 @@
 @import "./storyRelease.css";
 @import "./spot.css";
 @import "./chartContext.css";
+@import "./sources.css";
 @import "./palette.css";
 
 /* Touch targets shared by the shell, comparison and report. */

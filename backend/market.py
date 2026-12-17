@@ -122,6 +122,7 @@ def quote(s, trade, baseline, daybar, cal, now):
             "source": "alpaca",
             "feed": "iex",
             "currency": "USD",
+            "venueCode": trade.get("x") if trade.get("x") == "V" else None,
             "price": p,
             "previousClose": number(baseline.get("c"), positive=True)
             if prior_valid

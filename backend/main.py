@@ -13,6 +13,7 @@ from .providers import Providers, Upstream
 from .realtime import Hub
 from .storage import Store, Conflict
 from .history_service import History
+from .session_quotes import SessionQuotes
 
 
 def error(kind, status):
@@ -97,6 +98,8 @@ def create_app(settings=None, provider=None):
         history = History(db, p) if isinstance(p, Providers) else None
         app.state.history = history
         h.history = history
+        if history:
+            h.session_quotes = SessionQuotes(db, p, history)
         if history and cfg.key and cfg.secret:
             history.start(lambda: [*h.desired(), *db.watchlist()["symbols"]])
         try:

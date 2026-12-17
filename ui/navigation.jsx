@@ -3,7 +3,7 @@
 export function createNavigation({React,links,Clock,ClockIcon,Modal,CloseIcon}) {
   const groups={0:'市场',3:'分析',7:'研究与学习',11:'系统'}
   return function Navigation({page,go,open,close}) {
-    const selected=page==='story' ? 'news' : page==='asset' ? 'home' : page
+    const selected=page==='stock' ? 'watchlist' : page==='story' ? 'news' : page==='asset' ? 'home' : page
     React.useEffect(()=>{
       if (!open) return
       const wide=matchMedia('(min-width: 1131px)')

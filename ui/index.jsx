@@ -1,3 +1,5 @@
+import {createWatchlist} from './watchlistView.jsx'
+import {privateMode} from './watchlist.js'
 import {hasStudyDeparture,createVisitControls,backTo} from './visit.js'
 import {createAtlas} from './atlas.jsx'
 import {searchGroups,filterMarketRows,searchIdentity} from './search.js'
@@ -120,6 +122,9 @@ export function createViews(api) {
     },[until,deadline])
     return {series,goldWindow,now:nowAtSync,loading:loading && !local,local,setLocal,beginSync}
   }
+  pages.watchlist='自选股'; pages.stock='个股详情'
+  if (privateMode() && Array.isArray(api.links) && !api.links.some(([page])=>page==='watchlist')) api.links.push(['watchlist','自选股',api.CompareIcon])
+  const Watchlist=createWatchlist(React)
   const useRoute = createRouter(React, pages)
   const {Search,ChartDialog,Modal,useSearchLanding} = createDialogs(api)
   const visits=createVisitControls(React)
@@ -179,7 +184,7 @@ export function createViews(api) {
   const findSearch=(series,stories,query)=>searchGroups({
     links:api.links,series,indicators:api.indicators,stories,headlineTerms,
   },query)
-  return {Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
+  return {Watchlist,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...sources,...createHistoryChart(React,api.Chart),
     ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}

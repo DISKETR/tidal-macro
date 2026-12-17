@@ -700,6 +700,109 @@ class HistoryCase(unittest.IsolatedAsyncioTestCase):
                     self.h.closed_observation(s, {}, self.at)["regularClose"], 99
                 )
 
+    async def test_known_cancellations_protect_every_exposed_candle_timeframe(self):
+        affected = dt.date(2025, 11, 28)
+        session_minute = instant("2025-11-28T15:59:22Z")
+        # Bars are left-aligned in New York; the holiday week and month have
+        # their own buckets rather than inheriting the UTC notification day.
+        windows = {
+            "1D": ("2025-11-28T15:59:00Z", "2025-11-28T16:00:00Z"),
+            "1W": ("2025-11-28T15:55:00Z", "2025-11-26T16:00:00Z"),
+            **dict.fromkeys(
+                ("1M", "3M", "6M", "YTD", "1Y"),
+                ("2025-11-28T05:00:00Z", "2025-11-26T05:00:00Z"),
+            ),
+            "5Y": ("2025-11-24T05:00:00Z", "2025-12-01T05:00:00Z"),
+            "ALL": ("2025-11-01T04:00:00Z", "2025-12-01T05:00:00Z"),
+        }
+        fields = {
+            "open": dict(open=100, high=102, low=98, close=99),
+            "high": dict(open=98, high=100, low=97, close=99),
+            "low": dict(open=102, high=104, low=100, close=101),
+            "close": dict(open=101, high=103, low=98, close=100),
+        }
+        clean = dict(open=98, high=99, low=96, close=99)
+        for ri, (r, (bucket, other)) in enumerate(windows.items()):
+            for fi, (field, dirty) in enumerate(fields.items()):
+                with self.subTest(range=r, matching_field=field):
+                    self.at = instant("2025-12-01T21:30:00Z")
+                    day = affected if r == "1D" else None
+                    symbol = f"CASE{ri}{fi}"
+                    old_bar = dict(record(bucket), **dirty)
+                    other_bar = dict(record(other), **dirty)
+                    payload = [old_bar, other_bar]
+                    calls = []
+
+                    async def upstream(w, cal):
+                        calls.append(w)
+                        return sorted(
+                            [b for b in payload if w.start <= b["time"] < w.end],
+                            key=lambda b: b["time"],
+                        )
+
+                    self.p.history_bars = upstream
+                    initial = await self.h.get(symbol, r, day)
+                    self.assertEqual(len(initial["bars"]), 2)
+                    self.at += dt.timedelta(seconds=5)
+                    self.h.record_trade_review(
+                        symbol, str(affected), "V:77", self.at, session_minute, 100
+                    )
+                    self.at += dt.timedelta(seconds=1)
+                    repeated = await self.h.get(symbol, r, day)
+                    self.assertEqual(len(calls), 2)  # fresh, identical source page
+                    self.assertTrue(repeated["historyIntegrityPending"])
+                    self.assertTrue(repeated["isPartial"])
+                    self.assertEqual(
+                        repeated["historyPendingTradingDates"], [str(affected)]
+                    )
+                    self.assertEqual(repeated["bars"], [other_bar])
+                    self.assertEqual(
+                        repeated["refreshError"], "history_trade_reverification_pending"
+                    )
+                    distinct = await self.h.get(f"OTHER{ri}{fi}", r, day)
+                    self.assertFalse(distinct["historyIntegrityPending"])
+                    self.assertIn(old_bar, distinct["bars"])
+                    payload[:] = [dict(record(bucket), **clean), other_bar]
+                    self.at += dt.timedelta(seconds=119)
+                    self.assertTrue(
+                        (await self.h.get(symbol, r, day))["historyIntegrityPending"]
+                    )
+                    self.assertEqual(len(calls), 3)
+                    self.at += dt.timedelta(seconds=1)
+                    fixed = await self.h.get(symbol, r, day)
+                    self.assertFalse(fixed["historyIntegrityPending"])
+                    self.assertFalse(fixed["isPartial"])
+                    self.assertEqual(fixed["historyPendingTradingDates"], [])
+                    self.assertIn(payload[0], fixed["bars"])
+                    self.assertIn(other_bar, fixed["bars"])
+                    self.assertEqual(len(calls), 4)
+
+    async def test_unknown_cancellation_holds_overlapping_aggregate_only(self):
+        self.at = instant("2025-12-01T21:30:00Z")
+        day = "2025-11-28"
+        for r, bucket, other in (
+            ("1M", "2025-11-28T05:00:00Z", "2025-12-01T05:00:00Z"),
+            ("5Y", "2025-11-24T05:00:00Z", "2025-12-01T05:00:00Z"),
+            ("ALL", "2025-11-01T04:00:00Z", "2025-12-01T05:00:00Z"),
+        ):
+            with self.subTest(range=r):
+                sym = f"U{r}"
+                self.h.record_trade_review(sym, day, "V:76", self.at)
+                self.at += dt.timedelta(seconds=1)
+
+                async def upstream(*unused):
+                    # No amount of changed OHLC proves which minute was removed here.
+                    return [record(bucket), record(other)]
+
+                self.p.history_bars = upstream
+                view = await self.h.get(sym, r)
+                self.assertTrue(view["historyIntegrityPending"])
+                self.assertEqual(view["historyPendingTradingDates"], [day])
+                self.assertEqual(
+                    view["refreshError"], "history_original_minute_unverified"
+                )
+                self.assertEqual(view["bars"], [record(other)])
+
     async def test_maintenance_rotates_and_restarts_without_refetching_closed_sessions(
         self,
     ):

@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {analogs} from '../ui/analogs.js'
 import {readMarketSeries} from '../ui/market.js'
+import {storeFixture} from './storeFixture.mjs'
 
-export async function checkRelative(browser,base) {
+export async function checkRelative(browser,base,publication) {
   // Use the committed daily snapshot even when the suite runs with a
   // rolling feed (which may legitimately have missing ETH / VIX / SPX).
   const data=JSON.parse(readFileSync('public/store/market.json'))
@@ -23,8 +24,9 @@ export async function checkRelative(browser,base) {
   try {
     await page.clock.setFixedTime(new Date(clock))
     await page.route('https://**/*',route=>route.abort())
-    let current=data
-    await page.route('**/store/market.json*',route=>route.fulfill({json:current}))
+    const fixture=storeFixture(publication)
+    fixture.set('market',data)
+    await fixture.install(page,base)
     const loaded=page.waitForResponse('**/store/market.json*')
     await page.goto(base+'#replay/similar?'+parameters)
     await (await loaded).finished()
@@ -71,7 +73,7 @@ export async function checkRelative(browser,base) {
     await mode('仅 BTC').tap()
     assert.equal(await query.locator('.matchFacts b').count(),3)
     await mode('相对强弱').tap()
-    current={...data,errors:{spx:'test only'}}
+    fixture.set('market',{...data,errors:{spx:'test only'}})
     await page.reload()
     await query.locator('[role=status]').filter({hasText:'^GSPC · 快照沿用缓存'}).waitFor()
     assert.equal(await records.count(),0)

@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
+import {publicationAt,storeFixture} from './storeFixture.mjs'
 import {chromium} from 'playwright'
 
 const base='https://disketr.github.io/tidal-macro/'
@@ -14,6 +15,7 @@ const store=process.env.TIDAL_NAV_STORE || 'public/store'
 const html=readFileSync('public/index.html')
 const release=Object.fromEntries(['version','market','news','calendar','report']
   .map(file=>[file+'.json',readFileSync(join(store,file+'.json'))]))
+const receipt=storeFixture(publicationAt(store))
 const market=JSON.parse(release['market.json'])
 const goldUrl=JSON.parse(release['news.json']).items.find(item=>item.url?.includes('australia-sold-half-its-gold'))?.url
 assert(goldUrl,'set TIDAL_NAV_STORE to the audited December 16 store containing the original gold news')
@@ -63,7 +65,7 @@ async function check(viewport) {
       return r.fulfill({body:html,contentType:'text/html; charset=utf-8'})
     if (url.origin===front.origin&&url.pathname.startsWith(front.pathname+'store/')) {
       const file=url.pathname.slice((front.pathname+'store/').length)
-      if (Object.hasOwn(release,file)) return r.fulfill({body:release[file],contentType:'application/json'})
+      if (Object.hasOwn(release,file)) return receipt.fulfill(r,file.slice(0,-5))
     }
     return r.abort()
   })

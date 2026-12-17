@@ -588,3 +588,5 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:var(--scrim); backd
   display:inline-flex;align-items:center;min-height:44px;max-width:100%;
   height:auto;white-space:normal;overflow-wrap:anywhere;text-align:left;
 }
+
+.store-notice { margin:0 0 12px; overflow-wrap:anywhere }

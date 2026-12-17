@@ -9,6 +9,8 @@ import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {visitIdentity} from './visit.js'
 import {signedReadingDirection} from './signedInk.js'
+import {createRateNotice,createReportViewState,readPublishedReport} from './refresh.js'
+import {reportCarryNotice} from './reportCarry.js'
 
 const readingEdition='阅读版，可能含展示勘误'
 const archiveIdentityNote='仅标识原始存档，不校验本导出文件。'
@@ -45,36 +47,59 @@ function chartAvailable(report) {
 }
 
 export function createReport(api,{Evidence,ArchiveEvidence}) {
-  const {React,events,replay,reportUrl,embeddedReports,ReportChart,exportReport,
+  const {React,events,replay,reportUrl,reportVersionUrl,readStore,embeddedReports,ReportChart,exportReport,
     ReportIcon,CalendarIcon,DownIcon,DownloadIcon}=api
 
+  const RateNotice=readStore && createRateNotice(React,readStore)
+  const memory=createReportViewState(()=>readReports(embeddedReports))
   function useReports() {
     const online=/^https?:$/.test(location.protocol)
-    const [state,set]=React.useState(()=>online ? {loading:true,reports:[]} :
+    const [state,set]=React.useState(()=>online ? memory.view() :
       {reports:readReports(embeddedReports),notice:'本地内嵌存档'})
     React.useEffect(()=>{
       if (!online) return
-      let active=true, busy=false
+      let active=true,busy=false,controller
       async function refresh() {
-        if (busy) return
+        if (busy || !active) return
         busy=true
-        const controller=new AbortController()
+        controller=new AbortController()
         const timer=setTimeout(()=>controller.abort(),12000)
         try {
-          const response=await fetch(reportUrl,{cache:'no-store',signal:controller.signal})
-          const data=response.ok && await response.json()
-          if (!Array.isArray(data?.reports)) throw Error()
-          const reports=readReports(data.reports)
-          if (active) set({reports})
-        } catch {
-          if (active) set(old=>old.loading
-            ? {reports:readReports(embeddedReports),notice:'在线存档读取失败，仅显示内嵌存档'}
-            : {...old,notice:'在线存档刷新失败，保留上次读取的存档'})
-        } finally { clearTimeout(timer); busy=false }
+          const {archive,release,publication}=await readPublishedReport({read:readStore,url:reportUrl,versionUrl:reportVersionUrl,
+            signal:controller.signal,active:()=>active,previousRelease:memory.archive?.release,
+            publicationClock:memory.publicationClock})
+          if (!active || controller.signal.aborted) return
+          const reports=readReports(archive.reports)
+          if (archive.reports.length!==reports.length) throw Object.assign(Error('Unreadable daily reports'),{inconsistent:true})
+          const notice=reportVersionUrl && !release?'旧版发布未提供日报文件摘要，仅按现有日期索引读取。':
+            release && !publication?.paired?'日报文件摘要已核对，本次文件发布时间尚缺成对服务器时刻佐证。':
+            memory.failed?'在线存档已恢复读取。':''
+          memory.accept({reports,release,received:new Date().toISOString()},notice,publication)
+          set(memory.view())
+        } catch(error) {
+          if (!active) return
+          const prior=memory.archive
+          const reason=error?.missingReceipt?'尚未取得可核对的日报发布凭据。':
+            error?.unsupportedReportIndex?'当前日期阅读版不支持此多版目录。':
+            !controller.signal.aborted && error?.unverifiedCarry?'日报沿用凭据未通过核对，':
+            !controller.signal.aborted && error?.inconsistent?'在线存档校验失败，':
+            prior?'在线存档刷新失败，':'在线存档读取失败，'
+          const retained=prior?'保留上次读取的存档。上次读取：'+bjTime(prior.received)+' 北京时间。':'仅显示内嵌存档。'
+          const message=(error?.retryAt?'在线存档刷新失败，':reason)+retained+
+            (error?.clockConflict?'服务器时间记录不一致，暂不能确认替换版本。':'')
+          memory.reject(error?.retryAt?{retryAt:error.retryAt,text:message}:message)
+          set(memory.view())
+        } finally {clearTimeout(timer);busy=false}
       }
       refresh()
       const interval=setInterval(refresh,300000)
-      return ()=>{active=false;clearInterval(interval)}
+      globalThis.window?.addEventListener('tidal:read-report',refresh)
+      return ()=>{
+        active=false
+        controller?.abort()
+        clearInterval(interval)
+        globalThis.window?.removeEventListener('tidal:read-report',refresh)
+      }
     },[online])
     return state
   }
@@ -182,7 +207,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
   }
 
   return function Report({selection,query,focus:day,go,now}) {
-    const {loading,reports,notice}=useReports()
+    const {loading,reports,notice,release,carryRetained}=useReports()
     const selected=React.useMemo(()=>selectArchive(reports,day,query),[reports,day,query])
     const raw=selected.report
     const report=React.useMemo(()=>raw && readIssue(raw),[raw])
@@ -192,9 +217,11 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
     useReturnFocus(React,!metric && origin)
     if (loading) return <p role="status">正在读取日报存档…</p>
     const canExport=report && !metric && [report.created,report.asOf,report.newsAsOf].every(t=>Number.isFinite(stamp(t)))
+    const carry=reportCarryNotice(release?.reportCarry,raw,{retained:carryRetained})
     const download=()=>exportReport({...report,
       note:(report.note || '')+' '+readingEdition+'。行情数字取自本期存档。来源页可能已更新，外链不保证重现当时读数。'+
-        (issue?' 原始存档标识：'+issue.hash+'。'+archiveIdentityNote:'')})
+        (issue?' 原始存档标识：'+issue.hash+'。'+archiveIdentityNote:'')+
+        (carry?' '+[carry.title+'。',carry.explanation,carry.edition,carry.proof].join(' '):'')})
     return <div className="daily-report" onFocus={e=>{
       if (!e.target.closest('.evidence')) revealFocus(e.target,e.target.closest('.rp-layout nav'))
     }}>
@@ -208,7 +235,10 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
         </label>
         {canExport && <button type="button" aria-describedby="report-reading-edition" onClick={download}><DownloadIcon size={15}/>导出 Markdown</button>}
       </div>
-      {notice && <p className="rp-notice" role="status">{notice}</p>}
+      {notice && <p className="rp-notice" role="status">{typeof notice==='string'?notice:<RateNotice {...{notice}}/>}</p>}
+      {carry && <aside className="rp-notice" role="status" data-report-carry={carryRetained?'retained':'verified'}>
+        <strong>{carry.title}</strong><p>{carry.explanation}</p><p>{carry.edition}</p><p>{carry.proof}</p>
+      </aside>}
       {!report ? <Evidence title="这条日报存档不可用" back={evidenceHref('report','',selection)} label="查看现有日报">
         <p role="status">{validDay(day) && day+' 期'}未找到匹配的存档内容。版本标识缺失、原记录已修订或日期不符时，固定链接不可用。可重新选择日期查看现存版本。</p>
       </Evidence> : metric ? <ArchiveEvidence report={report} metric={metric} back={origin}/> :

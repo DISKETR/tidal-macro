@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright'
 const html=readFileSync('public/index.html','utf8'),bracket='<meta name="tidal-watchlist-mode" content="private-v1">'
-let privatePage=false,list,conflict,requests=[],sends=0
+let privatePage=false,list,conflict,requests=[],sends=0,historyCase=false,holdHistory=null,histStage=0
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://local'),path=url.pathname
   const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(body))}
@@ -21,6 +21,10 @@ const server=createServer(async(req,res)=>{
    list={version:list.version+1,symbols:value.symbols};return json(list)
   }
   if(path.endsWith('/quotes'))return json({items:url.searchParams.get('symbols').split(',').map(symbol=>({symbol,price:91,previousClose:100,eventTime:'2020-01-02T21:00:05Z',receivedAt:'2020-01-02T21:00:06Z',currency:'USD',source:'alpaca',session:'post',tradingDate:'2020-01-02',marketNow:'post',baselineDate:'2019-12-31',regularClose:90,regularCloseDate:'2020-01-02',regularCloseBasis:'iex_last_regular_minute',regularCloseReconciled:true,regularCloseAsOf:'2020-01-02T21:00:00Z',regularClosePriceTime:'2020-01-02T20:59:00Z',feed:'iex',open:100,high:102,low:90,volume:1200}))})
+  if(historyCase&&path.endsWith('/bars')&&url.searchParams.get('range')==='1D'){
+    if(histStage===1)await new Promise(r=>{holdHistory=r})
+    const hour='2020-01-02T';return json({symbol:path.split('/').at(-2),source:'alpaca',feed:'iex',range:'1D',timeframe:'1Min',tradingDate:'2020-01-02',coverageStatus:'provider',adjustment:'raw',requestedStart:hour+'14:30:00Z',requestedEnd:hour+'21:00:00Z',fetchedThrough:hour+'21:00:00Z',asOf:histStage===2?hour+'21:15:00.000300Z':hour+'21:00:01Z',historyIntegrityAt:histStage===2?hour+'21:15:00.000200Z':null,historyAffectedTradingDates:histStage===2?['2020-01-02']:[],historyIntegrityPending:false,isPartial:false,bars:[{time:hour+'20:59:00Z',open:97,high:101,low:96,close:histStage===2?99:100,volume:55}]})
+  }
   if(path.endsWith('/bars'))return json({range:url.searchParams.get('range'),source:'alpaca',feed:'iex',adjustment:'raw',coverageStatus:'cached_on_error',isPartial:true,sparse:true,bars:[0,1,2].map((v)=>({time:'2020-01-02T16:0'+v+':00Z',open:90,low:89,high:93,close:90+v,volume:100}))})
   if(path.endsWith('/search'))return json({items:[{symbol:'BB',name:'Fixture B',market:'US',exchange:'Test'}]})
   if(path.endsWith('/profile'))return json({source:'finnhub',profile:{name:'Fixture A',currency:'USD',marketCapUnit:'million',marketCapitalization:10}})
@@ -36,7 +40,7 @@ try{
   page.setDefaultTimeout(7000)
   let currentSocket
   const errors=[];page.on('pageerror',e=>errors.push(e.message))
-  privatePage=false;requests=[];sends=0
+  privatePage=false;requests=[];sends=0;historyCase=false;holdHistory=null;histStage=0
   assert(!html.includes(bracket));assert(html.includes('<meta name="tidal-watchlist-ui" content="1">'))
   await page.routeWebSocket('**/ws/v1/quotes',ws=>{sends++;currentSocket=ws;ws.onMessage(raw=>{const msg=JSON.parse(raw);if(msg.type==='subscribe'){ws.send(JSON.stringify({type:'status',stream:'live',seq:1,epoch:1}));ws.send(JSON.stringify({type:'ack',requestId:msg.requestId,active:msg.symbols,seq:2,epoch:1}));}})})
   await page.goto(origin+'#watchlist');await page.getByText('此公开页面不连接行情服务。',{exact:false}).waitFor()
@@ -92,6 +96,22 @@ try{
   assert.equal(await page.getByRole('button',{name:'从自选移除',exact:true}).isDisabled(),true)
   await page.getByRole('button',{name:'同步最新列表后重试'}).click();await page.getByRole('button',{name:'加入自选',exact:true}).waitFor()
   assert.deepEqual(list.symbols,['ZZ','AA']);assert(page.url().endsWith('#stock?symbol=F39'))
+  historyCase=true;await page.getByRole('button',{name:'1周',exact:true}).click()
+  await page.getByText('alpaca / iex / raw').waitFor()
+  await page.getByRole('button',{name:'1日',exact:true}).click();await page.getByText(/来源已返回/).waitFor()
+  const priceText=await page.locator('.watch-hero-price').innerText()
+  const calls=()=>requests.filter(x=>x.includes('F39/bars?range=1D')).length,beforeCalls=calls()
+  const notice=(symbol,date,seq)=>currentSocket.send(JSON.stringify({type:'history-invalidate',epoch:1,seq,symbol,source:'alpaca',feed:'iex',sessionFilter:'regular',affectedTradingDate:date,historyIntegrityAt:'2020-01-02T21:15:00.000200Z'}))
+  notice('AA','2020-01-02',90);notice('F39','2019-12-31',91)
+  currentSocket.send(JSON.stringify({type:'status',stream:'offline',epoch:1,seq:92}))
+  await page.getByText('私人行情 · 行情源离线',{exact:true}).waitFor();assert.equal(calls(),beforeCalls)
+  histStage=1;notice('F39','2020-01-02',93)
+  await page.getByText(/受影响时段暂不显示/).waitFor();await page.getByText('此区间暂无可用走势',{exact:true}).waitFor()
+  assert.equal(await page.locator('.watch-hero-price').innerText(),priceText)
+  for(let n=0;n<100&&typeof holdHistory!=='function';n++)await new Promise(r=>setTimeout(r,20));assert.equal(typeof holdHistory,'function');assert.equal(calls(),beforeCalls+1)
+  histStage=2;holdHistory();await page.getByText(/来源已返回/).waitFor()
+  await page.locator('.watch-section .watch-chart svg').focus();await page.keyboard.press('ArrowLeft')
+  await page.getByText(/收 99.00/).waitFor();assert.equal(await page.locator('.watch-hero-price').innerText(),priceText)
   assert(requests.some(x=>x.includes('range=1W')));assert(sends>0);assert.deepEqual(errors,[])
   console.log(width+'px: private list/detail/chart/return/edit/conflict; public routes made no private requests');await page.close()
  }

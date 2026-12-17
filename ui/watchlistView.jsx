@@ -1,3 +1,4 @@
+import {createHistoryHook} from './watchHistoryHook.js'
 import {backTo,useCollectionReturn} from './visit.js'
 import {createWatchDetailParts} from './watchDetailParts.jsx'
 import {colorPreference,saveColor} from './watchDetailModel.js'
@@ -12,7 +13,7 @@ function source(q){return q?.feed?.toLowerCase()==='iex'?'Alpaca IEX · 单交�
 
 export function createWatchlist(React){
   const {useState,useRef,useEffect,useMemo,useLayoutEffect}=React
-  const useQuotes=createQuoteHook(React),Chart=createStockChart(React)
+  const useQuotes=createQuoteHook(React),useHistory=createHistoryHook(React),Chart=createStockChart(React)
   const {Sessions,Coverage,ProfileFields,Membership}=createWatchDetailParts(React)
   function useData(key,task){
     const [state,set]=useState(null)
@@ -27,7 +28,7 @@ export function createWatchlist(React){
   function Change({q,amount}){
     return <span className={'watch-change '+tone(q?.change)}>{q?.change==null?'—':amount?sign(q.change):sign(q.changePercent)+'%'}</span>
   }
-  const QuoteRow=(React.memo||(fn=>fn))(function QuoteRow({id,q,live,client,active,open,amount,toggle,name,refresh,reportVisible}){
+  const QuoteRow=(React.memo||(fn=>fn))(function QuoteRow({id,q,live,client,active,open,amount,toggle,name,refresh,reportVisible,signals}){
     const ref=useRef(null),[visible,setVisible]=useState(false)
     useEffect(()=>{
       const elem=ref.current
@@ -35,7 +36,7 @@ export function createWatchlist(React){
       const observer=new IntersectionObserver(([entry])=>{setVisible(entry.isIntersecting);reportVisible(id,entry.isIntersecting)},{rootMargin:'64px'})
       observer.observe(elem);return ()=>{observer.disconnect();reportVisible(id,false)}
     },[id,reportVisible])
-    const bars=useData(visible?id+'-'+refresh+'-'+(q?.quoteRevision||0)+'-'+(q?.regularCloseUnavailableReason||''):'',s=>client.detail(id,'bars','1D',s))
+    const bars=useHistory({key:visible?id+'-'+refresh+'-'+(q?.quoteRevision||0)+'-'+(q?.regularCloseUnavailableReason||''):'',id,range:'1D',client,signals})
     const points=useMemo(()=>mergeIntraday(bars.data,live||empty,q),[bars.data,live,q])
     return <li ref={ref} className="watch-row"><button className="watch-stock" data-return={'watch-'+id} onClick={()=>open(id)} aria-label={'查看 '+id+' 详情'}>
       <span><strong>{id}</strong><small>{name||q?.name||'美国股票'}</small></span>
@@ -49,9 +50,9 @@ export function createWatchlist(React){
     return <><h3>公司资料</h3><p>{profile?.name || profile?.companyName || p.error || (p.data?.profile?'资料来源待核，暂不展示':'暂无公司资料')}</p><ProfileFields profile={profile} source={p.data?.source}/>
       <h3>相关新闻</h3>{items.length?<ul>{items.slice(0,10).map((x,i)=>safeNews(x.url)&&<li key={x.id??i}><a href={safeNews(x.url)} target="_blank" rel="noopener noreferrer">{x.headline||x.title||'原文'}</a> <small>{x.source} {x.time?timeLabel(x.time):''}</small></li>)}</ul>:<p>{n.error||'暂无新闻'}</p>}</>
   }
-  function Detail({id,q,live,client,refresh,go,value,apply}){
+  function Detail({id,q,live,client,refresh,go,value,apply,signals}){
     const [range,choose]=useState('1D'),[more,show]=useState(false)
-    const data=useData(id+range+'-'+refresh+'-'+(q?.quoteRevision||0)+'-'+(q?.regularCloseUnavailableReason||''),s=>client.detail(id,'bars',range,s))
+    const data=useHistory({key:id+range+'-'+refresh+'-'+(q?.quoteRevision||0)+'-'+(q?.regularCloseUnavailableReason||''),id,range,client,signals})
     const points=useMemo(()=>mergeIntraday(data.data,live||empty,q),[data.data,live,q])
     const fields=[['今开',q?.open],['昨收',q?.previousClose],['最高',q?.high],['最低',q?.low],['成交量（当前来源）',q?.volume],['52周最高',q?.week52High],['52周最低',q?.week52Low]]
     return <><button className="watch-back" onClick={()=>backTo('watchlist')||go('watchlist')}>← 返回自选列表</button>
@@ -114,11 +115,11 @@ export function createWatchlist(React){
     const times=Object.values(quotes.rows).map(q=>Date.parse(q.receivedAt)).filter(Number.isFinite)
     return <section className="panel watch" ref={landing.ref} data-watch-colors={color}><div className="watch-meta"><span>私人行情 · {quotes.label}</span><label className="watch-palette">涨跌配色 <select aria-label="涨跌配色" value={color} onChange={e=>{setColor(e.target.value);saveColor(e.target.value)}}><option value="green-up">绿涨红跌（默认）</option><option value="red-up">红涨绿跌</option></select></label><button onClick={()=>retry(r=>r+1)}>重新同步</button></div>
       {err&&<p role="status">{err}。{v?'保留本页最后读取的列表。':'未载入私人列表。'}</p>}
-      {detail?(id?<Detail id={id} q={quotes.rows[id]} client={client} live={quotes.bars[id]} refresh={refresh} go={go} value={v} apply={save}/>:<><p>股票代码无效</p><button onClick={()=>go('watchlist')}>返回自选列表</button></>):
+      {detail?(id?<Detail id={id} q={quotes.rows[id]} client={client} live={quotes.bars[id]} signals={quotes.historySignals[id]} refresh={refresh} go={go} value={v} apply={save}/>:<><p>股票代码无效</p><button onClick={()=>go('watchlist')}>返回自选列表</button></>):
       <><div className="watch-head"><div><small>个人市场观察</small><h2 data-page-title="" {...landing.heading}>我的自选</h2>{landing.message&&<p id={landing.messageId} role="status">{landing.message}</p>}</div>{v&&!edit&&<button onClick={()=>setEdit(true)}>管理自选</button>}</div>
       {edit&&v?<Editor client={client} value={v} apply={x=>{save(x);setEdit(false);setErr('')}} close={()=>{setEdit(false);retry(x=>x+1)}}/>:
       !v?<p>{err?'没有可显示的列表':'读取列表中…'}</p>:!symbols.length?<p>还没有自选股。打开「管理自选」，搜索并添加第一只股票。</p>:
-      <ul className="watch-rows">{symbols.map(s=><QuoteRow key={s} id={s} q={quotes.rows[s]} live={quotes.bars[s]} active={quotes.active.includes(s)} client={client} open={open} amount={amount} toggle={toggle} reportVisible={reportVisible} refresh={refresh}/>)}</ul>}
+      <ul className="watch-rows">{symbols.map(s=><QuoteRow key={s} id={s} q={quotes.rows[s]} live={quotes.bars[s]} signals={quotes.historySignals[s]} active={quotes.active.includes(s)} client={client} open={open} amount={amount} toggle={toggle} reportVisible={reportVisible} refresh={refresh}/>)}</ul>}
       {!edit&&v&&<p className="watch-muted">价格来自私有服务；单一交易所的成交不代表全市场。{times.length?'最近接收：'+timeLabel(new Date(Math.max(...times)).toISOString()):'尚无已验证的行情时间。'}</p>}</>}
     </section>
   }

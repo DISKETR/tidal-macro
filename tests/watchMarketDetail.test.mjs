@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {marketDetail,marketStamp,chartDatum,findChartMoment,chartIndexAt,chartMoment,chartAmount} from '../ui/watchMarketDetailModel.js'
+import {marketDetail,marketStamp,chartDatum,findChartMoment,chartReadout,chartIndexAt,chartMoment,chartAmount} from '../ui/watchMarketDetailModel.js'
 const q={symbol:'NVDA',source:'alpaca',feed:'iex',currency:'USD',eventTime:'2026-12-17T16:05:00.000000Z',tradingDate:'2026-12-17',
  price:102,previousClose:100,baselineDate:'2026-12-16',volume:150000,open:99,high:104,low:98}
 test('USD quote, dated same-source close comparison and daily volume require validated evidence',()=>{
@@ -28,4 +28,15 @@ test('crosshair data never fabricates OHLCV, preserves exact low and uses a stab
  assert.equal(chartDatum({...first,high:95}).high,null)
  assert.equal(chartAmount(first.low),'99.123456789')
  assert.equal(chartIndexAt([0,4,10],5),1);assert.equal(chartIndexAt([0,4,10],99),2);assert.equal(chartIndexAt([],6),-1)
+})
+
+test('when a selected time is withdrawn, remaining chart rows never become the selected data',()=>{
+ const day='2026-12-17T15:', first={time:day+'01:00Z',close:99},middle={time:day+'02:00Z',close:100},last={time:day+'03:00Z',close:101}
+ const anchor=chartMoment(middle.time)
+ assert.deepEqual(chartReadout([first,last],anchor),{wanted:anchor,selected:null,missing:true})
+ assert.deepEqual(chartReadout([],anchor),{wanted:anchor,selected:null,missing:true})
+ assert.equal(chartReadout([first,last],anchor,chartMoment(last.time)).selected,last)
+ assert.equal(chartReadout([first,middle,last],anchor).selected,middle)
+ assert.equal(chartReadout([first,middle,last],anchor,null,true).selected,null)
+ assert.equal(chartReadout([first,last],null).missing,false)
 })

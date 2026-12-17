@@ -1,13 +1,13 @@
 import {normalBars,num} from './watchlist.js'
 import {compactBars,completeOHLC,lineBasis} from './watchChartModel.js'
-import {chartAmount,chartDatum,chartIndexAt,chartMoment,findChartMoment,marketStamp} from './watchMarketDetailModel.js'
+import {chartAmount,chartDatum,chartIndexAt,chartMoment,chartReadout,findChartMoment,marketStamp} from './watchMarketDetailModel.js'
 
 const W=640,P=234,V=69,L=8,R=W-8
 const cursorMemory=new Map()
-function remember(key,t){
+function remember(key,t,withdrawn=false){
   cursorMemory.delete(key)
   if(t==null)return
-  cursorMemory.set(key,t)
+  cursorMemory.set(key,{at:t,withdrawn})
   if(cursorMemory.size>64)cursorMemory.delete(cursorMemory.keys().next().value)
 }
 const candleTone=b=>!completeOHLC(b)?'flat':b.close>b.open?'up':b.close<b.open?'down':'flat'
@@ -20,9 +20,18 @@ export function createMarketChart(React){
     const key=symbol+'|'+range, [view,setView]=useState('candles'),[hover,preview]=useState(null),[,refresh]=useState(0),touch=useRef(null)
     const rows=useMemo(()=>normalBars(bars),[bars]),ts=useMemo(()=>rows.map(b=>chartMoment(b.time)),[rows])
     const draw=useMemo(()=>compactBars(rows,range,720),[rows,range])
-    const saved=cursorMemory.get(key)
-    const selected=findChartMoment(rows,hover?.key===key?hover.at:saved)
-    const shown=chartDatum(selected||rows.at(-1)),at=chartMoment(selected?.time)
+    const pinned=cursorMemory.get(key),saved=pinned?.at
+    React.useEffect(()=>{
+      if(pinned&&!pinned.withdrawn&&!findChartMoment(rows,saved)&&cursorMemory.get(key)===pinned){
+        remember(key,saved,true);refresh(x=>x+1)
+      }
+    },[rows,key,pinned,saved])
+    const {wanted,selected,missing}=chartReadout(rows,saved,hover?.key===key?hover.at:null,pinned?.withdrawn)
+    const shown=missing?null:chartDatum(selected||rows.at(-1)),at=chartMoment(selected?.time)
+    const withdrawn=missing&&<div className="watch-market-readout" aria-label="K线数据" data-picked="missing">
+      <strong>所选时间桶已暂不可用 · {marketStamp(new Date(wanted).toISOString())}</strong>
+      <small>旧数值已隐藏，不会自动恢复选择；可重新选取已核实的时间桶。</small>
+    </div>
     const first=ts[0],last=ts.at(-1)
     const x=t=>first===last?W/2:L+(t-first)/(last-first)*(R-L)
     const values=draw.flatMap(b=>view==='line'||!completeOHLC(b)?[b.close]:[b.low,b.high])
@@ -65,17 +74,17 @@ export function createMarketChart(React){
       const target=e.key==='Home'?0:e.key==='End'?ts.length-1:Math.max(0,Math.min(ts.length-1,i+(e.key==='ArrowLeft'?-1:1)))
       pin(ts[target])
     }
-    if(!rows.length)return <p className="watch-muted">此区间暂无可用走势</p>
+    if(!rows.length)return <>{withdrawn}<p className="watch-muted">此区间暂无可用走势</p></>
     const picker=shown&&<div className="watch-market-readout" aria-label="K线数据" data-picked={selected?'true':'false'} data-point-time={shown.time}>
       <strong>{selected?'选中':'最新图点'} · {marketStamp(shown.time)}</strong>
-      <span>开 {chartAmount(shown.open)}</span><span>高 {chartAmount(shown.high)}</span><span>低 {chartAmount(shown.low)}</span><span>收 {chartAmount(shown.close)}</span><span>量 {chartAmount(shown.volume)}</span>
+      <span>开 {chartAmount(shown.open)}</span><span>高 {chartAmount(shown.high)}</span><span>低 {chartAmount(shown.low)}</span><span>收 {chartAmount(shown.close)}</span><span>量（股） {chartAmount(shown.volume)}</span>
       {shown.provisional&&<small>最近成交暂记；未形成正式分钟线，未填造开高低或量。</small>}
       {!shown.provisional&&!shown.complete&&<small>该条缺少可核实的完整 OHLC，未绘制蜡烛。</small>}
     </div>
     return <div className="watch-chart watch-market-chart" aria-label="价格与成交量">
       <div className="watch-tools" aria-label="图表类型"><button aria-pressed={view==='candles'} onClick={()=>setView('candles')}>K线</button><button aria-pressed={view==='line'} onClick={()=>setView('line')}>折线</button>
         {saved!=null&&<button onClick={()=>pin(null)}>清除选点</button>}</div>
-      {picker}
+      {withdrawn||picker}
       <div className="watch-market-plot">
         <svg viewBox={'0 0 '+W+' '+(P+V)} preserveAspectRatio="none" role="img" aria-label="价格或成交量历史走势" tabIndex={0}
           onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={cancel} onLostPointerCapture={cancel} onPointerLeave={()=>{if(!touch.current)preview(null)}}
@@ -92,10 +101,10 @@ export function createMarketChart(React){
           {draw.filter(b=>!b.provisional&&num(b.volume)&&b.volume>0).map(b=>{const h=(V-9)*(b.volume/maxVolume);return <rect key={b.time} data-market-volume="" fill={plotColor(b)} opacity=".72" x={x(chartMoment(b.time))-bw/2} y={P+V-h} width={bw} height={h}/>})}
           {selected&&<g className="watch-market-cross" data-crosshair=""><line x1={x(at)} x2={x(at)} y1="0" y2={P+V}/><line x1={L} x2={R} y1={y(selected.close)} y2={y(selected.close)}/></g>}
         </svg>
-        <div className="watch-market-axis" aria-hidden="true">{grid.map((v,i)=><span key={i}>{axisAmount(v)}</span>)}<span className="watch-market-volaxis">量</span></div>
+        <div className="watch-market-axis" aria-hidden="true">{grid.map((v,i)=><span key={i} style={{top:(100*y(v)/(P+V))+'%'}}>{axisAmount(v)}</span>)}<span className="watch-market-volaxis">量（股）</span></div>
       </div>
       <div className="watch-market-scale"><small>{marketStamp(rows[0].time)}</small><small>{marketStamp(rows.at(-1).time)}</small></div>
-      <small>成交量与上方时间轴对齐，缺值不补零。{draw.length<rows.length?'长区间图形按段汇总，选点仍显示原始数据桶。':''}</small>
+      <small>下栏为 Alpaca IEX 图中各数据桶成交量，单位股；它与上方时间轴对齐，缺值不补零。{draw.length<rows.length?'长区间图形按段汇总，选点仍显示原始数据桶。':''}</small>
     </div>
   }
 }

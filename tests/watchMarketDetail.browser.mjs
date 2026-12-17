@@ -76,7 +76,7 @@ try{for(const width of [390,1440]){
   if(mobile)await page.touchscreen.tap(px.x,px.y)
   else {await page.mouse.move(px.x,px.y);await plot.locator('[data-crosshair]').waitFor();await page.mouse.click(px.x,px.y);await page.mouse.move(1,1)}
   await d.filter({hasText:'收 101.125'}).waitFor();assert.equal(await d.getAttribute('data-point-time'),when);assert.equal(await d.getAttribute('data-picked'),'true')
-  for(const t of ['开 100.125','高 103.125','低 98.125','量 7,337'])await d.getByText(t,{exact:true}).waitFor()
+  for(const t of ['开 100.125','高 103.125','低 98.125','量（股） 7,337'])await d.getByText(t,{exact:true}).waitFor()
   const push=(seq,m)=>socket.send(JSON.stringify({epoch:1,seq,...m}))
   push(100,{type:'bar',symbol:'NVDA',source:'alpaca',feed:'iex',session:'regular',tradingDate:day,bar:bar(33,104)})
   await page.waitForFunction(()=>document.querySelectorAll('.watch-market-chart [data-market-volume]').length===4)
@@ -87,7 +87,18 @@ try{for(const width of [390,1440]){
   await page.getByText(/受影响时段暂不显示/).waitFor();await plot.waitFor({state:'hidden'})
   await page.locator('.watch-hero-price').filter({hasText:'102.00 USD'}).waitFor()
   stage=2;await page.getByRole('button',{name:'重新同步',exact:true}).click()
+  await plot.waitFor();await d.getByText(/所选时间桶已暂不可用/).waitFor()
+  assert.equal(await d.getByText('收 100.125',{exact:true}).count(),0)
+  await plot.focus();await page.keyboard.press('End');await page.keyboard.press('ArrowLeft')
   await d.filter({hasText:'收 100.125'}).waitFor();assert.equal(await d.getAttribute('data-point-time'),when)
+  // The next trading day's live window can still have valid rows while a prior point is no longer in it.
+  push(300,{type:'bar',symbol:'NVDA',source:'alpaca',feed:'iex',session:'regular',tradingDate:'2026-12-18',
+    bar:{time:'2026-12-18T14:32:00.000000Z',open:104,high:106,low:103,close:105,volume:1328}})
+  await d.getByText(/所选时间桶已暂不可用/).waitFor();await plot.waitFor()
+  assert.equal(await plot.locator('[data-market-candle]').count(),1)
+  assert.equal(await d.getByText('收 105',{exact:true}).count(),0)
+  await plot.focus();await page.keyboard.press('Home')
+  await d.getByText('收 105',{exact:true}).waitFor()
   await page.getByRole('button',{name:/返回自选列表/}).click();await page.getByRole('button',{name:'查看 TSLA 详情'}).click()
   await page.locator('.watch-hero-price').filter({hasText:'211.00 USD'}).waitFor()
   await page.getByText(/缓存成交/).waitFor();await plot.waitFor();assert.equal(await d.getAttribute('data-picked'),'false')

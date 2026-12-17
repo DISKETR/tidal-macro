@@ -33,6 +33,10 @@ export function findChartMoment(bars,t){
   if(t==null)return null
   return bars.find(b=>chartMoment(b.time)===t)||null
 }
+export function chartReadout(rows,saved,preview=null,withdrawn=false){
+  const wanted=preview??saved,selected=withdrawn&&preview==null?null:findChartMoment(rows,wanted)
+  return {wanted,selected,missing:wanted!=null&&!selected}
+}
 export function chartIndexAt(times,target){
   let lo=0,hi=times.length-1
   if(hi<0||!Number.isFinite(target))return -1

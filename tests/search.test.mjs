@@ -201,7 +201,7 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
   assert(line&&rawArgs&&shortcut,'bind the actual inline search and keyboard callers')
   const wire=Function('landSearch','navigate','e','t','i','n','s','const '+line+' return {I,pickSearch}')
   const clone=structuredClone
-  const events=new Map(), docEvents=new Map(), frames=new Map(), seen=[]
+  const events=new Map(), docEvents=new Map(), frames=new Map(), seen=[], queryWrites=[]
   let frameId=0, at=0, mode='accept', active, missing=loading, slot=0, controls
   let searchOpen=false, mountedModal=null, owner=null, overrideReturn=null, routeLoading=false
   let beforeReturn=null, afterDismiss=null, initialValue='', hiddenLauncher=false, otherModal=false
@@ -325,10 +325,12 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
     mountedModal.props.ref.current=dialog
     flushEffects()
   }
+  let searchRef
+  const searchPanel={closest:selector=>selector==='dialog.searchDialog'?dialog:null}
   function searchControls(){
     const saved=slot
     slot=200
-    const tree=Search({query:input.value,setQuery(){},results:[{label:'行情',kind:'asset',
+    const tree=Search({query:input.value,setQuery:value=>queryWrites.push(value),results:[{label:'行情',kind:'asset',
       matches:[{page:'asset',id:'mu',name:'美光',label:'行情'}]}],
       choose:(page,focus)=>controls.pickSearch(page,focus),close:()=>setOpen(false)})
     slot=saved
@@ -337,10 +339,18 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
       return Array.isArray(x)?x.flatMap(flatten):x?.props?[x,...flatten(x.children)]:[]
     }
     const nodes=flatten(tree)
+    searchRef=nodes.find(x=>x.props.className==='panel searchBox').props.ref
+    searchRef.current=searchPanel
     const editor=nodes.find(x=>x.type==='input')
     const choice=nodes.find(x=>x.props['data-search-target']==='asset/mu')
     assert(editor&&choice)
     return {editor,choice}
+  }
+  function enter(editor,{isComposing=false,keyCode=13,repeat=false}={}){
+    let handled=false
+    editor.props.onKeyDown({key:'Enter',keyCode,repeat,currentTarget:input,nativeEvent:{isComposing,isTrusted:true},
+      preventDefault(){handled=true},stopPropagation(){}})
+    return handled
   }
   function unmount(){
     if(!mountedModal)return
@@ -352,6 +362,7 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
     // returns, before React removes this particular dialog.
     afterDismiss?.()
     if(dialog.contains(active))active=body
+    if(searchRef)searchRef.current=null
     mountedModal=null
   }
   const paint=()=>{
@@ -367,7 +378,7 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
   }
   try {
     paint()
-    await run({paint,top,reader,title,placeholder,button,input,history,location,seen,reasoning,body,otherInput,
+    await run({paint,top,reader,title,placeholder,button,input,history,location,seen,reasoning,body,otherInput,queryWrites,
       get open(){return dialog.open},
       nativeBody(){active=body},
       hideLauncher(){hiddenLauncher=true;button.getBoundingClientRect=()=>({top:-45,bottom:0,left:100,right:280,width:180,height:45})},
@@ -396,11 +407,18 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
         searchControls().editor.props.onChange({target:input,currentTarget:input,
           nativeEvent:{type:'input',isTrusted,isComposing}})
       },
-      chooseInput({isComposing=false,keyCode=13}={}){
-        let handled=false
-        searchControls().editor.props.onKeyDown({key:'Enter',keyCode,nativeEvent:{isComposing},
-          preventDefault(){handled=true},stopPropagation(){}})
-        return handled
+      chooseInput(options){return enter(searchControls().editor,options)},
+      captureSearch(){
+        const {editor,choice}=searchControls()
+        return {
+          enter:options=>enter(editor,options),
+          activate:()=>choice.props.onClick(),
+          edit(value){
+            input.value=value
+            editor.props.onChange({target:input,currentTarget:input,
+              nativeEvent:{type:'input',isTrusted:true,isComposing:false}})
+          },
+        }
       },
       tabToResult(){
         if(active===input&&input.value!==initialValue)commit()
@@ -763,4 +781,75 @@ test('X07a only the confirmed ownerless original text may settle after the nativ
       if(kind==='exact')assert.equal(f.active,f.title)
       assert.equal(f.captureCount(),0)
     })
+})
+
+// Native Escape may leave a closed, connected node holding focus until the
+// queued close callback runs. That old node can receive actual key events.
+for(const kind of ['Enter','repeat Enter','result activation','text edit'])test(
+  'X07 R2 an already closed native Search ignores its old '+kind,async()=>{
+    await withSearchLanding({start:'#home'+landingQuery},f=>{
+      f.hideLauncher()
+      f.shortcut('Control',{owner:f.body})
+      f.type('MU')
+      const old=f.captureSearch()
+      const here=f.location.href, rows=f.history.length, state=structuredClone(f.history.state)
+      const oldWrites=f.queryWrites.slice()
+      const escape=f.escape({trusted:true,defer:true})
+      assert.equal(escape.prevented,false,'the clipped launcher retains native cancellation')
+      assert(!f.open)
+      assert.equal(f.active,f.input,'the browser may still deliver to the closed input')
+      const consumed=kind==='Enter'?old.enter():
+        kind==='repeat Enter'?old.enter({repeat:true}):
+        kind==='result activation'?old.activate():old.edit('QQQ')
+      assert.equal(f.location.href,here,'canceled Search must never change the actual URL')
+      assert.equal(f.history.length,rows)
+      assert.deepEqual(f.history.state,state,'no replaced source/history entry')
+      assert(!consumed,'no stale Enter claiming a default action')
+      assert.deepEqual(f.queryWrites,oldWrites,'the canceled editor cannot commit a new query')
+      assert.equal(f.captureCount(),0,'no canceled result may start a landing request')
+      assert.equal(f.focusCount('launcher'),0,'do not reclaim the clipped launcher')
+      assert.equal(f.active,f.input,'until native settling, app must not move focus')
+      escape.finish()
+      assert.equal(f.active,f.body)
+      assert.equal(f.location.href,here)
+      assert(!f.seen.some(([kind])=>kind.includes('scroll')))
+    })
+  })
+
+test('X07 R2 an old panel cannot borrow a newly opened Search and its first real Enter remains available',async()=>{
+  await withSearchLanding({start:'#home'+landingQuery},f=>{
+    f.hideLauncher()
+    f.shortcut('Control',{owner:f.body})
+    f.type('MU')
+    const old=f.captureSearch()
+    const first=f.escape({trusted:true,defer:true})
+    assert.equal(first.prevented,false)
+    first.finish()
+    f.shortcut('Meta',{owner:f.body})
+    f.type('MU')
+    const live=f.captureSearch()
+    const here=f.location.href, rows=f.history.length, state=structuredClone(f.history.state)
+    const edits=f.queryWrites.slice()
+    assert.equal(old.enter(),false)
+    old.activate()
+    old.edit('SNDK')
+    assert(f.open)
+    assert.equal(f.location.href,here)
+    assert.equal(f.history.length,rows)
+    assert.deepEqual(f.history.state,state)
+    assert.deepEqual(f.queryWrites,edits)
+    assert.equal(live.enter({isComposing:true}),false)
+    assert.equal(live.enter({keyCode:229}),false)
+    assert.equal(live.enter({repeat:true}),true)
+    assert.equal(f.location.href,here,'repeats and IME must not choose')
+    // Restore the value that the new React input actually owns; the stale
+    // callback above intentionally modeled a different node's late value.
+    f.type('MU')
+    assert.equal(live.enter(),true,'the first regular Enter in the live panel must choose')
+    f.paint()
+    assert.equal(f.location.hash,landingAsset)
+    assert.equal(f.history.length,rows+1)
+    assert.notEqual(f.history.state.tidalEntry,state.tidalEntry)
+    assert.equal(f.active,f.title,'genuine fresh selection still claims its target title')
+  })
 })

@@ -347,8 +347,14 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
       finally {cancelMore()}
       if (row) revealed.current=watchRevealedResult(box.current,request.dialog,row,releaseRevealed)
     },[more,query,results])
+    function canInteract() {
+      // Native dismissal can close the dialog before React receives close.
+      // An event in the old panel must not act on a different open dialog.
+      const dialog=box.current?.closest('dialog.searchDialog')
+      return dialog?.open === true && dialog.isConnected !== false
+    }
     const pick=item=>{
-      if (!item || choosing.current) return
+      if (!item || choosing.current || !canInteract()) return
       choosing.current=true
       choose(item.page,item.id)
     }
@@ -358,12 +364,13 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
           <SearchIcon size={18} aria-hidden="true"/>
           <input aria-label="搜索资产、指标、新闻" value={query} placeholder="输入 BTC、通胀、黄金…"
             onChange={e=>{
+              if (!canInteract()) return
               const input=e.currentTarget, edit=searchEdits.get(input)
               if (edit && e.nativeEvent.type==='input' && e.nativeEvent.isTrusted) edit.last=input.value
               setQuery(input.value)
             }}
             onKeyDown={e=>{
-              if (e.key!=='Enter' || e.nativeEvent.isComposing || e.keyCode===229) return
+              if (e.key!=='Enter' || e.nativeEvent.isComposing || e.keyCode===229 || !canInteract()) return
               // Cancel the input's default Enter before unmounting the modal.
               // Otherwise it can activate the restored search button again.
               e.preventDefault()

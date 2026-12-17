@@ -222,6 +222,12 @@ def create_app(settings=None, provider=None):
             return error("invalid_symbol", 400)
         return await app.state.provider.profile(symbol)
 
+    @app.get("/api/v1/stocks/{symbol}/52-week")
+    async def week52(symbol: str):
+        if not SYMBOL.fullmatch(symbol):
+            return error("invalid_symbol", 400)
+        return await app.state.provider.week52(symbol)
+
     @app.get("/api/v1/stocks/{symbol}/news")
     async def news(symbol: str):
         if not SYMBOL.fullmatch(symbol):

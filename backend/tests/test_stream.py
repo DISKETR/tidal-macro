@@ -1,6 +1,7 @@
 """Synthetic duplex transport: subscription confirmation and multi-client isolation."""
 
 import asyncio
+import datetime as dt
 import json
 import tempfile
 import unittest
@@ -186,6 +187,34 @@ class Stream(unittest.IsolatedAsyncioTestCase):
                 p.ws.release.set()
                 await asyncio.wait_for(p.ws.next.wait(), 0.5)
                 self.assertEqual(p.ws.sent[1]["trades"], ["TSLA"])
+            finally:
+                await h.close()
+                db.close()
+
+    async def test_future_bar_never_precedes_valid_same_symbol_bar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Service()
+            db = Store(Path(tmp) / "db")
+            h = Hub(p, db, 2)
+            a = h.add()
+            try:
+                h.select(a, "subscribe", ["MU"], "q")
+                await until(a, "ack", lambda m: m["active"] == ["MU"])
+                now = clock()
+
+                def candle(t, c):
+                    return dict(T="b", S="MU", t=iso(t), o=c, h=c, l=c, c=c, v=1)
+
+                await p.ws.packets.put(
+                    json.dumps(
+                        [
+                            candle(now + dt.timedelta(minutes=30), 96),
+                            candle(now - dt.timedelta(minutes=1), 10),
+                        ]
+                    )
+                )
+                first = await until(a, "bar")
+                self.assertEqual(first["bar"]["close"], 10)
             finally:
                 await h.close()
                 db.close()

@@ -8,6 +8,8 @@ from .providers import Upstream
 from .history_store import HistoryStore
 
 FETCH_TIMEOUT_SECONDS = 35
+EMPTY_CORRECTION = "empty_correction_retained"
+EMPTY_RETRY_SECONDS = 120
 TICK = {"1Min": 60, "5Min": 300, "1Day": 86400, "1Week": 604800, "1Month": 31 * 86400}
 
 
@@ -147,7 +149,8 @@ class History:
         rows = self.db.bars(w.key, w.start, w.end)
         # If before a new open or moved into the next window, an earlier cache is never re-labelled as current.
         gap = (
-            not cov
+            error == EMPTY_CORRECTION
+            or not cov
             or cov["start_at"] > w.start
             or (cov["end_at"] < w.end and error is not None)
         )
@@ -215,18 +218,20 @@ class History:
         if fully_reconciled:
             return self.build(w, cal, "cached")
         full_correction = bool(closed_due)
-        if (
-            st
-            and st["error"]
-            and self.now() - instant(st["attempted_at"]) < dt.timedelta(seconds=60)
-        ):
-            if scheduled:
-                return None
-            if cov or self.db.bars(w.key, w.start, w.end):
-                return self.build(w, cal, "cached_on_error", st["error"])
-            raise Upstream(
-                st["error"], 429 if st["error"] == "provider_rate_limit" else 503
-            )
+        if st and st["error"]:
+            ttl = EMPTY_RETRY_SECONDS if st["error"] == EMPTY_CORRECTION else 60
+            if self.now() - instant(st["attempted_at"]) < dt.timedelta(seconds=ttl):
+                if scheduled:
+                    return None
+                if (
+                    st["error"] == EMPTY_CORRECTION
+                    or cov
+                    or self.db.bars(w.key, w.start, w.end)
+                ):
+                    return self.build(w, cal, "cached_on_error", st["error"])
+                raise Upstream(
+                    st["error"], 429 if st["error"] == "provider_rate_limit" else 503
+                )
         if not full_correction and cov and cov["start_at"] <= w.start:
             age = now - instant(cov["refreshed_at"])
             ttl = 30 if w.range == "1D" else 300
@@ -249,15 +254,19 @@ class History:
             stamp = iso(self.now())
             async with asyncio.timeout(FETCH_TIMEOUT_SECONDS):
                 bars = await self.p.history_bars(replace(w, start=fetch_start), cal)
-            if full_correction and not bars and self.db.bars(w.key, w.start, w.end):
-                raise Upstream("empty_correction_retained")
+            if full_correction and not bars:
+                raise Upstream(EMPTY_CORRECTION)
             self.db.observe(w, stamp, bars, full_correction)
         except (Upstream, TimeoutError) as e:
             kind = e.kind if isinstance(e, Upstream) else "history_timeout"
             self.db.fail(w, iso(self.now()), kind)
             if scheduled:
                 return None
-            if not cov and not self.db.bars(w.key, w.start, w.end):
+            if (
+                kind != EMPTY_CORRECTION
+                and not cov
+                and not self.db.bars(w.key, w.start, w.end)
+            ):
                 raise Upstream(
                     kind, 429 if kind == "provider_rate_limit" else 503
                 ) from None
@@ -277,25 +286,46 @@ class History:
         w = plan(s, "1D", now, cal, day)
         cov = self.db.coverage(w)
         close = self.db.last_bar(w)
-        if close:
-            return dict(
-                regularClose=close["close"],
-                regularCloseDate=str(day),
-                regularClosePriceTime=close["time"],
-                regularCloseAsOf=iso(cl),
-                regularCloseBasis="iex_last_regular_minute",
-                regularCloseReconciled=bool(cov and cov["reconciled"]),
+        tx = instant(q.get("eventTime"))
+        trade_ok = (
+            q.get("tradingDate") == str(day)
+            and q.get("session") == "regular"
+            and isinstance(q.get("price"), (float, int))
+            and tx is not None
+            and w.start <= iso(tx) < w.end
+        )
+        reconciled = bool(cov and cov["reconciled"])
+        bar_t = instant(close["time"]) if close else None
+        # A reconciled minute's close covers the whole minute, not just its start.
+        # Otherwise prefer a later valid transaction to a known older partial bar.
+        if trade_ok and (
+            not bar_t or tx >= bar_t + dt.timedelta(seconds=60 if reconciled else 0)
+        ):
+            value, observed, basis, vetted = (
+                q["price"],
+                tx,
+                "last_known_iex_regular_trade",
+                False,
             )
-        if q.get("tradingDate") == str(day) and q.get("session") == "regular":
-            return dict(
-                regularClose=q["price"],
-                regularCloseDate=str(day),
-                regularClosePriceTime=q["eventTime"],
-                regularCloseAsOf=iso(cl),
-                regularCloseBasis="last_known_iex_regular_trade",
-                regularCloseReconciled=False,
+        elif close:
+            value, observed = close["close"], bar_t
+            basis = (
+                "iex_last_regular_minute"
+                if reconciled
+                else "last_known_iex_regular_minute"
             )
-        return {}
+            vetted = reconciled
+        else:
+            return {}
+        return dict(
+            regularClose=value,
+            regularCloseDate=str(day),
+            regularClosePriceTime=iso(observed),
+            regularCloseAsOf=iso(cl),
+            regularCloseBasis=basis,
+            regularCloseReconciled=vetted,
+            regularCloseObservationAgeSeconds=max(0, (cl - observed).total_seconds()),
+        )
 
     def wake(self):
         self.signal.set()

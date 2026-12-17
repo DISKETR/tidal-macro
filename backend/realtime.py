@@ -6,7 +6,7 @@ import json
 import random
 import time
 import uuid
-from .market import NY, calc, clock, instant, iso, number, session
+from .market import NY, calc, clock, instant, iso, number, session, observation_fault
 from .providers import Upstream, stream_error, failure
 from websockets.exceptions import WebSocketException, InvalidStatus
 
@@ -108,11 +108,15 @@ class Hub:
             self.history.wake()
 
     def get(self, s):
-        q = self.quotes.get(s) or self.db.quote(s)
-        if not q:
-            return None
         now = clock()
-        age = (now - instant(q["eventTime"])).total_seconds()
+        q = self.quotes.get(s)
+        observed = instant(q.get("eventTime")) if q else None
+        if observation_fault(observed, now):
+            q = self.db.quote(s)
+            observed = instant(q.get("eventTime")) if q else None
+        if not q or observation_fault(observed, now):
+            return None
+        age = (now - observed).total_seconds()
         current = session(now, self.p.cal)
         if (
             current == "unknown"
@@ -131,6 +135,8 @@ class Hub:
     def save(self, q):
         s = q["symbol"]
         old = self.get(s)
+        if observation_fault(instant(q.get("eventTime")), clock()):
+            return old
         if old and old["eventTime"] > q["eventTime"]:
             return old
         if old and old.get("tradingDate") == q.get("tradingDate"):
@@ -165,12 +171,17 @@ class Hub:
                     rows = await self.p.snapshots(todo)
                     expires = time.monotonic() + 5
                     for s in todo:
-                        if s in rows:
-                            q = rows[s]
+                        q = rows.get(s)
+                        reason = (
+                            observation_fault(instant(q.get("eventTime")), clock())
+                            if q
+                            else "no_data"
+                        )
+                        if q and not reason:
                             saved = self.save(q)
-                            if saved["eventTime"] == q["eventTime"]:
+                            if saved and saved["eventTime"] == q["eventTime"]:
                                 delivered.add(s)
-                        self.checked[s] = (expires, None if s in rows else "no_data")
+                        self.checked[s] = (expires, reason)
                 except Upstream as exc:
                     expires = time.monotonic() + 5
                     for s in todo:
@@ -214,7 +225,13 @@ class Hub:
         s = x.get("S")
         t = instant(x.get("t"))
         price = number(x.get("p"), positive=True)
-        if not t or price is None or s not in self.confirmed or s not in self.desired():
+        now = clock()
+        if (
+            observation_fault(t, now)
+            or price is None
+            or s not in self.confirmed
+            or s not in self.desired()
+        ):
             return
         old = self.get(s)
         date = str(t.astimezone(NY).date())
@@ -222,7 +239,6 @@ class Hub:
         if old and old["eventTime"] >= ts:
             return
         current = old if old and old["tradingDate"] == date else {}
-        now = clock()
         q = self.save(
             dict(
                 current,
@@ -242,6 +258,8 @@ class Hub:
                 delaySeconds=None,
             )
         )
+        if not q or q["eventTime"] != ts:
+            return
         for p in self.peers:
             if s in p.symbols:
                 p.emit(dict(q, type="trade"))
@@ -329,7 +347,9 @@ class Hub:
                                     from .market import bar
 
                                     b = bar(x)
-                                    if b:
+                                    if b and not observation_fault(
+                                        instant(b["time"]), clock()
+                                    ):
                                         for p in self.peers:
                                             if x["S"] in p.symbols:
                                                 p.emit(

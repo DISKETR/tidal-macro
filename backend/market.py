@@ -36,9 +36,22 @@ def instant(value):
         return None
     try:
         d = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        return d.astimezone(UTC) if d.tzinfo else None
+    except (ValueError, OverflowError):
         return None
-    return d.astimezone(UTC) if d.tzinfo else None
+
+
+def observation_fault(observed, now):
+    # A future event is not yet observed. Even within the 2s diagnostic skew
+    # window it must not enter publication, persistence, or latest-value ordering.
+    if observed is None:
+        return "invalid_event_time"
+    ahead = (observed - now).total_seconds()
+    if ahead > 2:
+        return "invalid_event_time"
+    if ahead > 0:
+        return "clock_skew_pending"
+    return None
 
 
 def number(n, *, positive=False):

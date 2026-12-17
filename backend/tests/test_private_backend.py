@@ -1,6 +1,7 @@
 """Offline-only regression suite. All transport values are deterministic fixtures."""
 
 from pathlib import Path
+import datetime as dt
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -9,7 +10,15 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 from backend.config import Settings
 from backend.main import create_app
-from backend.market import clock, instant, quote, session, sessions
+from backend.market import (
+    clock,
+    instant,
+    quote,
+    session,
+    sessions,
+    observation_fault,
+    iso,
+)
 from backend.providers import Providers, Upstream
 from backend.realtime import Hub
 from backend.storage import Store
@@ -211,6 +220,16 @@ class Api(unittest.TestCase):
 
 
 class Market(unittest.TestCase):
+    def test_clock_precision_and_civil_overflow(self):
+        now = instant("2025-11-28T15:00:00Z")
+        self.assertIsNone(observation_fault(now, now))
+        self.assertEqual(
+            observation_fault(now + dt.timedelta(microseconds=1), now),
+            "clock_skew_pending",
+        )
+        self.assertIsNone(instant("0001-01-01T00:00:00+12:00"))
+        self.assertEqual(observation_fault(None, now), "invalid_event_time")
+
     def test_calendar_and_basis(self):
         self.assertEqual(session(instant("2025-11-28T18:01:00Z"), DAYS), "post")
         self.assertEqual(session(instant("2025-11-27T16:00:00Z"), DAYS), "unknown")
@@ -311,6 +330,59 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(e.exception.kind, kind)
             self.assertEqual(calls, ["finnhub.io"])
             await p.close()
+
+    async def test_poisoned_durable_quote_is_ignored_in_rest_and_replaced(self):
+        p = FakeProvider()
+        db = Store(self.cfg.database)
+        hub = Hub(p, db, 30)
+        t = instant("2025-11-28T15:00:00Z")
+        poisoned = dict(
+            sample(), eventTime=iso(t + dt.timedelta(minutes=25)), price=999
+        )
+        db.write_quotes([poisoned])
+        try:
+            with patch("backend.realtime.clock", return_value=t):
+                self.assertIsNone(hub.get("MU"))
+                row = (await hub.snapshots(["MU"]))[0]
+                self.assertEqual(row["price"], 20)
+                self.assertFalse(row["isStale"])
+                self.assertNotIn("error", row)
+                hub.flush()
+            self.assertEqual(db.quote("MU")["price"], 20)
+        finally:
+            await hub.close()
+            db.close()
+
+    async def test_rest_exposes_explicit_clock_rejection_without_store_mutation(self):
+        now = instant("2025-11-28T15:00:00Z")
+        p = FakeProvider()
+        db = Store(self.cfg.database)
+        h = Hub(p, db, 30)
+        near = dict(sample(), eventTime=iso(now + dt.timedelta(seconds=2)), price=808)
+        wrong = dict(
+            sample("AB"),
+            eventTime=iso(now + dt.timedelta(seconds=2, microseconds=1)),
+            price=888,
+        )
+
+        async def feed(_):
+            return {"MU": near, "AB": wrong}
+
+        p.snapshots = feed
+        try:
+            with patch("backend.realtime.clock", return_value=now):
+                h.save(sample("AB", 12))
+                a, b = await h.snapshots(["MU", "AB"])
+                self.assertEqual(a, {"symbol": "MU", "error": "clock_skew_pending"})
+                self.assertEqual(
+                    (b["price"], b["isStale"], b["isCached"], b["error"]),
+                    (12, True, True, "invalid_event_time"),
+                )
+                self.assertIsNone(h.get("MU"))
+                self.assertEqual(h.get("AB")["price"], 12)
+        finally:
+            await h.close()
+            db.close()
 
     async def test_mixed_snapshot_retry_keeps_reason_per_symbol(self):
         p = FakeProvider()

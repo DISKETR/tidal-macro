@@ -1,6 +1,7 @@
 """Private cache and scheduler tests; mock transports only."""
 
 import asyncio
+import datetime as dt
 from dataclasses import replace
 from pathlib import Path
 import tempfile
@@ -143,6 +144,54 @@ class HistoryCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(end["regularCloseBasis"], "iex_last_regular_minute")
         self.assertNotEqual(end["regularClosePriceTime"], end["regularCloseAsOf"])
 
+    async def test_last_known_regular_trade_outweighs_older_uncorrected_bar(self):
+        self.at = instant("2025-11-28T16:01:00Z")
+        await self.h.get("MU", "1D")
+        self.at = instant("2025-11-28T18:00:30Z")
+        await self.h.calendar(self.at)
+        q = dict(
+            tradingDate="2025-11-28",
+            session="regular",
+            eventTime=iso(instant("2025-11-28T17:59:52Z")),
+            price=100,
+        )
+        ref = self.h.closed_observation("MU", q, self.at)
+        self.assertEqual(ref["regularClose"], 100)
+        self.assertEqual(ref["regularClosePriceTime"], q["eventTime"])
+        self.assertEqual(ref["regularCloseObservationAgeSeconds"], 8)
+        self.assertFalse(ref["regularCloseReconciled"])
+        older = self.h.closed_observation("MU", {}, self.at)
+        self.assertEqual(older["regularCloseBasis"], "last_known_iex_regular_minute")
+        self.assertFalse(older["regularCloseReconciled"])
+
+    async def test_empty_postclose_has_no_coverage_and_retries_after_bounded_delay(
+        self,
+    ):
+        self.at = instant("2025-11-28T18:25:00Z")
+        attempts = []
+
+        async def later(w, cal):
+            attempts.append(w)
+            return [] if len(attempts) == 1 else [record("2025-11-28T17:59:00Z")]
+
+        self.p.history_bars = later
+        a = await self.h.get("MU", "1D")
+        self.assertFalse(a["postCloseReconciled"])
+        self.assertTrue(a["isPartial"])
+        self.assertIsNone(a["fetchedThrough"])
+        self.assertIsNone(a["asOf"])
+        self.assertEqual(len(a["bars"]), 0)
+        self.assertEqual(len(attempts), 1)
+        self.at += dt.timedelta(seconds=119)
+        await self.h.get("MU", "1D")
+        self.assertEqual(len(attempts), 1)
+        self.at += dt.timedelta(seconds=1)
+        b = await self.h.get("MU", "1D")
+        self.assertEqual(len(attempts), 2)
+        self.assertTrue(b["postCloseReconciled"])
+        self.assertFalse(b["isPartial"])
+        self.assertEqual(len(b["bars"]), 1)
+
     async def test_empty_correction_preserves_last_good(self):
         await self.h.get("MU", "1D")
 
@@ -154,6 +203,7 @@ class HistoryCase(unittest.IsolatedAsyncioTestCase):
         got = await self.h.get("MU", "1D")
         self.assertEqual(got["refreshError"], "empty_correction_retained")
         self.assertTrue(got["bars"])
+        self.assertTrue(got["isPartial"])
         self.assertFalse(got["postCloseReconciled"])
 
     async def test_late_page_failure_keeps_sqlite_clean(self):

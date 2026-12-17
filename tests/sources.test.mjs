@@ -6,7 +6,10 @@ import {
   cmDocs,fedMirror,fedOfficial,formerOkx,oiDocs,sourceCategory,sourceHost,safeSource,marketSource,
   validSourceProof,frozenSource,legacyReportReference,sourceIsoUTC,sourceStamp,fedDistribution,netflowInputs,netflowReconciliation
 } from '../lib/sourceRecords.js'
-import {issueRecord} from '../ui/evidence.js'
+import {issueRecord,selectArchive} from '../ui/evidence.js'
+import {createReader,createReportViewState,readPublishedReport} from '../ui/refresh.js'
+import {publicationAt,storeFixture,storedPublication} from './storeFixture.mjs'
+import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
 import {atlas} from '../content/atlas.ts'
@@ -279,6 +282,95 @@ if (process.env.TIDAL_Q30_HELD_ORIGINALS) test('each 12/16 original remains byte
     for (const token of [oiDocs,formerOkx,cmDocs,fedOfficial,fedMirror,expected[i],row.body,'签发原链接','阅读版'])
       assert(body.includes(token),token)
     assert.equal(JSON.stringify(r),before)
+  }
+})
+
+test('Q07/Q30: a mismatched publication retains the original pin; matching the same bytes still cannot admit legacy source proof',async()=>{
+  const snapshot=process.env.TIDAL_NAV_STORE ? publicationAt(process.env.TIDAL_NAV_STORE):storedPublication()
+  const originalBytes=Buffer.from(snapshot.raw.report)
+  const prior=JSON.parse(originalBytes)
+  const original=prior.reports[0],oldPin=issueRecord(original)
+  const altered=structuredClone(prior)
+  const rawAltered=altered.reports[0],{row,link}=legacyOI(rawAltered)
+  const unmodifiedText=row.body
+  link.proof={kind:'oi',asOf:rawAltered.asOf,retrievedAt:rawAltered.asOf,cached:false,
+    points:[['2026-12-11',111],['2026-12-12',987654321.25]]}
+  const changedPin=issueRecord(rawAltered)
+  assert.notEqual(changedPin.hash,oldPin.hash)
+  const good=storeFixture(snapshot),other=storeFixture(snapshot)
+  other.set('report',altered)
+  const hash=body=>createHash('sha256').update(body).digest('hex')
+  const originalHash=hash(originalBytes),fakeHash=hash(other.body('report'))
+  assert.notEqual(fakeHash,originalHash)
+  const time=Date.parse(snapshot.meta.built)
+  const calls=[]
+  let marker=good,report=good
+  const wire=createReader({clock:()=>time,storage:()=>null,request:async key=>{
+    assert(['version','report'].includes(key))
+    const fixture=key==='version'?marker:report,body=fixture.body(key)
+    calls.push([key,key==='version'?JSON.parse(body).reportHash:hash(body)])
+    return new Response(body,{headers:{Date:fixture.date(),'Content-Type':'application/json'}})
+  }})
+  const state=createReportViewState(()=>assert.fail('must retain a previously verified snapshot, not the embedded fallback'))
+  const useCurrent=()=>readPublishedReport({read:wire,url:'report',versionUrl:'version',active:()=>true,
+    previousRelease:state.archive?.release,publicationClock:state.publicationClock})
+  const select=pin=>selectArchive(state.view().reports,original.day,new URLSearchParams(pin))
+  const exported=async pin=>(await exportedByShippedBundle(select(pin).report)).text()
+  const accept=result=>{
+    assert(result.publication.paired,'separate canonical marker and report Date are present')
+    state.accept({...result.archive,release:result.release},'',result.publication)
+  }
+  accept(await useCurrent())
+  assert.deepEqual(calls.splice(0),[['version',originalHash],['report',originalHash]])
+  const oldExport=await exported(oldPin)
+  assert(oldExport.includes(oldPin.hash))
+  assert(oldExport.includes(unmodifiedText))
+
+  report=other
+  await assert.rejects(useCurrent(),error=>error.inconsistent && /checksum mismatch/.test(error.message))
+  assert.deepEqual(calls.splice(0),[['version',originalHash],['report',fakeHash]])
+  state.reject('校验失败，保留旧稿。')
+  assert.deepEqual(issueRecord(select(oldPin).report),oldPin)
+  assert.deepEqual(select(changedPin),{})
+  assert.equal(await exported(oldPin),oldExport)
+
+  marker=other
+  accept(await useCurrent())
+  assert.deepEqual(calls.splice(0),[['version',fakeHash],['report',fakeHash]])
+  assert.deepEqual(select(oldPin),{})
+  const accepted=select(changedPin).report
+  assert.deepEqual(issueRecord(accepted),changedPin)
+  assert.deepEqual(legacyOI(accepted).link.proof,link.proof,'retain the raw record without accepting its proof')
+  const ref=legacyReportReference(legacyOI(accepted).link,3,legacyOI(accepted).row,accepted)
+  assert.match(ref.details.join(' '),/来源凭据未通过核验/)
+  assert.doesNotMatch(ref.details.join(' '),/987654321\.25|本期固化证据|最新源端时刻/)
+  const reading=await exported(changedPin)
+  for (const text of ['来源凭据未通过核验',unmodifiedText,changedPin.hash]) assert(reading.includes(text),text)
+  assert.doesNotMatch(reading,/987654321\.25|本期固化证据|最新源端时刻/)
+  assert.deepEqual(snapshot.raw.report,originalBytes)
+})
+
+test('source batch panel uses the real outer retained input and explicitly differentiates it from observations or spot quotes',()=>{
+  const HTML=shell.replace(/(\/\* TIDAL_(UI|CSS)_START \*\/)[\s\S]*?(\/\* TIDAL_\2_END \*\/)/g,'$1$3')
+  assert.equal(HTML.split('marketBatch:u.asOf,batchState:loading?"pending":m?"local":"synced"').length,2)
+  assert.equal(HTML.split('views.MarketBatch,{time:marketBatch,state:batchState}').length,2)
+  assert.equal(HTML.split('"aria-describedby":"market-source-batch-help"').length,2)
+  const tags=(node,props,...children)=>({node,props:props || {},children})
+  const v=vm.runInNewContext(packaged+';TidalUI',{URL,URLSearchParams,location:new URL('file:///tidal-macro/index.html'),window:{},navigator:{onLine:false}})
+  const views=v.createViews({React:{createElement:tags},indicators:atlas,links:{},events:v.events,replay:{},pages:{}})
+  const read=x=>Array.isArray(x)?x.map(read).join(''):x && typeof x==='object'?read(x.children):x || ''
+  for (const [state,detail] of [['pending','仍展示当前快照'],['local','未确认本轮联网更新'],['synced','当前已读取']]) {
+    const input={time:'2026-12-13T01:32:20.002+08:00',state}
+    const panel=views.MarketBatch(input)
+    assert.equal(panel.props['data-state'],state)
+    assert(read(panel).includes(detail))
+    assert.match(read(panel),/2026-12-12T17:32:20\.002Z UTC/)
+    assert.match(read(panel),/不是单个指标的观测日或现货报价时间/)
+  }
+  for (const time of [undefined,'2026-11-31T01:00:00Z','2026-12-12T09:15:00']) {
+    const panel=views.MarketBatch({time,state:'local'})
+    assert.match(read(panel),/未收录有效时刻/)
+    assert.doesNotMatch(read(panel),/1970|undefined/)
   }
 })
 

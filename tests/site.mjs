@@ -19,7 +19,7 @@ export function site(snapshot,feed=stories) {
   const read = name => JSON.parse(readFileSync(path(name)))
   const cleanup = () => rmSync(root,{recursive:true,force:true})
   try {
-    for (const dir of ['package.json','public','lib','scripts','content']) {
+    for (const dir of ['package.json','public','lib','scripts','content','ui']) {
       cpSync(dir,join(root,dir),{recursive:true})
     }
     if (snapshot) {

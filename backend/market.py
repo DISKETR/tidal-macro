@@ -103,9 +103,9 @@ def calc(q):
 
 
 def quote(s, trade, baseline, daybar, cal, now):
-    from .trade_integrity import update_fault
+    from .trade_integrity import update_fault, valid_trade_id
 
-    if update_fault(trade):
+    if update_fault(trade) or ("i" in trade and not valid_trade_id(trade["i"])):
         return None
     t = instant(trade.get("t"))
     p = number(trade.get("p"), positive=True)

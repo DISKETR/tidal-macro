@@ -225,6 +225,48 @@ class Integrity(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(recent["tradingDate"], "2025-12-01")
 
+    async def test_uint64_high_half_corrections_persist_without_rounding(self):
+        ids = [2**63, 2**64 - 1]
+        for trade_id in ids:
+            stamp = iso(NOW - dt.timedelta(microseconds=1))
+            with tempfile.TemporaryDirectory() as d:
+                path = Path(d) / "uint64.db"
+                db = Store(path)
+                service = Fake()
+                h = Hub(service, db, 3)
+                peer = h.add()
+                peer.symbols = ["MU"]
+                h.confirmed = {"MU"}
+                try:
+                    h.trade({"T": "t", **STD, "i": trade_id, "p": 41, "t": stamp})
+                    visible = next(x for x in peer.queue._queue if x["type"] == "trade")
+                    self.assertNotIn("tradeId", visible)
+                    self.assertEqual(h.get("MU")["tradeId"], trade_id)
+                    h.flush()
+                    self.assertEqual(db.quote("MU")["tradeId"], trade_id)
+                    for bad in (-1, 2**64, True):
+                        self.assertIsNone(q(i=bad))
+                        h.trade({"T": "t", **STD, "i": bad, "p": 123, "t": iso(NOW)})
+                        h.trade_notice(notice(i=bad))
+                        self.assertEqual(h.get("MU")["price"], 41)
+                    h.trade_notice(notice(i=trade_id))
+                    self.assertTrue(h.integrity.packet("MU")["invalidateQuote"])
+                    await h.close()
+                    db.close()
+                    db = Store(path)
+                    h = Hub(service, db, 3)
+                    after = h.add()
+                    after.symbols = ["MU"]
+                    h.confirmed = {"MU"}
+                    h.trade({"T": "t", **STD, "i": trade_id, "p": 43, "t": iso(NOW)})
+                    service.response = lambda: {"MU": q(i=trade_id, p=44)}
+                    missing = (await h.snapshots(["MU"]))[0]
+                    self.assertTrue(missing["invalidateQuote"])
+                    self.assertNotIn("price", missing)
+                finally:
+                    await h.close()
+                    db.close()
+
     async def test_prior_notice_different_day_or_venue_does_not_erase_newer(self):
         recent = q(i=103, p=12, t=iso(NOW - dt.timedelta(microseconds=1)))
         self.h.save(recent)

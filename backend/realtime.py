@@ -17,6 +17,7 @@ from .trade_integrity import (
     public_quote,
     Rejected,
     update_fault,
+    valid_trade_id,
 )
 
 
@@ -359,7 +360,7 @@ class Hub:
         s = x.get("S")
         t = instant(x.get("t"))
         price = number(x.get("p"), positive=True)
-        if update_fault(x):
+        if update_fault(x) or ("i" in x and not valid_trade_id(x["i"])):
             return
         now = clock()
         if (

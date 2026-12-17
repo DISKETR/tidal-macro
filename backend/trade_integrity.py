@@ -13,7 +13,13 @@ class TradeRef:
     ident: int
 
     def values(self):
-        return (self.symbol, self.exchange, self.day, self.ident)
+        # SQLite INTEGER is signed. This bijection preserves every existing low-half key.
+        signed = self.ident if self.ident < 2**63 else self.ident - 2**64
+        return (self.symbol, self.exchange, self.day, signed)
+
+
+def valid_trade_id(value):
+    return type(value) is int and 0 <= value < 2**64
 
 
 def ref(symbol, exchange, ident, when):
@@ -22,8 +28,7 @@ def ref(symbol, exchange, ident, when):
         or not SYMBOL.fullmatch(symbol)
         or not isinstance(exchange, str)
         or not re.fullmatch(r"[A-Z0-9]", exchange)
-        or type(ident) is not int
-        or not 0 <= ident < 2**63
+        or not valid_trade_id(ident)
         or when is None
     ):
         return None

@@ -1,12 +1,30 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
-import {marketSource,fedOfficial,fedMirror,oiDocs,sourceIsoUTC} from '../lib/sourceRecords.js'
+import {marketSource,fedOfficial,fedMirror,oiDocs,sourceIsoUTC,sourceStamp,validSourceProof} from '../lib/sourceRecords.js'
 import {reviewStory} from '../lib/news.js'
 import {reportLinks} from '../ui/evidence.js'
 import seed from '../public/store/report.json' with {type:'json'}
 
 const keys=['mvrv','addresses','btcSupply','exchange','issuance','transactions','fees','inflow','outflow','netflow']
 const selection='days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+
+const unseenOI=/987[ ,\u00A0\u2009\u202F]?654[ ,\u00A0\u2009\u202F]?321\.25|本期固化证据/u
+
+function detachedOI(report) {
+  const reading=structuredClone(report)
+  const link=reading.sections[3].rows.flatMap(x=>x.links).find(x=>x.url===oiDocs || x.name==='OKX')
+  assert(link)
+  const batch=sourceStamp(report.asOf),issued=sourceStamp(report.created)
+  assert(Number.isFinite(batch) && Number.isFinite(issued) && batch<=issued)
+  const day=ms=>new Date(ms).toISOString().slice(0,10)
+  link.name='OKX · BTC 合约未平仓额口径'
+  link.url=oiDocs
+  link.proof={kind:'oi',asOf:report.asOf,retrievedAt:report.asOf,cached:false,
+    points:[[day(batch-86400000),111],[day(batch),987654321.25]]}
+  assert(validSourceProof(link,issued,3,batch),
+    'the detached proof is structurally valid; a dated body/transport checksum cannot grant editorial authority')
+  return reading
+}
 
 const flowNames={inflow:'流入',outflow:'流出'}
 async function assertFlowCard(card,market,{cached=null,invalid=false}={}) {
@@ -259,11 +277,7 @@ export async function checkSources(browser,base,{market,report,news,clock}) {
       const original=await archiveResponse.json()
       assert.deepEqual(original.reports.filter(row=>row.day===report.day),[report])
       assert.equal(new Set(original.reports.map(row=>row.day)).size,original.reports.length)
-      const untrusted=structuredClone(report)
-      const link=untrusted.sections[3].rows.flatMap(x=>x.links).find(x=>x.url===oiDocs || x.name==='OKX')
-      assert(link)
-      link.proof={kind:'oi',asOf:report.asOf,retrievedAt:report.asOf,cached:false,
-        points:[['2026-12-11',111],['2026-12-12',987654321.25]]}
+      const untrusted=detachedOI(report)
       const replaced={...original,reports:original.reports.map(row=>row.day===untrusted.day?untrusted:row)}
       assert.deepEqual(replaced.reports.map(row=>row.day),original.reports.map(row=>row.day))
       assert.equal(replaced.reports.filter(row=>row===untrusted).length,1)
@@ -279,11 +293,11 @@ export async function checkSources(browser,base,{market,report,news,clock}) {
         await page.reload()
         await click(oi.locator('summary'))
         assert.match(await oi.innerText(),/来源凭据未通过核验/)
-        assert.doesNotMatch(await oi.innerText(),/987654321\.25|本期固化证据/)
+        assert.doesNotMatch(await oi.innerText(),unseenOI)
         const reading=await doDownload()
         assert(reading.includes(reportLinks(untrusted).issue.hash))
         assert.match(reading,/来源凭据未通过核验/)
-        assert.doesNotMatch(reading,/987654321\.25|本期固化证据/)
+        assert.doesNotMatch(reading,unseenOI)
         assert(servedReplacement>0,'the same-date replacement reached the real reader')
 
         // A separate packet duplicates an otherwise intact genuine issue.

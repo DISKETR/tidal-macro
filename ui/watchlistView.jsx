@@ -6,6 +6,7 @@ import {colorPreference,saveColor,closeSyncKey} from './watchDetailModel.js'
 import {createQuoteHook} from './watchStream.js'
 import {createStockChart} from './watchChart.jsx'
 import {createMarketChart} from './watchMarketChart.jsx'
+import {createWeek52} from './watchWeek52.jsx'
 import {chartAmount,marketDetail,marketStamp} from './watchMarketDetailModel.js'
 import {symbolOK,validList,mergeIntraday,privateMode,createClient,errorLabel,num,money,timeLabel,sessionName,ranges,rangeNames,move,safeNews} from './watchlist.js'
 
@@ -15,7 +16,7 @@ const tone=n=>num(n)&&n>0?'up':num(n)&&n<0?'down':'flat'
 
 export function createWatchlist(React){
   const {useState,useRef,useEffect,useMemo,useLayoutEffect}=React
-  const useQuotes=createQuoteHook(React),useHistory=createHistoryHook(React),Chart=createStockChart(React),MarketChart=createMarketChart(React)
+  const useQuotes=createQuoteHook(React),useHistory=createHistoryHook(React),Chart=createStockChart(React),MarketChart=createMarketChart(React),Week52=createWeek52(React)
   const {Sessions,Coverage,ProfileFields,Membership}=createWatchDetailParts(React)
   function useData(key,task){
     const [state,set]=useState(null)
@@ -83,7 +84,7 @@ export function createWatchlist(React){
         <p>美国股票。上市地与成交来源不同；Alpaca IEX 是单一交易所，非全市场。</p>
         <p>{quote.day?'交易日 '+quote.day+' · ':''}供应商日线未拆分盘前盘后；不是滚动 24 小时。{quote.baselineDay?' 前收交易日 '+quote.baselineDay+'，主价变动相比该同源前收。':''}</p>
       </details>
-      <Sessions q={q} live={sessionLive}/>
+      <Sessions q={q} live={sessionLive}/><Week52 id={id} client={client} refresh={refresh}/>
       <button onClick={()=>show(!more)} aria-expanded={more}>公司资料与新闻</button>{more&&<MoreInfo client={client} id={id}/>}
     </div>
   }

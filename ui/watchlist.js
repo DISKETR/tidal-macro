@@ -88,7 +88,7 @@ export function createClient(){
     search:(q,s)=>call('search?q='+encodeURIComponent(q),s),
     quotes:(xs,s)=>call('quotes?symbols='+encodeURIComponent(xs.join(',')),s),
     detail:(id,kind,range,s)=>{
-      if(!symbolOK(id)||!['bars','news','profile'].includes(kind)) throw Error('参数无效')
+      if(!symbolOK(id)||!['bars','news','profile','52-week'].includes(kind)) throw Error('参数无效')
       return call('stocks/'+id+'/'+kind+(kind==='bars'?'?range='+range:''),s)
     },
     stream:()=>new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/v1/quotes')

@@ -30,3 +30,5 @@ python3 -m uvicorn backend.main:create_app --factory --host 127.0.0.1 --port 876
 协议参考：[Alpaca 连接/订阅](https://docs.alpaca.markets/us/docs/streaming-market-data)、[历史行情](https://docs.alpaca.markets/us/reference/stockbars)、[交易日历](https://docs.alpaca.markets/us/reference/getcalendar-1)、[Finnhub](https://finnhub.io/docs/api/company-profile2)。数据权限和公开展示权须另行确认。
 
 连接状态 stream、事件所属 session、当前市场时段 marketNow、成交事件年龄 eventAgeSeconds 以及本地缓存 isCached 分列；120 秒仅是成交新鲜度观察窗，不代表流已断开，尤其不能以休市时的旧成交推断故障。
+
+时间准入：REST 和 WebSocket 均拒收超过服务 UTC 时钟的观测，避免其压住后续真实成交。领先不超过 2 秒只诊断为轻微时钟偏差（不提前展示或落库）；大于 2 秒或时钟无法解析均记无效。已有同类错误时间的报价不参与排序，可由下一条有效观测替换。

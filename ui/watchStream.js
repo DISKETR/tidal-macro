@@ -1,3 +1,4 @@
+import {recordHistory} from './watchHistoryControl.js'
 import {mergeQuote,streamStatus} from './watchlist.js'
 
 // One browser connection per active view. No supplier credentials or external URLs.
@@ -7,7 +8,8 @@ export function createQuoteHook(React) {
     const newest=React.useRef(watch),syncRef=React.useRef(null)
     React.useLayoutEffect(()=>{newest.current=watch;syncRef.current?.()},[watch])
     const [rows,setRows]=React.useState({})
-    const [bars,setBars]=React.useState({})
+    const [bars,setBars]=React.useState({}),[historySignals,setHistorySignals]=React.useState({})
+    const histories=React.useRef({})
     const [state,setState]=React.useState({label:'无活动订阅',active:[]})
     React.useEffect(()=>{
       let done=false,ws=null,timer,monitor,attempt=0,epoch=null,seq=null,seen=0
@@ -59,6 +61,10 @@ export function createQuoteHook(React) {
           if(m.type==='trade'||m.type==='quote'){commit([m]);if(m.invalidateQuote===true)snapshots()}
           if(m.type==='snapshot'){commit(m.items || []);if(Array.isArray(m.items)&&m.items.some(v=>v?.invalidateQuote===true))snapshots()}
           if(m.type==='status'||m.type==='ack')setState(old=>streamStatus(old,m,allowed))
+          if(m.type==='history-invalidate'){
+            const old=histories.current,next=recordHistory(old,m,allowed)
+            if(next!==old){histories.current=next;setHistorySignals(next);setBars(x=>({...x,[m.symbol]:(x[m.symbol]||[]).filter(b=>b.tradingDate!==m.affectedTradingDate)}))}return
+          }
           if(m.type==='bar'&&allowed.has(m.symbol)&&m.session==='regular'&&Number.isFinite(Date.parse(m.bar?.time))){
             setBars(old=>{
               const prev=(old[m.symbol]||[]).filter(v=>v.tradingDate===m.tradingDate && v.bar.time!==m.bar.time)
@@ -90,6 +96,6 @@ export function createQuoteHook(React) {
         window.removeEventListener('offline',reset);window.removeEventListener('online',reset);document.removeEventListener('visibilitychange',reset)
         if(ws){ws.onclose=null;ws.close()}}
     },[client,key,refresh])
-    return {rows,bars,...state}
+    return {rows,bars,historySignals,...state}
   }
 }

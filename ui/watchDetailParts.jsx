@@ -1,12 +1,12 @@
 import {money,timeLabel,symbolOK,validList,errorLabel} from './watchlist.js'
 import {sessionPanel} from './watchSessionModel.js'
-import {regularReference,extendedChange,historyCoverage,valueDescription} from './watchDetailModel.js'
+import {regularReference,extendedChange,historyCoverage} from './watchDetailModel.js'
 export function createWatchDetailParts(React) {
   function Sessions({q}){
     const ref=regularReference(q),ext=extendedChange(q),panel=sessionPanel(q)
     if(!q)return null
     return <section className="watch-section" aria-label="分时段报价">
-      <h3>常规收盘参考</h3>{ref?<><p><b>{money(ref.value)} {q.currency||'USD'}</b> · {ref.date}</p><small>{ref.basis}，非全市场官方收盘。{timeLabel(ref.observed)}。{ref.checked?'已做收盘后校正':'尚未校正'}</small></>:<p>{q.regularCloseUnavailableReason==='history_trade_reverification_pending'?'来源正在重新核验历史成交，旧收盘参考已隐藏。':'当前来源未给出可核实的常规收盘参考。'}</p>}
+      <h3>常规收盘参考</h3>{ref?<><p><b>{money(ref.value)} {q.currency||'USD'}</b> · {ref.date}</p><small>{ref.basis}，非全市场官方收盘。{timeLabel(ref.observed)}。{ref.checked?'已做收盘后校正':'尚未校正'}</small></>:<p>{q.regularCloseUnavailableReason==='history_original_minute_unverified'?'来源不能证实原成交分钟，无法核验常规收盘参考。':q.regularCloseUnavailableReason==='history_trade_reverification_pending'?'来源正在重新核验历史成交，旧收盘参考已隐藏。':'当前来源未给出可核实的常规收盘参考。'}</p>}
       {panel&&<div className="watch-session-day"><h3>分时段成交</h3><p>{panel.date?(panel.previous?'最近已开始的交易日：':'交易日：')+panel.date:'交易日未核实'} · 美东 · 仅 Alpaca IEX 成交场所</p><small>分时段记录来自最近一次快照，各时段仅列实际观察到的成交。</small>
         {panel.slots.map(o=><div key={o.phase}><h4>{{pre:'盘前',regular:'常规时段',post:'盘后'}[o.phase]}</h4>
          {o.price==null?<p>{o.status}</p>:<><p><b>{money(o.price)} USD</b> · {timeLabel(o.observed)}</p>
@@ -20,9 +20,8 @@ export function createWatchDetailParts(React) {
     const parts=historyCoverage(history);return parts.length>0?<p className="watch-muted" aria-label="历史覆盖">{parts.join(' · ')}</p>:null
   }
   function ProfileFields({profile,source}){
-    if(!profile)return null
-    const cap=valueDescription(profile)
-    return <dl><div><dt>行业</dt><dd>{profile.finnhubIndustry||'来源未提供'}</dd></div><div><dt>公司市值</dt><dd>{cap||'来源未提供可核实的市值及单位'}</dd></div>
+    if(!profile||source!=='finnhub')return null
+    return <dl><div><dt>行业</dt><dd>{profile.finnhubIndustry||'来源未提供'}</dd></div><div><dt>公司市值</dt><dd>市值币种与单位未经来源核实，暂不展示</dd></div>
       <div><dt>资料来源</dt><dd>{source==='finnhub'?'Finnhub':'来源待核'}</dd></div></dl>
   }
   function Membership({client,id,value,apply}){

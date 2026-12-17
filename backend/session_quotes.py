@@ -101,7 +101,18 @@ class SessionQuotes:
             return "trade_reverification_pending"
         return None
 
-    def record(self, q, now):
+    def conflicting_legacy_clock(self, q, key):
+        observed = instant(q.get("eventTime"))
+        phase = phase_at(observed, self.p.cal) if observed else None
+        old = self.read(key.symbol, key.day, phase) if phase else None
+        return bool(
+            old
+            and old[2:4] == (key.exchange, key.values()[-1])
+            and instant(old[0]) == observed
+            and old[1] != q["price"]
+        )
+
+    def record(self, q, now, *, defer_flush=False):
         observed = instant(q.get("eventTime"))
         key = quote_ref(q)
         if not key or self.integrity.invalid(key):
@@ -126,9 +137,19 @@ class SessionQuotes:
         stamp = iso(observed)
         old = self.read(q["symbol"], day, phase)
         if not old or old[0] < stamp or self._fault(q["symbol"], day, old):
+            prior = self.pending.get(k)
             self.pending[k] = (stamp, price, key.exchange, key.values()[-1])
-            if len(self.pending) >= 180:
+            if len(self.pending) >= 180 and not defer_flush:
                 self.flush()
+            if defer_flush:
+
+                def undo():
+                    if prior is None:
+                        self.pending.pop(k, None)
+                    else:
+                        self.pending[k] = prior
+
+                return undo
             return True
         return False
 
@@ -136,19 +157,24 @@ class SessionQuotes:
         if not self.pending:
             return
         with self.s.tx():
-            self.s.db.executemany(
-                """INSERT INTO iex_session_quotes(symbol,trading_day,phase,source,feed,currency,event_at,price,trade_exchange,trade_id)
-                VALUES(?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT DO UPDATE SET event_at=excluded.event_at,price=excluded.price,
-                  trade_exchange=excluded.trade_exchange,trade_id=excluded.trade_id
-                WHERE iex_session_quotes.event_at < excluded.event_at OR iex_session_quotes.trade_id IS NULL
-                   OR EXISTS(SELECT 1 FROM invalid_iex_trades
-                             WHERE symbol=iex_session_quotes.symbol AND exchange=iex_session_quotes.trade_exchange
-                             AND day=iex_session_quotes.trading_day AND trade_id=iex_session_quotes.trade_id)
-                """,
-                ((*k, *v) for k, v in self.pending.items()),
-            )
+            self.write_pending()
         self.pending.clear()
+
+    def write_pending(self):
+        # A buffered latest row must be written even when it has just been
+        # invalidated; the identity tombstone hides it, not a prior price.
+        self.s.db.executemany(
+            """INSERT INTO iex_session_quotes(symbol,trading_day,phase,source,feed,currency,event_at,price,trade_exchange,trade_id)
+            VALUES(?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT DO UPDATE SET event_at=excluded.event_at,price=excluded.price,
+              trade_exchange=excluded.trade_exchange,trade_id=excluded.trade_id
+            WHERE iex_session_quotes.event_at < excluded.event_at OR iex_session_quotes.trade_id IS NULL
+               OR EXISTS(SELECT 1 FROM invalid_iex_trades
+                         WHERE symbol=iex_session_quotes.symbol AND exchange=iex_session_quotes.trade_exchange
+                         AND day=iex_session_quotes.trading_day AND trade_id=iex_session_quotes.trade_id)
+            """,
+            ((*k, *v) for k, v in self.pending.items()),
+        )
 
     def _latest_valid(self, s, day, phase, now, cal):
         v = self.read(s, day, phase)

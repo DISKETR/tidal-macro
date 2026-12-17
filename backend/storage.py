@@ -3,7 +3,7 @@
 import json
 import os
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 
@@ -41,11 +41,16 @@ class Store:
         self.db.execute("BEGIN IMMEDIATE")
         try:
             yield
-        except BaseException:
-            self.db.rollback()
-            raise
-        else:
             self.db.commit()
+        except BaseException:
+            if self.db.in_transaction:
+                self.db.rollback()
+            raise
+
+    def join_tx(self):
+        # A synchronous single-process writer can join its caller's transaction.
+        # Only the outer writer commits or rolls back.
+        return nullcontext() if self.db.in_transaction else self.tx()
 
     def watchlist(self):
         return {
@@ -111,7 +116,7 @@ class Store:
         return json.loads(r[0]) if r else None
 
     def write_quotes(self, rows):
-        with self.tx():
+        with self.join_tx():
             self.db.executemany(
                 "INSERT OR REPLACE INTO quotes VALUES(?,?)",
                 ((q["symbol"], json.dumps(q, allow_nan=False)) for q in rows),

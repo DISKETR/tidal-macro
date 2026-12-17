@@ -6,6 +6,7 @@
 @import "./chartContext.css";
 @import "./sources.css";
 @import "./palette.css";
+@import "./watchlist.css";
 
 /* Touch targets shared by the shell, comparison and report. */
 .top :is(.icon,.searchBtn,.status),.side nav button,.daily-report .rp-tools button,

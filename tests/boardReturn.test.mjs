@@ -25,12 +25,12 @@ function flatten(x) {
   return x?.props ? [x,...flatten(x.children)] : []
 }
 
-async function fixture(run) {
+async function fixture(run,{navigation=false,initial=origin}={}) {
   const api=await import(code+'#'+(++runId))
-  const rows=[{url:origin,state:{tidalEntry:'home-A',independent:'keep'}}]
-  const events=new Map(), docEvents=new Map(), frames=[], closed=[], hits=[]
+  const rows=[{url:initial,key:'native-0',state:{tidalEntry:'home-A',independent:'keep'}}]
+  const events=new Map(), docEvents=new Map(), nativeEvents=new Set(), frames=[], closed=[], hits=[]
   const body={}
-  let i=0, active=body, mode='normal', tileShown=true, loading=false
+  let i=0, keys=0, active=body, mode='normal', tileShown=true, loading=false
   const tile={dataset:{},isConnected:true,
     focus(){active=this;hits.push('tile')},blur(){active=body},
     scrollIntoView(){hits.push('scroll')},contains(node){return node===this},
@@ -45,31 +45,44 @@ async function fixture(run) {
     active=body
     emit('popstate');emit('hashchange')
   }
+  function nativePush(addr){
+    const event={navigationType:'push',destination:{sameDocument:true,url:addr},defaultPrevented:false}
+    for(const f of nativeEvents)f(event)
+    return !event.defaultPrevented
+  }
   const location={get href(){return row().url},get hash(){return new URL(row().url).hash},
     set hash(value){
       if (mode==='cancel')return
       const addr=new URL(value,this.href).href
-      if (addr===this.href)return
-      rows.splice(++i,Infinity,{url:addr,state:null})
+      if (addr===this.href || !nativePush(addr))return
+      rows.splice(++i,Infinity,{url:addr,state:null,key:'native-'+(++keys)})
       emit('popstate');emit('hashchange')
     }}
   const history={get state(){return row().state},get length(){return rows.length},
     replaceState(next,_title,addr){
       if (mode==='readonly')throw Error('model denying this write')
-      rows[i]={url:new URL(addr,location.href).href,state:structuredClone(next)}
+      if (mode==='deny-receipt' && next?.tidalFrom?.board)throw Error('model denying only the Board certificate')
+      rows[i]={...rows[i],url:new URL(addr,location.href).href,state:structuredClone(next)}
     },pushState(next,_title,addr){
       if (mode==='readonly')throw Error('model denying this write')
-      rows.splice(++i,Infinity,{url:new URL(addr,location.href).href,state:structuredClone(next)})
+      const url=new URL(addr,location.href).href
+      if (!nativePush(url))return
+      rows.splice(++i,Infinity,{url,state:structuredClone(next),key:'native-'+(++keys)})
     },back(){traverse(i-1)}}
   const document={readyState:'complete',body,get activeElement(){return active},
     querySelector(sel){return sel==='header.top h1'?heading:null},
     querySelectorAll(sel){return sel==='.viewport [data-return]' && tileShown &&
-      location.hash.startsWith('#home') && tile.dataset.return ? [tile] : []},
+      (location.hash==='' || location.hash.startsWith('#home')) && tile.dataset.return ? [tile] : []},
     elementFromPoint:()=>active,addEventListener(type,f){
       if(!docEvents.has(type))docEvents.set(type,new Set())
       docEvents.get(type).add(f)
     },removeEventListener(type,f){docEvents.get(type)?.delete(f)}}
-  const window={scrollTo(){},scrollBy(){},
+  const nativeHistory={
+    get currentEntry(){return {key:row().key,index:i,url:row().url}},
+    addEventListener(type,f,_capture){assert.equal(type,'navigate');nativeEvents.add(f)},
+    removeEventListener(type,f,_capture){assert.equal(type,'navigate');nativeEvents.delete(f)},
+  }
+  const window={scrollTo(){},scrollBy(){},...(navigation ? {navigation:nativeHistory} : {}),
     addEventListener(type,f){if(!events.has(type))events.set(type,new Set());events.get(type).add(f)},
     removeEventListener(type,f){events.get(type)?.delete(f)}}
   const localStorage={getItem:k=>k===boardKey?JSON.stringify({version:1,cards:[symbol,'gold'],pinned:[symbol],days:90}):null}
@@ -117,6 +130,12 @@ async function fixture(run) {
     try{
       await run({api,rows,hits,closed,tile,body,history,location,calls,render,tileMarkup,
         get active(){return active},get index(){return i},
+        reserveEarlierSlot(){
+          assert.equal(i,0)
+          rows.unshift({url:row().url,key:'foreign-native-0',state:{tidalEntry:'spare'}})
+          i++
+          return ()=>{rows[0]={...structuredClone(rows[1]),key:'foreign-native-0'}}
+        },
         focusOther(){heading.focus();input('focusin')},
         interact(type,extra){input(type,extra)},
         loading(value){loading=value;return render()},
@@ -157,7 +176,7 @@ async function fixture(run) {
 for(const method of ['native','inPage'])test('X01a '+method+' restores exactly the originating clickable board card',()=>fixture(f=>{
   assert.equal(f.tileMarkup().type,'button')
   assert.equal(f.openTile().page,'asset')
-  assert.deepEqual(f.calls[0],['asset',symbol,undefined,tileKey])
+  assert.deepEqual(f.calls[0],['asset',symbol,undefined,tileKey,true])
   assert.equal(f.rows[0].state.tidalSpot?.key,tileKey)
   assert.equal(f.history.state.tidalFrom?.entry,'home-A')
   assert.equal(f.location.hash,'#asset/'+symbol+suffix)
@@ -261,3 +280,106 @@ for(const event of ['keydown','pointerdown','wheel','focusin'])test(
     assert.equal(f.active,user)
     assert(!f.hits.includes('tile'),'async data cannot take over once real input was received')
   }))
+
+test('X01a a retained generic receipt cannot revive an earlier tile on a different detail visit',()=>fixture(f=>{
+  f.openTile()
+  f.native(-1)
+  const source=f.history.state, beforeCorruptReturn=f.hits.length
+  f.ordinaryQuote()
+  assert.equal(f.history.state.tidalFrom,undefined)
+  f.history.replaceState({...f.history.state,tidalFrom:{page:'home',entry:source.tidalEntry}},'',f.location.href)
+  f.api.syncVisit('init') // Read the deliberately incoherent stored metadata as on reload.
+  f.loading(true)
+  f.hideTile()
+  assert.equal(f.native(-1).page,'home')
+  f.showTile()
+  f.loading(false)
+  assert.equal(f.active,f.body)
+  assert.deepEqual(f.hits.slice(beforeCorruptReturn),[],'the seeded legitimate focus is unrelated to this corrupt return')
+},{navigation:true}))
+
+test('X01a a cloned source in an older native slot cannot redeem a real destination receipt',()=>fixture(f=>{
+  const duplicate=f.reserveEarlierSlot()
+  f.openTile()
+  const from=f.history.state.tidalFrom
+  assert.equal(from.board.source.native.index,1)
+  assert.equal(from.board.native.index,2)
+  duplicate()
+  assert.equal(f.rows[0].state.tidalEntry,f.rows[1].state.tidalEntry)
+  assert.equal(f.rows[0].state.tidalSpot.board.token,f.rows[1].state.tidalSpot.board.token)
+  assert.notEqual(f.rows[0].key,f.rows[1].key)
+  assert.equal(f.native(-2).page,'home')
+  assert.equal(f.index,0)
+  assert.equal(f.active,f.body)
+  assert(!f.hits.includes('tile'))
+  f.native(2)
+  f.native(-1)
+  assert.equal(f.index,1)
+  assert.equal(f.active,f.tile,'the actual neighbor and same ticket remain usable')
+},{navigation:true}))
+
+test('X01a a native same-asset replacement of dates preserves the owned detail slot',()=>fixture(f=>{
+  f.openTile()
+  const owned=f.history.state
+  f.history.replaceState(owned,'',f.location.hash+'&window=60')
+  f.api.syncVisit('replace')
+  f.native(-1)
+  assert.equal(f.active,f.tile)
+},{navigation:true}))
+
+test('X01a an implicit homepage is a valid origin; a native Back keeps the exact original address',()=>fixture(f=>{
+  f.openTile()
+  assert.equal(f.history.state.tidalFrom.board.source.hash,'')
+  f.native(-1)
+  assert.equal(f.location.hash,'')
+  assert.equal(f.active,f.tile)
+},{navigation:true,initial:'https://example.invalid/tidal-macro/'}))
+
+test('X01a refusing only the destination certificate keeps navigation and the ordinary Back link',()=>fixture(f=>{
+  f.mode('deny-receipt')
+  assert.equal(f.openTile().page,'asset')
+  assert.equal(f.history.state.tidalFrom?.entry,'home-A')
+  assert.equal(f.history.state.tidalFrom?.board,undefined)
+  f.mode('normal')
+  f.inPage()
+  assert.equal(f.location.href,origin)
+  assert.equal(f.active,f.body)
+},{navigation:true}))
+
+test('X01a a legacy tile marker and legacy destination remain linkable but do not authorize focus',()=>fixture(f=>{
+  f.openTile()
+  delete f.rows[0].state.tidalSpot.board
+  delete f.history.state.tidalFrom.board
+  f.api.syncVisit('init')
+  f.inPage()
+  assert.equal(f.location.href,origin)
+  assert.equal(f.active,f.body)
+},{navigation:false}))
+
+test('X01a a new card departure retires the earlier token without destroying any generic return',()=>fixture(f=>{
+  f.openTile()
+  const expired=f.history.state.tidalFrom.board
+  f.native(-1)
+  f.openTile()
+  const live=f.history.state
+  assert.notEqual(live.tidalFrom.board.source.token,expired.source.token)
+  f.history.replaceState({...live,tidalFrom:{...live.tidalFrom,
+    board:{...live.tidalFrom.board,source:expired.source}}},'',f.location.href)
+  f.api.syncVisit('init')
+  f.native(-1)
+  assert.equal(f.active,f.body)
+},{navigation:true}))
+
+test('X01a without Navigation API a real pair returns and an unrelated same asset cannot inherit it',()=>fixture(f=>{
+  f.openTile()
+  const from=f.history.state.tidalFrom
+  assert.deepEqual(from.board.native,{key:null,index:null})
+  assert.deepEqual(from.board.source.native,{key:null,index:null})
+  f.native(-1)
+  assert.equal(f.active,f.tile)
+  f.ordinaryQuote()
+  f.history.replaceState({...f.history.state,tidalFrom:{page:'home',entry:from.entry}},'',f.location.href)
+  f.api.syncVisit('init')
+  f.native(-1)
+  assert.equal(f.active,f.body)
+},{navigation:false}))

@@ -73,6 +73,7 @@ function reportFragment(url,state,stillWanted) {
 }
 
 export function pushVisit(fields,url,stillWanted) {
+  if (fields?.tidalFrom?.boardIntent) return pushBoardVisit(fields,url,stillWanted)
   const state={...fields,tidalEntry:entryId()}
   const changedFragment=()=>typeof url==='string' && url.startsWith('#') && url!==location.hash &&
     new URL(url,location.href).hash===url
@@ -132,16 +133,16 @@ export function syncVisit(cause) {
   const from=studyDeparture(departure,{hash,entry,native})
   const recovery= cause==='popstate' && moved ? returnFromStudy(previous,{hash,entry,native})
     : !moved && previous?.hash===hash ? previous.recovery : null
-  const prefix='board-tile:'
-  const tile=typeof rawSpot?.key==='string' && rawSpot.key.startsWith(prefix)
-  const tileId=tile ? rawSpot.key.slice(prefix.length) : ''
-  // A board departure and a verified learning return have independent proofs.
-  const boardReturn=tile && /^[a-z0-9_-]+$/.test(tileId) && (moved
-    ? cause==='popstate' && previous?.sourcePage==='home' && previous.sourceEntry===entry &&
-      previous.sourceTrigger===undefined && previous.hash.split('?')[0]==='#asset/'+tileId
-    : previous?.hash===hash && previous?.boardReturn===rawSpot.key)
-  observed={hash,entry,native,studyFrom:from,recovery,sourcePage:departure?.page,
-    sourceEntry:departure?.entry,sourceTrigger:departure?.trigger,boardReturn:boardReturn?rawSpot.key:undefined}
+  const tile=typeof rawSpot?.key==='string' && rawSpot.key.startsWith(boardPrefix)
+  const active={hash,entry:storedEntry(),native}
+  const board=readBoardSource(rawSpot,active)
+  // Persist the verified return across popstate/hashchange and the initial
+  // loading commit, but not a different native slot or a changed source.
+  const boardReturn=board && (moved
+    ? cause==='popstate' && sameBoardSource(previous?.boardFrom,board)
+    : previous?.hash===hash && previous.boardReturn===board.token && sameNative(previous.native,native))
+  observed={hash,entry,native,studyFrom:from,recovery,boardFrom:readBoardDeparture(departure,active),
+    boardReturn:boardReturn ? board.token : null}
   const rejected=isStudyAnchor(rawSpot?.key) || (tile && !boardReturn)
   const spot=studyReturn()?.spot ?? (rejected ? null : rawSpot)
   const sameAddress=!!previous && moved && previous.hash===hash && cause==='popstate'
@@ -280,6 +281,62 @@ export function studyReturn() {
       pending.target===back.target && pending.puzzle===back.puzzle && sourceStudy(pending,{entry:storedEntry(),hash:location.hash,native:studyNative()})) return back
 }
 
+const boardPrefix='board-tile:'
+function boardTile(key) {
+  const id=typeof key==='string' && key.startsWith(boardPrefix) ? key.slice(boardPrefix.length) : ''
+  return /^[a-z0-9_-]+$/.test(id) ? id : null
+}
+const routePath=hash=>typeof hash==='string' ? hash.split('?')[0] : null
+const boardHome=hash=>hash==='' || routePath(hash)==='#home'
+const boardAsset=(hash,id)=>routePath(hash)==='#asset/'+id
+const boardVisit=()=>({entry:storedEntry(),hash:location.hash,native:studyNative()})
+const sameNative=(a,b)=>!!a && !!b && a.key===b.key && a.index===b.index
+function nextNative(source,target) {
+  if (!source || !target || (source.key===null)!==(target.key===null) ||
+      (source.index===null)!==(target.index===null)) return false
+  // Without Navigation API the app's different entry IDs and token still
+  // establish provenance. With native entries, require the adjacent slot.
+  return (source.key===null || source.key!==target.key) &&
+    (source.index===null || source.index+1===target.index)
+}
+function isBoardSource(mark) {
+  return !!mark?.entry && typeof mark.token==='string' && /^board:[A-Za-z0-9:-]{1,128}$/.test(mark.token) &&
+    typeof mark.id==='string' && /^[a-z0-9_-]+$/.test(mark.id) && boardHome(mark.hash)
+}
+function readBoardSource(spot,active) {
+  const mark=spot?.board
+  return isBoardSource(mark) && boardTile(spot.key)===mark.id && mark.entry===active.entry &&
+    mark.hash===active.hash && sameNative(mark.native,active.native) ? mark : null
+}
+function sameBoardSource(a,b) {
+  return !!a && !!b && a.token===b.token && a.id===b.id && a.entry===b.entry &&
+    a.hash===b.hash && sameNative(a.native,b.native)
+}
+function readBoardDeparture(from,active) {
+  const board=from?.board, source=board?.source
+  if (from?.page!=='home' || !isBoardSource(source) || from.entry!==source.entry || !active.entry ||
+      active.entry===source.entry || board.entry!==active.entry || !sameNative(board.native,active.native) ||
+      !nextNative(source.native,active.native) || !boardAsset(board.hash,source.id) || !boardAsset(active.hash,source.id)) return null
+  return source
+}
+function pushBoardVisit(fields,url,stillWanted) {
+  const {boardIntent,...from}=fields.tidalFrom
+  const source=readBoardSource(history.state?.tidalSpot,boardVisit())
+  const eligible=!!stillWanted && sameBoardSource(source,boardIntent) &&
+    from.page==='home' && from.entry===source.entry && boardAsset(url,source.id)
+  // The provisional push has no board certificate. An interrupted navigate
+  // can keep its ordinary Back link without authorizing a different card.
+  const arrived=pushVisit({...fields,tidalFrom:from},url,stillWanted)
+  if (eligible && arrived && stillWanted()) {
+    const target=boardVisit(), actual=history.state?.tidalFrom
+    if (target.entry && target.entry!==source.entry && target.hash===url &&
+        actual?.page===from.page && actual.entry===from.entry && nextNative(source.native,target.native)) {
+      saveVisit({tidalFrom:{...from,board:{source,...target}}})
+    }
+  }
+  return arrived
+}
+
 export function rememberVisit(page,key,url) {
   const target=trigger(key)
   if (!target) return
@@ -288,8 +345,14 @@ export function rememberVisit(page,key,url) {
   const collection=page==='news' && key!=='global-search' ? 'news' : key.startsWith('match:') ? 'matches' : undefined
   // An origin has one latest trigger. Do not let an older evidence link
   // compete with a newer chart/search/control return for the same entry.
-  if (!saveVisit({tidalSpot:{key,top,open,collection},evidenceLink:null,evidenceTop:null},url)) return
-  return {page,entry:visitIdentity(),...(key==='global-search' ? {trigger:key} : {}),caseId:key.startsWith('replay:') ? key.slice(7) : undefined}
+  const id=page==='home' && boardTile(key)
+  const origin=id ? boardVisit() : null
+  const board=id && origin.entry && boardHome(origin.hash) ? {...origin,id,token:'board:'+entryId()} : null
+  const tidalSpot={key,top,open,collection,...(board ? {board} : {})}
+  if (!saveVisit({tidalSpot,evidenceLink:null,evidenceTop:null},url)) return
+  const boardIntent=board && readBoardSource(history.state?.tidalSpot,boardVisit())
+  return {page,entry:visitIdentity(),...(key==='global-search' ? {trigger:key} : {}),
+    caseId:key.startsWith('replay:') ? key.slice(7) : undefined,...(boardIntent ? {boardIntent} : {})}
 }
 
 // An asynchronous restore belongs to the current visit only. A real

@@ -23,6 +23,7 @@ from .market import (
     sessions,
 )
 
+from .week52 import FRESH_SECONDS, STALE_SECONDS, read_metric
 from .trade_integrity import SnapshotBatch, Rejected, ref, update_fault
 
 
@@ -81,6 +82,7 @@ def valid_link(v):
 
 
 class Providers:
+    FINNHUB = frozenset(("profile", "news", "week52"))
     ENDPOINTS = {
         "calendar": ("https://paper-api.alpaca.markets", "/v2/calendar"),
         "assets": ("https://paper-api.alpaca.markets", "/v2/assets"),
@@ -88,6 +90,7 @@ class Providers:
         "bars": ("https://data.alpaca.markets", "/v2/stocks/bars"),
         "profile": ("https://finnhub.io", "/api/v1/stock/profile2"),
         "news": ("https://finnhub.io", "/api/v1/company-news"),
+        "week52": ("https://finnhub.io", "/api/v1/stock/metric"),
     }
 
     def __init__(self, settings, transport=None):
@@ -101,6 +104,8 @@ class Providers:
         self.limits = {"alpaca": deque(), "finnhub": deque()}
         self.deadline = {}
         self.cache = OrderedDict()
+        self.fin_token_epoch = 0
+        self.fin_kind_epoch = dict.fromkeys(self.FINNHUB, 0)
         self.cal = {}
         self.cal_span = None
         self.cal_lock = asyncio.Lock()
@@ -108,9 +113,30 @@ class Providers:
     async def close(self):
         await self.client.aclose()
 
+    def fin_epoch(self, kind):
+        return self.fin_token_epoch, self.fin_kind_epoch[kind]
+
+    def assert_fin_epoch(self, kind, stamp):
+        if self.fin_token_epoch != stamp[0]:
+            raise Upstream("provider_auth")
+        if self.fin_kind_epoch[kind] != stamp[1]:
+            raise Upstream("feed_not_entitled")
+
+    def revoke_fin(self, kind, token_wide):
+        # Observed 401 applies to the shared token; a 403 is conservatively
+        # scoped to the entire requested endpoint (not assumed symbol-only).
+        if token_wide:
+            self.fin_token_epoch += 1
+        else:
+            self.fin_kind_epoch[kind] += 1
+        for key in tuple(self.cache):
+            if key[0] in (self.FINNHUB if token_wide else (kind,)):
+                self.cache.pop(key, None)
+
     async def get(self, key, params):
         host, path = self.ENDPOINTS[key]
-        fin = key in ("profile", "news")
+        fin = key in self.FINNHUB
+        stamp = self.fin_epoch(key) if fin else None
         source = "finnhub" if fin else "alpaca"
         if (fin and not self.cfg.finnhub) or (
             not fin and not (self.cfg.key and self.cfg.secret)
@@ -135,17 +161,45 @@ class Providers:
             async with self.client.stream(
                 "GET", host + path, params=params, headers=headers
             ) as resp:
-                if resp.status_code != 200:
-                    if resp.status_code == 429:
-                        self.deadline[source] = now + 60
-                    raise failure(resp.status_code)
+                status = resp.status_code
+                if fin:
+                    self.assert_fin_epoch(key, stamp)
+                    if status in (401, 403):
+                        self.revoke_fin(key, token_wide=status == 401)
+                if status != 200:
+                    if status == 429:
+                        # A cooldown starts when the provider replies, not
+                        # when an in-flight concurrent request was sent.
+                        self.deadline[source] = max(
+                            self.deadline.get(source, 0), time.monotonic() + 60
+                        )
+                    if key == "week52":
+                        if 300 <= status < 400:
+                            raise Upstream("provider_redirect_rejected")
+                        if status == 404:
+                            raise Upstream("metric_not_available", 404)
+                        if status not in (401, 403, 429) and not 500 <= status <= 599:
+                            raise Upstream("metric_request_rejected")
+                    raise failure(status)
                 raw = bytearray()
                 async for part in resp.aiter_bytes():
                     if len(raw) + len(part) > 16_000_000:
                         raise Upstream("provider_response_limit")
                     raw.extend(part)
-                return json.loads(raw)
-        except (httpx.HTTPError, ValueError, UnicodeError):
+                if fin:
+                    # A body can be delayed even after response headers arrived.
+                    self.assert_fin_epoch(key, stamp)
+                try:
+                    return json.loads(raw)
+                except (ValueError, UnicodeError):
+                    if key == "week52":
+                        raise Upstream("metric_incomplete") from None
+                    raise
+        except (httpx.HTTPError, ValueError, UnicodeError) as exc:
+            if fin:
+                self.assert_fin_epoch(key, stamp)
+            if key == "week52" and not isinstance(exc, httpx.TimeoutException):
+                raise Upstream("metric_request_rejected") from None
             raise Upstream("provider_unavailable") from None
 
     async def calendar(self, now):
@@ -332,6 +386,45 @@ class Providers:
             }
 
         return await self.cached(("profile", s), 86400, load)
+
+    async def week52(self, symbol):
+        # Only the verified result lives in the shared, bounded in-memory cache.
+        key = ("week52", symbol)
+        now = time.monotonic()
+        old = self.cache.get(key)
+        stamp = self.fin_epoch("week52")
+        if old and old[0] > now:
+            self.cache.move_to_end(key)
+            return {**old[1], "status": "cached"}
+        try:
+            raw = await self.get("week52", {"symbol": symbol, "metric": "all"})
+        except Upstream as exc:
+            # That cached result belongs to the request's prior authorization.
+            # Never reinsert or return it after new source permission evidence.
+            self.assert_fin_epoch("week52", stamp)
+            if (
+                old
+                and old[0] + STALE_SECONDS - FRESH_SECONDS > time.monotonic()
+                and exc.kind in ("provider_rate_limit", "provider_unavailable")
+            ):
+                return {**old[1], "status": "stale", "reason": exc.kind}
+            self.cache.pop(key, None)
+            raise
+        self.assert_fin_epoch("week52", stamp)
+        result, reason = read_metric(symbol, raw, clock())
+        if result is None:
+            self.cache.pop(key, None)
+            return {
+                "symbol": symbol,
+                "source": "finnhub",
+                "status": "unavailable",
+                "reason": reason,
+            }
+        self.cache[key] = (time.monotonic() + FRESH_SECONDS, result)
+        self.cache.move_to_end(key)
+        if len(self.cache) > 128:
+            self.cache.popitem(last=False)
+        return {**result, "status": "fresh"}
 
     async def news(self, s):
         async def load():

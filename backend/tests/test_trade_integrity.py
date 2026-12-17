@@ -126,6 +126,105 @@ class Integrity(unittest.IsolatedAsyncioTestCase):
         later = (await self.h.snapshots(["MU"]))[0]
         self.assertNotEqual(later["price"], 10)
 
+    async def test_recovered_revision_keeps_serial_ws_trades_visible_for_all_viewers(
+        self,
+    ):
+        self.h.save(q(i=100))
+        self.h.trade_notice(notice(i=100))
+        self.p.response = lambda: {
+            "MU": q(i=101, p=11, t=iso(NOW - dt.timedelta(seconds=3)))
+        }
+        recovered = (await self.h.snapshots(["MU"]))[0]
+        self.assertEqual(
+            (recovered["quoteRevision"], recovered["quoteIntegrity"]), (2, "verified")
+        )
+        self.h.trade(
+            {
+                "T": "t",
+                **STD,
+                "i": 102,
+                "p": 12,
+                "t": iso(NOW - dt.timedelta(seconds=2)),
+            }
+        )
+        latest = next(
+            row for row in reversed(self.peer.queue._queue) if row["type"] == "trade"
+        )
+        self.assertEqual(
+            (
+                latest.get("quoteRevision"),
+                latest.get("quoteIntegrity"),
+                latest["price"],
+            ),
+            (2, "verified", 12),
+        )
+        self.h.trade_notice(notice(i=102))
+        self.assertEqual(self.h.integrity.packet("MU")["quoteRevision"], 3)
+        self.h.trade(
+            {
+                "T": "t",
+                **STD,
+                "i": 103,
+                "p": 13,
+                "t": iso(NOW - dt.timedelta(seconds=1)),
+            }
+        )
+        self.h.trade({"T": "t", **STD, "i": 104, "p": 14, "t": iso(NOW)})
+        self.h.trade(
+            {"T": "t", **STD, "i": 100, "p": 999, "t": iso(NOW)}
+        )  # Invalidated identity; must not displace valid quote.
+        frames = [
+            (i["quoteRevision"], i["price"])
+            for i in self.peer.queue._queue
+            if i["type"] == "trade"
+        ]
+        self.assertEqual(frames, [(2, 12), (4, 13), (4, 14)])
+        self.h.flush()
+        await self.h.close()
+        self.db.close()
+        self.db = Store(self.path)
+        self.h = Hub(self.p, self.db, 3)
+        self.p.response = lambda: {"MU": q(i=104, p=14, t=iso(NOW))}
+        next_session = (await self.h.snapshots(["MU"]))[0]
+        self.assertEqual(
+            (
+                next_session["quoteRevision"],
+                next_session["quoteIntegrity"],
+                next_session["price"],
+            ),
+            (4, "verified", 14),
+        )
+
+    async def test_recovered_revision_carries_across_a_new_eastern_trading_date(self):
+        self.h.save(q(i=100))
+        self.h.trade_notice(notice(i=100))
+        self.p.response = lambda: {
+            "MU": q(i=101, p=11, t=iso(NOW - dt.timedelta(seconds=3)))
+        }
+        recovered = (await self.h.snapshots(["MU"]))[0]
+        self.assertEqual(recovered["quoteRevision"], 2)
+        monday = instant("2025-12-01T15:00:01Z")
+        self.p.cal = sessions(
+            [{"date": "2025-12-01", "open": "09:30", "close": "16:00"}]
+        )
+        self.p.cal_span = monday.astimezone(NY).date()
+        with patch("backend.realtime.clock", return_value=monday):
+            self.h.trade(
+                {"T": "t", **STD, "i": 102, "p": 12, "t": "2025-12-01T15:00:00Z"}
+            )
+            recent = next(
+                i for i in reversed(self.peer.queue._queue) if i["type"] == "trade"
+            )
+            self.assertEqual(
+                (
+                    recent.get("quoteRevision"),
+                    recent.get("quoteIntegrity"),
+                    recent["price"],
+                ),
+                (2, "verified", 12),
+            )
+            self.assertEqual(recent["tradingDate"], "2025-12-01")
+
     async def test_prior_notice_different_day_or_venue_does_not_erase_newer(self):
         recent = q(i=103, p=12, t=iso(NOW - dt.timedelta(microseconds=1)))
         self.h.save(recent)

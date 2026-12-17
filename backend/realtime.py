@@ -131,6 +131,7 @@ class Hub:
             not q
             or observation_fault(observed, now)
             or self.integrity.invalid(quote_ref(q))
+            or (revision and quote_ref(q) is None)
         ):
             return None
         age = (now - observed).total_seconds()
@@ -164,8 +165,8 @@ class Hub:
             instant(q.get("eventTime")), clock()
         ) or self.integrity.invalid(trade_ref):
             return old
-        if blocked and not trade_ref:
-            return None
+        if revision and not trade_ref:
+            return old
         if old and old["eventTime"] > q["eventTime"]:
             return old
         if old and old.get("tradingDate") == q.get("tradingDate"):
@@ -175,6 +176,7 @@ class Hub:
         q = calc(q)
         if blocked:
             revision = self.integrity.recover(s)
+        if revision:
             q.update(quoteRevision=revision, quoteIntegrity="verified")
         self.quotes[s] = q
         self.quotes.move_to_end(s)

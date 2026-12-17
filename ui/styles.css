@@ -4,6 +4,7 @@
 @import "./storyRelease.css";
 @import "./spot.css";
 @import "./chartContext.css";
+@import "./sources.css";
 @import "./palette.css";
 
 /* Touch targets shared by the shell, comparison and report. */
@@ -264,6 +265,9 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:var(--scrim); backd
 .boardActions span { flex:1; min-width:120px }
 .boardActions span:empty { min-width:0 }
 .boardActions .boardSave { background:var(--action); color:var(--action-ink); font-weight:600 }
+@media (hover:hover) {
+  .boardActions .boardSave:hover:not(:disabled) { background:var(--action-hover); color:var(--action-ink) }
+}
 .tile .tileName { display:flex; flex-wrap:wrap; align-items:center; gap:4px }
 .tileName small { color:var(--teal); font-weight:500 }
 .dashboard .customGrid { grid-template-columns:repeat(auto-fit,minmax(min(100%,174px),1fr)) }
@@ -329,7 +333,7 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:var(--scrim); backd
   .sourceLedger>div { grid-template-columns:1fr; gap:5px }
 }
 
-.agenda article[aria-current=true] { border-left:2px solid var(--action); padding-left:12px }
+.agenda article[aria-current=true] { border-left:2px solid var(--emphasis); padding-left:12px }
 .casePage { display:grid; gap:16px; min-width:0 }
 .casePage>.panel { min-width:0; overflow-wrap:anywhere }
 .casePage .row, .casePage .head, .casePage .seg { flex-wrap:wrap; gap:8px }

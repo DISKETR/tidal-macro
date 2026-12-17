@@ -1,4 +1,5 @@
 import {reviewArchive} from '../lib/news.js'
+import {legacyReportReference,sourceCategory} from '../lib/sourceRecords.js'
 import {bj} from '../lib/events.ts'
 import {fmt} from '../lib/research.ts'
 import {bjTime,validDay} from './freshness.js'
@@ -7,7 +8,10 @@ import {evidenceHref,linkedMetric,linkedRelease,reportLinks,selectArchive,source
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {visitIdentity} from './visit.js'
+import {signedReadingDirection} from './signedInk.js'
 
+const readingEdition='阅读版，可能含展示勘误'
+const archiveIdentityNote='仅标识原始存档，不校验本导出文件。'
 const number=index=>String(index+1).padStart(2,'0')
 const text=value=>typeof value==='string'?value:''
 const list=value=>Array.isArray(value)?value.filter(x=>x && typeof x==='object'):[]
@@ -80,10 +84,11 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
       {report.metrics.map((m,i)=>{
         const linked=quotes.has(m.key)
         const Tag=linked ? 'a':'div'
+        const direction=signedReadingDirection(m.move)
         return <Tag key={i} {...(linked ? linkProps(m,'quote-'+i) : {})}>
           <span>{m.name || '名称未收录'}{linked && ' ↗'}</span>
           <strong>{m.value || '未收录'}</strong>
-          <div><b className={m.move.startsWith('-')?'loss':'gain'}>{m.move}</b>
+          <div><b className={direction==='up'?'gain':direction==='down'?'loss':undefined}>{m.move}</b>
             <small>{validDay(m.date) ? m.date : '日期未收录'}</small></div>
           {!linked && <small>{m.source && m.source+' · '}缺少可回溯依据</small>}
         </Tag>
@@ -91,18 +96,28 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
     </div>
   }
 
-  function References({report,row,id,linkProps,origin,selection,now}) {
+  function References({report,row,index,id,linkProps,origin,selection,now}) {
     if (!row.links.length) return null
     return <div className="rp-links">
       {row.links.map((link,i)=>{
         const metric=linkedMetric(report,row,link)
         const release=linkedRelease(report,row,link,events,now)
+        const provenance=legacyReportReference(link,index,row,report)
         const trigger=id+'-'+i
         if (metric) return <a key={i} {...linkProps(metric,trigger)}>
           本期 · {metric.name} · {metric.date} ↗</a>
+        if (provenance) return <div className="rp-source" key={i}>
+          <a href={provenance.main.url} target="_blank" rel="noreferrer">{provenance.main.label} ↗</a>
+          <details>
+            <summary>本期出处与口径</summary>
+            {provenance.details.map((line,i)=><p key={i}>{line}</p>)}
+            {provenance.extra.map(({url,label})=><a href={url} key={url} target="_blank" rel="noreferrer">{label} ↗</a>)}
+          </details>
+        </div>
+        const category=sourceCategory(link.url,row.kind==='日程'?'calendar':link.name==='消息原文'?'news':'market')
         return <React.Fragment key={i}>
           <a href={link.url} target="_blank" rel="noreferrer">
-            {!release && ['推断','事实'].includes(row.kind) && '来源页 · '}{link.name} ↗</a>
+            {!release && ['推断','事实'].includes(row.kind) && '来源页 · '}{link.name} · {category} ↗</a>
           {release && Object.hasOwn(replay,release.id) &&
             <a id={trigger} data-evidence="" href={evidenceHref('replay',release.id,selection)}
               onClick={e=>rememberLink(e,origin)}>独立复盘 · {release.title} · {bj(release.iso)} 北京时间 ↗</a>}
@@ -127,9 +142,12 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
       heading.scrollIntoView({block:'start',behavior:'instant'})
     }
     return <>
-      <header className="rp-hero">
+      <header className="rp-hero" data-btc-move={signedReadingDirection(report.metrics.find(m=>m.key==='btc')?.move)}>
         <div>
-          <div className="rp-time"><b>{report.mode}</b>　{bjTime(report.created)} 北京时间</div>
+          <div className="rp-time"><b>{report.mode}</b>　{bjTime(report.created)} 北京时间
+            <span id="report-reading-edition">　当前为{readingEdition}</span>
+            {issue && <small>　原始存档标识仅指向原始档。</small>}
+          </div>
           <h2>{report.theme}</h2>
           <p><b>推断</b>　{report.lead}</p>
         </div>
@@ -156,7 +174,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
               <h4><span data-kind={row.kind}>{row.kind}</span>{row.title}</h4>
               <p>{row.body}</p>
               {row.check && <p className="rp-check">{row.check}</p>}
-              <References {...{report,row,linkProps,origin,selection,now}} id={'ref-'+i+'-'+j}/>
+              <References {...{report,row,linkProps,origin,selection,now}} index={i} id={'ref-'+i+'-'+j}/>
             </article>)}
           </section>)}</div>
       </div>
@@ -175,7 +193,8 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
     if (loading) return <p role="status">正在读取日报存档…</p>
     const canExport=report && !metric && [report.created,report.asOf,report.newsAsOf].every(t=>Number.isFinite(stamp(t)))
     const download=()=>exportReport({...report,
-      note:(report.note || '')+' 行情数字取自本期存档。来源页可能已更新，外链不保证重现当时读数。'})
+      note:(report.note || '')+' '+readingEdition+'。行情数字取自本期存档。来源页可能已更新，外链不保证重现当时读数。'+
+        (issue?' 原始存档标识：'+issue.hash+'。'+archiveIdentityNote:'')})
     return <div className="daily-report" onFocus={e=>{
       if (!e.target.closest('.evidence')) revealFocus(e.target,e.target.closest('.rp-layout nav'))
     }}>
@@ -187,7 +206,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
             {reports.map((r,i)=><option key={i} value={r.day}>{r.day}</option>)}
           </select><DownIcon size={14}/>
         </label>
-        {canExport && <button type="button" onClick={download}><DownloadIcon size={15}/>导出 Markdown</button>}
+        {canExport && <button type="button" aria-describedby="report-reading-edition" onClick={download}><DownloadIcon size={15}/>导出 Markdown</button>}
       </div>
       {notice && <p className="rp-notice" role="status">{notice}</p>}
       {!report ? <Evidence title="这条日报存档不可用" back={evidenceHref('report','',selection)} label="查看现有日报">

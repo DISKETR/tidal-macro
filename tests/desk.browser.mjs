@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import {common,fmt,pct,signed,names,palette} from '../lib/research.ts'
+import {storeFixture} from './storeFixture.mjs'
 
 // Use a real navigation clock. Faking window.performance (including via
 // Playwright Clock) removes the distinction between navigate and reload.
-export async function checkDesk(browser,base,market) {
+export async function checkDesk(browser,base,market,publication) {
   const engine=browser.browserType().name()
   const share='#home?days=365&assets=btc%2Cnasdaq'
   const keys=['btc','nasdaq']
@@ -75,9 +76,9 @@ export async function checkDesk(browser,base,market) {
     await reader.locator('summary').tap()
     const day=reader.getByRole('slider')
     await day.press('Home')
-    assert.equal(await day.getAttribute('aria-valuetext'),dates[0])
+    assert.equal(await day.getAttribute('aria-valuetext'),dates[0]+' · 第 1 / '+dates.length+' 期')
     await day.press('ArrowRight')
-    assert.equal(await day.getAttribute('aria-valuetext'),dates[1])
+    assert.equal(await day.getAttribute('aria-valuetext'),dates[1]+' · 第 2 / '+dates.length+' 期')
     assert.deepEqual(await reader.locator('b').allTextContents(),values.map(row=>signed(pct(row[0],row[1]),4)))
     await reader.locator('summary').tap()
     await button('放大图表').tap()
@@ -97,6 +98,8 @@ export async function checkDesk(browser,base,market) {
           return el.style.background===expected.style.background
         },palette[i]))
       }
+      assert.match(await legend.locator('span').first().innerText(),new RegExp(dates[start]+' 至 '+dates.at(-1)))
+      assert.equal(await chart.locator('.curveBasis').innerText(),'相对 '+dates[0])
       // The chart and its table keep the original baseline on zoom.
       assert.deepEqual(await chart.locator('td').allTextContents(),
         values.flatMap(row=>[start,row.length-1].map(i=>fmt(pct(row[0],row[i]),4)+'%')))
@@ -154,7 +157,10 @@ export async function checkDesk(browser,base,market) {
       points:[['2026-12-14',105],['2026-12-15',100]]
     })
     await page.clock.setFixedTime(new Date(overnight.asOf))
-    await page.route('**/store/market.json',r=>r.fulfill({json:overnight}),{times:1})
+    const fixture=storeFixture(publication)
+    fixture.set('market',overnight)
+    await fixture.install(page,base,{bodies:false})
+    await page.route('**/store/market.json',r=>fixture.fulfill(r,'market'),{times:1})
     await page.goto(base+'#home')
     await brief.waitFor()
     await page.locator('.provenance summary').tap()

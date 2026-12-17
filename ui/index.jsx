@@ -1,11 +1,17 @@
-import {createVisitControls,backTo} from './visit.js'
+import {createWatchlist} from './watchlistView.jsx'
+import {privateMode} from './watchlist.js'
+import {hasStudyDeparture,createVisitControls,backTo} from './visit.js'
+import {createAtlas} from './atlas.jsx'
+import {searchGroups,filterMarketRows,searchIdentity} from './search.js'
 import {createEvidence} from './evidenceView.jsx'
 import {createReport} from './report.jsx'
+import {createReader,createSnapshotRefresh} from './refresh.js'
 import {reviewStory} from '../lib/news.js'
 import {headlineTerms} from '../lib/headlines.js'
 import {revealFocus} from './focus.js'
-import {bj} from '../lib/events.ts'
-import {readMarketSeries} from './market.js'
+import {createSources} from './sources.jsx'
+import {fedLiquidityState,fedRatePoints,readMarketSeries} from './market.js'
+import {createLiveSpot} from './spotView.jsx'
 import {createHome} from './home.jsx'
 import {createNavigation} from './navigation.jsx'
 import {createStudy} from './study.jsx'
@@ -18,12 +24,16 @@ import {storyRelease} from './eventContext.js'
 import {createStoryRelease} from './storyRelease.jsx'
 import {createStoryMarket} from './storyMarket.jsx'
 import {createReplay} from './replay.jsx'
+import {createHistoryChart} from './historyChart.jsx'
 export {events} from '../lib/events.ts'
+export {expandFrozenMarket} from './frozenMarket.js'
 
 // Adapter for the existing single-file dashboard. Reuse its React instance,
 // chart renderer, source links and the exact calendar / replay catalog.
 export function createViews(api) {
   const {React, pages} = api
+  const sources=createSources(React)
+  const {StorySource}=sources
   const offline=()=>location.protocol==='file:' || navigator.onLine===false
   function useMarketSeries(snapshot) {
     const [view,save]=React.useState(null)
@@ -36,7 +46,7 @@ export function createViews(api) {
     function beginSync() {
       const id=generation.current
       const signal=initial.current?.signal
-      return {signal,active:()=>id===generation.current && !signal?.aborted}
+      return {signal,generation:id,active:()=>id===generation.current && !signal?.aborted}
     }
     const setLocal=React.useCallback(failed=>{
       // One initial deadline, even if a manual sync overlaps startup. Only
@@ -113,16 +123,24 @@ export function createViews(api) {
     },[until,deadline])
     return {series,goldWindow,now:nowAtSync,loading:loading && !local,local,setLocal,beginSync}
   }
+  pages.watchlist='自选股'; pages.stock='个股详情'
+  if (privateMode() && Array.isArray(api.links) && !api.links.some(([page])=>page==='watchlist')) api.links.push(['watchlist','自选股',api.CompareIcon])
+  const Watchlist=createWatchlist(React)
   const useRoute = createRouter(React, pages)
-  const {Search,ChartDialog,Modal} = createDialogs(api)
+  const {Search,ChartDialog,Modal,useSearchLanding} = createDialogs(api)
+  const visits=createVisitControls(React)
+  const Atlas=createAtlas({...api,useValue:visits.useValue})
   const Comparison = createComparison({...api,ChartDialog})
   const Calendar = createCalendar(api)
   const StoryMarket = createStoryMarket(api)
   const StoryRelease = createStoryRelease(React)
-  const Home=createHome({...api,Comparison,Calendar})
+  const LiveSpot=createLiveSpot({React,Modal})
+  const Home=createHome({...api,Comparison,Calendar,LiveSpot})
   const Navigation=createNavigation({...api,Modal})
   const evidence=createEvidence(api)
-  const Report=createReport(api,evidence)
+  const readStore=createReader()
+  const useSnapshotRefresh=createSnapshotRefresh(React,readStore)
+  const Report=createReport({...api,readStore},evidence)
 
   // The embedded snapshot may be days old. Check its age on the first
   // render, including when offline, before effects or a refresh can run.
@@ -136,13 +154,14 @@ export function createViews(api) {
   }
 
   const labels={graph:'传导图',atlas:'原指标',fed:'联储政策',asset:'行情详情',
-    btc:'比特币分析',replay:'相似案例',sources:'数据与来源',story:'新闻详情',home:'市场总览'}
+    btc:'比特币分析',replay:'相似案例',sources:'数据与来源',story:'新闻详情',home:'市场总览',learn:'交易学习'}
   function ReturnLink({page,focus}) {
     const from=history.state?.tidalFrom?.page
     const label=labels[from]
     // The news, replay, sector and archived-evidence views already provide
     // contextual return controls with safe fallbacks for direct entry.
-    if (!label || (page==='replay' && focus==='similar') ||
+    if (!label || (from==='learn' && !hasStudyDeparture()) ||
+        history.state?.tidalFrom?.trigger==='global-search' || (page==='replay' && focus==='similar') ||
         (page==='cross' && focus==='sectors')) return null
     return <button className="textlink contextReturn" onClick={()=>backTo(from)}>← 返回{label}</button>
   }
@@ -153,12 +172,11 @@ export function createViews(api) {
         <button className="textlink" onClick={()=>backTo('news') || go('news')}>← 新闻中心</button>
         <span className="stars">{'★'.repeat(story.score)}</span>
       </div>
-      <h1>{story.title}</h1>
+      <h1 data-page-title tabIndex={-1}>{story.title}</h1>
       {story.raw && story.title!==story.raw && <details>
         <summary>标题译文 · 展开英文原题</summary><p lang="en">{story.raw}</p>
       </details>}
-      <p><a href={story.url} target="_blank" rel="noreferrer" className="textlink">{story.source} 原文 ↗</a>
-        {'　'}{bj(story.iso)} 北京时间</p>
+      <StorySource key={story.url} story={story}/>
       <span className="tag">{story.label || label || '综合'}</span>
       <p className="desc">仅收录标题，全文待核验。</p>
       {terms && <p className="headlineTerms"><strong>缩写常见释义</strong>　{terms}</p>}
@@ -166,6 +184,11 @@ export function createViews(api) {
     </section>
   }
 
-  return {Search, Navigation, Home, ReturnLink, ...createVisitControls(React), useMarketSeries, useRoute, Comparison, Calendar, Headline, StoryMarket, StoryRelease, storyRelease,
-    ...createStudy(React),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
+  const findSearch=(series,stories,query)=>searchGroups({
+    links:api.links,series,indicators:api.indicators,stories,headlineTerms,
+  },query)
+  return {Watchlist,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
+    useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
+    ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),
+    ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

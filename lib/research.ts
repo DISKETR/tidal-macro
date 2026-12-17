@@ -19,23 +19,60 @@ export function common(series:Series[],days:number) {
  const dates=[...maps[0].keys()].filter(d=>Date.parse(d)>=min&&maps.every(m=>m.has(d)))
  return {dates,values:maps.map(m=>dates.map(d=>m.get(d)!))}
 }
-export function corr(a:number[],b:number[]){
- if(a.length!==b.length||a.length<3||[...a,...b].some(n=>!Number.isFinite(n)))return NaN
- let ax=a.reduce((p,x)=>p+x,0)/a.length,bx=b.reduce((p,x)=>p+x,0)/b.length,x=0,y=0,z=0
- a.forEach((v,i)=>{x+=(v-ax)**2;y+=(b[i]-bx)**2;z+=(v-ax)*(b[i]-bx)})
- return x*y>0?z/Math.sqrt(x*y):NaN
+// Pearson is unchanged by a translation and positive rescaling of each
+// leg. Subtract an actual sample first to preserve one-ULP changes around a
+// large offset, then scale before centering so squares cannot over/underflow.
+function centered(row:number[]) {
+ const origin=row[0], values=new Array<number>(row.length)
+ let peak=0
+ for(let i=0;i<row.length;i++){
+  if(!Number.isFinite(row[i]))return null
+  const offset=values[i]=row[i]-origin
+  peak=Math.max(peak,Math.abs(offset))
+ }
+ if(!Number.isFinite(peak)){
+  // Opposite-sign finite numbers can overflow when first subtracted.
+  // Divide both operands only in this case, not for genuinely tiny rows.
+  const half=origin/2
+  peak=0
+  for(let i=0;i<row.length;i++){
+   const offset=values[i]=row[i]/2-half
+   peak=Math.max(peak,Math.abs(offset))
+  }
+ }
+ if(peak===0)return null // Exactly constant, never an epsilon test.
+ // A power of two avoids an extra mantissa rounding on each division,
+ // including cancellation cases whose true correlation is zero.
+ const scale=2**Math.max(-1074,Math.min(1023,Math.floor(Math.log2(peak))))
+ let sum=0
+ for(let i=0;i<values.length;i++)sum+=(values[i]/=scale)
+ return {values,mean:sum/values.length}
 }
-export function association(a:number[],b:number[],window:number,lag:number,mode='ret',firstMode='ret'){
+export function corr(a:number[],b:number[]){
+ if(a.length!==b.length||a.length<3)return NaN
+ const left=centered(a),right=centered(b)
+ if(!left||!right)return NaN
+ let xx=0,yy=0,xy=0
+ for(let i=0;i<a.length;i++){
+  const x=left.values[i]-left.mean,y=right.values[i]-right.mean
+  xx+=x*x;yy+=y*y;xy+=x*y
+ }
+ // Inputs are bounded and each varying leg includes zero and a nonzero
+ // reference after translation. Only clamp floating overrun of the true range.
+ return xx>0&&yy>0?Math.max(-1,Math.min(1,xy/Math.sqrt(xx*yy))):NaN
+}
+export function association(a:number[],b:number[],window:number,lag:number,mode='ret',firstMode='ret',withPositions=false){
  const transform=(row:number[],kind:string)=>row.slice(1).map((v,i)=>
   kind==='level'?v:kind==='diff'?v-row[i]:pct(row[i],v))
  const x=transform(a,firstMode),y=transform(b,mode)
  const u:number[]=[],v:number[]=[],rolling:(number|null)[]=a.map(()=>null)
+ const positions:[number,number][]=[]
  for(let i=0;i<x.length;i++){
   const j=i-lag;if(j<0||j>=y.length||!Number.isFinite(x[i])||!Number.isFinite(y[j]))continue
-  u.push(x[i]);v.push(y[j])
+  u.push(x[i]);v.push(y[j]);if(withPositions)positions.push([i,j])
   if(u.length>=window){const r=corr(u.slice(-window),v.slice(-window));if(Number.isFinite(r))rolling[Math.max(i,j)+1]=r}
  }
- return {value:corr(u,v),rolling,count:u.length}
+ return {value:corr(u,v),rolling,count:u.length,positions}
 }
 export function diagnose(m:SeriesMap) {
  const btc=diff(m.btc), y=last(m.real)-last(m.real,1),usd=diff(m.usd),nas=diff(m.nasdaq),oi=diff(m.oi),etf=last(m.etf),stable=diff(m.stable)

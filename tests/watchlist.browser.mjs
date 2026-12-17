@@ -1,0 +1,85 @@
+// Credential-free deterministic integration; all market data here is synthetic.
+import {createServer} from 'node:http'
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
+import assert from 'node:assert/strict'
+import {chromium} from 'playwright'
+const html=readFileSync('public/index.html','utf8'),bracket='<meta name="tidal-watchlist-mode" content="private-v1">'
+let privatePage=false,list,conflict,requests=[],sends=0
+const server=createServer(async(req,res)=>{
+  const url=new URL(req.url,'http://local'),path=url.pathname
+  const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(body))}
+  if(path==='/tidal-macro/'){res.setHeader('content-type','text/html; charset=utf-8');res.end(privatePage?html.replace('</head>',bracket+'</head>'):html);return}
+  if(/^\/tidal-macro\/store\/(market|news|calendar|report|version)\.json$/.test(path)){res.setHeader('content-type','application/json');res.end(readFileSync(join('public/store',path.split('/').at(-1))));return}
+  if(!path.startsWith('/api/v1/'))return json({},404)
+  requests.push(req.method+' '+url.pathname+url.search)
+  if(path.endsWith('/watchlist')){
+   if(req.method==='GET')return json(list)
+   const chunks=[];for await(const x of req)chunks.push(x);const value=JSON.parse(Buffer.concat(chunks))
+   if(conflict){conflict=false;list={version:list.version+1,symbols:['ZZ','AA']};return json({error:'version_conflict',...list},409)}
+   if(value.version!==list.version)return json({error:'version_conflict',...list},409)
+   list={version:list.version+1,symbols:value.symbols};return json(list)
+  }
+  if(path.endsWith('/quotes'))return json({items:url.searchParams.get('symbols').split(',').map(symbol=>({symbol,price:91,previousClose:100,eventTime:'2020-01-02T16:00:00Z',receivedAt:'2020-01-02T16:00:01Z',currency:'USD',source:'alpaca',session:'regular',feed:'iex',open:100,high:102,low:90,volume:1200}))})
+  if(path.endsWith('/bars'))return json({range:url.searchParams.get('range'),source:'alpaca',feed:'iex',adjustment:'raw',bars:[0,1,2].map((v)=>({time:'2020-01-02T16:0'+v+':00Z',open:90,low:89,high:93,close:90+v,volume:100}))})
+  if(path.endsWith('/search'))return json({items:[{symbol:'BB',name:'Fixture B',market:'US',exchange:'Test'}]})
+  if(path.endsWith('/profile'))return json({profile:{name:'Fixture A'}})
+  if(path.endsWith('/news'))return json({items:[]})
+  return json({},404)
+})
+let browser
+try{
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined})
+ for(const width of [320,390,768,1440]){
+  const page=await browser.newPage({viewport:{width,height:850},isMobile:width<500,hasTouch:width<500})
+  page.setDefaultTimeout(7000)
+  let currentSocket
+  const errors=[];page.on('pageerror',e=>errors.push(e.message))
+  privatePage=false;requests=[];sends=0
+  assert(!html.includes(bracket));assert(html.includes('<meta name="tidal-watchlist-ui" content="1">'))
+  await page.routeWebSocket('**/ws/v1/quotes',ws=>{sends++;currentSocket=ws;ws.onMessage(raw=>{const msg=JSON.parse(raw);if(msg.type==='subscribe'){ws.send(JSON.stringify({type:'status',stream:'live',seq:1,epoch:1}));ws.send(JSON.stringify({type:'ack',requestId:msg.requestId,active:msg.symbols,seq:2,epoch:1}));}})})
+  await page.goto(origin+'#watchlist');await page.getByText('此公开页面不连接行情服务。',{exact:false}).waitFor()
+  await page.getByRole('button',{name:'返回市场总览'}).click();await page.waitForURL('**/#home');assert.equal(requests.length,0);assert.equal(sends,0)
+  privatePage=true;list={version:1,symbols:['AA']};conflict=false
+  await page.goto(origin+'#home');await page.reload();await page.locator('header.top h1').waitFor();assert.equal(requests.length,0)
+  if(width<1131)await page.getByRole('button',{name:'打开菜单'}).click()
+  await page.getByRole('navigation',{name:'主要导航'}).getByRole('button',{name:'自选股',exact:true}).click()
+  await page.getByRole('button',{name:'查看 AA 详情'}).waitFor();await page.getByText('91.00',{exact:true}).first().waitFor()
+  await page.getByRole('button',{name:'AA 切换涨跌幅或涨跌额'}).click();await page.getByText('-9.00',{exact:true}).waitFor()
+  await page.getByText('推送已确认',{exact:true}).waitFor()
+  currentSocket.send(JSON.stringify({type:'trade',symbol:'AA',source:'alpaca',feed:'iex',currency:'USD',price:105,previousClose:100,eventTime:'2020-01-02T16:03:01Z',receivedAt:'2020-01-02T16:03:02Z',session:'regular',tradingDate:'2020-01-02',epoch:1,seq:3}))
+  await page.getByText('105.00',{exact:true}).waitFor()
+  const push=(seq,item)=>currentSocket.send(JSON.stringify({type:'snapshot',epoch:1,seq,items:[{symbol:'AA',...item}]}))
+  push(4,{invalidateQuote:true,quoteRevision:1,error:'provider_cancel'})
+  await page.getByText('原成交已撤销 · 等待核验',{exact:true}).waitFor()
+  assert.equal(await page.getByText('105.00',{exact:true}).count(),0)
+  const clean={source:'alpaca',feed:'iex',currency:'USD',quoteRevision:2,quoteIntegrity:'verified',price:88.25,eventTime:'2020-01-02T15:58:00Z'}
+  push(5,{...clean,quoteRevision:0,price:105});push(6,{...clean,quoteRevision:1,price:105})
+  push(7,clean);await page.getByText('88.25',{exact:true}).waitFor()
+  push(8,{invalidateQuote:true,quoteRevision:1});assert.equal(await page.getByText('原成交已撤销 · 等待核验').count(),0)
+  currentSocket.send(JSON.stringify({type:'status',stream:'offline',epoch:1,seq:9}))
+  currentSocket.send(JSON.stringify({type:'ack',active:[],pending:['AA'],epoch:1,seq:10}))
+  await page.getByText('私人行情 · 行情源离线',{exact:true}).waitFor()
+  assert.equal(await page.getByText('推送已确认',{exact:true}).count(),0)
+  await page.getByRole('button',{name:'查看 AA 详情'}).click();await page.waitForURL('**/#stock?symbol=AA')
+  await page.getByRole('button',{name:'1周',exact:true}).click();await page.getByText('alpaca / iex / raw').waitFor();await page.getByRole('button',{name:'K线',exact:true}).click()
+  await page.getByRole('button',{name:'公司资料与新闻'}).click();await page.getByText('Fixture A').waitFor()
+  await page.getByRole('button',{name:'返回自选列表',exact:false}).click();await page.getByRole('button',{name:'查看 AA 详情'}).waitFor()
+  await page.getByRole('button',{name:'管理自选',exact:true}).click();await page.getByRole('searchbox').fill('BB');await page.getByRole('button',{name:/BB Fixture B/}).click()
+  await page.getByRole('button',{name:'上移 BB'}).click();await page.getByRole('button',{name:'保存列表'}).click();await page.getByRole('button',{name:'查看 BB 详情'}).waitFor();assert.deepEqual(list,{version:2,symbols:['BB','AA']})
+  await page.getByRole('button',{name:'管理自选',exact:true}).click();await page.getByRole('button',{name:'移除 AA'}).click();conflict=true;await page.getByRole('button',{name:'保存列表'}).click();await page.getByRole('alert').waitFor();assert.equal(await page.getByRole('button',{name:'保存列表'}).isDisabled(),true)
+  await page.getByRole('button',{name:'放弃草稿，载入其他设备的版本'}).click();await page.getByRole('button',{name:'取消'}).click();await page.getByRole('button',{name:'查看 ZZ 详情'}).waitFor()
+  assert.equal(await page.evaluate(()=>document.querySelector('.watch').scrollWidth<=document.querySelector('.watch').clientWidth+1),true)
+  list={version:10,symbols:Array.from({length:41},(_,i)=>'F'+i)}
+  await page.getByRole('button',{name:'重新同步',exact:true}).click()
+  const deep=page.getByRole('button',{name:'查看 F39 详情'})
+  await deep.scrollIntoViewIfNeeded();await deep.focus()
+  const pos=await deep.evaluate(el=>el.getBoundingClientRect().top)
+  if(width===320||width===768)await deep.click();else await page.keyboard.press('Enter')
+  await page.waitForURL('**/#stock?symbol=F39');await page.getByRole('button',{name:'返回自选列表',exact:false}).click()
+  await page.waitForFunction(before=>{const el=document.activeElement;return el?.dataset.return==='watch-F39'&&Math.abs(el.getBoundingClientRect().top-before)<15},pos)
+  assert(requests.some(x=>x.includes('range=1W')));assert(sends>0);assert.deepEqual(errors,[])
+  console.log(width+'px: private list/detail/chart/return/edit/conflict; public routes made no private requests');await page.close()
+ }
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -4,17 +4,39 @@
 const edgeWhitespace=/^[\p{White_Space}\uFEFF]|[\p{White_Space}\uFEFF]$/u
 const declared=value=>typeof value==='string' && value.length>0 && !edgeWhitespace.test(value)
 
-// Only called on the same verified history used by the comparison. A source
-// with no accepted row has no calculable mode, even if it names a unit.
+// feeds/market.py binds cpi to CUUR0000SA0 and publishes year-over-year
+// changes in percent, dated to the first of the statistical month. A
+// different unit, series, cadence or source link cannot authorize a
+// different transformation. Do not normalize or replace the supplied data.
+export const isCpiMonthStart=date=>typeof date==='string' && /^\d{4}-(?:0[1-9]|1[0-2])-01$/.test(date)
+
+const cpiCode='CUUR0000SA0'
+const cpiDeclaration={
+  unit:'%',frequency:'月度',source:'BLS · '+cpiCode,
+  url:'https://data.bls.gov/timeseries/'+cpiCode,
+}
+const comparisonMetadata=(key,item)=>key==='cpi'
+  ? Object.entries(cpiDeclaration).every(([field,expected])=>item[field]===expected)
+  // A generic series must still declare its measurement, e.g. a ratio in 倍.
+  : ['unit','frequency','source'].every(field=>declared(item[field]))
+
+function observationRow(row) {
+  if(!Array.isArray(row) || typeof row[0]!=='string' || !/^\d{4}-\d\d-\d\d$/.test(row[0]) ||
+    !Number.isFinite(row[1])) return false
+  const timestamp=Date.parse(row[0])
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0,10)===row[0]
+}
+
+// Comparison passes verified history; the rate view also checks raw records.
+// In either case no accepted array row means no calculable mode, even if
+// metadata names a unit.
 export function comparisonIssues(series,keys) {
   const missing=[], metadata=[]
   for(const key of keys) {
     const item=series[key]
-    if (!item?.points?.some(row=>Number.isFinite(row?.[1]))) missing.push(key)
-    // Every shipped series declares these fields, even dimensionless indexes
-    // and ratios ("点", "倍", "分"). An empty field is not a dimensionless marker.
-    else if (!['unit','frequency','source'].every(field=>
-      declared(item[field]))) metadata.push(key)
+    if (!Array.isArray(item?.points) || !item.points.some(row=>
+      observationRow(row) && (key!=='cpi' || isCpiMonthStart(row[0])))) missing.push(key)
+    else if (!comparisonMetadata(key,item)) metadata.push(key)
   }
   return {missing,metadata}
 }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {boardKey,defaultCards} from '../ui/dashboard.js'
+import {storeFixture} from './storeFixture.mjs'
 
 const tileOrder=scope=>scope.locator('[data-asset]').evaluateAll(tiles=>tiles.map(t=>t.dataset.asset))
 const storage=page=>page.evaluate(key=>localStorage.getItem(key),boardKey)
@@ -128,7 +129,7 @@ async function checkKeyboardPath(page,board) {
 }
 
 // Each privacy mode gets a fresh document and browser storage partition.
-export async function checkBoardFallbacks(browser,base,market,clock) {
+export async function checkBoardFallbacks(browser,base,market,clock,publication) {
   for (const mode of ['legacy','malformed','blocked','quota']) {
     const page=await browser.newPage({viewport:{width:320,height:640},isMobile:true,hasTouch:true})
     const errors=[]
@@ -156,11 +157,13 @@ export async function checkBoardFallbacks(browser,base,market,clock) {
       },{key:boardKey,mode})
       const board=page.locator('.dashboard')
       const qqq=board.locator('[data-asset=qqq]')
+      const fixture=storeFixture(publication)
       if (mode==='legacy') {
         const partial=structuredClone(market)
         partial.asOf=new Date(clock-1000).toISOString()
         delete partial.series.qqq
-        await page.route('**/store/market.json*',route=>route.fulfill({json:partial}))
+        fixture.set('market',partial)
+        await fixture.install(page,base)
       }
       await page.goto(base+'#home')
       await board.waitFor()
@@ -168,7 +171,7 @@ export async function checkBoardFallbacks(browser,base,market,clock) {
         await qqq.getByText(/快照暂缺/).waitFor()
         assert.deepEqual(await tileOrder(board),['qqq','btc'])
         assert.equal(await storage(page),'["qqq","btc"]')
-        await page.unroute('**/store/market.json*')
+        fixture.reset('market')
         await page.reload()
         await qqq.getByText(/采集已过期/).waitFor()
         await checkKeyboardPath(page,board)

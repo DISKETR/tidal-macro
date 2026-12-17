@@ -1,2 +1,14 @@
 node_modules/
 __pycache__/
+.DS_Store
+.env
+.env.*
+.tools/
+.runtime/
+.tidal-runtime/
+feeds/cache/
+*.log
+*.bak
+*.pem
+*.key
+*.mp4

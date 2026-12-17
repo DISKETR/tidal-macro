@@ -3,6 +3,7 @@ import http from 'node:http'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {chromium,webkit} from 'playwright'
+import {checkSpot} from './spot.browser.mjs'
 import {checkTouch} from './touch.browser.mjs'
 import {checkStudy} from './study.browser.mjs'
 import {checkRelative} from './relative.browser.mjs'
@@ -10,8 +11,10 @@ import {checkStartup} from './loading.browser.mjs'
 import {checkGoldDollar} from './goldDollar.browser.mjs'
 import {checkHeadlines} from './headlines.browser.mjs'
 import {checkEvidence} from './evidence.browser.mjs'
+import {checkSources} from './sources.browser.mjs'
 import {checkReplayControls} from './replay.browser.mjs'
 import {site} from './site.mjs'
+import {storedPublication,storeFixture} from './storeFixture.mjs'
 import {checkDesk} from './desk.browser.mjs'
 import {checkDashboard,checkBoardFallbacks} from './dashboard.browser.mjs'
 import {observations, riskContext} from '../ui/insights.js'
@@ -25,6 +28,7 @@ import evidence from '../content/cpi-evidence.json' with {type:'json'}
 
 const snapshot=process.env.TIDAL_SNAPSHOT
 const {root,read,clock,cleanup}=site(snapshot)
+const publication=storedPublication(root)
 const market=read('market')
 const series=readMarketSeries(market)
 const reports=read('report').reports
@@ -88,17 +92,19 @@ try {
     : await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
   const base='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
   await checkStudy(browser,base)
-  await checkRelative(browser,base)
-  await checkStartup(browser,base,root,market,snapshot)
-  await checkHeadlines(browser,base,read('news'),clock)
-  await checkTouch(browser,base,market,reports,clock)
+  await checkRelative(browser,base,publication)
+  await checkStartup(browser,base,root,market,snapshot,publication)
+  await checkSpot(browser,base,clock,root)
+  await checkHeadlines(browser,base,read('news'),clock,publication)
+  await checkTouch(browser,base,market,reports,clock,publication)
   await checkReplayControls(browser,base,clock)
-  await checkEvidence(browser,base,market,reports,clock)
-  await checkGoldDollar(browser,base,market)
-  await checkDesk(browser,base,market)
+  await checkEvidence(browser,base,market,reports,clock,publication)
+  if (!touchOnly) await checkSources(browser,base,{market,report,news:read('news'),clock,publication})
+  await checkGoldDollar(browser,base,market,publication)
+  await checkDesk(browser,base,market,publication)
   if (!snapshot && !touchOnly) {
     await checkFirstRender(browser,base)
-    await checkBoardFallbacks(browser,base,market,clock)
+    await checkBoardFallbacks(browser,base,market,clock,publication)
   }
   for(const width of touchOnly ? [] : [1440,390,768,320]) {
     const page=await browser.newPage({viewport:{width,height:900},isMobile:width<768,hasTouch:width<1024})
@@ -124,7 +130,7 @@ try {
       const bad=await page.evaluate(()=>{
         const over=[]
         if(document.documentElement.scrollWidth>innerWidth+1) over.push('document '+document.documentElement.scrollWidth)
-        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.rp-entry,.rp-asof,.rp-quotes>*,.evidence,.evidence dd,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.sectors,.sectorGroups button,.sectorRows article,.sectorSources li,.sectorChoices,.sectorCursor,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent,.conditions,.conditions *,.dashboard,.dashboard *')) {
+        for(const el of document.querySelectorAll('main .tile,main .factor,.newsline,.agenda article,.brief,.coefficient,.liveSpot a,.liveSpot button,.rp-entry,.rp-asof,.rp-quotes>*,.evidence,.evidence dd,.audit li,.hypPath li,.caseHeader,.outcome,.sourceLedger>div,.sectors,.sectorGroups button,.sectorRows article,.sectorSources li,.sectorChoices,.sectorCursor,.matches .panel,.matchRow summary,.returnGrid>div,.gapList li,.matchFilters,.matchFacts>div,.matchSources li,.signals,.observation,.nextEvent,.conditions,.conditions *,.dashboard,.dashboard *')) {
           if(el.clientWidth && el.scrollWidth>el.clientWidth+2) over.push(el.className+': '+el.scrollWidth+'/'+el.clientWidth)
         }
         return over
@@ -436,6 +442,23 @@ try {
     assert.match(await currentCase.innerText(),/2022-09-13 20:30/)
     assert.match(await currentCase.innerText(),/8\.1%/)
     assert.equal(await currentCase.locator('.hypPath li').count(),6)
+    assert.equal(await currentCase.locator('.conditional [aria-pressed=true]').count(),0)
+    await button('低于预期',currentCase).click()
+    const originatingHypothesis=page.url()
+    assert.doesNotMatch(originatingHypothesis,/hypothesis=/)
+    await button(/返回日历/,currentCase).click()
+    await usRow.waitFor()
+    assert.doesNotMatch(page.url(),/hypothesis/)
+    await button(/行情复盘/,agenda.locator('article').filter({hasText:'2026-11-10'})).click()
+    await page.getByLabel('选择历史事件').waitFor()
+    assert.equal(await page.getByLabel('选择历史事件').inputValue(),'cpi26')
+    assert.equal(await currentCase.locator('.conditional [aria-pressed=true]').count(),0)
+    await page.goBack()
+    await usRow.waitFor()
+    await page.goBack()
+    await blind()
+    assert.equal(page.url(),originatingHypothesis)
+    assert.equal(await button('低于预期',currentCase).getAttribute('aria-pressed'),'true')
     await currentCase.getByLabel('美元指数',{exact:true}).check()
     await currentCase.getByLabel('BTC/USDT',{exact:true}).check()
     await memo.fill('若利率预期不升，重新检查判断')
@@ -462,7 +485,7 @@ try {
     await blind()
     assert(await expandReplay.evaluate(el=>el===document.activeElement))
     assert.equal(await currentCase.locator('input:checked').count(),2)
-    await button(/揭晓实际/).click()
+    await button('提交盲测并核验',currentCase).click()
     assert.match(await page.locator('.audit .assessment').innerText(),/背离出现在整体 CPI/)
     await button('隐藏后续行情').click()
     await blind()
@@ -495,7 +518,8 @@ try {
     await page.getByLabel('选择历史事件').selectOption('us22')
     assert.equal(await page.locator('.audit').count(),0)
     await button('5 分钟').click()
-    await button(/揭晓实际/).click()
+    await button('高于预期',currentCase).click()
+    await button('提交盲测并核验',currentCase).click()
     const releaseCard=page.locator('.audit [data-node="0"]')
     const btcCard=page.locator('.audit [data-node="5"]')
     assert.equal(await releaseCard.getByRole('link',{name:survey.survey}).getAttribute('href'),survey.surveyUrl)
@@ -514,7 +538,9 @@ try {
     await page.locator('.graph').waitFor()
     await layout('graph')
     assert.equal(await page.getByLabel('核验 CPI 事件').inputValue(),'us22')
-    await button('揭晓历史数据并逐项核验').click()
+    await releaseCard.waitFor()
+    assert.equal(await page.locator('.audit .picked').count(),2)
+    assert.equal(await button('5 分钟',currentCase).getAttribute('aria-pressed'),'true')
     await button('1 小时',page.locator('.historical')).click()
     await page.locator('.historical .audit').getByText(/公布后 1 小时/).waitFor()
     await button('查看BTC/USDT证据',currentCase).click()
@@ -523,13 +549,45 @@ try {
     await graphCase.selectOption('nov26')
     assert.equal(await currentCase.locator('.audit').count(),0)
     await button('7 天',currentCase).click()
-    await button('揭晓历史数据并逐项核验').click()
+    // Keep the directional null-surprise check, this time with an explicit
+    // prediction. A neutral forecast is a different hypothesis for this case.
+    await button('高于预期',currentCase).click()
+    await currentCase.getByLabel('美元指数',{exact:true}).check()
+    await currentCase.getByLabel('BTC/USDT',{exact:true}).check()
+    await memo.fill('预计高于共识；符合预期则方向假设未确认')
+    await button('提交盲测并核验',currentCase).click()
     assert.match(await releaseCard.innerText(),/待确认/)
     assert.match(await btcCard.innerText(),/数据不足/)
+    await button('隐藏后续行情',currentCase).click()
+    assert.equal(await currentCase.locator('.audit').count(),0)
+    assert.equal(await currentCase.locator('.conditional [aria-pressed=true]').count(),0)
+    assert.equal(await currentCase.locator('input:checked').count(),2)
+    await button('符合预期',currentCase).click()
+    await memo.fill('预计与共识相同，仍检查利率和现货变化')
+    await button('提交盲测并核验',currentCase).click()
+    assert.match(await releaseCard.innerText(),/符合/)
+    assert.match(await page.locator('.audit .assessment').innerText(),/不据此预判其他资产方向/)
+    assert.match(await btcCard.innerText(),/数据不足/)
+    await button(/在历史 K 线上验证/,currentCase).click()
+    await page.getByLabel('选择历史事件').waitFor()
+    assert.equal(await page.getByLabel('选择历史事件').inputValue(),'nov26')
+    assert.match(await currentCase.locator('.caseHeader .tag').innerText(),/已提交盲测/)
+    assert.equal(await button('7 天',currentCase).getAttribute('aria-pressed'),'true')
+    assert.equal(await button('符合预期',currentCase).getAttribute('aria-pressed'),'true')
+    await page.goBack()
+    assert.equal(await graphCase.inputValue(),'nov26')
+    await releaseCard.waitFor()
+    await button('隐藏后续行情',currentCase).click()
+    assert.equal(await currentCase.locator('.conditional [aria-pressed=true]').count(),0)
+    await page.goForward()
+    await page.getByLabel('选择历史事件').waitFor()
+    assert.equal(await currentCase.locator('.outcome,.audit').count(),0)
+    await page.goBack()
+    await graphCase.waitFor()
     await graphCase.selectOption('us22')
     await blind()
     await button('5 分钟',currentCase).click()
-    await button('揭晓历史数据并逐项核验').click()
+    await button('仅查看 · 揭晓历史数据').click()
     await page.reload()
     await blind()
     await button(/在历史 K 线上验证/).click()
@@ -647,11 +705,11 @@ try {
     await page.goto(base+'#home')
     const checkTime=Date.parse(market.asOf)+2000
     await page.clock.setSystemTime(new Date(checkTime))
-    let response
-    await page.route('**/store/market.json*',r=>r.fulfill({json:response}))
+    const proof=storeFixture(publication)
+    await proof.install(page,base)
     const ratesAlert=page.locator('.divergence').filter({hasText:'10 年期美债收益率与纳指同跌'})
     for (const key of ['vix','nasdaq']) {
-      response=structuredClone(market)
+      const response=structuredClone(market)
       response.asOf=new Date(checkTime-1000).toISOString()
       delete response.series[key].cached
       if (key==='vix') {
@@ -661,6 +719,7 @@ try {
       } else {
         response.errors={...response.errors,nasdaq:'刷新失败 URLError，沿用上次可用观测'}
       }
+      proof.set('market',response)
       await page.reload()
       const observation=brief.locator('.observation[data-series='+key+']')
       await observation.filter({hasText:key==='vix'?'盘中读数':'缓存'}).waitFor()

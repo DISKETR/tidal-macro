@@ -495,6 +495,22 @@ export async function checkSources(browser,base,{market,report,news,clock,public
         assert.match(file.suggestedFilename(),/^市场日报-\d{4}-\d{2}-\d{2}\.md$/)
         return new TextDecoder('utf-8',{fatal:true}).decode(await readFile(await file.path()))
       }
+      const heldDownloadNote='本次下载保留上次读到的记录，最近一次在线刷新未能核对新文件。'
+      const scopeEnd='这只核对文件一致性，不证明部署已完成、外部来源真实或历史完整。'
+      const assertHeldReading=(actual,original,...rejectedHashes)=>{
+        const lines=original.split('\n')
+        // The only accepted difference is one exact sentence at the end of
+        // the verified-file scope, in the reading edition's fourth line.
+        assert.match(lines[3],/阅读版，可能含展示勘误/)
+        assert.equal(original.split(scopeEnd).length,2)
+        assert(lines[3].includes(scopeEnd) && !original.includes(heldDownloadNote))
+        lines[3]=lines[3].replace(scopeEnd,scopeEnd+heldDownloadNote)
+        assert.equal(actual.split(heldDownloadNote).length,2)
+        assert.equal(actual,lines.join('\n'))
+        for(const hash of rejectedHashes) assert(!actual.includes(hash),'rejected hash in held export: '+hash)
+        assert.doesNotMatch(actual,unseenOI)
+      }
+
       try {
         await nav('每日研报')
         await openSource()
@@ -502,6 +518,7 @@ export async function checkSources(browser,base,{market,report,news,clock,public
         assert.match(await oi.innerText(),/交割合约与永续合约合计，不含期权或现货/)
         assert.match(await oi.innerText(),/行情批次（UTC）/)
         const contents=await doDownload()
+        assert(!contents.includes(heldDownloadNote))
         for(const token of [oiDocs,fedOfficial,fedMirror,sourceIsoUTC(report.asOf),originalPin.hash,
           '阅读版，可能含展示勘误','仅标识原始存档，不校验本导出文件']) assert(contents.includes(token),token)
         await fits()
@@ -521,7 +538,7 @@ export async function checkSources(browser,base,{market,report,news,clock,public
         assertPair('mismatch',originalHash,falseHash)
         assert.equal(page.url(),held)
         assert.equal(await showPin(originalPin),pinHref)
-        assert.equal(await doDownload(),contents)
+        assertHeldReading(await doDownload(),contents,falseHash,untrustedPin.hash)
         assert.doesNotMatch(await oi.innerText(),unseenOI)
         assert.equal(await page.getByText('这条日报存档不可用',{exact:true}).count(),0)
         await fits()
@@ -551,6 +568,7 @@ export async function checkSources(browser,base,{market,report,news,clock,public
         await sync()
         assert.equal(await showPin(originalPin),pinHref)
         assertPair('restored',originalHash,originalHash)
+        assert.equal(await doDownload(),contents)
 
         // Keep the same authentic day and a correct hash, but duplicate the
         // genuine issue independently of the false inner proof. This must
@@ -570,6 +588,15 @@ export async function checkSources(browser,base,{market,report,news,clock,public
         await sync()
         await notice.filter({hasText:/在线存档校验失败.*保留上次读取的存档/}).waitFor()
         assertPair('duplicate-day',duplicateHash,duplicateHash)
+        assert.equal(page.url(),duplicateHeld)
+        assert.equal(await showPin(originalPin),pinHref)
+        assertHeldReading(await doDownload(),contents,duplicateHash,untrustedPin.hash)
+
+        markerFixture=bodyFixture=original
+        phase='restored-after-duplicate'
+        await sync()
+        await notice.filter({hasText:'保留上次读取的存档'}).waitFor({state:'hidden'})
+        assertPair('restored-after-duplicate',originalHash,originalHash)
         assert.equal(page.url(),duplicateHeld)
         assert.equal(await showPin(originalPin),pinHref)
         assert.equal(await doDownload(),contents)

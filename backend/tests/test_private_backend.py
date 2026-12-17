@@ -312,6 +312,25 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(calls, ["finnhub.io"])
             await p.close()
 
+    async def test_mixed_snapshot_retry_keeps_reason_per_symbol(self):
+        p = FakeProvider()
+        db = Store(self.cfg.database)
+        hub = Hub(p, db, 30)
+        try:
+            hub.save(sample("MISS"))
+            first = await hub.snapshots(["MISS", "MU"])
+            again = await hub.snapshots(["MU", "MISS"])
+            self.assertEqual(p.fetches, 1)
+            self.assertEqual(first[0]["error"], "no_data")
+            self.assertEqual(again[1]["error"], "no_data")
+            self.assertTrue(first[0]["isCached"])
+            self.assertTrue(first[0]["isStale"])
+            self.assertFalse(first[1]["isCached"])
+            self.assertNotIn("error", again[0])
+        finally:
+            await hub.close()
+            db.close()
+
     async def test_stale_and_older_snapshot(self):
         db = Store(self.cfg.database)
         p = FakeProvider()

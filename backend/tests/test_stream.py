@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from backend.market import iso, clock
 from backend.realtime import Hub
+from backend.providers import Upstream
 from backend.storage import Store
 
 
@@ -121,3 +122,70 @@ class Stream(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(a.queue.get_nowait()["type"], "reset")
             await h.close()
             db.close()
+
+    async def test_no_viewer_releases_wait_and_reselection_preserves_406_cooldown(self):
+        class Busy(Service):
+            def __init__(self):
+                super().__init__()
+                self.calls = 0
+
+            def open_stream(self):
+                self.calls += 1
+                raise Upstream("connection_limit")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Busy()
+            db = Store(Path(tmp) / "db")
+            h = Hub(p, db, 2)
+            a = h.add()
+            try:
+                h.select(a, "subscribe", ["MU"], "a")
+                await until(a, "status", lambda m: m["stream"] == "offline")
+                self.assertEqual(p.calls, 1)
+                h.remove(a)
+                await asyncio.wait_for(h.task, 0.5)
+                b = h.add()
+                h.select(b, "subscribe", ["TSLA"], "b")
+                await asyncio.sleep(0.03)
+                self.assertEqual(p.calls, 1)
+                h.remove(b)
+                await asyncio.wait_for(h.task, 0.5)
+            finally:
+                await h.close()
+                db.close()
+
+    async def test_concurrent_selection_during_awaited_send_does_not_require_a_packet(
+        self,
+    ):
+        class Paused(Loop):
+            def __init__(self):
+                super().__init__()
+                self.first = asyncio.Event()
+                self.release = asyncio.Event()
+                self.next = asyncio.Event()
+
+            async def send(self, text):
+                self.sent.append(json.loads(text))
+                if len(self.sent) == 1:
+                    self.first.set()
+                    await self.release.wait()
+                else:
+                    self.next.set()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Service()
+            p.ws = Paused()
+            db = Store(Path(tmp) / "db")
+            h = Hub(p, db, 2)
+            a = h.add()
+            b = h.add()
+            try:
+                h.select(a, "subscribe", ["MU"], "a")
+                await asyncio.wait_for(p.ws.first.wait(), 0.5)
+                h.select(b, "subscribe", ["TSLA"], "b")
+                p.ws.release.set()
+                await asyncio.wait_for(p.ws.next.wait(), 0.5)
+                self.assertEqual(p.ws.sent[1]["trades"], ["TSLA"])
+            finally:
+                await h.close()
+                db.close()

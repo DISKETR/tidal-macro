@@ -73,6 +73,7 @@ function reportFragment(url,state,stillWanted) {
 }
 
 export function pushVisit(fields,url,stillWanted) {
+  if (fields?.tidalFrom?.boardIntent) return pushBoardVisit(fields,url,stillWanted)
   const state={...fields,tidalEntry:entryId()}
   const changedFragment=()=>typeof url==='string' && url.startsWith('#') && url!==location.hash &&
     new URL(url,location.href).hash===url
@@ -128,12 +129,24 @@ export function syncVisit(cause) {
   const previous=observed
   const moved=previous?.entry!==entry
   const native=studyNative()
-  const from=studyDeparture(history.state?.tidalFrom,{hash,entry,native})
+  const {tidalSpot:rawSpot,tidalFrom:departure}=history.state || {}
+  const from=studyDeparture(departure,{hash,entry,native})
   const recovery= cause==='popstate' && moved ? returnFromStudy(previous,{hash,entry,native})
     : !moved && previous?.hash===hash ? previous.recovery : null
-  observed={hash,entry,native,studyFrom:from,recovery}
-  const rawSpot=history.state?.tidalSpot
-  const spot=studyReturn()?.spot ?? (isStudyAnchor(rawSpot?.key)?null:rawSpot)
+  const tile=typeof rawSpot?.key==='string' && rawSpot.key.startsWith(boardPrefix)
+  const active={hash,entry:storedEntry(),native}
+  const board=readBoardSource(rawSpot,active)
+  // Persist the verified return across popstate/hashchange and the initial
+  // loading commit, but not a different native slot or a changed source.
+  let boardReturn=null
+  if (board && moved && cause==='popstate' && sameBoardSource(previous?.boardFrom,board)) {
+    boardReturn=copyBoardSpot(rawSpot)
+  } else if (board && !moved && previous?.hash===hash && sameNative(previous.native,native) &&
+      sameBoardSource(previous.boardReturn?.board,board)) {
+    boardReturn=previous.boardReturn
+  }
+  observed={hash,entry,native,studyFrom:from,recovery,boardFrom:readBoardDeparture(departure,active),boardReturn}
+  const spot=studyReturn()?.spot ?? (tile ? boardReturn : isStudyAnchor(rawSpot?.key) ? null : rawSpot)
   const sameAddress=!!previous && moved && previous.hash===hash && cause==='popstate'
   if (moved) {
     if (returning) {
@@ -270,6 +283,86 @@ export function studyReturn() {
       pending.target===back.target && pending.puzzle===back.puzzle && sourceStudy(pending,{entry:storedEntry(),hash:location.hash,native:studyNative()})) return back
 }
 
+const boardPrefix='board-tile:'
+function boardTile(key) {
+  const id=typeof key==='string' && key.startsWith(boardPrefix) ? key.slice(boardPrefix.length) : ''
+  return /^[a-z0-9_-]+$/.test(id) ? id : null
+}
+const routePath=hash=>typeof hash==='string' ? hash.split('?')[0] : null
+const boardHome=hash=>hash==='' || routePath(hash)==='#home'
+const boardAsset=(hash,id)=>routePath(hash)==='#asset/'+id
+const boardVisit=()=>({entry:storedEntry(),hash:location.hash,native:studyNative()})
+const sameNative=(a,b)=>!!a && !!b && a.key===b.key && a.index===b.index
+function nextNative(source,target) {
+  if (!source || !target || (source.key===null)!==(target.key===null) ||
+      (source.index===null)!==(target.index===null)) return false
+  // Without Navigation API the app's different entry IDs and token still
+  // establish provenance. With native entries, require the adjacent slot.
+  return (source.key===null || source.key!==target.key) &&
+    (source.index===null || source.index+1===target.index)
+}
+function isBoardSource(mark) {
+  return !!mark?.entry && typeof mark.token==='string' && /^board:[A-Za-z0-9:-]{1,128}$/.test(mark.token) &&
+    typeof mark.id==='string' && /^[a-z0-9_-]+$/.test(mark.id) && boardHome(mark.hash)
+}
+function copyBoardSpot(spot) {
+  return {...spot,open:Array.isArray(spot.open) ? [...spot.open] : spot.open,
+    board:{...spot.board,native:{...spot.board.native}}}
+}
+function sameBoardPosition(a,b) {
+  return a.top===b.top && a.collection===b.collection && Array.isArray(a.open) && Array.isArray(b.open) &&
+    a.open.length===b.open.length && a.open.every((panel,index)=>panel===b.open[index])
+}
+function readBoardSource(spot,active) {
+  const mark=spot?.board
+  return isBoardSource(mark) && boardTile(spot.key)===mark.id && mark.entry===active.entry &&
+    mark.hash===active.hash && sameNative(mark.native,active.native) ? mark : null
+}
+function sameBoardSource(a,b) {
+  return !!a && !!b && a.token===b.token && a.id===b.id && a.entry===b.entry &&
+    a.hash===b.hash && sameNative(a.native,b.native)
+}
+function readBoardDeparture(from,active) {
+  const board=from?.board, source=board?.source
+  if (from?.page!=='home' || !isBoardSource(source) || from.entry!==source.entry || !active.entry ||
+      active.entry===source.entry || board.entry!==active.entry || !sameNative(board.native,active.native) ||
+      !nextNative(source.native,active.native) || !boardAsset(board.hash,source.id) || !boardAsset(active.hash,source.id)) return null
+  return source
+}
+function pushBoardVisit(fields,url,stillWanted) {
+  const {boardIntent,...from}=fields.tidalFrom
+  const start=boardVisit()
+  const provisional=history.state?.tidalSpot
+  const source=readBoardSource(provisional,start)
+  const eligible=!!stillWanted && sameBoardSource(source,boardIntent.source) &&
+    from.page==='home' && from.entry===source.entry && boardAsset(url,source.id)
+  const prior=eligible && readBoardSource(boardIntent.prior,start) ? boardIntent.prior : null
+  const guard=prior && watchRestore(document,{formInput:true})
+  const current=observed, length=history.length, owner=document.activeElement, x=window.scrollX, y=window.scrollY
+  try {
+    // The provisional push has no board certificate. An interrupted navigate
+    // can keep its ordinary Back link without authorizing a different card.
+    const arrived=pushVisit({...fields,tidalFrom:from},url,stillWanted)
+    const active=boardVisit(), live=history.state
+    if (eligible && arrived && stillWanted()) {
+      const actual=live?.tidalFrom
+      if (active.entry && active.entry!==source.entry && active.hash===url &&
+          actual?.page===from.page && actual.entry===from.entry && nextNative(source.native,active.native)) {
+        saveVisit({tidalFrom:{...from,board:{source,...active}}})
+      }
+    } else if (!arrived && prior && !guard.interacted && stillWanted() && observed===current &&
+        history.length===length && document.activeElement===owner && window.scrollX===x && window.scrollY===y &&
+        !document.querySelector('dialog[open]') && live?.evidenceLink===null && live.evidenceTop===null &&
+        sameBoardSource(source,readBoardSource(live.tidalSpot,active)) &&
+        sameBoardPosition(live.tidalSpot,provisional)) {
+      // A canceled attempt must not invalidate the existing Forward pair.
+      // Restore only this slot's untouched older marker, never its position.
+      saveVisit({tidalSpot:prior})
+    }
+    return arrived
+  } finally { guard?.stop() }
+}
+
 export function rememberVisit(page,key,url) {
   const target=trigger(key)
   if (!target) return
@@ -279,8 +372,16 @@ export function rememberVisit(page,key,url) {
     : page==='watchlist' && key.startsWith('watch-') ? 'watchlist' : undefined
   // An origin has one latest trigger. Do not let an older evidence link
   // compete with a newer chart/search/control return for the same entry.
-  if (!saveVisit({tidalSpot:{key,top,open,collection},evidenceLink:null,evidenceTop:null},url)) return
-  return {page,entry:visitIdentity(),...(key==='global-search' ? {trigger:key} : {}),caseId:key.startsWith('replay:') ? key.slice(7) : undefined}
+  const id=page==='home' && boardTile(key)
+  const origin=id ? boardVisit() : null
+  const board=id && origin.entry && boardHome(origin.hash) ? {...origin,id,token:'board:'+entryId()} : null
+  const old=board && history.state?.tidalSpot
+  const prior=board && readBoardSource(old,origin) ? copyBoardSpot(old) : null
+  const tidalSpot={key,top,open,collection,...(board ? {board} : {})}
+  if (!saveVisit({tidalSpot,evidenceLink:null,evidenceTop:null},url)) return
+  const source=board && readBoardSource(history.state?.tidalSpot,boardVisit())
+  return {page,entry:visitIdentity(),...(key==='global-search' ? {trigger:key} : {}),
+    caseId:key.startsWith('replay:') ? key.slice(7) : undefined,...(source ? {boardIntent:{source,prior}} : {})}
 }
 
 // An asynchronous restore belongs to the current visit only. A real
@@ -383,6 +484,16 @@ function openPanels(root,open) {
 
 export function restoreVisit(spot,guard) {
   if (!spot || spot.collection) return
+  if (typeof spot.key==='string' && spot.key.startsWith(boardPrefix)) {
+    const active=boardVisit(), proven=observed?.boardReturn
+    const live=readBoardSource(history.state?.tidalSpot,active)
+    if (!proven || proven.key!==spot.key || observed.entry!==active.entry || observed.hash!==active.hash ||
+        !sameNative(observed.native,active.native) || !sameBoardSource(proven.board,live)) {
+      guard?.stop()
+      return false
+    }
+    spot=proven
+  }
   const target=trigger(spot.key)
   if (!target || !mayRestore(guard,target)) return
   openPanels(document,spot.open)

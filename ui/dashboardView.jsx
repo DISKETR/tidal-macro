@@ -136,8 +136,10 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
     const prior=status.from
     const delta=status.usable
     const title=[s.source, s.asOf, s.delay].filter(Boolean).join(' · ')
+    const returnKey='board-tile:'+id
     return <div className="tile">
-      <button className="tileOpen" data-asset={id} onClick={()=>go('asset',id)} title={title}>
+      <button className="tileOpen" data-asset={id} data-return={returnKey}
+        onClick={()=>go('asset',id,undefined,returnKey,true)} title={title}>
         {label}
         <strong>{fmt(last(s))}{unit}</strong>
         <span className="move">

@@ -243,7 +243,7 @@ export async function checkSources(browser,base,{market,report,news,clock}) {
         assert.equal(await action.getAttribute('aria-describedby'),'report-reading-edition')
         await click(action)
         const file=await downloading
-        assert.match(file.suggestedFilename(),/市场日报-\\d{4}-\\d{2}-\\d{2}\\.md$/)
+        assert.match(file.suggestedFilename(),/^市场日报-\d{4}-\d{2}-\d{2}\.md$/)
         return new TextDecoder('utf-8',{fatal:true}).decode(await readFile(await file.path()))
       }
       const contents=await doDownload()
@@ -254,29 +254,56 @@ export async function checkSources(browser,base,{market,report,news,clock}) {
       // The ordinary date index itself does not authenticate independently
       // embedded proof. Use production-shaped local bytes with a visible
       // sentinel so we can prove neither the view nor the actual Blob trusts it.
+      const archiveResponse=await page.request.get(new URL('store/report.json',base).href)
+      assert(archiveResponse.ok())
+      const original=await archiveResponse.json()
+      assert.deepEqual(original.reports.filter(row=>row.day===report.day),[report])
+      assert.equal(new Set(original.reports.map(row=>row.day)).size,original.reports.length)
       const untrusted=structuredClone(report)
       const link=untrusted.sections[3].rows.flatMap(x=>x.links).find(x=>x.url===oiDocs || x.name==='OKX')
       assert(link)
       link.proof={kind:'oi',asOf:report.asOf,retrievedAt:report.asOf,cached:false,
         points:[['2026-12-11',111],['2026-12-12',987654321.25]]}
-      const inject=r=>r.fulfill({json:{reports:[untrusted,seed.reports[0]]}})
+      const replaced={...original,reports:original.reports.map(row=>row.day===untrusted.day?untrusted:row)}
+      assert.deepEqual(replaced.reports.map(row=>row.day),original.reports.map(row=>row.day))
+      assert.equal(replaced.reports.filter(row=>row===untrusted).length,1)
+      let body=replaced,servedReplacement=0,servedDuplicate=0
+      const inject=r=>{
+        if(body===replaced) servedReplacement++
+        else servedDuplicate++
+        return r.fulfill({json:body})
+      }
       await page.route('**/store/report.json',inject)
       try {
         await goto('report/'+untrusted.day)
         await page.reload()
         await click(oi.locator('summary'))
         assert.match(await oi.innerText(),/来源凭据未通过核验/)
-        assert.doesNotMatch(await oi.innerText(),/987654321\\.25|本期固化证据/)
+        assert.doesNotMatch(await oi.innerText(),/987654321\.25|本期固化证据/)
         const reading=await doDownload()
         assert(reading.includes(reportLinks(untrusted).issue.hash))
         assert.match(reading,/来源凭据未通过核验/)
-        assert.doesNotMatch(reading,/987654321\\.25|本期固化证据/)
+        assert.doesNotMatch(reading,/987654321\.25|本期固化证据/)
+        assert(servedReplacement>0,'the same-date replacement reached the real reader')
+
+        // A separate packet duplicates an otherwise intact genuine issue.
+        // That exercises date uniqueness, not the fake proof guard above.
+        body={...original,reports:[...original.reports,report]}
+        assert.equal(body.reports.filter(row=>row.day===report.day).length,2)
+        await goto('report/'+report.day)
+        await page.reload()
+        await page.getByRole('heading',{name:'这条日报存档不可用',exact:true}).waitFor()
+        assert(servedDuplicate>0,'the duplicate date reached the real reader')
+        assert.equal(await page.getByRole('button',{name:'导出 Markdown',exact:true}).count(),0)
+        assert.equal(await oi.count(),0)
       } finally {await page.unroute('**/store/report.json',inject)}
       await fits()
 
       const old=seed.reports[0]
       const pin=reportLinks(old).issue
       await goto('report/'+old.day+'?'+new URLSearchParams(pin))
+      await page.reload()
+      await page.locator('.rp-asof a[href*="hash='+pin.hash+'"]').waitFor()
       await click(oi.locator('summary'))
       assert.match(await oi.innerText(),/请以本期原文为准/)
       assert.doesNotMatch(await oi.innerText(),/最新源端时刻/)

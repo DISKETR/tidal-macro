@@ -28,9 +28,9 @@ function flatten(x) {
 async function fixture(run,{navigation=false,initial=origin}={}) {
   const api=await import(code+'#'+(++runId))
   const rows=[{url:initial,key:'native-0',state:{tidalEntry:'home-A',independent:'keep'}}]
-  const events=new Map(), docEvents=new Map(), nativeEvents=new Set(), frames=[], closed=[], hits=[]
+  const events=new Map(), docEvents=new Map(), nativeEvents=new Set(), frames=[], closed=[], hits=[], offsets=[]
   const body={}
-  let i=0, keys=0, active=body, mode='normal', tileShown=true, loading=false
+  let i=0, keys=0, active=body, mode='normal', tileShown=true, loading=false, scrollY=0
   const tile={dataset:{},isConnected:true,
     focus(){active=this;hits.push('tile')},blur(){active=body},
     scrollIntoView(){hits.push('scroll')},contains(node){return node===this},
@@ -46,7 +46,8 @@ async function fixture(run,{navigation=false,initial=origin}={}) {
     emit('popstate');emit('hashchange')
   }
   function nativePush(addr){
-    const event={navigationType:'push',destination:{sameDocument:true,url:addr},defaultPrevented:false}
+    const event={navigationType:'push',destination:{sameDocument:true,url:addr},defaultPrevented:false,
+      preventDefault(){this.defaultPrevented=true}}
     for(const f of nativeEvents)f(event)
     return !event.defaultPrevented
   }
@@ -82,7 +83,8 @@ async function fixture(run,{navigation=false,initial=origin}={}) {
     addEventListener(type,f,_capture){assert.equal(type,'navigate');nativeEvents.add(f)},
     removeEventListener(type,f,_capture){assert.equal(type,'navigate');nativeEvents.delete(f)},
   }
-  const window={scrollTo(){},scrollBy(){},...(navigation ? {navigation:nativeHistory} : {}),
+  const window={scrollX:0,get scrollY(){return scrollY},
+    scrollTo(){},scrollBy({top}){offsets.push(top)},...(navigation ? {navigation:nativeHistory} : {}),
     addEventListener(type,f){if(!events.has(type))events.set(type,new Set());events.get(type).add(f)},
     removeEventListener(type,f){events.get(type)?.delete(f)}}
   const localStorage={getItem:k=>k===boardKey?JSON.stringify({version:1,cards:[symbol,'gold'],pinned:[symbol],days:90}):null}
@@ -128,8 +130,14 @@ async function fixture(run,{navigation=false,initial=origin}={}) {
     render()
     const unsubscribe=api.observeVisitChanges(entry=>closed.push(entry))
     try{
-      await run({api,rows,hits,closed,tile,body,history,location,calls,render,tileMarkup,
+      await run({api,rows,hits,closed,offsets,tile,body,history,location,calls,render,tileMarkup,
         get active(){return active},get index(){return i},
+        cancelNextPush(during){
+          const cancel=event=>{nativeEvents.delete(cancel);event.preventDefault();during?.()}
+          nativeEvents.add(cancel)
+        },
+        emit,
+        moveReadingPosition(top){scrollY=top},
         reserveEarlierSlot(){
           assert.equal(i,0)
           rows.unshift({url:row().url,key:'foreign-native-0',state:{tidalEntry:'spare'}})
@@ -383,3 +391,85 @@ test('X01a without Navigation API a real pair returns and an unrelated same asse
   f.native(-1)
   assert.equal(f.active,f.body)
 },{navigation:false}))
+
+
+for(const notified of [false,true])test(
+  'X01a cold Back cannot reuse a same-name replacement without the proven board ticket (notice: '+notified+')',()=>fixture(f=>{
+    f.openTile()
+    f.loading(true)
+    f.hideTile()
+    f.native(-1)
+    assert.equal(f.history.state.tidalEntry,'home-A')
+    assert.equal(f.active,f.body)
+    const {board,...uncertified}=f.history.state.tidalSpot
+    assert(board?.token)
+    f.history.replaceState({...f.history.state,tidalSpot:{...uncertified,top:620}},'',f.location.href)
+    if(notified)f.emit('hashchange')
+    f.showTile()
+    f.loading(false)
+    assert.equal(f.active,f.body)
+    assert.deepEqual(f.hits,[],'neither the previous tile nor a substitute heading gets focus')
+    assert.deepEqual(f.offsets,[],'an uncertified replacement cannot take over reading position')
+  },{navigation:true}))
+
+test('X01a a same-ticket metadata update cannot replace the previously proven reading position',()=>fixture(f=>{
+  f.openTile()
+  f.loading(true)
+  f.hideTile()
+  f.native(-1)
+  const proven=f.history.state.tidalSpot
+  f.history.replaceState({...f.history.state,tidalSpot:{...proven,top:620}},'',f.location.href)
+  f.emit('hashchange')
+  f.showTile()
+  f.loading(false)
+  assert.equal(f.active,f.tile)
+  assert.deepEqual(f.hits,['tile'])
+  assert(f.offsets.length>0 && f.offsets.every(value=>value===0),
+    'actual positioning uses the captured 340px slot, not the new 620px value')
+},{navigation:true}))
+
+test('X01a canceling a new board click preserves the earlier real Forward/Back pair',()=>fixture(f=>{
+  f.openTile()
+  const target=structuredClone(f.history.state)
+  f.native(-1)
+  const source=structuredClone(f.history.state)
+  const previousHits=f.hits.length, previousOffsets=f.offsets.length
+  f.cancelNextPush()
+  assert.equal(f.openTile().page,'home')
+  assert.equal(f.history.length,2)
+  assert.equal(f.index,0)
+  assert.equal(f.location.href,origin)
+  assert.deepEqual(f.history.state,source,'only the canceled provisional marker is rolled back')
+  assert.equal(f.active,f.tile)
+  assert.equal(f.hits.length,previousHits)
+  assert.equal(f.offsets.length,previousOffsets)
+  f.native(1)
+  assert.deepEqual(f.history.state,target,'the old Forward slot was never rewritten')
+  f.native(-1)
+  assert.equal(f.active,f.tile)
+  assert.deepEqual(f.hits,['tile','tile'])
+},{navigation:true}))
+
+for(const activity of ['keyboard','scroll','other-source','same-ticket-metadata'])test(
+  'X01a native cancellation cannot roll an earlier marker over '+activity,()=>fixture(f=>{
+    f.openTile()
+    f.native(-1)
+    const old=f.history.state.tidalSpot.board.token
+    let present
+    f.cancelNextPush(()=>{
+      if(activity==='keyboard')f.interact('keydown',{key:'Tab',isTrusted:true})
+      if(activity==='scroll')f.moveReadingPosition(555)
+      if(activity==='other-source')f.api.saveVisit({tidalSpot:{key:'timing-xm',top:123}})
+      if(activity==='same-ticket-metadata')f.api.saveVisit({tidalSpot:{...f.history.state.tidalSpot,top:515}})
+      present=structuredClone(f.history.state.tidalSpot)
+    })
+    const offsets=f.offsets.length
+    f.openTile()
+    assert.equal(f.index,0)
+    assert.equal(f.location.href,origin)
+    assert.equal(f.history.length,2)
+    assert.deepEqual(f.history.state.tidalSpot,present)
+    assert.notEqual(f.history.state.tidalSpot.board?.token,old)
+    assert.deepEqual(f.hits,['tile'])
+    assert.equal(f.offsets.length,offsets)
+  },{navigation:true}))

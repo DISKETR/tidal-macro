@@ -14,7 +14,7 @@ const {outputFiles:[compiled]}=await build({
 const {createAtlas,atlas}=await import('data:text/javascript;base64,'+Buffer.from(compiled.text).toString('base64'))
 const Fragment=Symbol('Fragment')
 const React={Fragment,createElement:(type,props,...children)=>({type,props:{...props,children}}),
-  useRef:current=>({current}),useLayoutEffect:()=>{}}
+  useRef:current=>({current}),useLayoutEffect:()=>{},useState:value=>[value,()=>{}]}
 const Chart=()=>null, Source=()=>null, Scenario=()=>null, Icon=()=>null
 const stops=new Set([Chart,Source,Scenario])
 const view=createAtlas({React,indicators:atlas,AtlasIcon:Icon,ExternalIcon:Icon,Chart,Source,Scenario,
@@ -89,4 +89,9 @@ test('C05: Atlas does not draw invented history for one observation or a disclos
   assert(one.includes('仅有一次观测，无法绘制连续走势。'))
   assert.equal(find(absent,Chart),undefined)
   assert(absent.includes('当前未接入该项数值，点击来源查看原始披露。'))
+  assert.equal(find(absent,Source),undefined)
+  assert.equal(classText(absent,'historySpan'),'')
+  assert(!absent.some(n=>n?.props?.className==='historyReadings'),'an unopened reader adds no controls to an absent Atlas source')
+  assert(absent.some(n=>n?.props?.className==='historyChart'),'the stable healthy/absent reader region can retain an already-open reader')
+
 })

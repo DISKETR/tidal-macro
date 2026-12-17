@@ -603,6 +603,10 @@ test('C07 Fed accepted batches preserve the selected identity, units, formula an
       assert(!row.notice.includes('净流动性代理 ='))
       assert.equal(row.chart,undefined)
       assert.equal(row.source,undefined)
+      assert.equal(row.liquidityHistory.seriesId,expected,'reader slot stays on the selected identity while unavailable')
+      assert.equal(row.liquidityHistory.showEmpty,false)
+      assert.deepEqual(Array.from(row.liquidityHistory.points),[])
+      assert.equal(row.liquidityHistory.unit,undefined)
     }
     assert(!page.draw(missed).notice.includes(batch.series.globalm2.unit),'missing row has no declared unit')
     assert.match(page.draw(empty).notice,/快照标注单位：十亿美元/)
@@ -611,6 +615,8 @@ test('C07 Fed accepted batches preserve the selected identity, units, formula an
       assert.equal(bad.id,expected)
       assert.equal(bad.chart,undefined)
       assert.equal(bad.source,undefined)
+      assert.equal(bad.liquidityHistory.seriesId,expected)
+      assert.deepEqual(Array.from(bad.liquidityHistory.points),[],'metadata failures may not leak into the stable readout')
       assert.match(bad.notice,/口径待核实/)
       assert(!bad.notice.includes('净流动性代理 ='))
     }
@@ -650,6 +656,9 @@ test('C07 Fed accepted absent rates do not invent percentages or combine observa
       assert.doesNotMatch(incomplete.bounds+incomplete.effr,/%/)
       assert.equal(incomplete.upper,undefined)
       assert.equal(incomplete.rateSource,undefined)
+      assert.equal(incomplete.rateHistory.seriesId,'fed')
+      assert.equal(incomplete.rateHistory.showEmpty,false)
+      assert.deepEqual(Array.from(incomplete.rateHistory.points),[])
     }
     for(const points of [[['2001-01-01',low[1]]],[[high[0],high[1]+1]]]) {
       const split=page.draw(editFed(batch,{fedlow:{points}}))

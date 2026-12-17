@@ -34,12 +34,18 @@ try {
   await page.clock.setFixedTime(new Date(clock))
   const fixture=chartLegacyFixture()
   fixture.set('market',market)
-  await page.route('**/*',route=>{
+  let heldMarket
+  await page.route('**/*',async route=>{
     const url=route.request().url()
     if (!url.startsWith(base)) return route.abort()
     const name=url.slice(base.length) || 'index.html'
     if (name==='index.html') return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
     const key=/^store\/(version|news|calendar|market)\.json$/.exec(name)?.[1]
+    if (key==='market' && heldMarket) {
+      const gate=heldMarket
+      heldMarket=null
+      await gate
+    }
     return key ? fixture.fulfill(route,key) : route.abort()
   })
   const press=loc=>mobile ? loc.tap() : loc.press('Enter')
@@ -239,6 +245,156 @@ try {
     await ticks(history)
     await noOverflow('html,.historyChart,.historyPeriods')
   }
+  // X03: a dense SVG category grid need not align to every physical pointer
+  // pixel. Read the identical observed rows through the separate exact reader.
+  await open('#asset/btcSupply'+query)
+  await click('1800 期',page.locator('.historyPeriods'))
+  await span.filter({hasText:'实际 1800 期'}).waitFor()
+  const readings=history.locator('.historyReadings'), summary=readings.locator('summary')
+  const reading=readings.locator('.historyExact'), ordinal=readings.getByRole('slider',{name:'观测期次'})
+  assert.equal(await reading.count(),0)
+  await press(summary)
+  await reading.filter({hasText:'2026-12-11 · 第 1800 / 1800 期 · 20,124,054.19613669 BTC'}).waitFor()
+  if (mobile) {
+    await click('首期',readings)
+    await reading.filter({hasText:'2022-01-07 · 第 1 / 1800 期 · 18,922,750.0413164 BTC'}).waitFor()
+    await click('下一期',readings)
+  } else {
+    await page.keyboard.press('Tab')
+    await focused(ordinal)
+    await page.keyboard.press('Home')
+    await reading.filter({hasText:'2022-01-07 · 第 1 / 1800 期 · 18,922,750.0413164 BTC'}).waitFor()
+    await page.keyboard.press('ArrowRight')
+    await focused(ordinal)
+  }
+  assert.equal(await ordinal.getAttribute('aria-valuetext'),'2022-01-08 · 第 2 / 1800 期')
+  const lookup=readings.getByRole('textbox',{name:'观测日期或期号'})
+  async function exactLookup(value) {
+    await lookup.fill(value)
+    if (mobile) await click('查找',readings)
+    else await lookup.press('Enter')
+  }
+  await exactLookup('2024-07-05')
+  await reading.filter({hasText:'2024-07-05 · 第 911 / 1800 期 · 19,721,321.11691133 BTC'}).waitFor()
+  await exactLookup('911')
+  assert.match(await reading.innerText(),/^2024-07-05 .*19,721,321\.11691133 BTC$/)
+  await exactLookup('2026-07-05')
+  await reading.filter({hasText:'2026-07-05 · 第 1641 / 1800 期 · 20,052,535.51434563 BTC'}).waitFor()
+  await exactLookup('2024-06-29')
+  await reading.filter({hasText:'2024-06-29 · 第 905 / 1800 期 · 19,718,771.11694415 BTC'}).waitFor()
+  assert.equal(await readings.locator('time').count(),1)
+  assert.equal(new URL(page.url()).hash,'#asset/btcSupply'+query)
+  await noOverflow('html,.historyReadings,.historyLookup,.historyExact')
+
+  async function publishSupply(mode,seconds,focus='range') {
+    const batch=structuredClone(market)
+    batch.asOf=new Date(clock+seconds*1000).toISOString()
+    const item=batch.series.btcSupply
+    if (mode==='date-missing') item.points=item.points.filter(([d])=>d!=='2024-06-29')
+    else if (mode==='single') item.points=item.points.filter(([d])=>d==='2024-06-29')
+    else if (mode==='empty') item.points=[]
+    else if (mode==='absent') delete batch.series.btcSupply
+    await page.clock.setFixedTime(new Date(clock+(seconds+1)*1000))
+    fixture.set('market',batch)
+    let release
+    heldMarket=new Promise(resolve=>{release=resolve})
+    const marketURL=request=>new URL(request.url()).pathname.endsWith('/store/market.json')
+    const received=page.waitForRequest(marketURL)
+    const incoming=page.waitForResponse(marketURL)
+    let control
+    try {
+      await click('同步缓存')
+      await received
+      if(focus==='range') {
+        await readings.getByRole('button',{name:'首期',exact:true}).focus()
+        await page.keyboard.press('Shift+Tab')
+        await focused(ordinal)
+      } else if(focus==='lookup') {
+        await lookup.focus()
+        await focused(lookup)
+      } else if(focus==='summary') {
+        await summary.focus()
+        await focused(summary)
+      } else {
+        await page.keyboard.press('Shift+Tab')
+        assert(await page.evaluate(()=>document.activeElement!==document.body && !document.activeElement.closest('.historyReadings')))
+      }
+      control=await page.evaluateHandle(()=>document.activeElement)
+    } finally {release()}
+    const response=await incoming
+    assert(response.ok())
+    assert.deepEqual(await response.body(),fixture.body('market'))
+    return mustKeep=>control.evaluate((el,expected)=>el.isConnected && (document.activeElement===el)===expected,mustKeep)
+      .finally(()=>control.dispose())
+  }
+  let keep=await publishSupply('date-missing',1)
+  await reading.filter({hasText:'原选观测已不在本窗口'}).waitFor()
+  assert(await keep(true),'the originally active range was not detached or refocused after response')
+  assert.equal(await ordinal.inputValue(),'0')
+  assert.match(await ordinal.getAttribute('aria-valuetext'),/^未选定/)
+  assert.equal(await readings.locator('time').count(),0)
+  await exactLookup('2024-06-29')
+  await readings.locator('.historyReadingNotice').filter({hasText:'此日期没有可唯一定位的观测'}).waitFor()
+  keep=await publishSupply('restored',2)
+  await reading.filter({hasText:'2024-06-29 · 第 905 / 1800 期 · 19,718,771.11694415 BTC'}).waitFor()
+  assert(await keep(true))
+  assert.equal(await readings.locator('.historyReadingNotice').count(),0)
+  keep=await publishSupply('single',3)
+  await reading.filter({hasText:'2024-06-29 · 第 1 / 1 期 · 19,718,771.11694415 BTC'}).waitFor()
+  assert(await keep(true),'one unchanged observation must retain the real range element')
+  assert.equal(await ordinal.getAttribute('aria-disabled'),'true')
+  assert.equal(await ordinal.inputValue(),'1')
+  keep=await publishSupply('empty',4,'lookup')
+  await reading.filter({hasText:'本窗口暂无观测，未显示任何读数。'}).waitFor()
+  assert(await keep(true),'a focused lookup must remain mounted and active in an empty window')
+  assert.equal(await lookup.getAttribute('readonly'),'')
+  assert.equal(await lookup.inputValue(),'2024-06-29')
+  assert.equal(await ordinal.inputValue(),'0')
+  assert.equal(await readings.locator('time,strong').count(),0)
+  keep=await publishSupply('absent',5)
+  await page.getByText('本批未收录此标的，暂无可核对的读数或变化。',{exact:true}).waitFor()
+  assert(await keep(true),'whole-series loss must retain the same active range node in the same view')
+  assert.equal(await ordinal.getAttribute('aria-valuetext'),'暂无观测')
+  assert.equal(await page.getByRole('button',{name:'导出历史 CSV',exact:true}).count(),0)
+  keep=await publishSupply('restored',6,'outside')
+  await reading.filter({hasText:'2024-06-29 · 第 905 / 1800 期 · 19,718,771.11694415 BTC'}).waitFor()
+  assert(await keep(true),'outside reader focus is never stolen when observations recover')
+  keep=await publishSupply('date-missing',7)
+  await reading.filter({hasText:'原选观测已不在本窗口'}).waitFor()
+  assert(await keep(true))
+  await page.keyboard.press('ArrowRight')
+  await reading.filter({hasText:'第 1 / 1800 期'}).waitFor()
+  const picked=await reading.locator('time').innerText()
+  assert.notEqual(picked,'2024-06-29')
+  keep=await publishSupply('restored',8)
+  await span.filter({hasText:'2022-01-07 至 2026-12-11'}).waitFor()
+  assert(await keep(true))
+  // The 1800-point window may drop the temporary extra leading date when
+  // the removed day returns. A second explicit lookup then restores the anchor.
+  if (picked!=='2022-01-07') {
+    await reading.filter({hasText:'原选观测已不在本窗口'}).waitFor()
+  } else assert.equal(await reading.locator('time').innerText(),picked)
+  await exactLookup('2024-06-29')
+  await reading.filter({hasText:'2024-06-29 · 第 905 / 1800 期 · 19,718,771.11694415 BTC'}).waitFor()
+  await press(summary)
+  await reading.waitFor({state:'detached'})
+  keep=await publishSupply('absent',9,'summary')
+  await page.getByText('本批未收录此标的，暂无可核对的读数或变化。',{exact:true}).waitFor()
+  assert(await keep(true),'a closed focused summary survives a gap without opening itself')
+  assert.equal(await reading.count(),0)
+  await press(summary)
+  await reading.filter({hasText:'本窗口暂无观测，未显示任何读数。'}).waitFor()
+  keep=await publishSupply('restored',10,'summary')
+  await reading.filter({hasText:'2024-06-29'}).waitFor()
+  assert(await keep(true))
+
+  await click('30 期',page.locator('.historyPeriods'))
+  assert.equal(await reading.count(),0)
+  await press(summary)
+  await reading.filter({hasText:'第 30 / 30 期 · 20,124,054.19613669 BTC'}).waitFor()
+  assert.equal(await lookup.inputValue(),'')
+  fixture.set('market',market)
+  await page.clock.setFixedTime(new Date(clock))
   await open('#fed'+query)
   const fed=page.locator('.panel').filter({has:page.getByRole('heading',{name:'美元流动性'})})
   await fed.locator('select').selectOption('globalm2')

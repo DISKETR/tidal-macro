@@ -126,11 +126,11 @@ export function createAtlas({React,indicators,AtlasIcon,ExternalIcon,Source,Char
         <span className="tag">{metric.group}</span> <span className="desc">{metric.timing}</span>
         <p>{metric.what}</p>
         <p>{metric.why}</p>
-        {item ? <>
-          <strong className="big">{fmt(last(item),item.unit==='%'?3:2)} {item.unit}</strong>
-          <HistoryChart points={points} period={maxHistory} label={metric.name} unit={item.unit} h={155}/>
-          <Source m={series} id={metric.id}/>
-        </> : <p className="notice">当前未接入该项数值，点击来源查看原始披露。</p>}
+        {item ? <strong className="big">{fmt(last(item),item.unit==='%'?3:2)} {item.unit}</strong>
+          : <p className="notice">当前未接入该项数值，点击来源查看原始披露。</p>}
+        <HistoryChart points={points} period={maxHistory} label={metric.name} unit={item?.unit}
+          seriesId={metric.id} h={155} showEmpty={!!item}/>
+        {item && <Source m={series} id={metric.id}/>}
         <div className="two guard">
           <article><h3>高于预期或走强</h3><p>{metric.high}</p></article>
           <article><h3>低于预期或走弱</h3><p>{metric.low}</p></article>

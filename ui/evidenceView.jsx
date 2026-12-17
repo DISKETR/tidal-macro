@@ -141,15 +141,27 @@ export function createEvidence({React,OriginalAsset}) {
     const {m,focus:key,now,query,selection}=props
     const params=new URLSearchParams(query)
     const item=Object.hasOwn(m,key) && m[key]
-    if (!hasPin(query) && isKnownMarketSeries(key,m)) {
-      if (!Array.isArray(item?.points) || !item.points.length) return <section className="panel">
-        <h2>{marketSeriesName(key) || item?.name || key} · 快照暂缺</h2>
-        <p>{item ? '本批未收录此标的的有效观测' : '本批未收录此标的'}，暂无可核对的读数或变化。</p>
-        <button className="textlink" onClick={props.syncMarket}>重新同步行情</button>
-      </section>
-      const record=observation(key,item,now)
-      return <OriginalAsset {...props} historyPoints={record.points}
-        reading={<Reading record={record} item={item}/>}/>
+    const pinned=hasPin(query), registered=marketSeriesName(key)
+    const recognized=!pinned && isKnownMarketSeries(key,m)
+    // A newly published custom series qualifies only after this exact
+    // unpinned visit rendered trusted identity metadata, never from the URL.
+    const entry=pinned || registered ? null : visitIdentity()
+    const prior=React.useRef(null)
+    React.useLayoutEffect(()=>{
+      if (entry && recognized) prior.current={entry,key,label:item.name}
+      else if (prior.current?.entry!==entry || prior.current?.key!==key) prior.current=null
+    },[entry,key,recognized,item?.name])
+    const sameDynamic=entry && prior.current?.entry===entry && prior.current?.key===key
+    if (recognized || sameDynamic) {
+      const unavailable=!recognized || !Array.isArray(item?.points) || !item.points.length
+      const record=unavailable ? null : observation(key,item,now)
+      const missing=unavailable ? {label:registered || (recognized && item?.name) || prior.current?.label || key,
+        reason:(item ? '本批未收录此标的的有效观测' : '本批未收录此标的')+'，暂无可核对的读数或变化。'} : null
+      // Keep the original detail and its local reader mounted through a
+      // data gap. The inactive branch must not substitute e.btc or offer
+      // data-dependent links, values, units, or export for an absent row.
+      return <OriginalAsset {...props} key={key} missing={missing} historyPoints={record?.points ?? []}
+        reading={record && <Reading record={record} item={item}/>}/>
     }
     const back=evidenceHref('home','',selection)
     const record=snapshotRecord(key,item,now)

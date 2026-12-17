@@ -207,3 +207,18 @@ test('actual ETF renderer treats historic zero, signed zero and missing as neutr
     }finally { chart.dispose() }
   }
 })
+
+test('learning focus takes the shared focus ink without changing secondary treatment',()=>{
+  const page=readFileSync(new URL('../public/index.html',import.meta.url),'utf8')
+  const shell=page.split('/* TIDAL_CSS_START */')[0]
+  // The older selector is more specific than the generic body rule.
+  // Its width and offset still compose with the scoped new color.
+  assert.match(shell,/\.learning button:focus-visible,\.learning a:focus-visible,\.learning textarea:focus-visible,\.learning input:focus-visible,\.learning select:focus-visible\{outline:2px solid var\(--lg\);outline-offset:2px\}/)
+  const rings=[...palette.matchAll(/\.app \.learning :is\(button,a,textarea,input,select\):focus-visible\s*\{([^{}]+)\}/g)]
+  assert.deepEqual(rings.map(([,rule])=>rule.trim()),['outline-color:var(--focus)'])
+  assert.match(palette,/\.app \.learning\s*\{\s*--lg:var\(--accent\);/)
+  assert.match(css,/--focus:var\(--emphasis\)/)
+  assert.equal(tokens.emphasis,'f0b90b')
+  assert.equal(tokens.accent,'d7dce5')
+  assert.match(palette,/@media \(forced-colors:active\) \{\s*:root \{\s*--focus:Highlight;/)
+})

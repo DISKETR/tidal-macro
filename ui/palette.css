@@ -70,6 +70,9 @@
   --lg:var(--accent); --lm:var(--mt); --lb:var(--line);
   --lc:var(--text); --lp:var(--panel);
 }
+/* The learning shell uses --lg for secondary actions as well as its old
+   ring. Override just the focus ink, not the accent or the ring geometry. */
+.app .learning :is(button,a,textarea,input,select):focus-visible { outline-color:var(--focus) }
 .learning :is(.lr-tabs small,.lr-progress,.lr-result) { background:var(--surface) }
 .learning :is(.lr-quiz,.lr-faq>div.lr-detail) { background:var(--input) }
 .learning .lr-quiz button { background:var(--surface); border-color:var(--line) }

@@ -123,7 +123,7 @@ export function createViews(api) {
     return {series,goldWindow,now:nowAtSync,loading:loading && !local,local,setLocal,beginSync}
   }
   pages.watchlist='自选股'; pages.stock='个股详情'
-  if (privateMode() && Array.isArray(api.links) && !api.links.some(([page])=>page==='watchlist')) api.links.push(['watchlist','自选股',api.Stats])
+  if (privateMode() && Array.isArray(api.links) && !api.links.some(([page])=>page==='watchlist')) api.links.push(['watchlist','自选股',api.CompareIcon])
   const Watchlist=createWatchlist(React)
   const useRoute = createRouter(React, pages)
   const {Search,ChartDialog,Modal,useSearchLanding} = createDialogs(api)

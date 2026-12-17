@@ -200,8 +200,11 @@ class History:
     def bar_blockers(self, w, b, cov, holds):
         stamp = instant(b["time"])
         lo, hi = self.bucket_dates(w, stamp)
-        # The original timestamp (never notice.t) establishes the only known
-        # affected minute. While it is unknown the entire covered day is held.
+        # The original timestamp (never notice.t) bounds minute candles; the
+        # affected New York day bounds daily, weekly and monthly aggregates.
+        # A later response containing the same exposed price isn't proof of
+        # correction at any resolution; another valid trade at the same price
+        # can conservatively keep just this bucket unverified.
         prices = (b.get("open"), b.get("high"), b.get("low"), b.get("close"))
         return {
             v["trading_day"]
@@ -212,11 +215,13 @@ class History:
                 or not cov
                 or cov["refreshed_at"] <= v["notice_at"]
                 or (
-                    w.timeframe in ("1Min", "5Min")
-                    and stamp
-                    <= instant(v["minute_at"])
-                    < stamp + dt.timedelta(seconds=TICK[w.timeframe])
-                    and v["rejected_price"] in prices
+                    v["rejected_price"] in prices
+                    and (
+                        w.timeframe not in ("1Min", "5Min")
+                        or stamp
+                        <= instant(v["minute_at"])
+                        < stamp + dt.timedelta(seconds=TICK[w.timeframe])
+                    )
                 )
             )
         }

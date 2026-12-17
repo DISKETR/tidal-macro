@@ -311,6 +311,8 @@ class Providers:
             raw = await self.get("profile", {"symbol": s})
             if not isinstance(raw, dict):
                 raise Upstream("invalid_profile")
+            # Profile currency describes filings, not the denomination of
+            # an independently verified market-cap value. Omit the metric.
             p = {
                 k: raw[k]
                 for k in (
@@ -320,11 +322,9 @@ class Providers:
                     "currency",
                     "country",
                     "finnhubIndustry",
-                    "marketCapitalization",
                 )
                 if isinstance(raw.get(k), (str, int, float))
             }
-            p["marketCapUnit"] = "million" if "marketCapitalization" in p else None
             return {
                 "symbol": s,
                 "source": "finnhub",

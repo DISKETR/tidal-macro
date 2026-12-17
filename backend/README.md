@@ -23,6 +23,8 @@ python3 -m uvicorn backend.main:create_app --factory --host 127.0.0.1 --port 876
 
 **接口**：`GET /api/v1/health`、`GET/PUT /api/v1/watchlist`（`{version,symbols}`，过期版本 409，请保留未保存改动）、`GET /api/v1/search?q=…`、`GET /api/v1/quotes?symbols=…`、`GET /api/v1/stocks/{symbol}/{bars,profile,news}`。bars 使用 `?range=1D|1W|1M|3M|6M|YTD|1Y|5Y|ALL`。百分比是百分数；来源固定 Alpaca IEX，复权方式 raw，缺失不填零。ALL 自 2016 年请求供应商实际可得区间；不是上市以来完整的承诺。1D/1W 用供应商交易日历截取常规时段；不可验证的时段标 unknown。一个标的的快照失败不会清空其他标的和缓存。
 
+收到撤单或纠正后，重取时间更新不等于 K 线已校正。能确定原成交分钟和价格时，若对应分钟、当日或包含该交易日的周/月聚合的开、高、低、收仍出现该价格，只暂时隐藏对应 K 线。其他有效成交恰好同价时也可能继续隐藏。原成交分钟或价格无法核实时，受影响交易日和与它重叠的桶保持未核实；不影响其他标的和不重叠的日期。该保守价格检查不证明供应商重算了每笔成交量。
+
 `WS /ws/v1/quotes` 的请求是 `{type:"subscribe"|"unsubscribe",requestId,symbols}`；snapshot、ack（含 active、pending、snapshotOnly）、trade、bar、status、heartbeat、reset 带每连接的 epoch/seq。active 只有上游已确认的代码；reset 或连接中断须重新请求快照、重新订阅。确认订阅不代表已收到成交。当前不永久保存逐笔成交，也不承诺延迟上限。无需将真实自选或数据提交到 GitHub。
 
 **可选授权联调**：先在云端独立审查同一 commit 的后端及 `backend/tests/smoke_local.py`，由负责凭证的操作者私下启动该版本，然后从仓库根运行 `python3 -m backend.tests.smoke_local --loopback-port 8765 --mode rest-only`。只有明确允许真实订阅时再用 `market-hours`。输出只有 HTTP 状态、条数和固定结果类别。脚本本身无凭证、没有交易操作、不可指定外部 URL；仅检查本机已启动的后端。空新闻可通过；无成交不能证明实时链路通过。云测不能代替 Mac、Safari、蜂窝网络、Tailscale、重启/休眠的实机验收。

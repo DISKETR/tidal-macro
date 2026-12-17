@@ -30,3 +30,9 @@ python3 -m uvicorn backend.main:create_app --factory --host 127.0.0.1 --port 876
 协议参考：[Alpaca 连接/订阅](https://docs.alpaca.markets/us/docs/streaming-market-data)、[历史行情](https://docs.alpaca.markets/us/reference/stockbars)、[交易日历](https://docs.alpaca.markets/us/reference/getcalendar-1)、[Finnhub](https://finnhub.io/docs/api/company-profile2)。数据权限和公开展示权须另行确认。
 
 连接状态 stream、事件所属 session、当前市场时段 marketNow、成交事件年龄 eventAgeSeconds 以及本地缓存 isCached 分列；120 秒仅是成交新鲜度观察窗，不代表流已断开，尤其不能以休市时的旧成交推断故障。
+
+### 私有历史缓存与时段
+
+SQLite v2 以标的、来源、feed、周期、复权、时段及 UTC 区间隔离历史。分页完整结束才记录覆盖并事务提交；失败复用原有记录/API 标记为 cached_on_error，原请求无可用缓存则返回错误。coverageStatus、fetchedThrough、asOf、isPartial 与 sparse 分别表示来源、最近成功请求范围、抓取时间、缓存区间缺口与缺交易的稀疏点；缺失点不插值，成功分页也不代表每分钟必有成交。重新打开服务会补请求最新遗漏区间；默认后台分批检查当前与最近三个已收盘交易日，收盘后至少 20 分钟才作整段校正，重复唤醒不累计成交量。不会补采最近三日以外的分钟历史，长期/早期历史按所选周期调用上游。
+
+休市时单独输出 regularClose 及 regularCloseBasis（IEX 最后一根常规分钟线或最后已知常规成交），regularClosePriceTime 是实际观测的分钟起点或成交时点，regularCloseAsOf 是核对的常规闭市时间，两者不同。保留 latest trade 字段供盘前盘后展示，IEX 数据不等于官方收盘集合竞价价格，不混用其他来源，不把上一次市场的普通价格误称当前一笔。价格使用 raw 历史口径；没有对拆合股或分红进行总收益调整。

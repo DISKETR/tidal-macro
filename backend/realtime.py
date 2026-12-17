@@ -50,6 +50,7 @@ class Hub:
         self.rest_lock = asyncio.Lock()
         self.checked = {}
         self.last_flush = 0
+        self.history = None
 
     def add(self):
         if len(self.peers) >= 12:
@@ -102,6 +103,8 @@ class Hub:
         self.changed.set()
         if self.desired() and (not self.task or self.task.done()):
             self.task = asyncio.create_task(self.run())
+        if self.history:
+            self.history.wake()
 
     def get(self, s):
         q = self.quotes.get(s) or self.db.quote(s)
@@ -170,6 +173,8 @@ class Hub:
             items = []
             for s in syms:
                 q = self.get(s)
+                if q and self.history:
+                    q.update(self.history.closed_observation(s, q, clock()))
                 if not q:
                     items.append({"symbol": s, "error": error or "no_data"})
                 elif error:
@@ -290,6 +295,8 @@ class Hub:
                                     self.status(
                                         "live" if self.confirmed else "connecting"
                                     )
+                                    if self.history and self.confirmed:
+                                        self.history.wake()
                                     for p in self.peers:
                                         self.ack(p)
                                 elif x.get("T") == "t":

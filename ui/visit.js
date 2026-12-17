@@ -128,12 +128,22 @@ export function syncVisit(cause) {
   const previous=observed
   const moved=previous?.entry!==entry
   const native=studyNative()
-  const from=studyDeparture(history.state?.tidalFrom,{hash,entry,native})
+  const {tidalSpot:rawSpot,tidalFrom:departure}=history.state || {}
+  const from=studyDeparture(departure,{hash,entry,native})
   const recovery= cause==='popstate' && moved ? returnFromStudy(previous,{hash,entry,native})
     : !moved && previous?.hash===hash ? previous.recovery : null
-  observed={hash,entry,native,studyFrom:from,recovery}
-  const rawSpot=history.state?.tidalSpot
-  const spot=studyReturn()?.spot ?? (isStudyAnchor(rawSpot?.key)?null:rawSpot)
+  const prefix='board-tile:'
+  const tile=typeof rawSpot?.key==='string' && rawSpot.key.startsWith(prefix)
+  const tileId=tile ? rawSpot.key.slice(prefix.length) : ''
+  // A board departure and a verified learning return have independent proofs.
+  const boardReturn=tile && /^[a-z0-9_-]+$/.test(tileId) && (moved
+    ? cause==='popstate' && previous?.sourcePage==='home' && previous.sourceEntry===entry &&
+      previous.sourceTrigger===undefined && previous.hash.split('?')[0]==='#asset/'+tileId
+    : previous?.hash===hash && previous?.boardReturn===rawSpot.key)
+  observed={hash,entry,native,studyFrom:from,recovery,sourcePage:departure?.page,
+    sourceEntry:departure?.entry,sourceTrigger:departure?.trigger,boardReturn:boardReturn?rawSpot.key:undefined}
+  const rejected=isStudyAnchor(rawSpot?.key) || (tile && !boardReturn)
+  const spot=studyReturn()?.spot ?? (rejected ? null : rawSpot)
   const sameAddress=!!previous && moved && previous.hash===hash && cause==='popstate'
   if (moved) {
     if (returning) {

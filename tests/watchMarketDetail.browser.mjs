@@ -44,11 +44,11 @@ const origin='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
 try{for(const width of [390,1440]){
   enabled=false;reads=[];stage=0;let socket,sockets=0;const errors=[]
-  const mobile=width===390,page=await browser.newPage({viewport:{width,height:850},hasTouch:mobile,isMobile:mobile});page.setDefaultTimeout(8500)
+  const mobile=width===390,page=await browser.newPage({viewport:{width,height:width===390?844:960},hasTouch:mobile,isMobile:mobile});page.setDefaultTimeout(8500)
   page.on('pageerror',e=>errors.push(e.message))
   await page.routeWebSocket('**/ws/v1/quotes',ws=>{socket=ws;sockets++;ws.onMessage(s=>{const m=JSON.parse(s);if(m.type==='subscribe'){ws.send(JSON.stringify({type:'status',stream:'live',epoch:1,seq:1}));ws.send(JSON.stringify({type:'ack',requestId:m.requestId,active:m.symbols,epoch:1,seq:2}))}})})
   const go=id=>page.goto(origin+'#stock?symbol='+id),plot=page.locator('.watch-market-plot svg'),d=page.getByLabel('K线数据')
-  await go('NVDA');await page.getByText(/此公开页面不连接行情服务/).waitFor();assert.deepEqual(reads,[]);assert.equal(sockets,0)
+  await go('NVDA');await page.getByText(/此公开页面不连接行情服务/).waitFor();assert.deepEqual(reads,[]);assert.equal(sockets,0);assert.equal(await page.locator('.watch-macro-notice').count(),0)
   enabled=true;await page.goto(origin+'#watchlist');await page.reload();const row=page.getByRole('button',{name:'查看 NVDA 详情'})
   await row.click();await page.waitForURL('**/#stock?symbol=NVDA');await page.locator('.watch-hero-price').filter({hasText:'102.00 USD'}).waitFor()
   await page.getByLabel('变动',{exact:true}).filter({hasText:'+2.00 USD / +2.00%'}).waitFor()
@@ -60,8 +60,19 @@ try{for(const width of [390,1440]){
   assert.equal(await page.getByRole('button',{name:/^(下单|交易|买入|卖出)$/}).count(),0)
   const bounds=await page.locator('.watch-market-detail').evaluate(el=>({client:el.clientWidth,scroll:el.scrollWidth}))
   assert(bounds.scroll<=bounds.client+1,JSON.stringify(bounds))
-  const lead=await page.locator('.watch-market-title').boundingBox(),hero=await page.locator('.watch-market-hero').boundingBox(),period=await page.locator('.watch-market-periods').boundingBox()
-  assert(lead.y<hero.y&&hero.y<period.y&&period.y<850)
+  await plot.waitFor()
+  const lead=await page.locator('.watch-market-title').boundingBox(),hero=await page.locator('.watch-market-hero').boundingBox(),period=await page.locator('.watch-market-periods').boundingBox(),plotBox=await plot.boundingBox()
+  const viewport=await page.evaluate(()=>innerHeight)
+  assert(lead.y<hero.y&&hero.y<period.y&&period.y<viewport,JSON.stringify({lead,hero,period,viewport}))
+  assert(plotBox.y+plotBox.height/2<=viewport,JSON.stringify({plotBox,viewport}))
+  const visibleCandles=await plot.locator('[data-market-candle]').evaluateAll(xs=>xs.filter(el=>{
+    const r=el.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth
+  }).length)
+  assert(visibleCandles>=2,{visibleCandles})
+  assert.equal(await plot.getAttribute('aria-describedby'),'watch-market-chart-help')
+  await page.locator('.watch-market-scope summary').click();await page.getByText(/不是滚动 24 小时/).waitFor()
+  await page.locator('.watch-market-scope summary').click()
+  console.log(JSON.stringify({width,heroTop:Math.round(hero.y),periodTop:Math.round(period.y),plotTop:Math.round(plotBox.y),height:viewport,plotHeight:Math.round(plotBox.height),visibleCandles}))
   for(let i=0;i<periods.length;i++){
     const want=periods[i]
     if(i>0){const r=page.waitForResponse(r=>r.url().includes('NVDA/bars?range='+want));await page.getByRole('button',{name:labels[i],exact:true}).click();await r}

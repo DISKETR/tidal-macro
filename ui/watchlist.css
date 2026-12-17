@@ -33,7 +33,7 @@
 .watch-market-title{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:12px;padding-block:14px;border-bottom:1px solid var(--line,#454b53)}
 .watch-market-title h2{margin:0;font-size:clamp(1.45rem,5vw,2rem)}
 .watch-market-title p{margin:.2em 0}
-.watch-market-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.95fr);align-items:start;gap:clamp(10px,4vw,50px);padding-block:16px}
+.watch-market-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.95fr);align-items:start;gap:8px clamp(10px,4vw,50px);padding-block:12px}
 .watch-market-hero p{margin:.12em 0 .3em}
 .watch-market-hero .watch-hero-price{line-height:1.12;font-size:clamp(1.7rem,5.5vw,3.45rem);overflow-wrap:normal}
 .watch-market-hero .watch-hero-price span{font-size:.68rem;font-weight:650;white-space:nowrap}
@@ -66,3 +66,40 @@
 @media(max-width:479px){.watch-market-title{gap:5px}.watch-market-title .watch-membership button{padding-inline:5px;font-size:.77rem}.watch-market-stats h3{font-size:.8rem}.watch-market-stats dt{font-size:.67rem}}
 @media(max-width:345px){.watch-market-hero{grid-template-columns:minmax(0,1fr)}.watch-market-stats{border-inline-start:0;padding-inline-start:0}}
 @media(forced-colors:active){.watch-market-chart svg rect{fill:CanvasText;stroke:CanvasText}}
+
+/* Stock-detail first fold: the shared/public shell and original list retain their layout. */
+.watch-macro-notice{margin-block:4px!important;padding-block:0!important}
+.watch-macro-notice summary,.watch-market-scope summary{min-height:44px;display:list-item;align-content:center;cursor:pointer}
+.watch-macro-notice summary span{font-size:.86em;color:var(--muted,#a7b0bc)}
+.watch-macro-notice p{margin:2px 0 8px}
+.watch-market-actions{border-top:1px solid var(--line,#454b53);margin-top:14px;padding-top:7px}
+.watch-market-actions .watch-meta{margin-bottom:0;justify-content:flex-start}
+.watch-market-price-meta{grid-column:1/-1;display:flex;justify-content:space-between;gap:3px 10px;flex-wrap:wrap}
+.watch-market-scope{margin-block:10px;padding-inline:8px;border:1px solid var(--line,#454b53);border-radius:8px}
+.watch-market-scope p{font-size:.83rem;color:var(--muted,#a7b0bc);margin:0 0 10px}
+.watch-market-title{grid-template-columns:auto minmax(0,1fr) auto;align-items:center}
+.watch-market-title .watch-membership{margin:0}
+.watch-market-title .watch-back{font-size:.88rem;white-space:nowrap}
+.watch-market-identity{min-width:0}
+.watch-market-title small{display:block}
+@media(max-width:600px){
+ .watch-private-detail{padding:9px 10px}
+ .watch-market-title{padding-block:2px 7px;gap:7px}
+ .watch-market-title .watch-back{padding:2px;min-width:44px;font-size:1.18rem}
+ .watch-market-back-text{display:none}
+ .watch-market-title h2{font-size:1.23rem}
+ .watch-market-title p{font-size:.76rem;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .watch-market-title small{font-size:.68rem;margin-top:0}
+ .watch-market-hero{padding-block:7px;row-gap:3px}
+ .watch-market-stats h3{margin-bottom:2px}
+ .watch-market-stats dl{margin:0}
+ .watch-market-stats dl>div{padding:1px 0}
+ .watch-market-stats dt{white-space:nowrap}
+ .watch-market-price-meta small{font-size:.68rem}
+ .watch-private-detail .watch-market-history{margin-block:5px 12px;padding-top:3px}
+ .watch-market-history h3{font-size:.83rem;margin:.15em 0}
+ .watch-market-readout{margin-block:4px;padding:4px 5px;min-height:35px}
+ .watch-market-readout strong{font-size:.7rem}
+}
+
+.watch-market-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}

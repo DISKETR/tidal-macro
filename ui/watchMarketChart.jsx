@@ -29,7 +29,7 @@ export function createMarketChart(React){
     const {wanted,selected,missing}=chartReadout(rows,saved,hover?.key===key?hover.at:null,pinned?.withdrawn)
     const shown=missing?null:chartDatum(selected||rows.at(-1)),at=chartMoment(selected?.time)
     const withdrawn=missing&&<div className="watch-market-readout" aria-label="K线数据" data-picked="missing">
-      <strong>所选时间桶已暂不可用 · {marketStamp(new Date(wanted).toISOString())}</strong>
+      <strong role="status">所选时间桶已暂不可用 · {marketStamp(new Date(wanted).toISOString())}</strong>
       <small>旧数值已隐藏，不会自动恢复选择；可重新选取已核实的时间桶。</small>
     </div>
     const first=ts[0],last=ts.at(-1)
@@ -82,11 +82,12 @@ export function createMarketChart(React){
       {!shown.provisional&&!shown.complete&&<small>该条缺少可核实的完整 OHLC，未绘制蜡烛。</small>}
     </div>
     return <div className="watch-chart watch-market-chart" aria-label="价格与成交量">
+      <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选择数据点，Home 和 End 跳到首尾，Escape 清除选点。所选时刻、开高低收及股数可在图上方读取。</span>
       <div className="watch-tools" aria-label="图表类型"><button aria-pressed={view==='candles'} onClick={()=>setView('candles')}>K线</button><button aria-pressed={view==='line'} onClick={()=>setView('line')}>折线</button>
         {saved!=null&&<button onClick={()=>pin(null)}>清除选点</button>}</div>
       {withdrawn||picker}
       <div className="watch-market-plot">
-        <svg viewBox={'0 0 '+W+' '+(P+V)} preserveAspectRatio="none" role="img" aria-label="价格或成交量历史走势" tabIndex={0}
+        <svg viewBox={'0 0 '+W+' '+(P+V)} preserveAspectRatio="none" role="img" aria-label="价格或成交量历史走势" aria-describedby="watch-market-chart-help" tabIndex={0}
           onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={cancel} onLostPointerCapture={cancel} onPointerLeave={()=>{if(!touch.current)preview(null)}}
           onClick={e=>{if(e.detail!==0&&(!e.nativeEvent.pointerType||e.nativeEvent.pointerType==='mouse'))pin(point(e))}}
           onBlur={()=>preview(null)} onKeyDown={keyboard}>

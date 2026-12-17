@@ -1,7 +1,7 @@
 import {evidenceHref,snapshotRecord,sourceUrl} from './evidence.js'
 import {marketSource} from '../lib/sourceRecords.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
-import {revealFocus} from './focus.js'
+import {focusForExplicitScroll,revealFocus} from './focus.js'
 import {ranges} from './state.js'
 import {bj} from '../lib/events.ts'
 import {fmt, last, signed, change, names} from '../lib/research.ts'
@@ -21,6 +21,34 @@ const factorAnalysisAnchor='home:factor-analysis'
 const evidenceKeys = ['nasdaq','vix','real','etf','us10y','btc','eth','usd','gold','spx',
   'oi','longliq','fear','liquidity','m2','cpi']
 
+// A pinch-zoomed visual viewport can stay panned even after a layout scroll.
+// Only the explicit home shortcut owns this synchronous native alignment.
+function revealZoomedHomeAnchor(focused,returning=false) {
+  const viewport=window.visualViewport
+  if (!Number.isFinite(viewport?.scale) || viewport.scale<=1) return
+  const {offsetLeft,offsetTop,width,height}=viewport
+  if (![offsetLeft,offsetTop,width,height].every(Number.isFinite) || width<=0 || height<=0) return
+  const target=returning ? focused : focused.querySelector('.head h2')
+  if (!target) return
+  const {left,right,top,bottom}=target.getBoundingClientRect()
+  if (!(right>left && bottom>top)) return
+  const header=target.closest('main')?.querySelector('header.top')
+  const clearTop=Math.max(offsetTop,header?.getBoundingClientRect().bottom ?? 0)
+  const oversized=right-left>width
+  // At 4× a whole box may not fit. Prefer the CTA's label before its arrow,
+  // or the heading's title after its decorative leading icon.
+  const needLeft=oversized && !returning ? right-width : left
+  const needRight=oversized && returning ? left+width : right
+  const visibleX=needLeft>=offsetLeft-1 && needRight<=offsetLeft+width+1
+  const visibleY=top>=clearTop && bottom<=offsetTop+height
+  if (visibleX && visibleY) return
+  target.scrollIntoView({
+    block:visibleY?'nearest':returning && bottom>height?'end':'center',
+    inline:visibleX || !oversized?'nearest':returning?'start':'end',
+    behavior:'instant',
+  })
+}
+
 export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, CalendarIcon, LiveSpot,
   Comparison, Calendar, News, FedWatch, FlowIcon, DerivativesIcon, Stats, Scenario}) {
   const HomeChart=createHomeChart({React})
@@ -38,6 +66,14 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       !start.get('assets') || (navigation ? navigation.type!=='navigate' : performance.navigation?.type!==0)) {
     landing=null
   }
+  function focusComparison(root,manual=false) {
+    const plot=root?.querySelector('.compare')
+    if (!plot) return false
+    plot.focus({preventScroll:true})
+    plot.scrollIntoView({block:'start',behavior:'instant'})
+    if (manual && document.activeElement===plot) revealZoomedHomeAnchor(plot)
+    return true
+  }
   function useChartLanding(ready,selection) {
     const root=React.useRef(null)
     React.useLayoutEffect(()=>{
@@ -54,11 +90,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       landing=null
       if (hash!==location.hash || history.state?.evidenceLink || window.scrollY || document.hidden ||
           document.activeElement!==document.body || !start.get('assets').split(',').some(id=>selection.assets.includes(id))) return
-      const plot=root.current?.querySelector('.compare')
-      if (plot) {
-        plot.focus({preventScroll:true})
-        plot.scrollIntoView({block:'start',behavior:'instant'})
-      }
+      focusComparison(root.current)
     },[ready])
     return root
   }
@@ -191,9 +223,20 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const {m,now,calendar,go,selection,loading}=props
     useReturnFocus(React,!loading,m,calendar)
     const root=useChartLanding(!loading,selection)
+    const jumpButton=React.useRef(null)
+    const [manualChart,setManualChart]=React.useState(false)
+    const visitChart=()=>{
+      if (focusComparison(root.current,true)) setManualChart(true)
+    }
     const backToBrief=()=>{
-      root.current.focus({preventScroll:true})
+      // A wide resize can hide the narrow trigger while reading the chart.
+      const trigger=manualChart && jumpButton.current?.getClientRects().length ? jumpButton.current : null
+      if (trigger) focusForExplicitScroll(trigger)
+      else root.current?.focus({preventScroll:true})
       window.scrollTo({top:0,behavior:'instant'})
+      // Do not queue another reveal or reassert layout y=0 after native pan.
+      if (trigger && document.activeElement===trigger) revealZoomedHomeAnchor(trigger,true)
+      if (manualChart) setManualChart(false)
     }
     const keys=['nasdaq','vix','real','etf']
     // Use the same verified snapshot for the headline, link and assessment.
@@ -210,7 +253,12 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const rateChange=rate && change(m.real)
     return <div className={loading?'deskPending':'brief'} onFocus={e=>revealFocus(e.target)}
       ref={root} tabIndex={-1} role="region" aria-label="行情与今日研判">
-      {loading ? <HomeLoading/> : <small className="deskStamp">快照采集 · {asOf} 北京时间</small>}
+      {loading ? <HomeLoading/> : <div className="deskStampRow">
+        <small className="deskStamp">快照采集 · {asOf} 北京时间</small>
+        <button type="button" className="homeChartJump" ref={jumpButton} onClick={visitChart}>
+          跳到联动图 <span aria-hidden="true">↓</span>
+        </button>
+      </div>}
       <div className="marketStrip">
         <div className="spotGroup"><LiveSpot go={go}/></div>
         {!loading && <div className="facts" role="group" aria-label="日线观测与日终净额">
@@ -233,7 +281,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
             </section>
             <Event now={now} calendar={calendar} go={go}/>
           </div>
-          <Comparison {...props} backToBrief={backToBrief}/>
+          <Comparison {...props} backToBrief={backToBrief} briefReturnLabel={manualChart?'返回顶部 ↑':undefined}/>
         </div>
         <div className="briefSources">
           <Provenance m={m} now={now}/>

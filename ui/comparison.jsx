@@ -130,7 +130,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     </details>
   }
 
-  function Regular({m:market, now, full, go, selection:state, update, backToBrief, query}) {
+  function Regular({m:market, now, full, go, selection:state, update, backToBrief, briefReturnLabel, query}) {
     const [marks, setMarks] = React.useState(!!full)
     const [detail,setDetail]=React.useState(null)
     const activePeriod=React.useRef(null)
@@ -187,7 +187,9 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
       <section className="panel compare" tabIndex={-1} aria-label="多资产联动图表" onFocus={e=>revealFocus(e.target)}>
         <div className="row head">
           <h2><CompareIcon/>多资产联动</h2>
-          {backToBrief && query && <button className="textlink backToBrief" onClick={backToBrief}>回到研判 ↑</button>}
+          {backToBrief && (query || briefReturnLabel) && <button type="button" className="textlink backToBrief" onClick={backToBrief}>
+            {briefReturnLabel || '回到研判 ↑'}
+          </button>}
           {dates.length>=2 && <button className="expandChart" aria-haspopup="dialog" onClick={e=>{
             e.currentTarget.focus({preventScroll:true})
             setDetail({...plotted,mixed,marks,raw:values,note:[note,calendarNote].filter(Boolean).join(' · '),batch:records[visible[0]].snapshotAt})

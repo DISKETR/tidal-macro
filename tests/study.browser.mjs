@@ -159,6 +159,7 @@ export async function checkStudy(browser,base) {
   } finally { await page.close() }
   for(const width of [1440,390])await checkAllStudyPuzzles(browser,base,width)
   for(const width of [1440,390])await checkCourseReturns(browser,base,width)
+  for(const width of [1440,390])await checkStudyVisitsReload(browser,base,width)
 }
 
 async function checkAllStudyPuzzles(browser,base,width) {
@@ -406,4 +407,151 @@ async function checkCourseReturns(browser,base,width) {
     assert.deepEqual(errors,[])
     console.log(width+'px OK · course and period notes, real case destinations, both first-course routes, quiz/course/trigger restored')
   } finally {await page.close()}
+}
+
+async function checkStudyVisitsReload(browser,base,width) {
+  const phone=width===390
+  const context=await browser.newContext({viewport:{width,height:phone?844:936},isMobile:phone,hasTouch:phone})
+  const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+  const read=on=>on.evaluate(()=>({doc:window.studyDocNonce,entry:history.state?.tidalEntry,
+    pending:history.state?.tidalStudyPending??null,from:history.state?.tidalFrom??null,
+    key:window.navigation?.currentEntry?.key??null}))
+  const errors=[]
+  try {
+    await context.addInitScript(()=>{
+      if(location.protocol==='http:'||location.protocol==='https:')
+        window.studyDocNonce=crypto.randomUUID()
+    })
+    await context.route('https://**/*',route=>route.abort())
+    const page=await context.newPage()
+    page.on('pageerror',error=>errors.push(error.message))
+    page.setDefaultTimeout(12000)
+    const learn=page.locator('.learning'),tab=name=>learn.getByRole('button',{name,exact:true})
+    const act=control=>phone?control.tap():control.press('Enter')
+    const source=key=>learn.locator('[data-return="'+key+'"]')
+    const toggle=i=>learn.locator('.lr-faq').nth(i).locator('button[aria-expanded]')
+    const open=learn.locator('.lr-faq button[aria-expanded=true]')
+    const learnHome=async()=>{await page.goto('about:blank');await page.goto(base+'#learn'+query)}
+    const cases=[
+      ['tab',6,'study-puzzle-metric:fedwatch','atlas/fedwatch'],
+      ['course',2,'study-puzzle-metric:gold','atlas/gold'],
+      ['tab',2,'study-puzzle-note:crowded','learn/notes'],
+      ['course',-1,'study-puzzle-note:fed','learn/notes'],
+      ['checklist',-1,'study-checklist:2:1','atlas/jobs'],
+      ['lesson',-1,'study-lesson-graph:0','graph/cpi%3Aus22'],
+      ['lesson',-1,'study-lesson-note:3','learn/notes'],
+    ]
+    for(const [mode,index,key,path] of cases) {
+      await learnHome()
+      if(mode==='course') {
+        await act(learn.locator('.lr-lesson').nth(4))
+        await act(learn.getByRole('button',{name:/挑战反常行情/}))
+      } else if(mode==='tab') await act(tab('反常行情'))
+      else if(mode==='checklist')await act(tab('观察清单'))
+      else if(mode==='lesson')await act(learn.locator('.lr-lesson').nth(key.endsWith(':3')?3:0))
+      if(index>=0)await act(toggle(index))
+      const origin=await visit(page)
+      const start=await read(page)
+      assert(start.doc)
+      await act(source(key))
+      await page.waitForURL(base+'#'+path+query)
+      if(path.startsWith('atlas/'))await page.locator('.atlas').getByRole('heading',{
+        name:atlas.find(item=>item.id===path.split('/')[1]).name,exact:true}).first().waitFor()
+      else if(path.startsWith('graph'))assert.equal(await page.getByLabel('核验 CPI 事件').inputValue(),'us22')
+      else await page.getByRole('textbox',{name:'研究笔记正文'}).waitFor()
+      const arrived=await read(page)
+      assert.notEqual(arrived.entry,start.entry)
+      assert.equal(arrived.from.entry,start.entry)
+      assert.equal(arrived.from.study.entry,arrived.entry)
+      assert.equal(arrived.from.study.key,key)
+      assert.equal(arrived.from.study.target,'#'+path+query)
+      const repeat=key.endsWith(':fedwatch')?2:1
+      for(let i=0;i<repeat;i++){
+        if(i)await page.goForward()
+        await page.waitForURL(base+'#'+path+query)
+        const before=await read(page)
+        const response=await page.reload()
+        assert(response?.ok(),'real primary document response')
+        const refreshed=await read(page)
+        assert(refreshed.doc && refreshed.doc!==before.doc)
+        assert.equal(refreshed.entry,arrived.entry)
+        assert.deepEqual(refreshed.from,arrived.from)
+        const inPage=i===1||key==='study-puzzle-note:crowded'
+        await returnStudy(page,origin,source(key),inPage?()=>act(page.getByRole('button',{name:/返回交易学习/})):undefined)
+        const restored=await read(page)
+        assert.equal(restored.doc,refreshed.doc)
+        assert.equal(restored.pending.token,arrived.from.study.token)
+        assert.equal(restored.pending.key,key)
+        if(mode==='course'||mode==='tab'){
+          assert.equal(await tab('反常行情').getAttribute('aria-pressed'),'true')
+          assert.equal(await open.count(),index>=0?1:0)
+          if(index>=0)assert.equal(await toggle(index).getAttribute('aria-expanded'),'true')
+        }else if(mode==='checklist')assert.equal(await tab('观察清单').getAttribute('aria-pressed'),'true')
+        else assert.equal(await learn.locator('.lr-lesson').nth(key.endsWith(':3')?3:0).getAttribute('aria-pressed'),'true')
+      }
+      if(key.endsWith(':fedwatch')){
+        const oldDocument=await read(page)
+        const response=await page.reload()
+        assert(response?.ok())
+        const fresh=await read(page)
+        assert.notEqual(fresh.doc,oldDocument.doc)
+        assert.equal(fresh.entry,origin.entry)
+        assert.equal(await tab('学习路径').getAttribute('aria-pressed'),'true')
+        await act(tab('反常行情'))
+        assert.equal(await open.count(),0)
+        assert.equal(await learn.locator('.lr-explanation').count(),0)
+        const copy=await context.newPage()
+        copy.setDefaultTimeout(12000)
+        try {
+          await copy.goto(origin.url)
+          const copied=await read(copy)
+          assert.notEqual(copied.doc,fresh.doc)
+          assert.notEqual(copied.entry,origin.entry)
+          const cold=copy.getByRole('button',{name:'反常行情',exact:true})
+          if(phone)await cold.tap()
+          else await cold.press('Enter')
+          assert.equal(await copy.locator('.lr-explanation').count(),0)
+        } finally {await copy.close()}
+      }
+    }
+    if(await page.evaluate(()=>!!window.navigation)){
+      for(const mode of ['cancel','overlap']){
+        await learnHome()
+        await act(tab('反常行情'));await act(toggle(2))
+        const origin=await visit(page),good=source('study-puzzle-metric:gold')
+        await act(good)
+        const target=page.url()
+        await returnStudy(page,origin,good)
+        const valid=await read(page)
+        await page.evaluate(({target,mode})=>{
+          const cancel=e=>{
+            const destination=new URL(e.destination.url)
+            if(!e.isTrusted||!e.cancelable||e.navigationType!=='push'||!e.destination.sameDocument||
+                !destination.hash.startsWith('#learn/notes?'))return
+            e.preventDefault()
+            navigation.removeEventListener('navigate',cancel,true)
+            window.studyCancelEvidence=e.defaultPrevented
+            if(mode==='overlap')location.hash=new URL(target).hash
+          }
+          navigation.addEventListener('navigate',cancel,true)
+        },{target,mode})
+        const rejected=source('study-puzzle-note:crowded')
+        await act(rejected)
+        assert(await page.evaluate(()=>window.studyCancelEvidence))
+        if(mode==='cancel'){
+          assert.equal((await read(page)).pending.token,valid.pending.token)
+          await page.evaluate(url=>{location.hash=new URL(url).hash},target)
+        }
+        await page.waitForURL(target)
+        assert.equal((await read(page)).from,null)
+        await page.goBack()
+        await page.waitForURL(origin.url)
+        assert.deepEqual(await visit(page),origin)
+        assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('data-return')?.startsWith('study-')??false),false)
+        assert.equal(await toggle(2).getAttribute('aria-expanded'),'true')
+      }
+    }
+    assert.deepEqual(errors,[])
+    console.log(width+'px OK · real destination reload Back/Forward, direct reload/share stay blind, precise anchors and canceled/reentered origins')
+  } finally {await context.close()}
 }

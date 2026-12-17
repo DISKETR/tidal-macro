@@ -1,4 +1,4 @@
-import {focusRouteHeading,mayRestore,pushVisit,rememberVisit,restoreVisit,saveVisit,syncVisit,useRestoreGuard,visitIdentity,writingNativeFragment} from './visit.js'
+import {cancelStudyVisit,completeStudyVisit,focusRouteHeading,mayRestore,prepareStudyVisit,pushVisit,rememberVisit,restoreVisit,saveVisit,studyReturn,syncVisit,useRestoreGuard,visitIdentity,writingNativeFragment} from './visit.js'
 import {hypothesis} from './replayTraining.js'
 import {sectorOptions} from './sectors.js'
 import {isKnownMarketSeries,rememberMarketSeries} from './market.js'
@@ -181,7 +181,7 @@ export function createRouter(React, pages) {
     const guard=useRestoreGuard(React,anchor)
     React.useLayoutEffect(()=>{
       if (hash!==location.hash || entry!==visitIdentity()) return
-      const latest=history.state?.tidalSpot
+      const latest=studyReturn()?.spot ?? history.state?.tidalSpot
       const revisit=spot && !spot.collection && !loading && latest?.key===spot.key
       // A filter/selection can clear the anchor during startup.
       if (revisit && restoreVisit(latest,guard.current)) return
@@ -200,7 +200,7 @@ export function createRouter(React, pages) {
       if (!saveVisit({tidalSpot:null},hash)) location.hash=hash
       setRoute(syncVisit('replace'))
     }
-    function navigate(target, id = '', patch, key, reportArrival=false) {
+    function navigate(target, id = '', patch, key, reportArrival=false, learning) {
       const turn=++navigationTurn.current
       let next = query || page === 'cross' || target === 'cross' ? selection : null
       const sectors=target==='cross' && id==='sectors'
@@ -219,7 +219,9 @@ export function createRouter(React, pages) {
       // Freeze an implicit latest analog date only when inspecting a case.
       const source=key?.startsWith('match:') && !selection.matchDate
         ? routeHash(page,focus,{...selection,matchDate:key.split(':')[1]}) : undefined
-      const from=key && rememberVisit(page,key,source)
+      const study=reportArrival && page==='learn' && learning && key
+      const prepared=study && prepareStudyVisit(key,hash,learning.puzzle??null)
+      const from=!study && key && rememberVisit(page,key,source)
       const start=location.hash, currentEntry=visitIdentity()
       const newVisit=start!==hash || !!from
       const stillWanted=()=>turn===navigationTurn.current
@@ -233,7 +235,13 @@ export function createRouter(React, pages) {
       // that was canceled or diverted must not reset that page's scroll.
       const arrived=!newVisit || ((!reportArrival || pushed) && location.hash===hash &&
         (start!==hash || visitIdentity()!==currentEntry))
-      if (arrived && (!reportArrival || stillWanted())) window.scrollTo(0,0)
+      const ownedEntry=visitIdentity()
+      if (prepared) {
+        if (pushed && arrived && stillWanted() && location.hash===hash) completeStudyVisit(prepared)
+        else cancelStudyVisit(prepared)
+      }
+      if (arrived && (!reportArrival || stillWanted()) &&
+          (!prepared || (location.hash===hash && visitIdentity()===ownedEntry))) window.scrollTo(0,0)
       const visited=syncVisit('push')
       setRoute(visited)
       // This receipt is local to a caller's actual navigation. Do not

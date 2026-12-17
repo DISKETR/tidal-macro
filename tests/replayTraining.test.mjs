@@ -6,7 +6,7 @@ import {atlas} from '../content/atlas.ts'
 import {bj} from '../lib/events.ts'
 import {candleSeries} from '../ui/candles.js'
 import {pathFor,verdict} from '../ui/cpi.js'
-import {checklistDestination,createStudyVisits} from '../ui/studyPlan.js'
+import {checklistDestination,createStudyVisits,studyReturnView} from '../ui/studyPlan.js'
 import {readRoute,routeHash,comparisonState,carryHypothesis,createRouter} from '../ui/state.js'
 import {createTrainingChains,fixedWindow,selectedCloses,cpiSignals,hypotheses,hypothesis,openTraining,restoreTraining,selectedSignals,trainingReadiness} from '../ui/replayTraining.js'
 
@@ -388,13 +388,13 @@ test('T05/T06: built learning hook and router keep the original pane, question a
   assert.equal(history.state.tidalFrom.entry,'source')
   --at
   assert.equal(view().tab,3)
-  assert.equal(history.state.tidalSpot.key,keys[2])
+  assert.equal(history.state.tidalStudyPending.key,keys[2])
   view().select(0);view().pickCourse(4);view().pickAnswer(4,1)
   view().lessonLink(4,'graph','msci',keys[1])
   assert.equal(location.hash,'#graph/msci'+exactQuery)
   --at
   assert.equal(view().course,4);assert.equal(view().answer,1)
-  assert.equal(history.state.tidalSpot.key,keys[1])
+  assert.equal(history.state.tidalStudyPending.key,keys[1])
   view().select(1);view().pickPuzzle('etf')
   const noteKey='an identified topic, no note body'
   block=true
@@ -410,7 +410,7 @@ test('T05/T06: built learning hook and router keep the original pane, question a
     assert.equal(row.state?.[key],undefined)
   --at
   assert.equal(view().puzzle,'etf');assert.equal(view().tab,1)
-  assert.equal(history.state.tidalSpot.key,keys[0])
+  assert.equal(history.state.tidalStudyPending.key,keys[0])
   ++at
   assert.equal(view().note,noteKey)
   route().navigate('learn')
@@ -421,6 +421,187 @@ test('T05/T06: built learning hook and router keep the original pane, question a
   const next=documentApp('new-document'),r=next.useRoute(market,false),fresh=next.useStudyTab(r.focus,r.navigate)
   assert.equal(history.state.tidalEntry,'source')
   assert.equal(fresh.tab,0);assert.equal(fresh.puzzle,null);assert.equal(fresh.note,'')
+})
+
+function learningHistory({native=true}={}) {
+  const home='#learn'+exactQuery
+  const slots=[{hash:home,state:{tidalEntry:'source'},key:'native-source'}]
+  let at=0,sequence=0,active,denySource=false,denyReceipt=false,navigationTrap=null
+  const activeHash=()=>slots[at].hash
+  const resolve=hash=>new URL(hash,'https://fixture.invalid/tidal-macro/'+activeHash()).hash
+  function moveTo(state,hash) {slots.splice(++at,Infinity,{state,hash,key:'native-'+(++sequence)})}
+  function firePush(hash) {
+    const event={navigationType:'push',destination:{url:'https://fixture.invalid/tidal-macro/'+hash,sameDocument:true},
+      cancelable:true,defaultPrevented:false,preventDefault(){this.defaultPrevented=true}}
+    navigationTrap?.(event)
+    active?.fireNavigation(event)
+    return !event.defaultPrevented
+  }
+  const location={get hash(){return activeHash()},set hash(value){
+    const hash=resolve(value)
+    if(hash!==this.hash && firePush(hash))moveTo(null,hash)
+  },get href(){return 'https://fixture.invalid/tidal-macro/'+this.hash}}
+  const history={get state(){return slots[at].state},get length(){return slots.length},
+    pushState(state,_,url){const hash=resolve(url);if(firePush(hash))moveTo(structuredClone(state),hash)},
+    replaceState(state,_,url){
+      if(denySource&&state.tidalStudyPending)throw Error('source writes denied')
+      if(denyReceipt&&state.tidalFrom?.study)throw Error('receipt writes denied')
+      slots[at]={...slots[at],hash:resolve(url),state:structuredClone(state)}
+    }}
+  function createDocument(docId) {
+    const nativeEvents=new Set(),listeners=new Map(),body={}
+    const window={location,scrollTo(){this.scrolls=(this.scrolls??0)+1},scrollBy(){},
+      navigation:native?{
+        get currentEntry(){return {key:slots[at].key,index:at}},
+        entries(){return slots.map((item,index)=>({index,key:item.key,url:'https://fixture.invalid/tidal-macro/'+item.hash}))},
+        addEventListener(_,cb){nativeEvents.add(cb)},removeEventListener(_,cb){nativeEvents.delete(cb)}
+      }:undefined,
+      addEventListener(type,cb){listeners.set(type,cb)},removeEventListener(type){listeners.delete(type)}}
+    const anchors=['study-puzzle-metric:gold','study-puzzle-metric:fedwatch','study-puzzle-note:crowded',
+      'study-checklist:2:1','study-lesson-graph:0'].map(key=>({
+        dataset:{return:key},getBoundingClientRect:()=>({top:144,bottom:188,left:20,width:90,height:44}),
+        focus(){document.activeElement=this},blur(){document.activeElement=body},
+        contains(node){return node===this},scrollIntoView(){}
+      }))
+    const document={readyState:'complete',body,activeElement:body,querySelector:()=>null,
+      elementFromPoint:()=>document.activeElement,
+      querySelectorAll:k=>k.startsWith('.viewport ')?anchors:[],addEventListener(){},removeEventListener(){}}
+    const ui=runBundle({document,window,location,history,innerHeight:936,requestAnimationFrame:()=>1,
+      crypto:{randomUUID:()=>docId}})
+    let hooks=[],cursor=0,effects=[]
+    const cell=newValue=>hooks[cursor++]??={state:typeof newValue==='function'?newValue():newValue}
+    const React={createElement:plainNode,Fragment:'fragment',
+      useState(init){const c=cell(init);return [c.state,value=>{c.state=typeof value==='function'?value(c.state):value}]},
+      useRef(ref){return cell(()=>({current:ref})).state},useEffect(){},
+      useLayoutEffect(run,deps){const c=cell(null);if(!c.state||deps?.some((v,i)=>!Object.is(v,c.state[i]))){
+        c.state=deps;effects.push(run)
+      }}}
+    const replay=Object.fromEntries(ui.events.map(item=>[item.id,{iso:item.iso}]))
+    const app=ui.createViews({React,events:ui.events,replay,pages:{home:1,learn:1,atlas:1,graph:1},indicators:atlas})
+    function render() {
+      cursor=0;effects=[]
+      const route=app.useRoute({btc:{},nasdaq:{},gold:{},usd:{}},false)
+      const learn=route.page==='learn'?app.useStudyTab(route.focus,route.navigate):null
+      // Router and learning hooks represent separate component fibers in
+      // the application; preserve the router slots and clear detached view.
+      if(!learn){
+        hooks=hooks.slice(0,cursor)
+        if(anchors.includes(document.activeElement))document.activeElement=body
+      }
+      for(const run of effects)run()
+      return {route,learn}
+    }
+    return {render,app,window,focusKey:()=>document.activeElement?.dataset?.return??null,
+      fireNavigation:e=>{for(const run of nativeEvents)run(e)},
+      fire:type=>listeners.get(type)?.({type,state:history.state})}
+  }
+  function load(id){active=createDocument(id);return active.render()}
+  function step(delta){
+    at+=delta;assert(at>=0&&at<slots.length)
+    active.fire('popstate');active.fire('hashchange')
+    return active.render()
+  }
+  let id=0
+  const navigate=(...args)=>{active.render().route.navigate(...args);return active.render()}
+  load('learning-'+(++id))
+  return {
+    load:()=>load('learning-'+(++id)),step,history,slots,location,at:()=>at,
+    denySource:value=>{denySource=value},denyReceipt:value=>{denyReceipt=value},
+    trap:callback=>{navigationTrap=callback},
+    read:()=>active.render(),navigate, active:()=>active,
+    open(puzzle){active.render().learn.select(1);active.render().learn.pickPuzzle(puzzle)},
+    questionMetric(puzzle){return navigate('atlas',puzzle,undefined,'study-puzzle-metric:'+puzzle,true,{puzzle})},
+    note(key){active.render().learn.openNote(key,'study-puzzle-note:crowded',null);return active.render()}
+  }
+}
+
+test('T05/T06: only a verified destination unload/return restores the exact public study pane',()=>{
+  assert.deepEqual(studyReturnView('study-puzzle-note:crowded','#learn/notes','gold'),{tab:1,puzzle:'gold'})
+  assert.deepEqual(studyReturnView('study-checklist:2:1','#atlas/jobs'),{tab:3})
+  assert.deepEqual(studyReturnView('study-lesson-graph:0','#graph/cpi%3Aus22'),{tab:0,course:0})
+  for(const [key,hash,puzzle] of [
+    ['study-puzzle-metric:gold','#atlas/cpi','gold'],
+    ['study-puzzle-metric:gold','#atlas/gold','cpi'],
+    ['study-puzzle-note:garbage','#learn/notes',null],
+    ['study-checklist:2:1','#atlas/fedwatch',null],
+    ['study-checklist:2:7','#atlas/jobs',null],
+    ['study-lesson-graph:4','#graph/cpi%3Aus22',null]
+  ]) assert.equal(studyReturnView(key,hash,puzzle),null,key)
+  for(const native of [true,false]){
+    const f=learningHistory({native})
+    f.open('gold')
+    f.questionMetric('gold')
+    const proof=f.history.state.tidalFrom.study
+    const destination=f.history.state.tidalEntry
+    assert.notEqual(destination,'source')
+    assert.equal(proof.key,'study-puzzle-metric:gold')
+    assert.equal(proof.entry,destination)
+    assert.equal(f.slots[0].state.tidalSpot,undefined)
+    assert.equal(f.slots[0].state.tidalStudyPending.token,proof.token)
+    assert.equal(f.read().route.page,'atlas')
+    f.read().route.update({days:30})
+    assert.equal(f.history.state.tidalEntry,destination)
+    assert.match(f.location.hash,/days=30/)
+    for (let i=0;i<2;i++){
+      f.load()
+      const returned=f.step(-1)
+      assert.equal(returned.route.page,'learn')
+      assert.equal(returned.learn.tab,1)
+      assert.equal(returned.learn.puzzle,'gold')
+      assert.equal(f.active().focusKey(),'study-puzzle-metric:gold')
+      f.step(1)
+      assert.equal(f.history.state.tidalEntry,destination)
+    }
+    f.step(-1)
+    const fresh=f.load()
+    assert.equal(f.history.state.tidalEntry,'source')
+    assert.equal(fresh.learn.tab,0)
+    assert.equal(fresh.learn.puzzle,null)
+    f.open('gold');f.note('private test note key for another question')
+    assert.equal(f.read().learn.note,'private test note key for another question')
+    assert(!JSON.stringify(f.slots).includes('private test note key'))
+    f.load()
+    assert.equal(f.read().learn.note,'')
+    assert.equal(f.step(-1).learn.puzzle,'gold')
+  }
+})
+
+test('T05/T06: abandoned, redirected, wrong or denied claims never get a study return focus',()=>{
+  for(const mode of ['cancel','nested','wrong pane','wrong payload','same URL other visit','source denied','receipt denied']){
+    const f=learningHistory()
+    f.open('gold')
+    if(mode==='cancel'||mode==='nested'){
+      f.questionMetric('gold')
+      f.step(-1)
+      const good=f.history.state.tidalStudyPending.token
+      f.trap(event=>{
+        if(!event.destination.url.includes('#learn/notes'))return
+        event.preventDefault()
+        if(mode==='nested')f.navigate('atlas','gold')
+      })
+      f.note('never saved')
+      if(mode==='cancel'){
+        assert.equal(f.history.state.tidalStudyPending.token,good)
+        f.navigate('atlas','gold')
+      }
+      assert.equal(f.history.state.tidalFrom,undefined)
+      assert.equal(f.step(-1).learn.puzzle,'gold') // the live document did not lose what was open
+      assert.equal(f.active().focusKey(),null)
+      assert.equal(f.active().app.ReturnLink({page:'learn'}),null)
+      assert.equal(f.load().learn.puzzle,null)
+      continue
+    }
+    if(mode==='source denied')f.denySource(true)
+    if(mode==='receipt denied')f.denyReceipt(true)
+    f.questionMetric('gold')
+    if(mode==='wrong pane')f.history.replaceState(f.history.state,'','#atlas/fedwatch'+exactQuery)
+    if(mode==='wrong payload')f.slots[0].state.tidalStudyPending.puzzle='fedwatch'
+    if(mode==='same URL other visit')f.history.pushState(f.history.state,'',f.location.hash)
+    f.load()
+    if(mode==='same URL other visit')assert.equal(f.step(-2).learn.puzzle,null)
+    else assert.equal(f.step(-1).learn.puzzle,null)
+    assert.equal(f.active().app.ReturnLink({page:'learn'}),null)
+  }
 })
 
 test('T04: built analogy controls name the historical case, observable and separate BJT/NY clock',()=>{

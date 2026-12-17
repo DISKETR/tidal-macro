@@ -1,4 +1,4 @@
-import {createVisitControls,backTo} from './visit.js'
+import {hasStudyDeparture,createVisitControls,backTo} from './visit.js'
 import {createAtlas} from './atlas.jsx'
 import {searchGroups,filterMarketRows,searchIdentity} from './search.js'
 import {createEvidence} from './evidenceView.jsx'
@@ -150,7 +150,8 @@ export function createViews(api) {
     const label=labels[from]
     // The news, replay, sector and archived-evidence views already provide
     // contextual return controls with safe fallbacks for direct entry.
-    if (!label || history.state?.tidalFrom?.trigger==='global-search' || (page==='replay' && focus==='similar') ||
+    if (!label || (from==='learn' && !hasStudyDeparture()) ||
+        history.state?.tidalFrom?.trigger==='global-search' || (page==='replay' && focus==='similar') ||
         (page==='cross' && focus==='sectors')) return null
     return <button className="textlink contextReturn" onClick={()=>backTo(from)}>← 返回{label}</button>
   }

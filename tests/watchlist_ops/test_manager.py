@@ -37,11 +37,13 @@ class ManagerTests(unittest.TestCase):
         for k,v in zip(m.SNAP,vals): (d/k).write_text(json.dumps(v))
         return m.verify_snapshot(d)
     def deploy(self,op,sha=None,preflight=None):
-        def fixture(_gen,db):
-            if db is None:
-                with tempfile.TemporaryDirectory() as t:
-                    p=Path(t)/'db';self.write_db(p,[]);return m.schema_signature(p)
-            return True
+        def fixture(_gen,db,install_db=None):
+            with tempfile.TemporaryDirectory() as t:
+                p=Path(t)/'db'
+                if db is None:self.write_db(p,[])
+                else:m.copy_db(db,p)
+                if install_db:m.copy_db(p,install_db)
+                return m.schema_signature(p)
         with patch.object(m,'prepare',side_effect=self.fake_prepare), patch.object(m,'preflight',side_effect=preflight or fixture),patch.object(m,'active',return_value=False),patch.object(m,'port_free'),contextlib.redirect_stdout(io.StringIO()):
             m.deploy(self.base,op,sha)
     @staticmethod
@@ -110,9 +112,30 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(m.selected(self.base),current)
     def test_failed_preflight_does_not_switch(self):
         self.deploy('install',A);old=m.selected(self.base)
-        def bad(*_):raise m.Problem('fixture failure')
+        def bad(*_,**__):raise m.Problem('fixture failure')
         with self.assertRaisesRegex(m.Problem,'fixture failure'): self.deploy('update',B,bad)
         self.assertEqual(m.selected(self.base),old);self.assertIsNone(m.selected(self.base,'previous'))
+    def test_missing_or_empty_installed_database_never_treated_as_first_install(self):
+        self.deploy('install',A);self.deploy('update',B)
+        current=m.selected(self.base);previous=m.selected(self.base,'previous');data=m.db_for(self.base,current)
+        data.rename(data.with_suffix('.held'))
+        for op,sha in [('update',C),('rollback',None)]:
+            with self.assertRaisesRegex(m.Problem,'database is missing'):self.deploy(op,sha)
+            self.assertEqual(m.selected(self.base),current);self.assertEqual(m.selected(self.base,'previous'),previous)
+        self.assertFalse(data.exists())
+        with patch.object(m,'port_free'),self.assertRaisesRegex(m.Problem,'database is missing'):m.serve(self.base)
+        data.touch()
+        with self.assertRaisesRegex(m.Problem,'database is empty'):self.deploy('update',C)
+    def test_matching_capability_but_different_private_body_is_rejected(self):
+        with tempfile.TemporaryDirectory() as t:
+            gen=Path(t);(gen/'public').mkdir()
+            static=b'<html><head><meta name="tidal-watchlist-ui" content="1"></head><body>reviewed new</body></html>'
+            marker=b'<meta name="tidal-watchlist-mode" content="private-v1">'
+            (gen/'public/index.html').write_bytes(static)
+            expected=static.replace(b'</head>',marker+b'</head>')
+            for altered in [expected.replace(b'reviewed new',b'incompatible old'),expected.replace(marker,marker+marker)]:
+                with patch.object(m,'get_local',return_value=altered):
+                    with self.assertRaisesRegex(m.Problem,'exact reviewed public UI'):m.assert_contract(gen,8765)
     def test_snapshot_hash_and_time(self):
         self.deploy('install',A);d=m.selected(self.base)/'public/store'
         digest=m.verify_snapshot(d)['digest'];m.verify_snapshot(d,digest)

@@ -286,8 +286,12 @@ def assert_contract(gen,port):
     public=gen/'public/index.html';regular(public)
     if public.stat().st_size>16_000_000 or not capabilities(public.read_text(),False):
         fail('Missing watchlist UI capability or private mode present in public build')
-    page=get_local(port,'/tidal-macro/',16_000_000).decode()
-    if not capabilities(page,True): fail('Private server did not serve the expected watchlist UI')
+    raw=public.read_bytes()
+    marker=b'<meta name="tidal-watchlist-mode" content="private-v1">'
+    page=get_local(port,'/tidal-macro/',16_000_000)
+    expected=raw.replace(b'</head>',marker+b'</head>',1)
+    if raw==expected or page!=expected or not capabilities(page.decode(),True):
+        fail('Private server did not serve exact reviewed public UI with one authorized marker')
     w=json.loads(get_local(port,'/api/v1/watchlist',16384))
     if not isinstance(w,dict) or type(w.get('version')) is not int or not isinstance(w.get('symbols'),list):
         fail('Candidate watchlist API contract mismatch')
@@ -304,11 +308,11 @@ def assert_contract(gen,port):
     run([str(gen/'.venv/bin/python'),'-I','-c',probe,str(port)],timeout=10)
     if not health(port): fail('Candidate failed post-handshake health check')
 
-def preflight(gen,db):
+def preflight(gen,db,install_db=None):
     """Only a *copy* of the DB, zero provider credentials, and loopback."""
     with tempfile.TemporaryDirectory() as tmp:
         dbcopy=Path(tmp)/'watchlist.sqlite3'
-        if db is not None: copy_db(db,dbcopy)
+        if db is not None and not copy_db(db,dbcopy): fail('Expected source database disappeared')
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));sock.listen(16);port=sock.getsockname()[1]
             settings={'WATCHLIST_ORIGIN':f'http://127.0.0.1:{port}'}
@@ -330,7 +334,13 @@ def preflight(gen,db):
                     p.terminate()
                     try: p.wait(5)
                     except subprocess.TimeoutExpired: p.kill();p.wait()
-        return schema_signature(dbcopy)
+        signature=schema_signature(dbcopy)
+        if not signature[0]: fail('Preflight database has no application schema')
+        # First install creates a verified DB *before* switching; later missing DB is never a new install.
+        if install_db is not None:
+            if not copy_db(dbcopy,install_db) or schema_signature(install_db)!=signature:
+                fail('Could not initialize the checked database; release not selected')
+        return signature
 
 def schema_signature(db):
     regular(db,True)
@@ -348,6 +358,16 @@ def db_for(base,gen):
     private_dir(d)
     p=d/'watchlist.sqlite3'
     if p.exists() or p.is_symlink(): regular(p,True)
+    return p
+
+def installed_db(base,gen):
+    d=base/'data'/gen.name;p=d/'watchlist.sqlite3'
+    secure_chain(d)
+    if not d.is_dir() or not p.exists():
+        fail('Active database is missing; stopped. Restore a verified backup manually; pointers unchanged')
+    private_dir(d);regular(p,True)
+    if p.stat().st_size<512 or not schema_signature(p)[0]:
+        fail('Active database is empty or invalid; stopped. Verify backups before recovery')
     return p
 
 def domain(): return f'gui/{os.getuid()}'
@@ -388,9 +408,10 @@ def port_free():
 
 def backup(base,old):
     if old is None: return None
-    src=db_for(base,old)
+    src=installed_db(base,old)
     name=old.name+'-'+uuid.uuid4().hex+'.sqlite3';dst=base/'backups'/name
-    return dst if copy_db(src,dst) else None
+    if not copy_db(src,dst): fail('Active database disappeared; refusing to switch')
+    return dst
 
 def prepare_target(base, sha, source=None, digest=None):
     gen=base/'generations'/(sha+'-'+uuid.uuid4().hex[:12])
@@ -429,6 +450,7 @@ def offline_target(base, prev, current):
 
 def deploy(base,action,sha=None,source=None,digest=None):
     current=selected(base); prev=selected(base,'previous')
+    if current: installed_db(base,current)
     if action=='install' and current is not None: fail('Already installed; use update')
     if action in {'update','rollback'} and current is None: fail('No active release')
     if action=='rollback' and not prev: fail('No previous release')
@@ -454,8 +476,8 @@ def deploy(base,action,sha=None,source=None,digest=None):
         if saved:
             if action=='rollback' and schema_signature(saved)!=preflight(gen,None):
                 fail('Database schema changed; automatic rollback refused. Current version and backups kept')
-            copy_db(saved,db)
-        preflight(gen,db)
+        preflight(gen,saved,install_db=db)
+        installed_db(base,gen)
         # Never restore old snapshots over newer SQLite writes; previous generation is untouched.
         if current: link(base,'previous',current)
         link(base,'current',gen)
@@ -478,7 +500,7 @@ def serve(base):
         cur=selected(base)
         if not cur: fail('No active release')
         port_free()
-        cfg=config(base); db=db_for(base,cur)
+        cfg=config(base); db=installed_db(base,cur)
         if not cfg.get('ALPACA_API_KEY') or not cfg.get('ALPACA_SECRET_KEY'):
             fail('Missing Alpaca configuration; no service started')
         os.set_inheritable(fd,True)
@@ -512,7 +534,9 @@ def configure_first_time(base):
     os.replace(tmp,p)
 
 def register(base):
-    if not selected(base): fail('No active release')
+    current=selected(base)
+    if not current: fail('No active release')
+    installed_db(base,current)
     cfg=config(base)
     if not cfg.get('ALPACA_API_KEY') or not cfg.get('ALPACA_SECRET_KEY'): fail('Complete config before registration')
     found=verified_plist(base)
@@ -566,7 +590,7 @@ def main():
         if a.action=='doctor':
             cfg=config(base);cur=selected(base);missing=[k for k in ('ALPACA_API_KEY','ALPACA_SECRET_KEY') if not cfg.get(k)]
             if not cur: fail('No active release')
-            data=db_for(base,cur)
+            data=installed_db(base,cur)
             # The service can write concurrently: use a read-only handle, no checkpoint or mutation.
             if data.exists():
                 with contextlib.closing(sqlite3.connect(data.as_uri()+'?mode=ro',uri=True)) as conn:

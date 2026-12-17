@@ -15,6 +15,10 @@ PRIMARY KEY(symbol,source,feed,timeframe,adjustment,session_filter,window_key))"
 symbol TEXT, source TEXT, feed TEXT, timeframe TEXT, adjustment TEXT, session_filter TEXT,
 window_key TEXT, attempted_at TEXT, error TEXT,
 PRIMARY KEY(symbol,source,feed,timeframe,adjustment,session_filter,window_key))""",
+    """CREATE TABLE IF NOT EXISTS history_trade_review(
+        symbol TEXT NOT NULL, trading_day TEXT NOT NULL, reference TEXT NOT NULL,
+        notice_at TEXT NOT NULL, minute_at TEXT, rejected_price REAL,
+        PRIMARY KEY(symbol,trading_day,reference))""",
     """CREATE TABLE IF NOT EXISTS history_calendar(covered_date TEXT PRIMARY KEY, data TEXT NOT NULL)""",
 )
 
@@ -138,6 +142,31 @@ class HistoryStore:
             (*w.key, w.start, w.end),
         ).fetchone()
         return dict(row) if row else None
+
+    def review(self, s, day, reference, received, minute, price):
+        with self.store.tx():
+            wrote = self.db.execute(
+                "INSERT OR IGNORE INTO history_trade_review VALUES(?,?,?,?,?,?)",
+                (s, day, reference, received, minute, price),
+            ).rowcount
+            if wrote:
+                self.db.execute(
+                    "UPDATE history_coverage SET reconciled=0 WHERE symbol=? AND window_key=?",
+                    (s, "1D:" + day),
+                )
+        return bool(wrote)
+
+    def pending(self, s, start, end):
+        return [
+            dict(row)
+            for row in self.db.execute(
+                """
+            SELECT trading_day,notice_at,minute_at,rejected_price FROM history_trade_review
+            WHERE symbol=? AND trading_day>=? AND trading_day<=? ORDER BY trading_day,notice_at
+        """,
+                (s, start, end),
+            )
+        ]
 
     def calendar(self):
         row = self.db.execute(

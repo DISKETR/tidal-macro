@@ -103,6 +103,10 @@ def calc(q):
 
 
 def quote(s, trade, baseline, daybar, cal, now):
+    from .trade_integrity import update_fault, valid_trade_id
+
+    if update_fault(trade) or ("i" in trade and not valid_trade_id(trade["i"])):
+        return None
     t = instant(trade.get("t"))
     p = number(trade.get("p"), positive=True)
     if not t or p is None:
@@ -120,6 +124,9 @@ def quote(s, trade, baseline, daybar, cal, now):
         {
             "symbol": s,
             "source": "alpaca",
+            "tradeId": trade.get("i"),
+            "tradeExchange": trade.get("x"),
+            "tradeUpdate": trade.get("u"),
             "feed": "iex",
             "currency": "USD",
             "price": p,

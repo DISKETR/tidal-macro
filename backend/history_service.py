@@ -3,7 +3,7 @@
 import asyncio
 import datetime as dt
 from dataclasses import dataclass, replace
-from .market import NY, RANGES, clock, instant, iso
+from .market import NY, RANGES, clock, instant, iso, number
 from .providers import Upstream
 from .history_store import HistoryStore
 
@@ -144,12 +144,86 @@ class History:
                     return old
                 raise
 
+    def record_trade_review(self, s, day, key, received, original=None, price=None):
+        minute = iso(original.replace(second=0, microsecond=0)) if original else None
+        if self.db.review(
+            s, day, key, iso(received), minute, number(price, positive=True)
+        ):
+            self.wake()
+            return True
+        return False
+
+    def reviewed_windows(self, w):
+        return self.db.pending(
+            w.symbol,
+            str(instant(w.start).astimezone(NY).date()),
+            str(instant(w.end).astimezone(NY).date()),
+        )
+
+    def checked_bars(self, w, bars, cov, holds):
+        if not holds or not bars:
+            return bars
+        out = []
+        for b in bars:
+            stamp = instant(b["time"])
+            day = str(stamp.astimezone(NY).date())
+            relevant = [v for v in holds if v["trading_day"] == day]
+            if any(not cov or cov["refreshed_at"] <= v["notice_at"] for v in relevant):
+                continue
+            # An unchanged affected minute still can't attest that the revoked
+            # price was removed. Do not use it as the latest regular close.
+            if w.timeframe in ("1Min", "5Min") and any(
+                v["minute_at"]
+                and v["rejected_price"] is not None
+                and stamp
+                <= instant(v["minute_at"])
+                < stamp + dt.timedelta(seconds=TICK[w.timeframe])
+                and b["close"] == v["rejected_price"]
+                for v in relevant
+            ):
+                continue
+            out.append(b)
+        return out
+
+    def checked_close(self, w, close, cov, holds):
+        if not close:
+            return None
+        if not self.checked_bars(w, [close], cov, holds):
+            return None
+        # The notice date can be verified even when its original execution
+        # minute cannot. Do not infer the unnamed execution minute from t.
+        if any(
+            v["minute_at"] is None and v["rejected_price"] == close["close"]
+            for v in holds
+            if v["trading_day"] == str(instant(close["time"]).astimezone(NY).date())
+        ):
+            return None
+        return close
+
     def build(self, w, cal, state, error=None):
         cov = self.db.coverage(w)
-        rows = self.db.bars(w.key, w.start, w.end)
+        raw = self.db.bars(w.key, w.start, w.end)
+        holds = self.reviewed_windows(w)
+        rows = self.checked_bars(w, raw, cov, holds)
+        integrity_pending = bool(
+            holds
+            and (
+                len(rows) < len(raw)
+                or not cov
+                or any(cov["refreshed_at"] <= v["notice_at"] for v in holds)
+                or (
+                    bool(raw)
+                    and w.range == "1D"
+                    and not self.checked_close(w, raw[-1], cov, holds)
+                )
+            )
+        )
+        if integrity_pending and not error:
+            error = "history_trade_reverification_pending"
         # If before a new open or moved into the next window, an earlier cache is never re-labelled as current.
         gap = (
-            error == EMPTY_CORRECTION
+            integrity_pending
+            or error == EMPTY_CORRECTION
             or not cov
             or cov["start_at"] > w.start
             or (cov["end_at"] < w.end and error is not None)
@@ -172,8 +246,11 @@ class History:
             "asOf": cov["refreshed_at"] if cov else None,
             "isCached": state != "provider",
             "isPartial": gap,
+            "historyIntegrityPending": integrity_pending,
             "sparse": _sparse(w, rows, cal),
-            "postCloseReconciled": bool(cov and cov["reconciled"]),
+            "postCloseReconciled": bool(
+                cov and cov["reconciled"] and not integrity_pending
+            ),
         }
 
     async def get(self, s, r, day=None, *, scheduled=False):
@@ -214,10 +291,31 @@ class History:
         if w.range == "1D":
             _, close = cal[dt.date.fromisoformat(w.trading_day)]
             closed_due = now >= close + dt.timedelta(minutes=20)
-        fully_reconciled = closed_due and cov and cov["reconciled"]
+        holds = self.reviewed_windows(w)
+        newer_notice = bool(
+            holds
+            and (not cov or any(cov["refreshed_at"] <= v["notice_at"] for v in holds))
+        )
+        last = self.db.last_bar(w) if holds else None
+        still_unsafe = bool(last and not self.checked_close(w, last, cov, holds))
+        if (
+            cov
+            and still_unsafe
+            and not newer_notice
+            and (now - instant(cov["refreshed_at"])).total_seconds() < 120
+        ):
+            return self.build(w, cal, "cached", "history_trade_reverification_pending")
+        fully_reconciled = (
+            closed_due
+            and cov
+            and cov["reconciled"]
+            and not newer_notice
+            and not still_unsafe
+        )
         if fully_reconciled:
             return self.build(w, cal, "cached")
         full_correction = bool(closed_due)
+        full_fetch = full_correction or newer_notice or still_unsafe
         if st and st["error"]:
             ttl = EMPTY_RETRY_SECONDS if st["error"] == EMPTY_CORRECTION else 60
             if self.now() - instant(st["attempted_at"]) < dt.timedelta(seconds=ttl):
@@ -232,14 +330,14 @@ class History:
                 raise Upstream(
                     st["error"], 429 if st["error"] == "provider_rate_limit" else 503
                 )
-        if not full_correction and cov and cov["start_at"] <= w.start:
+        if not full_fetch and cov and cov["start_at"] <= w.start:
             age = now - instant(cov["refreshed_at"])
             ttl = 30 if w.range == "1D" else 300
             if age.total_seconds() < ttl:
                 return self.build(w, cal, "cached")
         fetch_start = w.start
         if (
-            not full_correction
+            not full_fetch
             and cov
             and cov["start_at"] <= w.start
             and cov["end_at"] > w.start
@@ -286,6 +384,33 @@ class History:
         w = plan(s, "1D", now, cal, day)
         cov = self.db.coverage(w)
         close = self.db.last_bar(w)
+        holds = self.reviewed_windows(w)
+        if holds:
+            if (
+                not cov
+                or not cov["reconciled"]
+                or not close
+                or not self.checked_close(w, close, cov, holds)
+            ):
+                return {
+                    "regularCloseUnavailableReason": "history_trade_reverification_pending",
+                    "regularCloseIntegrityAt": max(v["notice_at"] for v in holds),
+                }
+            # A post-cancellation close comes only from an eligible, freshly
+            # reconciled provider observation, never an older provisional tick.
+            return dict(
+                regularClose=close["close"],
+                regularCloseDate=str(day),
+                regularClosePriceTime=close["time"],
+                regularCloseAsOf=iso(cl),
+                regularCloseBasis="iex_last_regular_minute",
+                regularCloseReconciled=True,
+                regularCloseUnavailableReason=None,
+                regularCloseIntegrityAt=cov["refreshed_at"],
+                regularCloseObservationAgeSeconds=max(
+                    0, (cl - instant(close["time"])).total_seconds()
+                ),
+            )
         tx = instant(q.get("eventTime"))
         trade_ok = (
             q.get("tradingDate") == str(day)
@@ -324,6 +449,8 @@ class History:
             regularCloseAsOf=iso(cl),
             regularCloseBasis=basis,
             regularCloseReconciled=vetted,
+            regularCloseUnavailableReason=None,
+            regularCloseIntegrityAt=cov["refreshed_at"] if cov else iso(observed),
             regularCloseObservationAgeSeconds=max(0, (cl - observed).total_seconds()),
         )
 

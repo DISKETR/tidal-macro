@@ -426,7 +426,7 @@ test('T05/T06: built learning hook and router keep the original pane, question a
 function learningHistory({native=true}={}) {
   const home='#learn'+exactQuery
   const slots=[{hash:home,state:{tidalEntry:'source'},key:'native-source'}]
-  let at=0,sequence=0,active,denySource=false,denyReceipt=false,navigationTrap=null
+  let at=0,sequence=0,active,loading=false,denySource=false,denyReceipt=false,navigationTrap=null
   const activeHash=()=>slots[at].hash
   const resolve=hash=>new URL(hash,'https://fixture.invalid/tidal-macro/'+activeHash()).hash
   function moveTo(state,hash) {slots.splice(++at,Infinity,{state,hash,key:'native-'+(++sequence)})}
@@ -449,7 +449,7 @@ function learningHistory({native=true}={}) {
       slots[at]={...slots[at],hash:resolve(url),state:structuredClone(state)}
     }}
   function createDocument(docId) {
-    const nativeEvents=new Set(),listeners=new Map(),body={}
+    const nativeEvents=new Set(),listeners=new Map(),body={},focusEvents=[]
     const window={location,scrollTo(){this.scrolls=(this.scrolls??0)+1},scrollBy(){},
       navigation:native?{
         get currentEntry(){return {key:slots[at].key,index:at}},
@@ -460,11 +460,13 @@ function learningHistory({native=true}={}) {
     const anchors=['study-puzzle-metric:gold','study-puzzle-metric:fedwatch','study-puzzle-note:crowded',
       'study-checklist:2:1','study-lesson-graph:0'].map(key=>({
         dataset:{return:key},getBoundingClientRect:()=>({top:144,bottom:188,left:20,width:90,height:44}),
-        focus(){document.activeElement=this},blur(){document.activeElement=body},
+        focus(){document.activeElement=this;focusEvents.push(key)},blur(){document.activeElement=body},
         contains(node){return node===this},scrollIntoView(){}
       }))
+    const launcher={dataset:{return:'global-search'},getBoundingClientRect:()=>({top:92}),
+      focus(){document.activeElement=this;focusEvents.push('global-search')}}
     const document={readyState:'complete',body,activeElement:body,querySelector:()=>null,
-      elementFromPoint:()=>document.activeElement,
+      getElementById:id=>id==='global-search'?launcher:null,elementFromPoint:()=>document.activeElement,
       querySelectorAll:k=>k.startsWith('.viewport ')?anchors:[],addEventListener(){},removeEventListener(){}}
     const ui=runBundle({document,window,location,history,innerHeight:936,requestAnimationFrame:()=>1,
       crypto:{randomUUID:()=>docId}})
@@ -480,7 +482,7 @@ function learningHistory({native=true}={}) {
     const app=ui.createViews({React,events:ui.events,replay,pages:{home:1,learn:1,atlas:1,graph:1},indicators:atlas})
     function render() {
       cursor=0;effects=[]
-      const route=app.useRoute({btc:{},nasdaq:{},gold:{},usd:{}},false)
+      const route=app.useRoute({btc:{},nasdaq:{},gold:{},usd:{}},loading)
       const learn=route.page==='learn'?app.useStudyTab(route.focus,route.navigate):null
       // Router and learning hooks represent separate component fibers in
       // the application; preserve the router slots and clear detached view.
@@ -491,7 +493,8 @@ function learningHistory({native=true}={}) {
       for(const run of effects)run()
       return {route,learn}
     }
-    return {render,app,window,focusKey:()=>document.activeElement?.dataset?.return??null,
+    return {render,app,window,focusKey:()=>document.activeElement?.dataset?.return??null,focusEvents,
+      focusElsewhere:()=>{document.activeElement={dataset:{return:'untouched-user-choice'}}},
       fireNavigation:e=>{for(const run of nativeEvents)run(e)},
       fire:type=>listeners.get(type)?.({type,state:history.state})}
   }
@@ -506,6 +509,7 @@ function learningHistory({native=true}={}) {
   load('learning-'+(++id))
   return {
     load:()=>load('learning-'+(++id)),step,history,slots,location,at:()=>at,
+    setLoading:value=>{loading=value;return active.render()},
     denySource:value=>{denySource=value},denyReceipt:value=>{denyReceipt=value},
     trap:callback=>{navigationTrap=callback},
     read:()=>active.render(),navigate, active:()=>active,
@@ -602,6 +606,41 @@ test('T05/T06: abandoned, redirected, wrong or denied claims never get a study r
     else assert.equal(f.step(-1).learn.puzzle,null)
     assert.equal(f.active().app.ReturnLink({page:'learn'}),null)
   }
+})
+
+test('T-early: only the verified static learning origin acquires focus during loading, and only once',()=>{
+  for(const readerMoves of [false,true]){
+    const f=learningHistory()
+    f.open('gold')
+    f.questionMetric('gold')
+    f.setLoading(true)
+    f.load()
+    const returning=f.step(-1)
+    assert.equal(returning.learn.puzzle,'gold')
+    assert.equal(f.active().focusKey(),'study-puzzle-metric:gold')
+    assert.deepEqual(f.active().focusEvents,['study-puzzle-metric:gold'])
+    if(readerMoves)f.active().focusElsewhere()
+    f.setLoading(false)
+    assert.equal(f.active().focusKey(),readerMoves?'untouched-user-choice':'study-puzzle-metric:gold')
+    assert.deepEqual(f.active().focusEvents,['study-puzzle-metric:gold'])
+  }
+  const generic=learningHistory()
+  generic.navigate('atlas','gold',undefined,'global-search',true)
+  generic.setLoading(true)
+  generic.load()
+  generic.step(-1)
+  assert.equal(generic.active().focusKey(),null)
+  assert.deepEqual(generic.active().focusEvents,[])
+  generic.setLoading(false)
+  assert.equal(generic.active().focusKey(),'global-search')
+  const unpaired=learningHistory()
+  unpaired.history.replaceState({...unpaired.history.state,tidalSpot:{key:'study-puzzle-metric:gold',top:144}},'',unpaired.location.hash)
+  unpaired.setLoading(true)
+  unpaired.load()
+  assert.equal(unpaired.read().learn.puzzle,null)
+  assert.equal(unpaired.active().focusKey(),null)
+  unpaired.setLoading(false)
+  assert.deepEqual(unpaired.active().focusEvents,[])
 })
 
 test('T04: built analogy controls name the historical case, observable and separate BJT/NY clock',()=>{

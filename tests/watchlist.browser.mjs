@@ -63,6 +63,14 @@ try{
   await page.getByRole('button',{name:'管理自选',exact:true}).click();await page.getByRole('button',{name:'移除 AA'}).click();conflict=true;await page.getByRole('button',{name:'保存列表'}).click();await page.getByRole('alert').waitFor();assert.equal(await page.getByRole('button',{name:'保存列表'}).isDisabled(),true)
   await page.getByRole('button',{name:'放弃草稿，载入其他设备的版本'}).click();await page.getByRole('button',{name:'取消'}).click();await page.getByRole('button',{name:'查看 ZZ 详情'}).waitFor()
   assert.equal(await page.evaluate(()=>document.querySelector('.watch').scrollWidth<=document.querySelector('.watch').clientWidth+1),true)
+  list={version:10,symbols:Array.from({length:41},(_,i)=>'F'+i)}
+  await page.getByRole('button',{name:'重新同步',exact:true}).click()
+  const deep=page.getByRole('button',{name:'查看 F39 详情'})
+  await deep.scrollIntoViewIfNeeded();await deep.focus()
+  const pos=await deep.evaluate(el=>el.getBoundingClientRect().top)
+  if(width===320||width===768)await deep.click();else await page.keyboard.press('Enter')
+  await page.waitForURL('**/#stock?symbol=F39');await page.getByRole('button',{name:'返回自选列表',exact:false}).click()
+  await page.waitForFunction(before=>{const el=document.activeElement;return el?.dataset.return==='watch-F39'&&Math.abs(el.getBoundingClientRect().top-before)<15},pos)
   assert(requests.some(x=>x.includes('range=1W')));assert(sends>0);assert.deepEqual(errors,[])
   console.log(width+'px: private list/detail/chart/return/edit/conflict; public routes made no private requests');await page.close()
  }

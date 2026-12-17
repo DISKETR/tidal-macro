@@ -1,4 +1,4 @@
-import {backTo} from './visit.js'
+import {backTo,useCollectionReturn} from './visit.js'
 import {createQuoteHook} from './watchStream.js'
 import {createStockChart} from './watchChart.jsx'
 import {symbolOK,validList,mergeIntraday,privateMode,createClient,errorLabel,num,money,timeLabel,sessionName,ranges,rangeNames,move,safeNews} from './watchlist.js'
@@ -105,20 +105,13 @@ export function createWatchlist(React){
     },[client,refresh])
     const open=React.useCallback(symbol=>go('stock',symbol,undefined,'watch-'+symbol),[go])
     const toggle=React.useCallback(()=>flip(x=>!x),[])
-    const restored=useRef(false)
-    useLayoutEffect(()=>{
-      if(detail||!v||restored.current)return
-      restored.current=true
-      const marker=history.state?.tidalSpot
-      if(!marker?.key?.startsWith('watch-')||document.activeElement!==document.body)return
-      const el=[...document.querySelectorAll('.watch-stock')].find(e=>e.dataset.return===marker.key)
-      if(el){el.focus({preventScroll:true});const top=Number(marker.top);if(Number.isFinite(top))window.scrollBy(0,el.getBoundingClientRect().top-top)}
-    },[v,detail])
+    const anchors=symbols.map(x=>'watch-'+x)
+    const landing=useCollectionReturn(React,detail?null:'watchlist',anchors,anchors,!v&&!err)
     const times=Object.values(quotes.rows).map(q=>Date.parse(q.receivedAt)).filter(Number.isFinite)
-    return <section className="panel watch"><div className="watch-meta"><span>私人行情 · {quotes.label}</span><button onClick={()=>retry(r=>r+1)}>重新同步</button></div>
+    return <section className="panel watch" ref={landing.ref}><div className="watch-meta"><span>私人行情 · {quotes.label}</span><button onClick={()=>retry(r=>r+1)}>重新同步</button></div>
       {err&&<p role="status">{err}。{v?'保留本页最后读取的列表。':'未载入私人列表。'}</p>}
       {detail?(id?<Detail id={id} q={quotes.rows[id]} client={client} live={quotes.bars[id]} refresh={refresh} go={go}/>:<><p>股票代码无效</p><button onClick={()=>go('watchlist')}>返回自选列表</button></>):
-      <><div className="watch-head"><div><small>个人市场观察</small><h2 data-page-title="" tabIndex={-1}>我的自选</h2></div>{v&&!edit&&<button onClick={()=>setEdit(true)}>管理自选</button>}</div>
+      <><div className="watch-head"><div><small>个人市场观察</small><h2 data-page-title="" {...landing.heading}>我的自选</h2>{landing.message&&<p id={landing.messageId} role="status">{landing.message}</p>}</div>{v&&!edit&&<button onClick={()=>setEdit(true)}>管理自选</button>}</div>
       {edit&&v?<Editor client={client} value={v} apply={x=>{save(x);setEdit(false);setErr('')}} close={()=>{setEdit(false);retry(x=>x+1)}}/>:
       !v?<p>{err?'没有可显示的列表':'读取列表中…'}</p>:!symbols.length?<p>还没有自选股。打开「管理自选」，搜索并添加第一只股票。</p>:
       <ul className="watch-rows">{symbols.map(s=><QuoteRow key={s} id={s} q={quotes.rows[s]} live={quotes.bars[s]} active={quotes.active.includes(s)} client={client} open={open} amount={amount} toggle={toggle} reportVisible={reportVisible} refresh={refresh}/>)}</ul>}

@@ -127,8 +127,10 @@ class SessionQuotes:
         old = self.read(q["symbol"], day, phase)
         if not old or old[0] < stamp or self._fault(q["symbol"], day, old):
             self.pending[k] = (stamp, price, key.exchange, key.values()[-1])
-        if len(self.pending) >= 180:
-            self.flush()
+            if len(self.pending) >= 180:
+                self.flush()
+            return True
+        return False
 
     def flush(self):
         if not self.pending:

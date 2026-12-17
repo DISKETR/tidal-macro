@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mergeQuote,validList,move,safeNews,normalBars,privateMode} from '../ui/watchlist.js'
+import {mergeQuote,symbolOK,streamStatus,mergeIntraday,validList,move,safeNews,normalBars,privateMode} from '../ui/watchlist.js'
 import {readRoute,routeHash} from '../ui/state.js'
 test('private watch routes never inherit macro query state',()=>{
  assert.equal(privateMode(),false)
@@ -23,4 +23,27 @@ test('valid versioned edits, guarded links and chronological corrected bars',()=
  assert.deepEqual(move(['A','B'],1,0),['B','A']);assert.equal(safeNews('javascript:alert(1)'),null)
  const a={time:'2020-01-01T00:00:01Z',close:4},b={time:'2020-01-01T00:00:02Z',close:8}
  assert.deepEqual(normalBars([b,a,{...b,close:9},{time:'bad',close:10}]),[a,{...b,close:9}])
+})
+test('real-shaped failure/fresh quotes, versioned 100-symbol limit and offline ACKs',()=>{
+ const s={symbol:'AA',feed:'iex',source:'alpaca',price:100,previousClose:125,eventTime:'2020-01-02T16:00:00Z',error:'upstream_error'}
+ const cached=mergeQuote(null,s)
+ assert.equal(cached.price,100);assert.equal(cached.source,'alpaca');assert.equal(cached.changePercent,-20);assert(cached.isStale&&cached.unavailable)
+ assert(!symbolOK('A..B'));assert(!symbolOK('A-'));assert(!validList({version:1,symbols:Array.from({length:101},(_,i)=>'A'+i)}))
+ const ids=new Set(['AA'])
+ let st=streamStatus({active:[]},{type:'status',stream:'offline'},ids)
+ st=streamStatus(st,{type:'ack',active:[],pending:['AA']},ids);assert.equal(st.label,'行情源离线');assert.deepEqual(st.active,[])
+ st=streamStatus(st,{type:'status',stream:'connecting'},ids)
+ st=streamStatus(st,{type:'ack',active:['AA']},ids);assert.deepEqual(st.active,[])
+ st=streamStatus(st,{type:'status',stream:'live'},ids)
+ st=streamStatus(st,{type:'ack',active:['AA','BB']},ids);assert.deepEqual(st.active,['AA'])
+})
+test('intraday trade without volume is provisional; official minute replaces it exactly once',()=>{
+ const day='2020-01-02',t=day+'T16:01:10Z',src={source:'alpaca',feed:'iex'},old={time:day+'T16:00:00Z',close:10,volume:5}
+ const hist={...src,range:'1D',bars:[old]},q={...src,price:14,eventTime:t,tradingDate:day,session:'regular'}
+ let rows=mergeIntraday(hist,[],q);assert.equal(rows.length,2);assert.deepEqual([rows[1].close,rows[1].volume,rows[1].provisional],[14,null,true])
+ const b={...src,tradingDate:day,session:'regular',bar:{time:day+'T16:01:00Z',open:13,high:16,low:12,close:15,volume:8}}
+ rows=mergeIntraday(hist,[b,b],q);assert.equal(rows.length,2);assert.equal(rows[1].volume,8);assert.equal(rows[1].close,15);assert(!rows[1].provisional)
+ assert.deepEqual(mergeIntraday(hist,[{...b,session:'post'}],{...q,session:'pre'}),[old])
+ assert.deepEqual(mergeIntraday({...hist,range:'1W'},[b],q),[old])
+ assert.deepEqual(mergeIntraday(hist,[{...b,feed:'sip'}],{...q,feed:'sip'}),[old])
 })

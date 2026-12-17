@@ -1,6 +1,6 @@
-export const symbolOK = s => typeof s==='string' && /^[A-Z][A-Z0-9.-]{0,14}$/.test(s)
+export const symbolOK = s => typeof s==='string' && /^[A-Z][A-Z0-9]{0,8}(?:[.-][A-Z0-9]{1,3})?$/.test(s)
 export const validList = x => Number.isSafeInteger(x?.version) && x.version>=0 &&
-  Array.isArray(x.symbols) && x.symbols.length<=500 && x.symbols.every(symbolOK) && new Set(x.symbols).size===x.symbols.length
+  Array.isArray(x.symbols) && x.symbols.length<=100 && x.symbols.every(symbolOK) && new Set(x.symbols).size===x.symbols.length
 export const privateMode = () => ['http:','https:'].includes(globalThis.location?.protocol) &&
   !/(^|\.)github\.io$/i.test(globalThis.location?.hostname||'') &&
   !!globalThis.document?.head?.querySelector?.('meta[name="tidal-watchlist-mode"][content="private-v1"]')
@@ -15,12 +15,11 @@ export const safeNews = value => {
 }
 export function mergeQuote(previous, next) {
   if (!next || !symbolOK(next.symbol) || next.isMock===true) return previous
-  if (next.error) return {...previous,symbol:next.symbol,isStale:true,unavailable:true}
-
-  if (!num(next.price)||next.price<=0||!Number.isFinite(Date.parse(next.eventTime))) return previous
+  if (!num(next.price)||next.price<=0||!Number.isFinite(Date.parse(next.eventTime))) return next.error?
+    {...previous,symbol:next.symbol,unavailable:true,isStale:true}:previous
   const same=previous && previous.symbol===next.symbol && previous.source===next.source && previous.feed===next.feed
   if (same && Date.parse(previous.eventTime)>Date.parse(next.eventTime)) return previous
-  const q={...(same?previous:{}),...next,unavailable:false}
+  const q={...(same?previous:{}),...next,unavailable:!!next.error,isStale:!!(next.isStale||next.error)}
   q.change=num(q.previousClose)&&q.previousClose>0 ? q.price-q.previousClose : null
   q.changePercent=q.change==null ? null : q.change/q.previousClose*100
   return q
@@ -63,4 +62,40 @@ export function createClient(){
 }
 export function errorLabel(e){
   return ({401:'未通过私有服务身份验证',403:'当前没有访问权限',409:'另一台设备已更新列表',429:'请求过于频繁',503:'行情服务暂不可用'})[e?.status]||'未能连接私有服务'
+}
+
+// A transport ACK can arrive while the upstream feed is offline. Only status
+// identifies the live feed; ACK describes this socket's confirmed/pending set.
+export function streamStatus(old,m,allowed){
+  if(m.type==='status'){
+    const labels={idle:'等待观看',connecting:'行情源连接中',live:'行情源已连接',offline:'行情源离线'}
+    if(!Object.hasOwn(labels,m.stream))return old
+    return {...old,upstream:m.stream,label:labels[m.stream],active:m.stream==='live'?old.active:[]}
+  }
+  if(m.type==='ack'){
+    const list=Array.isArray(m.active)?m.active.filter(s=>allowed.has(s)):[]
+    return {...old,active:old.upstream==='live'?list:[],
+      label:old.upstream==='offline'?'行情源离线':old.upstream==='live'?'行情源已连接':old.upstream==='connecting'?'行情源连接中':'等待行情源确认'}
+  }
+  return old
+}
+const nyDate=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'})
+export function mergeIntraday(history,live,quote){
+  const base=normalBars(history?.bars)
+  if(!history || history.range!=='1D')return base
+  const rows=live.filter(m=>m.session==='regular' && m.feed===history.feed && m.source===history.source && /^\d{4}-\d{2}-\d{2}$/.test(m.tradingDate||'') && num(m.bar?.close)&&Number.isFinite(Date.parse(m.bar?.time))&&nyDate.format(Date.parse(m.bar.time))===m.tradingDate)
+  const day=(base.length?nyDate.format(Date.parse(base.at(-1).time)):'')
+  const recentQ=quote?.feed===history.feed&&quote?.source===history.source&&quote?.session==='regular'&&!quote?.isStale&&!quote?.unavailable&&num(quote?.price)&&Number.isFinite(Date.parse(quote?.eventTime))&&nyDate.format(Date.parse(quote.eventTime))===quote?.tradingDate?quote:null
+  const latest=[day,...rows.map(x=>x.tradingDate),recentQ?.tradingDate||''].sort().at(-1)
+  const map=new Map()
+  const bucket=t=>Math.floor(Date.parse(t)/60000)*60000
+  for(const b of base) if(nyDate.format(Date.parse(b.time))===latest)map.set(bucket(b.time),b)
+  for(const m of rows)if(m.tradingDate===latest)map.set(bucket(m.bar.time),m.bar)
+  if(recentQ?.tradingDate===latest && !map.has(bucket(recentQ.eventTime))){
+    const t=bucket(recentQ.eventTime)
+    // Do not synthesize OHLCV from a last trade, or count it twice when
+    // the finalized bar arrives.
+    map.set(t,{time:new Date(t).toISOString(),close:recentQ.price,provisional:true,volume:null})
+  }
+  return [...map].sort(([a],[b])=>a-b).map(([,b])=>b)
 }

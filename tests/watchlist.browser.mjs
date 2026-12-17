@@ -36,7 +36,7 @@ try{
   page.setDefaultTimeout(7000)
   const errors=[];page.on('pageerror',e=>errors.push(e.message))
   privatePage=false;requests=[];sends=0
-  await page.routeWebSocket('**/ws/v1/quotes',ws=>{sends++;ws.onMessage(raw=>{const msg=JSON.parse(raw);if(msg.type==='subscribe')ws.send(JSON.stringify({type:'ack',requestId:msg.requestId,active:msg.symbols,seq:1,epoch:1}));})})
+  await page.routeWebSocket('**/ws/v1/quotes',ws=>{sends++;ws.onMessage(raw=>{const msg=JSON.parse(raw);if(msg.type==='subscribe'){ws.send(JSON.stringify({type:'status',stream:'live',seq:1,epoch:1}));ws.send(JSON.stringify({type:'ack',requestId:msg.requestId,active:msg.symbols,seq:2,epoch:1}));}})})
   await page.goto(origin+'#watchlist');await page.getByText('此公开页面不连接行情服务。',{exact:false}).waitFor()
   await page.getByRole('button',{name:'返回市场总览'}).click();await page.waitForURL('**/#home');assert.equal(requests.length,0);assert.equal(sends,0)
   privatePage=true;list={version:1,symbols:['AA']};conflict=false

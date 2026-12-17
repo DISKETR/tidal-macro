@@ -9,6 +9,11 @@
   overflow:hidden;
   touch-action:pan-y pinch-zoom;
 }
+/* Only axis and event labels; leave event markers, cursor, bars and data strokes alone. */
+.homePlot > svg > :is(.homePlotX,.homePlotY,text) { fill:var(--mt) }
+@media (forced-colors:active) {
+  .homePlot > svg > :is(.homePlotX,.homePlotY,text) { fill:CanvasText }
+}
 .homePlotTip {
   position:absolute;
   z-index:2;
@@ -16,14 +21,14 @@
   max-width:100%;
   pointer-events:none;
   overflow-wrap:anywhere;
-  border:1px solid #314459;
+  border:1px solid var(--line);
   border-radius:4px;
   padding:6px 9px;
-  background:#152333;
-  color:#e9f1fd;
+  background:var(--surface);
+  color:var(--text);
   font-size:12px;
   line-height:1.45;
-  box-shadow:1px 2px 10px #080c1680;
+  box-shadow:1px 2px 10px var(--scrim);
 }
 .homePlotTipRow {
   display:flex;

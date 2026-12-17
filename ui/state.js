@@ -181,15 +181,26 @@ export function createRouter(React, pages) {
     const guard=useRestoreGuard(React,anchor)
     React.useLayoutEffect(()=>{
       if (hash!==location.hash || entry!==visitIdentity()) return
-      const latest=studyReturn()?.spot ?? history.state?.tidalSpot
-      const revisit=spot && !spot.collection && !loading && latest?.key===spot.key
-      // A filter/selection can clear the anchor during startup.
-      if (revisit && restoreVisit(latest,guard.current)) return
+      const learning=studyReturn()?.spot
+      const latest=learning ?? history.state?.tidalSpot
+      const matched=spot && !spot.collection && latest?.key===spot.key
+      const state=guard.current
+      // A verified, static learning origin is rendered before the feed
+      // arrives. Give it native keyboard order in this commit, not on sync.
+      // Use the exact recovered spot, not a similarly named history marker.
+      const staticStudy=page==='learn' && !!learning && spot===learning
+      if (staticStudy && state?.learnRestored) return
+      // A filter/selection can clear a data-dependent anchor during startup.
+      if (matched && (staticStudy || !loading) && restoreVisit(latest,state)) {
+        if (staticStudy) state.learnRestored=true
+        return
+      }
+      const revisit=matched && !loading
       if ((revisit || (sameAddress && !spot)) && !history.state?.evidenceLink && document.activeElement===document.body) {
         const heading=document.querySelector('header.top h1')
         if (heading && mayRestore(guard.current,heading)) focusRouteHeading(heading,guard.current)
       }
-    },[hash,entry,spot,sameAddress,loading])
+    },[hash,entry,spot,sameAddress,loading,page])
     function update(patch) {
       navigationTurn.current++
       const next = patchComparison(selection,patch)

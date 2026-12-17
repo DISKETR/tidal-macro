@@ -96,3 +96,82 @@ test('a failed engine registration remains a single explicit failure, not a retr
   assert.throws(()=>f.renderer.init(),e=>e===broken)
   assert.equal(f.registered(),1)
 })
+
+test('six focused series keep the real SVG engine’s axes, raw values and overlap geometry',async()=>{
+  const {transform}=await import('esbuild')
+  const source=readFileSync(new URL('../ui/chartSeriesFocus.jsx',import.meta.url),'utf8')
+  const {code}=await transform(source,{loader:'jsx',format:'esm'})
+  const {traceColors}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'))
+  const {renderer}=inlineRealm(), api=renderer.get()
+  const keys=['btc','nasdaq','gold','usd','eth','spx']
+  const values=[[0,1,2,1,4],[0,5,-1,3,1],[0,-3,-1,8,2],[0,5,-1,3,1],[0,6,null,5,7],[0,-1,3,2,9]]
+  const dates=['2026-12-08','2026-12-09','2026-12-10','2026-12-11','2026-12-12']
+  const palette=['#38d5b3','#f4bd66','#809bff','#c79bff','#7dd3fc','#ed7895']
+  const samePaint=palette.map((color,i)=>i===3?palette[1]:color)
+  function render(colors) {
+    const chart=renderer.init(null,null,{renderer:'svg',ssr:true,width:480,height:270})
+    try{
+      // Same observed line options that the product passes to ECharts;
+      // y limits stay on auto so remapping palette cannot hide a scale change.
+      chart.setOption({animation:false,grid:{containLabel:true},
+        xAxis:{type:'category',data:dates},yAxis:{type:'value'},tooltip:{trigger:'axis'},
+        series:keys.map((name,i)=>({name,type:'line',showSymbol:false,smooth:false,data:values[i],
+          lineStyle:{width:i===0?2.25:1.65,color:colors[i]},
+          areaStyle:i===0?{color:new api.graphic.LinearGradient(0,0,0,1,[
+            {offset:0,color:colors[i]+'32'},{offset:1,color:colors[i]+'01'},
+          ])}:undefined
+        })),
+      })
+      const svg=chart.renderToSVGString()
+      const pathAttrs=[...svg.matchAll(/<path\b[^>]*>/g)].map(([path])=>Object.fromEntries(
+        [...path.matchAll(/([\w-]+)="([^"]+)"/g)].map(([,key,value])=>[key,value])))
+        .filter(path=>[2.25,1.65].includes(Number(path['stroke-width'])))
+      assert.match(svg,/<linearGradient/)
+      const ticks=[...svg.matchAll(/<text\b[^>]*>([^<]+)<\/text>/g)].map(([,text])=>text)
+      const option=chart.getOption(), actualSeries=chart.getModel().getSeries()
+      return {pathAttrs,ticks,coordinates:dates.map((date,i)=>[
+        chart.convertToPixel({xAxisIndex:0},date),
+        ...values.map(row=>row[i]===null?'missing':chart.convertToPixel({yAxisIndex:0},row[i]))
+      ]),series:JSON.stringify(option.series.map(s=>({name:s.name,data:s.data}))),tooltip:option.tooltip[0].trigger,
+      readouts:actualSeries.map(s=>dates.map((_,i)=>{
+        const item=s.formatTooltip(i,true).blocks[0]
+        return [item.name,item.value] // Marker paint may vary; the actual tooltip value may not.
+      }))}
+
+    } finally {chart.dispose()}
+  }
+  const fingerprint=({ticks,coordinates,series,tooltip,readouts})=>JSON.stringify({ticks,coordinates,series,tooltip,readouts})
+  const unmodified=render(palette), unmodifiedGeometry=unmodified.pathAttrs.map(p=>p.d)
+  const ordinary=render(traceColors(keys,palette,null,'usd'))
+  const shapes=chart=>chart.pathAttrs.map(({class:instanceClass,...shape})=>{
+    // ZRender gives each SSR instance its own class namespace; it isn't geometry or paint.
+    assert.match(instanceClass,/^zr\d+-cls-\d+$/)
+    return shape
+  })
+  assert.equal(fingerprint(ordinary),fingerprint(unmodified),'regular data, axes and readouts stay unchanged')
+  assert.deepEqual(shapes(ordinary),shapes(unmodified),'regular rendering stays unchanged')
+  assert.equal(unmodifiedGeometry[1],unmodifiedGeometry[3],'two synthetic assets intentionally coincide')
+  assert.equal(unmodifiedGeometry[4].match(/M/g)?.length,2,'real missing value separates the two observed runs')
+  assert.equal(unmodified.coordinates[2][5],'missing')
+  assert(unmodified.readouts[4][2][1]==null||Number.isNaN(unmodified.readouts[4][2][1]))
+  for(const paint of [palette,samePaint]) {
+    for(const theme of [{canvas:'#ffffff',ink:'#000000'},{canvas:'#000000',ink:'#ffffff'}]){
+      const all=render(traceColors(keys,paint,theme)), allPaths=all.pathAttrs
+      assert.equal(allPaths.length,6)
+      assert.deepEqual(allPaths.map(p=>p.d),unmodifiedGeometry)
+      assert.equal(fingerprint(all),fingerprint(unmodified),'all tracks keep data, axes, scale and named readouts')
+      if(paint===samePaint)assert.equal(allPaths[1].stroke,allPaths[3].stroke,'same-colored overlapping paths')
+      for(const [i,key] of keys.entries()){
+        const focused=render(traceColors(keys,paint,theme,key)), focusedPaths=focused.pathAttrs
+        assert.equal(fingerprint(focused),fingerprint(unmodified),key+' data, axes, scale and tooltip contract')
+        assert.deepEqual(focusedPaths.map(p=>p.d),unmodifiedGeometry,key+' observed geometry and order')
+        const fullInk=focusedPaths.map((p,index)=>({index,stroke:p.stroke,opacity:Number(p['stroke-opacity']||1)}))
+          .filter(p=>p.stroke===theme.ink&&p.opacity===1)
+        assert.deepEqual(fullInk.map(p=>p.index),[i],key+' one physically opaque focus stroke, even when traces coincide')
+        if(i!==0)assert.notEqual(focusedPaths[0].stroke,theme.ink,key+' first faded fill and line behind focus')
+        for(let j=1;j<focusedPaths.length;j++)if(j!==i)
+          assert.equal(Number(focusedPaths[j]['stroke-opacity']),.1,key+' nonfocus curves use transparent same ink')
+      }
+    }
+  }
+})

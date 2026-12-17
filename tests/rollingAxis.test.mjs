@@ -8,6 +8,7 @@ import {comparisonState,paired,readRoute} from '../ui/state.js'
 import {correlationText,rollingCorrelationAxes,rollingExtent} from '../ui/rollingCorrelation.js'
 import {numericTick} from '../ui/historyAxes.js'
 import {cohortClock,cohortMarket} from './chartCohortFixture.mjs'
+import {hookFixture} from './reactHookFixture.mjs'
 
 const html=readFileSync('public/index.html','utf8')
 const start='/* TIDAL_UI_START */',end='/* TIDAL_UI_END */'
@@ -22,9 +23,12 @@ const compiled=ui.slice(0,exportOffset)+'return {createComparison:'+factory+'};}
 const {createComparison}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'))
 Error.stackTraceLimit=3
 const empty=()=>null
+// The generated component is a snapshot; later tests mount the actual
+// renderer independently. Snapshot hooks get identities, not a DOM commit.
+const hooks=hookFixture()
 const React={Fragment:Symbol('fragment'),createElement:(type,props,...children)=>({type,props:{...props,children}}),
-  useMemo:fn=>fn(),useState:value=>[typeof value==='function'?value():value,empty],useRef:()=>({current:null}),
-  useEffect:empty,useLayoutEffect:empty}
+  useMemo:fn=>fn(),useState:hooks.useState,useRef:()=>({current:null}),
+  useEffect:hooks.useEffect,useId:hooks.useId,useLayoutEffect:hooks.useLayoutEffect}
 const find=(node,predicate)=>{
   if(Array.isArray(node)) {
     for(const child of node) {const hit=find(child,predicate);if(hit)return hit}
@@ -32,7 +36,7 @@ const find=(node,predicate)=>{
   }
   if(!node || !node.props)return null
   if(predicate(node))return node
-  if(typeof node.type==='function')return find(node.type(node.props),predicate)
+  if(typeof node.type==='function')return find(hooks.snapshot(()=>node.type(node.props)),predicate)
   return find(node.props.children,predicate)
 }
 function actualRollingProps(url='#cross/m2?days=1825&assets=btc%2Cm2&window=20') {
@@ -42,7 +46,7 @@ function actualRollingProps(url='#cross/m2?days=1825&assets=btc%2Cm2&window=20')
   const selection=comparisonState(...readRoute(url),m)
   const Chart=()=>null
   const Comparison=createComparison({React,Chart,Source:empty,CompareIcon:empty,events:[]})
-  const shown=Comparison({m,now,selection,full:true,focus:selection.assets[1],go:empty,update:empty})
+  const shown=hooks.snapshot(()=>Comparison({m,now,selection,full:true,focus:selection.assets[1],go:empty,update:empty}))
   const plot=find(shown,n=>n.type===Chart&&n.props.labels?.[0]==='滚动相关系数')
   const pair=paired(comparisonInputs(m,selection.assets,now).series,selection.assets,selection)
   assert(plot)
@@ -211,7 +215,7 @@ function flowScenario(left,right,dayNumbers=[7,8,9,10,11,14,15],window=5) {
   const selection=comparisonState(...readRoute('#cross/ibitFlow?days=30&assets=etf%2CibitFlow&window='+window),m)
   const Chart=()=>null
   const Comparison=createComparison({React,Chart,Source:empty,CompareIcon:empty,events:[]})
-  const shown=Comparison({m,now:cohortClock,selection,full:true,focus:'ibitFlow',update:empty,go:empty})
+  const shown=hooks.snapshot(()=>Comparison({m,now:cohortClock,selection,full:true,focus:'ibitFlow',update:empty,go:empty}))
   const correlation=find(shown,n=>n.props.className==='panel correlation')
   const rolling=find(correlation,n=>n.type===Chart&&n.props.labels?.[0]==='滚动相关系数')
   const pair=paired(comparisonInputs(m,selection.assets,cohortClock).series,selection.assets,selection)

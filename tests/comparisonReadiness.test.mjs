@@ -11,18 +11,20 @@ import {comparisonInputs,observation} from '../ui/observation.js'
 import {comparisonState,paired} from '../ui/state.js'
 import {comparisonDeclaredUnit,comparisonIssues} from '../ui/compareReadiness.js'
 import {fmt} from '../lib/research.ts'
+import {hookFixture} from './reactHookFixture.mjs'
 
-// Render the actual two comparison components, with inert hooks and a Chart
-// sentinel. No browser or simulated math; the props and DOM text are verified.
+// Render snapshots of the actual comparison components and a Chart sentinel.
+// Effects register but never commit to a DOM in these data-oracle snapshots.
 const {outputFiles:[compiled]}=await build({
   stdin:{contents:"export {createComparison} from './ui/comparison.jsx'",
     resolveDir:fileURLToPath(new URL('../',import.meta.url))},
   write:false,bundle:true,format:'esm',target:'es2022',
 })
 const {createComparison}=await import('data:text/javascript;base64,'+Buffer.from(compiled.text).toString('base64'))
+const hooks=hookFixture()
 const React={Fragment:Symbol('fragment'),createElement:(type,props,...children)=>({type,props:{...props,children}}),
-  useState:value=>[typeof value==='function'?value():value,()=>{}],
-  useRef:current=>({current}),useMemo:read=>read(),useLayoutEffect:()=>{}}
+  useState:hooks.useState,useEffect:hooks.useEffect,useId:hooks.useId,
+  useRef:current=>({current}),useMemo:read=>read(),useLayoutEffect:hooks.useLayoutEffect}
 const Chart=()=>null
 const Icon=()=>null
 const Compare=createComparison({React,Chart,ChartDialog:Icon,Source:Icon,CompareIcon:Icon})
@@ -30,7 +32,7 @@ function elements(node) {
   if (Array.isArray(node)) return node.flatMap(elements)
   if (node==null || typeof node==='boolean') return []
   if (typeof node!=='object') return [node]
-  if (typeof node.type==='function' && node.type!==Chart && node.type!==Icon) return elements(node.type(node.props))
+  if (typeof node.type==='function' && node.type!==Chart && node.type!==Icon) return elements(hooks.snapshot(()=>node.type(node.props)))
   return [node,...elements(node.props.children)]
 }
 function withClass(node,token){return elements(node).find(n=>n?.props?.className?.split(' ').includes(token))}
@@ -39,7 +41,7 @@ function withType(node,type){return elements(node).find(n=>n?.type===type)}
 const now=Date.parse(marketFile.asOf)+1000
 const full=readMarketSeries(marketFile)
 const state=(keys,days=7)=>comparisonState('cross',keys[1]||'','days='+days+'&assets='+encodeURIComponent(keys.join(',')),full)
-const node=(market,selection,clock=now)=>Compare({m:market,now:clock,full:true,selection,go:()=>{},update:()=>{}})
+const node=(market,selection,clock=now)=>hooks.snapshot(()=>Compare({m:market,now:clock,full:true,selection,go:()=>{},update:()=>{}}))
 const edit=(key,patch)=>{
   const value={...full[key]}
   patch(value)

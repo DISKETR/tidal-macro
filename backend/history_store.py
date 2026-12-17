@@ -136,7 +136,7 @@ class HistoryStore:
 
     def last_bar(self, w):
         row = self.db.execute(
-            """SELECT start_at AS time,c AS close FROM market_bars
+            """SELECT start_at AS time,o AS open,h AS high,l AS low,c AS close FROM market_bars
             WHERE symbol=? AND source=? AND feed=? AND timeframe=? AND adjustment=? AND session_filter=?
             AND start_at>=? AND start_at<? ORDER BY start_at DESC LIMIT 1""",
             (*w.key, w.start, w.end),

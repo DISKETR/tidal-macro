@@ -649,6 +649,57 @@ class HistoryCase(unittest.IsolatedAsyncioTestCase):
         finally:
             await h.close()
 
+    async def test_regular_close_uses_all_ohlc_fields_of_last_bar_for_integrity(self):
+        early = instant("2025-11-28T17:59:35Z")
+        previous = dict(
+            record("2025-11-26T20:59:00Z"), open=81, high=83, low=80, close=82
+        )
+        payload = {}
+
+        async def bars(w, cal):
+            return [previous] if w.trading_day == "2025-11-26" else [payload[w.symbol]]
+
+        self.p.history_bars = bars
+        variants = {
+            "OPEN": dict(open=100, high=102, low=98, close=99),
+            "HIGH": dict(open=98, high=100, low=97, close=99),
+            "LOW": dict(open=102, high=104, low=100, close=101),
+            "CLOSE": dict(open=101, high=103, low=98, close=100),
+        }
+        for s, variant in variants.items():
+            with self.subTest(field=s):
+                self.at = instant("2025-11-28T18:31:00Z")
+                seed = dict(
+                    record("2025-11-28T17:59:00Z"), open=99, high=100, low=96, close=100
+                )
+                payload[s] = seed
+                await self.h.get(s, "1D")
+                self.at += dt.timedelta(seconds=1)
+                self.h.record_trade_review(
+                    s, "2025-11-28", f"V:{s}", self.at, early, 100
+                )
+                self.at += dt.timedelta(seconds=1)
+                payload[s] = {**seed, **variant}
+                hist = await self.h.get(s, "1D")
+                self.assertTrue(hist["historyIntegrityPending"])
+                self.assertEqual(hist["bars"], [])
+                closed = self.h.closed_observation(s, {}, self.at)
+                self.assertEqual(
+                    closed.get("regularCloseUnavailableReason"),
+                    "history_trade_reverification_pending",
+                )
+                self.assertNotIn("regularClose", closed)
+                old = await self.h.get(s, "1D", dt.date(2025, 11, 26))
+                self.assertEqual(old["bars"][0]["close"], 82)
+                self.assertFalse(old["historyIntegrityPending"])
+                self.at += dt.timedelta(seconds=121)
+                payload[s] = dict(seed, open=98, high=99, low=96, close=99)
+                fresh = await self.h.get(s, "1D")
+                self.assertFalse(fresh["historyIntegrityPending"])
+                self.assertEqual(
+                    self.h.closed_observation(s, {}, self.at)["regularClose"], 99
+                )
+
     async def test_maintenance_rotates_and_restarts_without_refetching_closed_sessions(
         self,
     ):

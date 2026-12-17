@@ -5,7 +5,8 @@ import {join} from 'node:path'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright'
 const html=readFileSync('public/index.html','utf8'),bracket='<meta name="tidal-watchlist-mode" content="private-v1">'
-let privatePage=false,list,conflict,requests=[],sends=0
+let privatePage=false,list,conflict,requests=[],sends=0,withSessions=false
+const sessionSample={sessionDate:"2020-01-02",sessionDateBasis:"previous_calendar_session",sessionProvider:"alpaca",sessionFeed:"iex",sessionVenue:"IEXG",sessionZone:"America/New_York",sessionQuotes:{pre:null,regular:null,post:{session:"post",tradingDate:"2020-01-02",price:91,eventTime:"2020-01-02T21:00:05Z",basis:"observed_iex_trade",source:"alpaca",feed:"iex",currency:"USD",venue:"IEXG",baselinePrice:90,baselineDate:"2020-01-02",baselineTime:"2020-01-02T20:59:00Z",baselineKind:"iex_reconciled_last_regular_minute",comparisonUnavailableReason:null,change:1,changePercent:100/90}},sessionQuoteStatus:{pre:"no_observed_iex_trade",regular:"no_observed_iex_trade",post:"observed"}}
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://local'),path=url.pathname
   const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(body))}
@@ -20,7 +21,7 @@ const server=createServer(async(req,res)=>{
    if(value.version!==list.version)return json({error:'version_conflict',...list},409)
    list={version:list.version+1,symbols:value.symbols};return json(list)
   }
-  if(path.endsWith('/quotes'))return json({items:url.searchParams.get('symbols').split(',').map(symbol=>({symbol,price:91,previousClose:100,eventTime:'2020-01-02T21:00:05Z',receivedAt:'2020-01-02T21:00:06Z',currency:'USD',source:'alpaca',session:'post',tradingDate:'2020-01-02',marketNow:'post',baselineDate:'2019-12-31',regularClose:90,regularCloseDate:'2020-01-02',regularCloseBasis:'iex_last_regular_minute',regularCloseReconciled:true,regularCloseAsOf:'2020-01-02T21:00:00Z',regularClosePriceTime:'2020-01-02T20:59:00Z',feed:'iex',open:100,high:102,low:90,volume:1200}))})
+  if(path.endsWith('/quotes'))return json({items:url.searchParams.get('symbols').split(',').map(symbol=>({symbol,price:91,previousClose:100,eventTime:'2020-01-02T21:00:05Z',receivedAt:'2020-01-02T21:00:06Z',currency:'USD',source:'alpaca',session:'post',tradingDate:'2020-01-02',marketNow:'post',baselineDate:'2019-12-31',regularClose:90,regularCloseDate:'2020-01-02',...(withSessions?sessionSample:{}),regularCloseBasis:'iex_last_regular_minute',regularCloseReconciled:true,regularCloseAsOf:'2020-01-02T21:00:00Z',regularClosePriceTime:'2020-01-02T20:59:00Z',feed:'iex',open:100,high:102,low:90,volume:1200}))})
   if(path.endsWith('/bars'))return json({range:url.searchParams.get('range'),source:'alpaca',feed:'iex',adjustment:'raw',coverageStatus:'cached_on_error',isPartial:true,sparse:true,bars:[0,1,2].map((v)=>({time:'2020-01-02T16:0'+v+':00Z',open:90,low:89,high:93,close:90+v,volume:100}))})
   if(path.endsWith('/search'))return json({items:[{symbol:'BB',name:'Fixture B',market:'US',exchange:'Test'}]})
   if(path.endsWith('/profile'))return json({source:'finnhub',profile:{name:'Fixture A',currency:'USD',marketCapUnit:'million',marketCapitalization:10}})
@@ -36,7 +37,7 @@ try{
   page.setDefaultTimeout(7000)
   let currentSocket
   const errors=[];page.on('pageerror',e=>errors.push(e.message))
-  privatePage=false;requests=[];sends=0
+  privatePage=false;requests=[];sends=0;withSessions=false
   assert(!html.includes(bracket));assert(html.includes('<meta name="tidal-watchlist-ui" content="1">'))
   await page.routeWebSocket('**/ws/v1/quotes',ws=>{sends++;currentSocket=ws;ws.onMessage(raw=>{const msg=JSON.parse(raw);if(msg.type==='subscribe'){ws.send(JSON.stringify({type:'status',stream:'live',seq:1,epoch:1}));ws.send(JSON.stringify({type:'ack',requestId:msg.requestId,active:msg.symbols,seq:2,epoch:1}));}})})
   await page.goto(origin+'#watchlist');await page.getByText('此公开页面不连接行情服务。',{exact:false}).waitFor()
@@ -63,7 +64,7 @@ try{
   await page.getByLabel('涨跌配色',{exact:true}).selectOption('red-up');assert.equal(await page.locator('.watch').getAttribute('data-watch-colors'),'red-up')
   await page.reload();await page.getByRole('heading',{name:'盘后成交'}).waitFor();assert.equal(await page.getByLabel('涨跌配色',{exact:true}).inputValue(),'red-up')
   await page.getByLabel('涨跌配色',{exact:true}).selectOption('green-up')
-  await page.getByRole('button',{name:'1周',exact:true}).click();await page.getByText('alpaca / iex / raw').waitFor();await page.getByRole('button',{name:'K线',exact:true}).click()
+  await page.getByRole('button',{name:'1周',exact:true}).click();await page.getByText('alpaca / iex / raw').waitFor();assert.equal(await page.locator('.watch-section svg path').first().getAttribute('stroke'),'var(--watch-up)');await page.getByRole('button',{name:'K线',exact:true}).click()
   await page.getByRole('button',{name:'公司资料与新闻'}).click();await page.getByText('Fixture A').waitFor();await page.getByText('10 百万 USD',{exact:true}).waitFor();await page.getByText(/未能刷新，显示缓存/).waitFor()
   await page.getByRole('button',{name:'返回自选列表',exact:false}).click();await page.getByRole('button',{name:'查看 AA 详情'}).waitFor()
   await page.getByRole('button',{name:'管理自选',exact:true}).click();await page.getByRole('searchbox').fill('BB');await page.getByRole('button',{name:/BB Fixture B/}).click()
@@ -84,6 +85,12 @@ try{
   assert.equal(await page.getByRole('button',{name:'从自选移除',exact:true}).isDisabled(),true)
   await page.getByRole('button',{name:'同步最新列表后重试'}).click();await page.getByRole('button',{name:'加入自选',exact:true}).waitFor()
   assert.deepEqual(list.symbols,['ZZ','AA']);assert(page.url().endsWith('#stock?symbol=F39'))
+  withSessions=true;await page.getByRole('button',{name:'重新同步',exact:true}).click()
+  const panel=page.locator('.watch-session-day');await panel.getByRole('heading',{name:'分时段成交'}).waitFor()
+  await panel.getByText(/最近已开始的交易日：2020-01-02/).waitFor()
+  assert.equal(await panel.getByText('未记录到该时段的 IEX 成交',{exact:true}).count(),2)
+  await panel.getByText(/90.00 USD.*1.11%/).waitFor()
+  assert.equal(await page.getByRole('heading',{name:'盘后成交',exact:true}).count(),0)
   assert(requests.some(x=>x.includes('range=1W')));assert(sends>0);assert.deepEqual(errors,[])
   console.log(width+'px: private list/detail/chart/return/edit/conflict; public routes made no private requests');await page.close()
  }

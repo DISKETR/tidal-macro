@@ -182,6 +182,9 @@ class Hub:
             revision = self.integrity.recover(s)
         if revision:
             q.update(quoteRevision=revision, quoteIntegrity="verified")
+            ttl, previous = self.checked.get(s, (0, None))
+            if previous == "invalidated_trade_repeated":
+                self.checked[s] = (ttl, None)
         self.quotes[s] = q
         self.quotes.move_to_end(s)
         self.dirty[s] = q
@@ -309,6 +312,16 @@ class Hub:
                 if visible:
                     p.emit({"type": "snapshot", "items": visible})
 
+    def independent_valid_quote(self, s, rejected=None):
+        q = self.get(s)
+        identity = quote_ref(q)
+        return bool(
+            identity
+            and (rejected is None or identity != rejected)
+            and q.get("quoteIntegrity") == "verified"
+            and not self.integrity.invalid(identity)
+        )
+
     async def snapshots(self, syms):
         async with self.rest_lock:
             # Catch repeated missing/failed symbols for the same TTL as usable snapshots.
@@ -334,7 +347,15 @@ class Hub:
                                 and rr.event_at
                                 and instant(retained["eventTime"]) > rr.event_at
                             )
-                            self.checked[s] = (expires, None if newer else rr.reason)
+                            safe = (
+                                self.independent_valid_quote(s, rr.ref)
+                                if rr.ref
+                                else False
+                            )
+                            self.checked[s] = (
+                                expires,
+                                None if newer or safe else rr.reason,
+                            )
                             continue
                         q = rows.get(s)
                         reason = (
@@ -345,7 +366,11 @@ class Hub:
                         if q and not reason:
                             k = quote_ref(q)
                             if self.integrity.invalid(k):
-                                reason = "invalidated_trade_repeated"
+                                reason = (
+                                    None
+                                    if self.independent_valid_quote(s, k)
+                                    else "invalidated_trade_repeated"
+                                )
                                 q = None
                         if q and not reason:
                             saved = self.save(q)
@@ -369,6 +394,11 @@ class Hub:
                     q.update(self.history.closed_observation(s, q, clock()))
                 q = public_quote(q) if q else q
                 reason = self.checked[s][1]
+                if (
+                    reason == "invalidated_trade_repeated"
+                    and self.independent_valid_quote(s)
+                ):
+                    reason = None
                 if not q:
                     items.append({"symbol": s, "error": reason or "no_data"})
                 elif reason:

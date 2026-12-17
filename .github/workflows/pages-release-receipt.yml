@@ -1,0 +1,629 @@
+name: Observe published Macro report receipt
+run-name: Observe Macro report source ${{ github.event.workflow_run.id }} attempt ${{ github.event.workflow_run.run_attempt }}
+'on':
+  workflow_run:
+    workflows: [Refresh and publish Macro]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+
+jobs:
+  receipt:
+    name: Observe exact original deploy and public report bytes
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify original occurrence and sample the original report
+        id: observe
+        env:
+          RECEIPT_READ_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I -S - <<'PY'
+          """Narrow Pages publication observer; input is data, never code."""
+          from contextlib import closing
+          from datetime import datetime, timedelta, timezone
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import stat
+          import tarfile
+          import tempfile
+          import time
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import urlsplit
+          from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+          from zipfile import ZipFile
+
+          REPO = 'DISKETR/tidal-macro'
+          REPO_ID, WORKFLOW_ID = 1496372932, 453623303
+          WORKFLOW = 'Refresh and publish Macro'
+          SOURCE = '.github/workflows/pages.yml'
+          SOURCE_HASH = '6de97e00df068743e5e1e3e79a09e5bdc2b8e921e88044d839538f40e412d573'
+          SITE = 'https://disketr.github.io/tidal-macro/'
+          API = 'https://api.github.com/repos/' + REPO
+          RAW = 'https://raw.githubusercontent.com/' + REPO + '/'
+          EVENTS = ('schedule', 'workflow_dispatch')
+          NAMES = ('market', 'news', 'calendar', 'report')
+          BOUNDS = {**dict.fromkeys(NAMES, 16_000_000), 'report': 64 * 1024 * 1024, 'version': 4096}
+          MAX_ZIP, MAX_TAR, MAX_LOG = 96 * 1024 * 1024, 145_000_000, 4_000_000
+          MAX_ATTEMPTS = 8
+          PUBLISH, UPLOAD = 'Publish static report', 'Run actions/upload-pages-artifact@v4'
+          DEPLOY_REF = ('actions/deploy-pages@v4', 'd6db90164ac5ed86f2b6aed7e0febac5b3c0c03e')
+          UPLOAD_REF = ('actions/upload-pages-artifact@v4', '7b1f4a764d45c48632c6b24a0339c27f5614fb0b')
+          ZIP_REF = ('actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02', 'ea165f8d65b6e75b540449e92b4886f43607fa02')
+
+          def ensure(ok, message):
+              if not ok:
+                  raise ValueError(message)
+
+
+          def hex_id(value, length=64):
+              return isinstance(value, str) and re.fullmatch(r'[0-9a-f]{%d}' % length, value) is not None
+
+
+          def api_number(value):
+              return type(value) is int and 0 < value < 10**18
+
+
+          def instant(value):
+              ensure(isinstance(value, str) and re.fullmatch(
+                  r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z', value), 'Invalid UTC receipt clock')
+              return datetime.fromisoformat(value)
+
+
+          def report_issue_clock(value):
+              """Only report history permits an explicit numeric UTC offset."""
+              ensure(isinstance(value, str) and re.fullmatch(
+                  r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
+                  r'(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])', value),
+                  'Invalid original report issue clock')
+              try:
+                  created = datetime.fromisoformat(value).astimezone(timezone.utc)
+                  return created, (created + timedelta(hours=8)).date().isoformat()
+              except (ValueError, OverflowError):
+                  raise ValueError('Invalid original report issue clock') from None
+
+
+          def now_utc():
+              return datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+          def sha(raw):
+              return hashlib.sha256(raw).hexdigest()
+
+
+          def unique(pairs):
+              result = dict(pairs)
+              ensure(len(result) == len(pairs), 'Duplicate JSON property')
+              return result
+
+
+          def parse(raw):
+              def reject(_):
+                  raise ValueError('Invalid JSON scalar')
+              return json.loads(raw.decode('utf-8'), object_pairs_hook=unique, parse_constant=reject)
+
+
+          def encode(obj):
+              return json.dumps(obj, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode('utf-8')
+
+
+          def direct_file(path):
+              ensure(path.is_file() and not path.is_symlink(), 'Expected a direct regular evidence file')
+              return path
+
+
+          def bytes_file(path, limit):
+              path = direct_file(path)
+              ensure(path.stat().st_size <= limit, 'Evidence file exceeds its limit')
+              with path.open('rb') as handle:
+                  raw = handle.read(limit + 1)
+              ensure(len(raw) <= limit, 'Evidence file exceeds its limit')
+              return raw
+
+
+          def inspect_tar(tar):
+              allowed = {'index.html', '.nojekyll', *('store/' + name + '.json' for name in BOUNDS)}
+              members = {}
+              directories = set()
+              for row in tar:
+                  name = row.name.removeprefix('./')
+                  if row.isdir():
+                      ensure(name in ('.', 'store') and name not in directories, 'Unexpected Pages tar directory')
+                      directories.add(name)
+                      continue
+                  ensure(row.isreg() and not row.issparse() and name in allowed and name not in members,
+                         'Unexpected, duplicate, or non-regular Pages tar member')
+                  limit = BOUNDS.get(name.removeprefix('store/').removesuffix('.json'), 32 * 1024 * 1024)
+                  ensure(0 <= row.size <= limit, 'Pages tar member exceeds its limit')
+                  members[name] = row
+              ensure('index.html' in members and all('store/' + name + '.json' in members for name in BOUNDS),
+                     'Pages tar does not contain all required static files')
+              def read(name):
+                  row = members['store/' + name + '.json']
+                  with closing(tar.extractfile(row)) as data:
+                      value = data.read(BOUNDS[name] + 1)
+                  ensure(len(value) == row.size, 'Incomplete bounded Pages tar member')
+                  return value
+              marker = read('version')
+              metadata = parse(marker)
+              ensure(isinstance(metadata, dict) and hex_id(metadata.get('hash')), 'Invalid original Pages marker')
+              built = instant(metadata.get('built'))
+              total, hashes = hashlib.sha256(), {}
+              for name in NAMES:
+                  raw = read(name)
+                  total.update(raw)
+                  hashes[name] = sha(raw)
+              ensure(total.hexdigest() == metadata['hash'], 'Original four-file Pages checksum does not match')
+              if 'files' in metadata:
+                  ensure(metadata['files'] == {k:hashes[k] for k in NAMES[:-1]}, 'File digests in original Pages marker do not match')
+              if 'reportHash' in metadata:
+                  ensure(metadata['reportHash'] == hashes['report'], 'Report digest in original Pages marker does not match')
+              report = raw  # report is last and included in the existing four-file hash.
+              document = parse(report)
+              ensure(isinstance(document, dict) and isinstance(document.get('reports'), list) and document['reports'],
+                     'No original report directory to observe')
+              days = set()
+              for item in document['reports']:
+                  ensure(isinstance(item, dict), 'Invalid original legacy daily head')
+                  created, day = report_issue_clock(item.get('created'))
+                  ensure(item.get('day') == day and day not in days and created <= built
+                         and isinstance(item.get('sections'), list) and len(item['sections']) == 7,
+                         'Original report date, sections or daily head does not match')
+                  days.add(day)
+              return marker, report, metadata, hashes['report']
+
+
+          def inspect_zip(path, a):
+              with direct_file(path).open('rb') as zipped:
+                  size = os.fstat(zipped.fileno()).st_size
+                  ensure(size == a['size_in_bytes'] and size <= MAX_ZIP, 'Downloaded raw ZIP size differs from official metadata')
+                  ensure('sha256:' + hashlib.file_digest(zipped, 'sha256').hexdigest() == a['digest'],
+                         'Downloaded raw ZIP SHA-256 differs from official metadata')
+                  zipped.seek(0)
+                  with ZipFile(zipped) as z:
+                      rows = z.infolist()
+                      ensure(len(rows) == 1, 'ZIP did not contain exactly one Pages tar')
+                      row = rows[0]
+                      mode = stat.S_IFMT(row.external_attr >> 16)
+                      ensure(row.filename == 'artifact.tar' and row.orig_filename == 'artifact.tar' and not row.is_dir()
+                             and mode in (0, stat.S_IFREG) and not (row.flag_bits & 1) and 0 < row.file_size <= MAX_TAR,
+                             'Unexpected ZIP member, link, encryption or tar size')
+                      with z.open(row) as src, tempfile.SpooledTemporaryFile(max_size=8*1024*1024) as raw_tar:
+                          h, total = hashlib.sha256(), 0
+                          for chunk in iter(lambda: src.read(262144), b''):
+                              total += len(chunk)
+                              ensure(total <= MAX_TAR, 'Unwrapped Pages tar exceeds its limit')
+                              h.update(chunk)
+                              raw_tar.write(chunk)
+                          ensure(total == row.file_size, 'Incomplete unwrapped Pages tar')
+                          raw_tar.seek(0)
+                          with tarfile.open(fileobj=raw_tar, mode='r:') as tar:
+                              return (*inspect_tar(tar), h.hexdigest())
+
+
+          def timestamp(value):
+              ensure(isinstance(value, str) and re.fullmatch(
+                  r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)', value),
+                  'Invalid GitHub timestamp')
+              return datetime.fromisoformat(value)
+
+
+          def repo_entity(value):
+              return (isinstance(value, dict) and value.get('id') == REPO_ID and
+                      isinstance(value.get('full_name'), str) and value['full_name'].lower() == REPO.lower())
+
+
+          def trigger_display(value):
+              """Run names are display data. Identity is proven with workflow/repo/occurrence fields."""
+              event, titles = value.get('event'), set()
+              for key in ('name', 'display_title'):
+                  title = value.get(key)
+                  if title is None or title == WORKFLOW:
+                      continue  # Some webhook/API shapes use the static workflow title here.
+                  ensure(isinstance(title, str) and (
+                      event == 'schedule' and title == 'schedule' or
+                      event == 'workflow_dispatch' and (
+                          title == 'workflow_dispatch' or re.fullmatch(r'mac-[0-9a-f]{40}', title))),
+                      'Original trigger display does not match the allowed source event')
+                  titles.add(title)
+              ensure(len(titles) <= 1, 'Original trigger display fields disagree')
+              return next(iter(titles), None)
+
+
+          def consistent_trigger_display(first, second):
+              ensure(first is None or second is None or first == second,
+                     'Original trigger display differs between evidence surfaces')
+              return first or second
+
+
+          def bind_original_snapshot(meta, event, title):
+              snapshot = meta.get('snapshot')
+              ensure(isinstance(snapshot, str) and (snapshot == '' or hex_id(snapshot, 40)),
+                     'Original artifact lacks the pinned snapshot field')
+              if event == 'schedule':
+                  ensure(not snapshot and title in (None, 'schedule'),
+                         'Scheduled artifact carries a Mac snapshot')
+                  return 'schedule'
+              if title is not None and title.startswith('mac-'):
+                  ensure(snapshot == title[4:], 'Original Mac trigger does not match the selected artifact snapshot')
+                  return 'mac'
+              ensure(not snapshot and title in (None, 'workflow_dispatch'),
+                     'Original Mac snapshot has no matching execution title')
+              return 'workflow_dispatch'
+
+
+          def run_identity(value):
+              ensure(isinstance(value, dict) and value.get('workflow_id') == WORKFLOW_ID
+                     and value.get('path') == SOURCE
+                     and value.get('head_branch') == 'main' and value.get('status') == 'completed'
+                     and value.get('event') in EVENTS and repo_entity(value.get('repository'))
+                     and repo_entity(value.get('head_repository')), 'Not a completed original Pages occurrence')
+              r, n, a, h = (value.get(k) for k in ('id', 'run_number', 'run_attempt', 'head_sha'))
+              ensure(all(api_number(k) for k in (r, n, a)) and a <= MAX_ATTEMPTS and hex_id(h, 40),
+                     'Unusable original Pages occurrence identity')
+              trigger_display(value)
+              return (r, n, a, h, value['event'])
+
+
+          def event_identity(event):
+              ensure(isinstance(event, dict) and event.get('action') == 'completed'
+                     and repo_entity(event.get('repository')) and event['repository'].get('default_branch') == 'main',
+                     'Not the expected completion from this repository')
+              workflow = event.get('workflow')
+              ensure(isinstance(workflow, dict) and workflow.get('id') == WORKFLOW_ID
+                     and workflow.get('path') == SOURCE and workflow.get('name') == WORKFLOW,
+                     'Unexpected source workflow in completion event')
+              return run_identity(event.get('workflow_run'))
+
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *_args, **_kwargs):
+                  return None
+
+
+          def signed_storage(url):
+              if not isinstance(url, str) or len(url) > 8192 or not url.isascii() or re.search(r'[\x00-\x20\\]', url):
+                  return False
+              try:
+                  u = urlsplit(url)
+                  return (u.scheme == 'https' and u.hostname and not u.username and not u.password
+                          and u.port in (None, 443) and not u.fragment and bool(u.query) and
+                          any(u.hostname.endswith(suffix) for suffix in
+                              ('.blob.core.windows.net', '.actions.githubusercontent.com')))
+              except ValueError:
+                  return False
+
+
+          class ReadOnly:
+              """No writes, arbitrary request routes, redirected bearer, or unbounded reads."""
+              def __init__(self, token, seconds=75):
+                  ensure(isinstance(token, str) and 10 < len(token) < 512 and token.isascii()
+                         and all(0x21 <= ord(c) < 0x7f for c in token), 'Observer credential unavailable')
+                  self.token, self.deadline = token, time.monotonic() + seconds
+                  self.opener = build_opener(ProxyHandler({}), NoRedirect())
+
+              def get(self, url, limit, *, api=False, signed=False, exactly=None):
+                  ensure(not api or url.startswith(API + '/actions/'), 'Unexpected authenticated origin')
+                  remain = self.deadline - time.monotonic()
+                  ensure(remain > 0, 'Observation deadline reached')
+                  headers = {'Accept-Encoding': 'identity', 'User-Agent':'tidal-macro-pages-witness',
+                             'Cache-Control': 'no-cache, max-age=0'}
+                  if api:
+                      headers.update({'Accept':'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28',
+                                      'Authorization':'Bearer ' + self.token})
+                  try:
+                      response = self.opener.open(Request(url, headers=headers, method='GET'), timeout=min(6, remain))
+                  except HTTPError as error:
+                      with closing(error):
+                          if api and signed and error.code == 302:
+                              location = error.headers.get_all('Location') or []
+                              ensure(len(location) == 1 and signed_storage(location[0]), 'Unrecognized signed storage route')
+                              # A fresh Request: the bearer is only ever sent to api.github.com.
+                              return self.get(location[0], limit, exactly=exactly)
+                      raise ValueError('Evidence endpoint unavailable') from None
+                  except (URLError, OSError):
+                      raise ValueError('Evidence endpoint unavailable') from None
+                  with response:
+                      ensure(response.status == 200 and response.geturl() == url, 'Evidence origin redirected')
+                      ensure(response.headers.get('Content-Encoding', 'identity') == 'identity',
+                             'Cannot check encoded evidence bytes')
+                      lengths = response.headers.get_all('Content-Length') or []
+                      ensure(len(lengths) <= 1 and (not lengths or lengths[0].isascii() and lengths[0].isdecimal()
+                             and len(lengths[0]) <= 10 and int(lengths[0]) <= limit), 'Evidence exceeds its bound')
+                      raw = bytearray()
+                      while True:
+                          ensure(time.monotonic() < self.deadline, 'Observation deadline reached')
+                          chunk = response.read1(65536)
+                          if not chunk:
+                              break
+                          raw.extend(chunk)
+                          ensure(len(raw) <= limit, 'Evidence exceeds its bound')
+                      ensure((not lengths or len(raw) == int(lengths[0])) and
+                             (exactly is None or len(raw) == exactly), 'Incomplete exact evidence')
+                      return bytes(raw), 'rel="next"' in (response.headers.get('Link') or '')
+
+              def api(self, suffix):
+                  raw, more = self.get(API + '/actions/' + suffix, 1_500_000, api=True)
+                  ensure(not more, 'Evidence results are not a complete page')
+                  return parse(raw)
+
+              def workflow(self, head_sha):
+                  return self.get(f'{RAW}{head_sha}/{SOURCE}', 64_000)[0]
+
+              def logs(self, job):
+                  return self.get(f'{API}/actions/jobs/{job}/logs', MAX_LOG, api=True, signed=True)[0]
+
+              def zipped(self, artifact, size):
+                  return self.get(f'{API}/actions/artifacts/{artifact}/zip', size,
+                                  api=True, signed=True, exactly=size)[0]
+
+              def page(self, part, maximum):
+                  ensure(part in ('version','report'), 'Invalid public evidence route')
+                  return self.get(f'{SITE}store/{part}.json?pages_witness={time.time_ns()}', maximum)[0]
+
+
+          def occurrence(transport, ident, attempt):
+              run, run_number, _, head_sha, event = ident
+              route = f'runs/{run}/attempts/{attempt}'
+              meta = transport.api(route)
+              ensure(run_identity(meta) == (run, run_number, attempt, head_sha, event),
+                     'Source run attempt does not match the completion')
+              window = tuple(timestamp(meta.get(k)) for k in ('run_started_at', 'updated_at'))
+              ensure(window[0] <= window[1], 'Invalid source run attempt interval')
+              page = transport.api(route + '/jobs?per_page=100')
+              rows = page.get('jobs') if isinstance(page, dict) else None
+              ensure(isinstance(rows, list) and len(rows) == page.get('total_count')
+                     and 0 < len(rows) <= 100 and all(isinstance(j, dict) for j in rows),
+                     'Could not read complete source attempt jobs')
+              return rows, window, trigger_display(meta)
+
+
+          def job_step(rows, window, ident, attempt, name, label, title=None):
+              candidates = [j for j in rows if j.get('name') == name]
+              ensure(len(candidates) <= 1, 'Ambiguous original action job')
+              if not candidates or candidates[0].get('status') != 'completed':
+                  return None
+              job = candidates[0]
+              ensure(api_number(job.get('id')) and job.get('run_id') == ident[0] and
+                     job.get('head_sha') == ident[3] and job.get('head_branch', 'main') == 'main',
+                     'Original job does not belong to this source run')
+              consistent_trigger_display(title, trigger_display({'name':job.get('workflow_name'),'event':ident[4]}))
+              if job.get('conclusion') == 'skipped':
+                  return None
+              start, end = (timestamp(job.get(k)) for k in ('started_at','completed_at'))
+              if job.get('run_attempt', attempt) != attempt or start < window[0]:
+                  return None  # Reused job from a previous attempt is not evidence for this attempt.
+              ensure(window[0] <= start <= end <= window[1], 'Original job outside its attempt interval')
+              steps = job.get('steps')
+              ensure(isinstance(steps, list) and all(isinstance(s, dict) for s in steps), 'Unreadable original job steps')
+              selected = [s for s in steps if s.get('name') == label]
+              ensure(len(selected) <= 1, 'Ambiguous original action step')
+              if not selected or selected[0].get('status') != 'completed' or selected[0].get('conclusion') != 'success':
+                  return None
+              step = selected[0]
+              ensure(api_number(step.get('number')) and sum(s.get('number') == step['number'] for s in steps) == 1,
+                     'Ambiguous original action step number')
+              begin, finish = (timestamp(step.get(k)) for k in ('started_at','completed_at'))
+              ensure(start <= begin <= finish <= end, 'Original action step outside job interval')
+              return job['id'], step['number'], start, begin, finish
+
+
+          def exact_log(raw, step, refs):
+              """Read a bounded exact job and keep only lines within the designated action step."""
+              resolved = {f"Download action repository '{ref}' (SHA:{head})": 0 for ref, head in refs}
+              start, begin, end = step[2:]
+              expected_begin = '##[group]Run ' + refs[0][0]
+              nested = {'##[group]Run echo ::group::Archive artifact', '##[group]Run ' + ZIP_REF[0]} if refs[0] == UPLOAD_REF else set()
+              lines, starts = [], 0
+              for raw_line in raw.decode('utf-8').splitlines():
+                  if ' ' not in raw_line:
+                      continue
+                  when, line = raw_line.split(' ', 1)
+                  if not re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z', when):
+                      continue
+                  at = timestamp(when)
+                  if not starts and line in resolved and start <= at < begin + timedelta(seconds=1):
+                      resolved[line] += 1
+                  # The numeric step matches the exact job. Whole-second API bounds
+                  # get at most rounding allowance, plus the resolved action's log group.
+                  if begin <= at < end + timedelta(seconds=1):
+                      if line == expected_begin:
+                          starts += 1
+                          continue
+                      if starts and line.startswith(('##[group]Run ', '##[group]Post ')) and line not in nested:
+                          break
+                      if starts:
+                          lines.append((when,line))
+              ensure(starts == 1, 'Missing exact action log boundary')
+              ensure(all(count == 1 for count in resolved.values()), 'Unrecognized resolved original action')
+              return lines
+
+
+          def deploy_log(raw, step, source_sha):
+              lines = exact_log(raw, step, (DEPLOY_REF,))
+              opens = [i for i, (_, line) in enumerate(lines) if line == 'Creating Pages deployment with payload:']
+              success = [i for i, (_, line) in enumerate(lines) if line == 'Reported success!']
+              ensure(len(opens) == len(success) == 1 and opens[0] + 1 < success[0],
+                     'No unambiguous original deployment success/identity')
+              opened, done = opens[0], success[0]
+              end = next((i for i in range(opened + 1, min(done, opened + 10)) if lines[i][1] == '}'), None)
+              ensure(end is not None and lines[opened+1][1] == '{', 'Original deployment identity is malformed')
+              restricted = {}
+              for _, line in lines[opened + 2:end]:
+                  # Never parse, retain or print the credential line.
+                  m = re.fullmatch(r'\s*"(artifact_id|pages_build_version)"\s*:\s*("[a-f0-9]{40}"|[0-9]{1,18}),?\s*', line)
+                  if m:
+                      name, value = m.groups()
+                      ensure(name not in restricted, 'Duplicated original deployment property')
+                      restricted[name] = json.loads(value)
+                  else:
+                      ensure(re.fullmatch(r'\s*"oidc_token"\s*:\s*"[^"\r\n]{0,8192}",?\s*', line) is not None,
+                             'Unexpected original deployment payload field')
+              ensure(api_number(restricted.get('artifact_id')) and restricted.get('pages_build_version') == source_sha,
+                     'Original deployment artifact or source is inconsistent')
+              confirmed = re.compile('Created deployment for ' + source_sha + r', ID: [0-9a-f]+')
+              ensure(sum(confirmed.fullmatch(t) is not None for _, t in lines[end+1:done]) == 1,
+                     'Original deploy did not create the bound source occurrence')
+              return restricted['artifact_id'], lines[done][0]
+
+
+          def build_log(raw, step):
+              lines = exact_log(raw, step, (UPLOAD_REF, ZIP_REF))
+              ids, sums, sizes = [], [], []
+              for _, line in lines:
+                  match = re.fullmatch(r'(?:Artifact github-pages\.zip successfully finalized\. Artifact ID ([1-9]\d{0,17})|'
+                                       r'Artifact github-pages has been successfully uploaded! Final size is ([1-9]\d{0,8}) bytes\. Artifact ID is ([1-9]\d{0,17}))', line)
+                  if match:
+                      ids.append(int(match[1] or match[3]))
+                      if match[2]:
+                          sizes.append(int(match[2]))
+                  match = re.fullmatch(r'SHA256 digest of uploaded artifact zip is ([0-9a-f]{64})', line)
+                  if match:
+                      sums.append(match[1])
+              ensure(len(ids) == 2 and len(set(ids)) == 1 and len(sums) == len(sizes) == 1,
+                     'Original upload is missing or ambiguous')
+              return ids[0], sums[0], sizes[0]
+
+
+          def artifact_meta(artifact, ident, aid, digest, size, build, server, current):
+              ensure(isinstance(artifact, dict) and artifact.get('id') == aid and artifact.get('name') == 'github-pages'
+                     and artifact.get('expired') is False and artifact.get('digest') == 'sha256:' + digest
+                     and artifact.get('size_in_bytes') == size and 0 < size <= MAX_ZIP, 'Wrong or expired original Pages artifact')
+              where = artifact.get('workflow_run')
+              ensure(isinstance(where, dict) and where.get('id') == ident[0] and where.get('repository_id') == REPO_ID
+                     and where.get('head_repository_id') == REPO_ID and where.get('head_branch') == 'main'
+                     and where.get('head_sha') == ident[3], 'Original Pages artifact comes from a different run')
+              made, expiry = map(timestamp, (artifact.get('created_at'), artifact.get('expires_at')))
+              ensure(build[3] <= made < build[4] + timedelta(seconds=2) and made <= timestamp(server)
+                     and made <= timestamp(current) < expiry, 'Original artifact was not available at this occurrence')
+              return made, expiry
+
+
+          def lookup_name(run, build_attempt, head_sha, aggregate, report_hash, version_hash):
+              """Projection for a future public metadata *content-witness* lookup."""
+              ensure(all(api_number(n) for n in (run, build_attempt)) and build_attempt <= MAX_ATTEMPTS
+                     and hex_id(head_sha, 40) and hex_id(aggregate) and hex_id(report_hash) and hex_id(version_hash),
+                     'Missing exact original build/byte identity for lookup')
+              fields = ('tidal-pages-edge-locator-v2', str(REPO_ID), str(WORKFLOW_ID), SITE,
+                        str(run), str(build_attempt), head_sha, aggregate, report_hash, version_hash)
+              return 'tidal-pages-edge-v2-' + sha(('\n'.join(fields)+'\n').encode('ascii'))
+
+
+          def inspect_original(raw_zip, artifact):
+              # Bytes are data only. The only temporary write is a local owned container;
+              # no ZIP or TAR member is ever extracted to a filesystem path.
+              with tempfile.TemporaryDirectory(prefix='tidal-original-') as directory:
+                  path = Path(directory) / 'original.zip'
+                  path.write_bytes(raw_zip)
+                  return inspect_zip(path, artifact)
+
+
+          def observe(event, transport, clock=now_utc):
+              ident = event_identity(event)
+              run, run_number, attempt, source_sha, source_event = ident
+              ensure(sha(transport.workflow(source_sha)) == SOURCE_HASH, 'Original workflow no longer matches the pinned public bytes')
+              rows, window, actual_title = occurrence(transport, ident, attempt)
+              observed_title = consistent_trigger_display(trigger_display(event['workflow_run']), actual_title)
+              deploy = job_step(rows, window, ident, attempt, 'deploy', PUBLISH, observed_title)
+              ensure(deploy is not None, 'No successful original deploy in the triggering attempt')
+              aid, server_success = deploy_log(transport.logs(deploy[0]), deploy, source_sha)
+              found = None
+              already = set()
+              # Re-runs of deploy may reuse an older build. Identify the build by its
+              # exact original upload, not merely the candidate run or identical SHA.
+              for build_attempt in range(attempt, 0, -1):
+                  earlier, times, earlier_title = ((rows,window,actual_title) if build_attempt == attempt
+                                                   else occurrence(transport, ident, build_attempt))
+                  consistent_trigger_display(observed_title, earlier_title)
+                  build = job_step(earlier, times, ident, build_attempt, 'build', UPLOAD, observed_title)
+                  if build is None:
+                      continue
+                  ensure(build[0] not in already, 'Original build is attributed to duplicate attempts')
+                  already.add(build[0])
+                  chosen, digest, size = build_log(transport.logs(build[0]), build)
+                  if chosen == aid:
+                      ensure(found is None, 'Original artifact was attributed to multiple builds')
+                      found = (build_attempt, build, digest, size)
+              ensure(found is not None, 'Cannot locate the actual original artifact upload')
+              build_attempt, build, digest, size = found
+              original = transport.api(f'artifacts/{aid}')
+              made, expiry = artifact_meta(original, ident, aid, digest, size, build, server_success, clock())
+              marker, report, meta, rh, th = inspect_original(transport.zipped(aid,size), original)
+              trigger_mode = bind_original_snapshot(meta, source_event, observed_title)
+              ensure(instant(meta['built']) <= made + timedelta(seconds=120), 'Original version clock disagrees with uploaded artifact')
+              detail = {
+                  'schema':'tidal-pages-deployment-bit-evidence-v1', 'state':'deployment-artifact-verified',
+                  'source':{'repoId':REPO_ID,'workflowId':WORKFLOW_ID,'run':run,'number':run_number,
+                            'triggerAttempt':attempt,'event':source_event,'triggerMode':trigger_mode,'headSha':source_sha},
+                  'build':{'attempt':build_attempt,'job':build[0],'uploadStep':build[1]},
+                  'deployment':{'attempt':attempt,'job':deploy[0],'step':deploy[1],'reportedSuccess':server_success},
+                  'artifact':{'id':aid,'zipSha256':digest,'tarSha256':th},
+                  'payload':{'aggregateSha256':meta['hash'],'versionSha256':sha(marker),
+                             'reportSha256':rh,'built':meta['built']}
+              }
+              begun = clock()
+              try:
+                  ensure(timestamp(server_success) <= timestamp(begun) < expiry, 'Observation precedes deploy or reached expiry')
+                  before = transport.page('version',len(marker))
+                  ensure(before == marker, 'First public marker differs from this artifact')
+                  body = transport.page('report',len(report))
+                  ensure(body == report, 'Public report differs from original artifact bytes')
+                  after = transport.page('version',len(marker))
+                  ensure(after == marker, 'Second public marker differs from this artifact')
+                  ended = clock()
+                  ensure(timestamp(begun) <= timestamp(ended) < expiry, 'Evidence expired during origin sample')
+              except (ValueError, OSError):
+                  return detail
+              detail.update(schema='tidal-pages-edge-witness-v1',state='edge-matched',
+                            name=lookup_name(run,build_attempt,source_sha,meta['hash'],rh,detail['payload']['versionSha256']),
+                            observed={'start':begun,'end':ended,'scope':'fixed-origin-version-report-version'})
+              return detail
+
+
+          def runner():
+              ensure(os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('GITHUB_EVENT_NAME') == 'workflow_run'
+                     and os.environ.get('GITHUB_REPOSITORY', '').lower() == REPO.lower()
+                     and os.environ.get('GITHUB_REF') == 'refs/heads/main', 'Unexpected observer runner')
+              summary = Path(os.environ['GITHUB_STEP_SUMMARY'])
+              try:
+                  raw = bytes_file(Path(os.environ['GITHUB_EVENT_PATH']), 1_500_000)
+                  record = observe(parse(raw), ReadOnly(os.environ.get('RECEIPT_READ_TOKEN')))
+                  # Display diagnostic identity only; no original files, URLs, logs or credentials.
+                  if record['state'] != 'edge-matched':
+                      with summary.open('a', encoding='utf-8') as f:
+                          print('Exact original deploy/artifact verified, but the sampled public report was not matched. No positive edge receipt.', file=f)
+                          print(f"Source run {record['source']['run']}, deploy attempt {record['deployment']['attempt']}, artifact {record['artifact']['id']}.", file=f)
+                      return
+                  path = Path(os.environ['RUNNER_TEMP']) / 'tidal-pages-receipt'
+                  path.mkdir()
+                  payload = encode(record)
+                  ensure(len(payload) <= 2048, 'Unexpected release receipt size')
+                  with (path/'receipt.json').open('xb') as f:
+                      f.write(payload)
+                  with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f:
+                      print('receipt_name=' + record['name'], file=f)
+                  with summary.open('a',encoding='utf-8') as f:
+                      print('Original successful deployment and exact report bytes sampled at the public origin. A receipt is offered to the separate upload step; no latest/coverage claim.', file=f)
+              except Exception:  # An unexpected transport error must not print an authorization URL.
+                  # Fail closed without environment values, transport details, URLs or logs.
+                  with summary.open('a',encoding='utf-8') as f:
+                      print('No receipt: original occurrence, artifact bytes or evidence access could not be proved. This does not assert that deployment failed.', file=f)
+
+
+          if __name__ == '__main__':
+              runner()
+          PY
+      - name: Keep the edge-matched summary only
+        if: steps.observe.outputs.receipt_name != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.observe.outputs.receipt_name }}
+          path: ${{ runner.temp }}/tidal-pages-receipt/receipt.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 7

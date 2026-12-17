@@ -6,7 +6,25 @@ import json
 import random
 import time
 import uuid
-from .market import NY, calc, clock, instant, iso, number, session, observation_fault
+from .market import (
+    NY,
+    calc,
+    clock,
+    instant,
+    iso,
+    number,
+    session,
+    observation_fault,
+    trade_observation_fault,
+)
+from .trade_time import (
+    event_window,
+    more_precise,
+    ordering,
+    original_window,
+    parse_execution,
+    same_reported_time,
+)
 from .providers import Upstream, stream_error, failure
 from websockets.exceptions import WebSocketException, InvalidStatus
 
@@ -24,6 +42,14 @@ from .trade_integrity import (
 # At most one pending local projection per symbol, irrespective of the number
 # of trades or open browsers. No supplier REST call or periodic polling.
 SESSION_PUSH_SECONDS = 1.0
+
+
+def quote_window(q):
+    return event_window(q.get("eventTime"), q.get("sourceEventAt"))
+
+
+def quote_fault(q, now):
+    return trade_observation_fault(q.get("eventTime"), q.get("sourceEventAt"), now)
 
 
 class Peer:
@@ -135,12 +161,12 @@ class Hub:
         now = clock()
         q = self.quotes.get(s)
         observed = instant(q.get("eventTime")) if q else None
-        if observation_fault(observed, now) or self.integrity.invalid(quote_ref(q)):
+        if not q or quote_fault(q, now) or self.integrity.invalid(quote_ref(q)):
             q = self.db.quote(s)
             observed = instant(q.get("eventTime")) if q else None
         if (
             not q
-            or observation_fault(observed, now)
+            or quote_fault(q, now)
             or self.integrity.invalid(quote_ref(q))
             or (revision and quote_ref(q) is None)
         ):
@@ -193,14 +219,12 @@ class Hub:
             if s in p.symbols:
                 p.emit({"type": "snapshot", "items": [item]})
 
-    def save(self, q, *, push_session=False):
+    def save(self, q, *, stream=False, push_session=False):
         s = q["symbol"]
         old = self.get(s)
         trade_ref = quote_ref(q)
         revision, blocked = self.integrity.state(s)
-        if observation_fault(
-            instant(q.get("eventTime")), clock()
-        ) or self.integrity.invalid(trade_ref):
+        if quote_fault(q, clock()) or self.integrity.invalid(trade_ref):
             return old
         if revision and not trade_ref:
             return old
@@ -208,12 +232,53 @@ class Hub:
             recorded = self.session_quotes.record(q, clock())
             if recorded and push_session:
                 self.schedule_session_push(s)
+        q.pop("sameExecutionCorrection", None)
         if self.history and trade_ref:
             self.history.remember_original(
                 trade_ref, instant(q["eventTime"]), q["price"]
             )
-        if old and old["eventTime"] > q["eventTime"]:
-            return old
+        if old:
+            now_order, prior_order = quote_window(q), quote_window(old)
+            relation = ordering(now_order, prior_order)
+            if relation < 0:
+                return old
+            if relation == 0:
+                same_price = q["price"] == old["price"]
+                old_ref = quote_ref(old)
+                same_execution = trade_ref and trade_ref == old_ref
+                coarse_refresh = (
+                    not trade_ref and not old_ref and q["eventTime"] == old["eventTime"]
+                )
+                improved = same_execution and more_precise(now_order, prior_order)
+                corrected = (
+                    same_execution
+                    and q.get("tradeUpdate") == "corrected"
+                    and old.get("tradeUpdate") != "corrected"
+                    and same_reported_time(
+                        original_window(q.get("eventTime"), q.get("sourceEventAt")),
+                        original_window(old.get("eventTime"), old.get("sourceEventAt")),
+                    )
+                )
+                # Explicit correction of the same verified identity is not a
+                # timestamp tie-break between two different executions.
+                if not (same_execution or coarse_refresh) or (
+                    not same_price and not corrected
+                ):
+                    return old
+                if stream and not (improved or corrected):
+                    return old
+                if corrected or old.get("sameExecutionCorrection"):
+                    q["sameExecutionCorrection"] = True
+                if old.get("tradeUpdate") == "corrected":
+                    q["tradeUpdate"] = "corrected"
+                if not improved:
+                    # Same execution REST refresh can add daily metadata,
+                    # without discarding a previously witnessed finer clock.
+                    q["eventTime"] = old["eventTime"]
+                    if "sourceEventAt" in old:
+                        q["sourceEventAt"] = old["sourceEventAt"]
+                    else:
+                        q.pop("sourceEventAt", None)
         if old and old.get("tradingDate") == q.get("tradingDate"):
             for k in ("previousClose", "baselineDate", "open", "high", "low", "volume"):
                 if q.get(k) is None:
@@ -232,7 +297,11 @@ class Hub:
         if len(self.quotes) > 512:
             self.quotes.popitem(last=False)
         self.last_sync = q["receivedAt"]
-        if time.monotonic() - self.last_flush >= 5 or len(self.dirty) > 256:
+        if (
+            q.get("sameExecutionCorrection")
+            or time.monotonic() - self.last_flush >= 5
+            or len(self.dirty) > 256
+        ):
             self.flush()
         return q
 
@@ -245,7 +314,9 @@ class Hub:
         self.last_flush = time.monotonic()
 
     def reject_trade(self, s, rejection, *, notice=False):
-        if observation_fault(rejection.event_at, clock()):
+        if not rejection.event_at or trade_observation_fault(
+            iso(rejection.event_at), rejection.source_event_at, clock()
+        ):
             return False
         old = self.get(s)
         old_ref = quote_ref(old)
@@ -352,7 +423,9 @@ class Hub:
     def trade_notice(self, x):
         s = x.get("S")
         kind = x.get("T")
-        when = instant(x.get("t"))
+        raw_time = x.get("t")
+        event = parse_execution(raw_time)
+        when = event.display if event else None
         if not isinstance(s, str) or s not in self.confirmed or s not in self.desired():
             return
         if kind == "x" and x.get("a") in ("C", "E"):
@@ -367,7 +440,7 @@ class Hub:
         if k:
             self.reject_trade(
                 s,
-                Rejected(k, when, why),
+                Rejected(k, when, why, source_event_at=raw_time),
                 notice=True,
             )
 
@@ -424,7 +497,11 @@ class Hub:
                             newer = (
                                 retained
                                 and rr.event_at
-                                and instant(retained["eventTime"]) > rr.event_at
+                                and ordering(
+                                    quote_window(retained),
+                                    event_window(iso(rr.event_at), rr.source_event_at),
+                                )
+                                > 0
                             )
                             safe = (
                                 self.independent_valid_quote(s, rr.ref)
@@ -437,11 +514,7 @@ class Hub:
                             )
                             continue
                         q = rows.get(s)
-                        reason = (
-                            observation_fault(instant(q.get("eventTime")), clock())
-                            if q
-                            else "no_data"
-                        )
+                        reason = quote_fault(q, clock()) if q else "no_data"
                         if q and not reason:
                             k = quote_ref(q)
                             if self.integrity.invalid(k):
@@ -453,7 +526,7 @@ class Hub:
                                 q = None
                         if q and not reason:
                             saved = self.save(q)
-                            if saved and saved["eventTime"] == q["eventTime"]:
+                            if saved is q:
                                 delivered.add(s)
                         self.checked[s] = (expires, reason)
                 except Upstream as exc:
@@ -522,54 +595,56 @@ class Hub:
 
     def trade(self, x):
         s = x.get("S")
-        t = instant(x.get("t"))
+        raw_time = x.get("t")
+        source = parse_execution(raw_time)
         price = number(x.get("p"), positive=True)
         if update_fault(x) or ("i" in x and not valid_trade_id(x["i"])):
             return
         now = clock()
         if (
-            observation_fault(t, now)
+            source is None
             or price is None
             or s not in self.confirmed
             or s not in self.desired()
         ):
             return
+        t = source.display
+        ts = iso(t)
+        if trade_observation_fault(ts, raw_time, now):
+            return
         old = self.get(s)
         date = str(t.astimezone(NY).date())
-        ts = iso(t)
-        if old and old["eventTime"] == ts:
-            return
-        publish = not old or old["eventTime"] < ts
         current = old if old and old["tradingDate"] == date else {}
-        q = self.save(
-            dict(
-                current,
-                symbol=s,
-                price=price,
-                previousClose=current.get("previousClose"),
-                baselineDate=current.get("baselineDate"),
-                currency="USD",
-                venueCode=x.get("x") if x.get("x") == "V" else None,
-                feed="iex",
-                source="alpaca",
-                tradeId=x.get("i"),
-                tradeExchange=x.get("x"),
-                tradeUpdate=x.get("u"),
-                eventTime=ts,
-                receivedAt=iso(now),
-                session=session(t, self.p.cal),
-                isStale=(now - t).total_seconds() > 120,
-                isMock=False,
-                tradingDate=date,
-                delaySeconds=None,
-            ),
-            push_session=True,
+        candidate = dict(
+            current,
+            symbol=s,
+            price=price,
+            previousClose=current.get("previousClose"),
+            baselineDate=current.get("baselineDate"),
+            currency="USD",
+            venueCode=x.get("x") if x.get("x") == "V" else None,
+            feed="iex",
+            source="alpaca",
+            tradeId=x.get("i"),
+            tradeExchange=x.get("x"),
+            tradeUpdate=x.get("u"),
+            eventTime=ts,
+            sourceEventAt=raw_time,
+            receivedAt=iso(now),
+            session=session(t, self.p.cal),
+            isStale=(now - t).total_seconds() > 120,
+            isMock=False,
+            tradingDate=date,
+            delaySeconds=None,
         )
-        if not publish or not q or q["eventTime"] != ts:
+        # save remembers independent original and per-phase observations even
+        # when a newer global price means this trade must not replace it.
+        saved = self.save(candidate, stream=True, push_session=True)
+        if saved is not candidate:
             return
         for p in self.peers:
             if s in p.symbols:
-                p.emit(dict(public_quote(q), type="trade"))
+                p.emit(dict(public_quote(saved), type="trade"))
 
     async def run(self):
         retry = 1

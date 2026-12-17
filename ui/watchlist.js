@@ -1,4 +1,5 @@
 import {mergeSessionEvidence} from './watchSessionModel.js'
+import {eventRelation,eventWindow} from './watchEventOrder.js'
 import {mergeCloseIntegrity} from './watchCloseIntegrity.js'
 export const symbolOK = s => typeof s==='string' && /^[A-Z][A-Z0-9]{0,8}(?:[.-][A-Z0-9]{1,3})?$/.test(s)
 export const validList = x => Number.isSafeInteger(x?.version) && x.version>=0 &&
@@ -46,7 +47,13 @@ function mergeTrade(previous, next) {
   }
   if(!priced)return next.error?{...prior,symbol:next.symbol,unavailable:true,isStale:true}:prior
   const same=prior && rev===priorRev && prior.source===next.source && prior.feed===next.feed
-  if(same&&Date.parse(prior.eventTime)>Date.parse(next.eventTime))return prior
+  const nextWindow=eventWindow(next), priorWindow=same?eventWindow(prior):null
+  const relation=same?eventRelation(nextWindow,priorWindow):null
+  const corrected=relation===0&&nextWindow?.marker?.sameExecutionCorrected===true&&
+    nextWindow.start===priorWindow.start&&nextWindow.end===priorWindow.end&&
+    priorWindow.marker?.sameExecutionCorrected!==true
+  if(same && (relation===-1 || relation===0&&num(prior.price)&&prior.price!==next.price&&!corrected ||
+      relation===null && Date.parse(prior.eventTime)>Date.parse(next.eventTime)))return prior
   // A first premarket trade may lack today's OHLCV and validated baseline.
   // Never copy those fields from the previous New York trading date.
   const day=q=>q.tradingDate || nyDate.format(Date.parse(q.eventTime))
@@ -54,6 +61,15 @@ function mergeTrade(previous, next) {
   const stable=same?{name:previous.name,exchange:previous.exchange,currency:previous.currency}:{}
   const q={...(sameDay?previous:{...meta,...stable}),...next,error:next.error??null,isCached:!!next.isCached,
     unavailable:!!next.error,isStale:!!(next.isStale||next.error)}
+  // A same-price overlapping packet can update ordinary metadata, but must
+  // not erase a finer known clock or lend an old marker to a new execution.
+  const keepClock=relation===0&&priorWindow?.marker&&(!nextWindow?.marker||
+    nextWindow.start<priorWindow.start||nextWindow.end>priorWindow.end||
+    (priorWindow.marker.sameExecutionCorrected===true&&nextWindow.marker.sameExecutionCorrected!==true))
+  const marker=keepClock?priorWindow.marker:nextWindow?.marker
+  if(keepClock)q.eventTime=prior.eventTime
+  if(marker)q.eventOrder=marker
+  else delete q.eventOrder
   q.change=num(q.previousClose)&&q.previousClose>0 ? q.price-q.previousClose : null
   q.changePercent=q.change==null ? null : q.change/q.previousClose*100
   return q

@@ -222,6 +222,7 @@ class Providers:
                     at,
                     why,
                     number(trade.get("p"), positive=True),
+                    trade.get("t"),
                 )
                 continue
             q = quote(s, trade, obj("prevDailyBar"), obj("dailyBar"), cal, now)

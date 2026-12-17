@@ -2,7 +2,14 @@
 
 import datetime as dt
 import math
-from .market import NY, instant, iso, number, observation_fault
+from .market import NY, instant, iso, number, observation_fault, trade_observation_fault
+from .trade_time import (
+    event_window,
+    more_precise,
+    ordering,
+    original_window,
+    same_reported_time,
+)
 from .history_service import plan
 from .trade_integrity import TradeIntegrity, TradeRef, quote_ref
 
@@ -65,34 +72,74 @@ class SessionQuotes:
                     "ALTER TABLE iex_session_quotes ADD COLUMN trade_id INTEGER"
                 )
             self.s.db.execute("INSERT OR IGNORE INTO schema_migrations VALUES(3)")
+            if "source_event_at" not in cols:
+                self.s.db.execute(
+                    "ALTER TABLE iex_session_quotes ADD COLUMN source_event_at TEXT"
+                )
+            if "source_update" not in cols:
+                self.s.db.execute(
+                    "ALTER TABLE iex_session_quotes ADD COLUMN source_update TEXT"
+                )
+            self.s.db.execute("INSERT OR IGNORE INTO schema_migrations VALUES(4)")
 
-    def read(self, s, day, phase):
-        key = (s, str(day), phase, *SOURCE)
+    def _stored(self, key):
         row = self.s.db.execute(
             """
-            SELECT event_at,price,trade_exchange,trade_id FROM iex_session_quotes
+            SELECT event_at,price,trade_exchange,trade_id,source_event_at,source_update
+            FROM iex_session_quotes
             WHERE symbol=? AND trading_day=? AND phase=? AND source=? AND feed=? AND currency=?
         """,
             key,
         ).fetchone()
-        saved = (
-            (row["event_at"], row["price"], row["trade_exchange"], row["trade_id"])
-            if row
-            else None
+        return tuple(row) if row else None
+
+    @staticmethod
+    def _follows(candidate, old):
+        a, b = event_window(candidate[0], candidate[4]), event_window(old[0], old[4])
+        order = ordering(a, b)
+        corrected = (
+            candidate[2:4] == old[2:4]
+            and candidate[5] == "same_execution_corrected"
+            and not old[5]
+            and same_reported_time(
+                original_window(candidate[0], candidate[4]),
+                original_window(old[0], old[4]),
+            )
         )
+        return order > 0 or (
+            order == 0
+            and (
+                corrected
+                or (
+                    candidate[1:4] == old[1:4]
+                    and more_precise(a, b)
+                    and not (old[5] and candidate[5] != old[5])
+                )
+            )
+        )
+
+    def _retain(self, s, day, candidate, old):
+        if not candidate:
+            return False
+        # Keep a newer invalidated pending identity as a withdrawal marker,
+        # even if an older observed row exists. _latest_valid withholds it.
+        # A separately validated candidate may recover from an older marker.
+        return (
+            not old
+            or self._follows(candidate, old)
+            or (not self._fault(s, day, candidate) and bool(self._fault(s, day, old)))
+        )
+
+    def read(self, s, day, phase):
+        key = (s, str(day), phase, *SOURCE)
+        saved = self._stored(key)
         current = self.pending.get(key)
-        if not saved:
-            return current
-        if not current:
-            return saved
-        if current[0] > saved[0] or self._fault(s, day, saved):
-            return current
-        return saved
+        return current if self._retain(s, day, current, saved) else saved
 
     def _fault(self, s, day, entry):
         if not entry:
             return None
-        ex, n = entry[2:]
+        ex, n = entry[2:4]
         if ex != "V" or n is None:
             return "unverified_trade_identity"
         if self.integrity.invalid(
@@ -106,7 +153,10 @@ class SessionQuotes:
         key = quote_ref(q)
         if not key or self.integrity.invalid(key):
             return
-        if observation_fault(observed, now) or q.get("isMock") is not False:
+        if (
+            trade_observation_fault(q.get("eventTime"), q.get("sourceEventAt"), now)
+            or q.get("isMock") is not False
+        ):
             return
         if (
             tuple(q.get(k) for k in ("source", "feed", "currency")) != SOURCE
@@ -125,8 +175,36 @@ class SessionQuotes:
         k = (q["symbol"], str(day), phase, *SOURCE)
         stamp = iso(observed)
         old = self.read(q["symbol"], day, phase)
-        if not old or old[0] < stamp or self._fault(q["symbol"], day, old):
-            self.pending[k] = (stamp, price, key.exchange, key.values()[-1])
+        identity = (key.exchange, key.values()[-1])
+        source_time = q.get("sourceEventAt")
+        same = (
+            old
+            and old[2:4] == identity
+            and same_reported_time(
+                original_window(stamp, source_time), original_window(old[0], old[4])
+            )
+        )
+        flag = None
+        if q.get("tradeUpdate") == "corrected":
+            flag = (
+                (old[5] or "same_execution_corrected") if same else "corrected_reported"
+            )
+        candidate = (stamp, price, *identity, source_time, flag)
+        if self._retain(q["symbol"], day, candidate, old):
+            self.pending[k] = candidate
+            # A proved same-execution refinement may narrow a persisted
+            # legacy clock. Save that proof before replacing the buffered row
+            # with a subsequent execution from inside the old coarse window.
+            if (
+                old
+                and ordering(
+                    event_window(candidate[0], candidate[4]),
+                    event_window(old[0], old[4]),
+                )
+                == 0
+                and self._stored(k)
+            ):
+                self.flush()
             if len(self.pending) >= 180:
                 self.flush()
             return True
@@ -136,17 +214,21 @@ class SessionQuotes:
         if not self.pending:
             return
         with self.s.tx():
+            wanted = (
+                (*k, *v)
+                for k, v in self.pending.items()
+                if self._retain(k[0], k[1], v, self._stored(k))
+            )
             self.s.db.executemany(
-                """INSERT INTO iex_session_quotes(symbol,trading_day,phase,source,feed,currency,event_at,price,trade_exchange,trade_id)
-                VALUES(?,?,?,?,?,?,?,?,?,?)
+                """INSERT INTO iex_session_quotes(
+                    symbol,trading_day,phase,source,feed,currency,event_at,price,
+                    trade_exchange,trade_id,source_event_at,source_update
+                )
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT DO UPDATE SET event_at=excluded.event_at,price=excluded.price,
-                  trade_exchange=excluded.trade_exchange,trade_id=excluded.trade_id
-                WHERE iex_session_quotes.event_at < excluded.event_at OR iex_session_quotes.trade_id IS NULL
-                   OR EXISTS(SELECT 1 FROM invalid_iex_trades
-                             WHERE symbol=iex_session_quotes.symbol AND exchange=iex_session_quotes.trade_exchange
-                             AND day=iex_session_quotes.trading_day AND trade_id=iex_session_quotes.trade_id)
-                """,
-                ((*k, *v) for k, v in self.pending.items()),
+                    trade_exchange=excluded.trade_exchange,trade_id=excluded.trade_id,
+                    source_event_at=excluded.source_event_at,source_update=excluded.source_update""",
+                wanted,
             )
         self.pending.clear()
 
@@ -157,7 +239,7 @@ class SessionQuotes:
         t = instant(v[0])
         return (
             v
-            if not observation_fault(t, now)
+            if not trade_observation_fault(v[0], v[4], now)
             and t.astimezone(NY).date() == day
             and phase_at(t, cal) == phase
             else None
@@ -288,6 +370,11 @@ class SessionQuotes:
                     "change": None,
                     "changePercent": None,
                 }
+                raw_order = original_window(val[0], val[4])
+                if raw_order:
+                    out["eventOrder"] = raw_order.public()
+                    if val[5] == "same_execution_corrected":
+                        out["eventOrder"]["sameExecutionCorrected"] = True
                 if why is None:
                     changes = compare(val[1], bprice)
                     if all(math.isfinite(x) for x in changes.values()):

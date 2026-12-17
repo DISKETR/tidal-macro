@@ -206,7 +206,7 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
             self.store.db.execute(
                 "SELECT max(version) FROM schema_migrations"
             ).fetchone()[0],
-            3,
+            4,
         )
 
     async def test_regular_revoke_does_not_remove_verified_post_or_pre_observation(

@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import re
 from .market import NY, SYMBOL, instant
+from .trade_time import original_window
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,18 @@ def quote_ref(q):
 
 
 def public_quote(q):
-    return {k: v for k, v in q.items() if k not in ("tradeExchange", "tradeId")}
+    event = original_window(q.get("eventTime"), q.get("sourceEventAt"))
+    packet = {
+        k: v
+        for k, v in q.items()
+        if k
+        not in ("tradeExchange", "tradeId", "sourceEventAt", "sameExecutionCorrection")
+    }
+    if event:
+        packet["eventOrder"] = event.public()
+        if q.get("sameExecutionCorrection"):
+            packet["eventOrder"]["sameExecutionCorrected"] = True
+    return packet
 
 
 def update_fault(trade):
@@ -66,6 +78,7 @@ class Rejected:
     event_at: object
     reason: str
     price: float | None = None
+    source_event_at: str | None = None
 
 
 class SnapshotBatch(dict):

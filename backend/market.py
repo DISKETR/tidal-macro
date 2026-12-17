@@ -54,6 +54,19 @@ def observation_fault(observed, now):
     return None
 
 
+def trade_observation_fault(coarse, source, now):
+    from .trade_time import clock_lower, original_window
+
+    observed = instant(coarse)
+    fault = observation_fault(observed, now)
+    if fault:
+        return fault
+    exact = original_window(coarse, source)
+    if exact and exact.lower > clock_lower(now):
+        return "clock_skew_pending"
+    return None
+
+
 def number(n, *, positive=False):
     if (
         type(n) not in (int, float)
@@ -104,13 +117,16 @@ def calc(q):
 
 def quote(s, trade, baseline, daybar, cal, now):
     from .trade_integrity import update_fault, valid_trade_id
+    from .trade_time import parse_execution
 
     if update_fault(trade) or ("i" in trade and not valid_trade_id(trade["i"])):
         return None
-    t = instant(trade.get("t"))
+    source_at = trade.get("t")
+    event = parse_execution(source_at)
     p = number(trade.get("p"), positive=True)
-    if not t or p is None:
+    if not event or p is None:
         return None
+    t = event.display
     day = t.astimezone(NY).date()
     prior = instant(baseline.get("t"))
     # Only attach a previous close from the preceding verified trading day.
@@ -137,6 +153,7 @@ def quote(s, trade, baseline, daybar, cal, now):
             "baselineDate": str(known[-1]) if prior_valid else None,
             "tradingDate": day.isoformat(),
             "eventTime": iso(t),
+            "sourceEventAt": source_at,
             "receivedAt": iso(now),
             "session": session(t, cal),
             "delaySeconds": None,

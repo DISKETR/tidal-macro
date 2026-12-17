@@ -1,3 +1,4 @@
+import {eventRelation,eventWindow} from './watchEventOrder.js'
 import {utcKey} from './watchHistoryControl.js'
 // A session slot is not inferred from the latest print or a listing exchange.
 const names=['pre','regular','post']
@@ -31,7 +32,12 @@ export function sessionPanel(q){
     if(!known)return fail('来源或成交场所未核实')
     if(newDay)return fail('已出现新交易日成交，等待新分时核验')
     if(status!=='observed')return fail(unavailable[status]||'时段状态未核实')
-    if(comparable&&sd===q.tradingDate&&phase===q.session&&tk&&topAt>tk)
+    const lastEvent=comparable&&tk?eventWindow(q):null, slotEvent=tk?eventWindow(o):null
+    const relation=eventRelation(lastEvent,slotEvent)
+    const corrected=relation===0&&lastEvent.marker?.sameExecutionCorrected===true&&
+      lastEvent.start===slotEvent.start&&lastEvent.end===slotEvent.end&&
+      slotEvent.marker?.sameExecutionCorrected!==true&&q.price!==o.price
+    if(comparable&&sd===q.tradingDate&&phase===q.session&&tk&&(relation===null?topAt>tk:relation>0||corrected))
       return fail('本时段已有较新成交，等待分时核验')
     if(!sd||!tk||!o||o.tradingDate!==sd||o.session!==phase||stampDay(t)!==sd||!positive(o.price)||
       o.source!=='alpaca'||o.feed!=='iex'||o.venue!=='IEXG'||o.currency!=='USD'||o.basis!=='observed_iex_trade')return fail('成交日期、价格或来源未核实')

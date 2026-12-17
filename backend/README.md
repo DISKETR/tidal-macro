@@ -32,3 +32,9 @@ python3 -m uvicorn backend.main:create_app --factory --host 127.0.0.1 --port 876
 连接状态 stream、事件所属 session、当前市场时段 marketNow、成交事件年龄 eventAgeSeconds 以及本地缓存 isCached 分列；120 秒仅是成交新鲜度观察窗，不代表流已断开，尤其不能以休市时的旧成交推断故障。
 
 时间准入：REST 和 WebSocket 均拒收超过服务 UTC 时钟的观测，避免其压住后续真实成交。领先不超过 2 秒只诊断为轻微时钟偏差（不提前展示或落库）；大于 2 秒或时钟无法解析均记无效。已有同类错误时间的报价不参与排序，可由下一条有效观测替换。
+
+#### 成交撤销与更正
+
+及早处理 [Alpaca 快照的成交状态](https://docs.alpaca.markets/us/reference/stocksnapshotsingle) 和[自动附送的 WebSocket 更正、撤销/错误通道](https://docs.alpaca.markets/us/docs/real-time-stock-pricing-data#trade-corrections)。快照原始成交及明确 corrected 可读，canceled、incorrect 和不认识的状态不能作为有效价格。实时修订以标的、交易所、纽约交易日及原成交 ID 做精确关联；修订通知不是新成交，绝不以通知时间或价格替换行情。跨天同 ID 不自动关联；无法验证的相同 ID 替换保持隔离。已证实的旧成交撤销不会移除更新的其他成交。找不到可靠替代时立即撤下最新价格，在现有同源请求预算内合并重查。不同成交 ID 的授权数据可以确认替代，不按撤销的旧成交价填补。被拒身份和撤下版本存私有 SQLite；进程重启不回灌，旧响应不能盖过新版本。
+
+给网页的字段是 `invalidateQuote`、`quoteRevision` 和恢复有效价格的 `quoteIntegrity:"verified"`，不输出内部原成交标识。变更版本在撤下与恢复时各递增。发生撤销的已聚合历史 bar 由供应商独立校正，不根据一条成交通知反推或重算整根 K 线；分时持久视图需独立消费撤销身份才可启用。

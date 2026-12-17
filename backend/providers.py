@@ -23,6 +23,8 @@ from .market import (
     sessions,
 )
 
+from .trade_integrity import SnapshotBatch, Rejected, ref, update_fault
+
 
 class FixedDestinationConnect(websockets.connect):
     """Pinned websockets v16 hook: never change the original TLS destination."""
@@ -202,7 +204,7 @@ class Providers:
         )
         if not isinstance(rows, dict):
             raise Upstream("invalid_snapshot")
-        out = {}
+        out = SnapshotBatch()
         for s in symbols:
             b = rows.get(s)
             if not isinstance(b, dict):
@@ -211,9 +213,15 @@ class Providers:
             def obj(k):
                 return b[k] if isinstance(b.get(k), dict) else {}
 
-            q = quote(
-                s, obj("latestTrade"), obj("prevDailyBar"), obj("dailyBar"), cal, now
-            )
+            trade = obj("latestTrade")
+            why = update_fault(trade)
+            if why:
+                at = instant(trade.get("t"))
+                out.rejected[s] = Rejected(
+                    ref(s, trade.get("x"), trade.get("i"), at), at, why
+                )
+                continue
+            q = quote(s, trade, obj("prevDailyBar"), obj("dailyBar"), cal, now)
             if q:
                 out[s] = q
         return out

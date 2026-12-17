@@ -10,6 +10,15 @@ from .market import NY, calc, clock, instant, iso, number, session, observation_
 from .providers import Upstream, stream_error, failure
 from websockets.exceptions import WebSocketException, InvalidStatus
 
+from .trade_integrity import (
+    TradeIntegrity,
+    quote_ref,
+    ref,
+    public_quote,
+    Rejected,
+    update_fault,
+)
+
 
 class Peer:
     def __init__(self):
@@ -51,6 +60,10 @@ class Hub:
         self.checked = {}
         self.last_flush = 0
         self.reconnect_after = 0.0
+        self.integrity = TradeIntegrity(db)
+        self.refresh_needed = set()
+        self.refresh_task = None
+        self.next_integrity_refresh = 0.0
 
     def add(self):
         if len(self.peers) >= 12:
@@ -105,13 +118,20 @@ class Hub:
             self.task = asyncio.create_task(self.run())
 
     def get(self, s):
+        revision, reason = self.integrity.state(s)
+        if reason:
+            return None
         now = clock()
         q = self.quotes.get(s)
         observed = instant(q.get("eventTime")) if q else None
-        if observation_fault(observed, now):
+        if observation_fault(observed, now) or self.integrity.invalid(quote_ref(q)):
             q = self.db.quote(s)
             observed = instant(q.get("eventTime")) if q else None
-        if not q or observation_fault(observed, now):
+        if (
+            not q
+            or observation_fault(observed, now)
+            or self.integrity.invalid(quote_ref(q))
+        ):
             return None
         age = (now - observed).total_seconds()
         current = session(now, self.p.cal)
@@ -120,8 +140,14 @@ class Hub:
             and getattr(self.p, "cal_span", None) == now.astimezone(NY).date()
         ):
             current = "closed"
+        revision_info = (
+            {"quoteRevision": revision, "quoteIntegrity": "verified"}
+            if revision
+            else {}
+        )
         return dict(
             q,
+            **revision_info,
             eventAgeSeconds=max(0, age),
             marketNow=current,
             streamState=self.state,
@@ -132,8 +158,14 @@ class Hub:
     def save(self, q):
         s = q["symbol"]
         old = self.get(s)
-        if observation_fault(instant(q.get("eventTime")), clock()):
+        trade_ref = quote_ref(q)
+        revision, blocked = self.integrity.state(s)
+        if observation_fault(
+            instant(q.get("eventTime")), clock()
+        ) or self.integrity.invalid(trade_ref):
             return old
+        if blocked and not trade_ref:
+            return None
         if old and old["eventTime"] > q["eventTime"]:
             return old
         if old and old.get("tradingDate") == q.get("tradingDate"):
@@ -141,6 +173,9 @@ class Hub:
                 if q.get(k) is None:
                     q[k] = old.get(k)
         q = calc(q)
+        if blocked:
+            revision = self.integrity.recover(s)
+            q.update(quoteRevision=revision, quoteIntegrity="verified")
         self.quotes[s] = q
         self.quotes.move_to_end(s)
         self.dirty[s] = q
@@ -157,6 +192,82 @@ class Hub:
             self.dirty.clear()
         self.last_flush = time.monotonic()
 
+    def reject_trade(self, s, rejection, *, notice=False):
+        if observation_fault(rejection.event_at, clock()):
+            return False
+        old = self.get(s)
+        old_ref = quote_ref(old)
+        _, before = self.integrity.state(s)
+        same = bool(old_ref and old_ref == rejection.ref)
+        possible = False
+        if old and not old_ref:
+            observed = instant(old.get("eventTime"))
+            # Pre-metadata caches have no provable original ID. An equal REST
+            # event time is enough to quarantine, or a same NYC day legacy
+            # quote not later than this notice with no contradictory venue.
+            if observed:
+                possible = (not notice and observed == rejection.event_at) or (
+                    notice
+                    and observed <= rejection.event_at
+                    and observed.astimezone(NY).date()
+                    == rejection.event_at.astimezone(NY).date()
+                    and old.get("tradeExchange") in (None, rejection.ref.exchange)
+                )
+        hide = same or possible or (not notice and not old)
+        rev = self.integrity.mark(s, rejection.ref, rejection.reason, hide)
+        if rev is None or before:
+            return False
+        self.dirty.pop(s, None)
+        self.quotes.pop(s, None)
+        self.checked.pop(s, None)
+        payload = self.integrity.packet(s)
+        for p in self.peers:
+            if s in p.symbols:
+                p.emit({"type": "snapshot", "items": [payload]})
+        if notice and s in self.desired():
+            self.refresh_needed.add(s)
+            if not self.refresh_task or self.refresh_task.done():
+                self.refresh_task = asyncio.create_task(self.refresh_integrity())
+        return True
+
+    def trade_notice(self, x):
+        s = x.get("S")
+        kind = x.get("T")
+        when = instant(x.get("t"))
+        if not isinstance(s, str) or s not in self.confirmed or s not in self.desired():
+            return
+        if kind == "x" and x.get("a") in ("C", "E"):
+            ident = x.get("i")
+            why = "trade_canceled" if x["a"] == "C" else "trade_incorrect"
+        elif kind == "c":
+            ident = x.get("oi")
+            why = "trade_corrected_pending"
+        else:
+            return
+        k = ref(s, x.get("x"), ident, when)
+        if k:
+            self.reject_trade(s, Rejected(k, when, why), notice=True)
+
+    async def refresh_integrity(self):
+        # One batched refresh consumer and one call per 5s at most. Provider's
+        # existing fixed HTTP endpoint, rolling budget, and per-symbol TTL apply.
+        while self.refresh_needed:
+            await asyncio.sleep(
+                max(0.1, self.next_integrity_refresh - time.monotonic())
+            )
+            interest = set(self.desired())
+            todo = sorted(self.refresh_needed & interest)[: self.limit]
+            self.refresh_needed.clear()
+            if not todo:
+                return
+            self.next_integrity_refresh = time.monotonic() + 5
+            results = await self.snapshots(todo)
+            indexed = {q["symbol"]: q for q in results}
+            for p in self.peers:
+                visible = [indexed[s] for s in p.symbols if s in indexed]
+                if visible:
+                    p.emit({"type": "snapshot", "items": visible})
+
     async def snapshots(self, syms):
         async with self.rest_lock:
             # Catch repeated missing/failed symbols for the same TTL as usable snapshots.
@@ -165,15 +276,36 @@ class Hub:
             delivered = set()
             if todo:
                 try:
+                    begun = {s: self.integrity.state(s)[0] for s in todo}
                     rows = await self.p.snapshots(todo)
+                    rejects = getattr(rows, "rejected", {})
                     expires = time.monotonic() + 5
                     for s in todo:
+                        if begun[s] != self.integrity.state(s)[0]:
+                            self.checked[s] = (time.monotonic(), None)
+                            continue
+                        if s in rejects:
+                            rr = rejects[s]
+                            self.reject_trade(s, rr)
+                            retained = self.get(s)
+                            newer = (
+                                retained
+                                and rr.event_at
+                                and instant(retained["eventTime"]) > rr.event_at
+                            )
+                            self.checked[s] = (expires, None if newer else rr.reason)
+                            continue
                         q = rows.get(s)
                         reason = (
                             observation_fault(instant(q.get("eventTime")), clock())
                             if q
                             else "no_data"
                         )
+                        if q and not reason:
+                            k = quote_ref(q)
+                            if self.integrity.invalid(k):
+                                reason = "invalidated_trade_repeated"
+                                q = None
                         if q and not reason:
                             saved = self.save(q)
                             if saved and saved["eventTime"] == q["eventTime"]:
@@ -187,7 +319,12 @@ class Hub:
                 self.checked = {s: v for s, v in self.checked.items() if v[0] > check}
             items = []
             for s in syms:
+                pending = self.integrity.packet(s)
+                if pending:
+                    items.append(pending)
+                    continue
                 q = self.get(s)
+                q = public_quote(q) if q else q
                 reason = self.checked[s][1]
                 if not q:
                     items.append({"symbol": s, "error": reason or "no_data"})
@@ -220,6 +357,8 @@ class Hub:
         s = x.get("S")
         t = instant(x.get("t"))
         price = number(x.get("p"), positive=True)
+        if update_fault(x):
+            return
         now = clock()
         if (
             observation_fault(t, now)
@@ -244,6 +383,9 @@ class Hub:
                 currency="USD",
                 feed="iex",
                 source="alpaca",
+                tradeId=x.get("i"),
+                tradeExchange=x.get("x"),
+                tradeUpdate=x.get("u"),
                 eventTime=ts,
                 receivedAt=iso(now),
                 session=session(t, self.p.cal),
@@ -257,7 +399,7 @@ class Hub:
             return
         for p in self.peers:
             if s in p.symbols:
-                p.emit(dict(q, type="trade"))
+                p.emit(dict(public_quote(q), type="trade"))
 
     async def run(self):
         retry = 1
@@ -336,6 +478,8 @@ class Hub:
                                         self.ack(p)
                                 elif x.get("T") == "t":
                                     self.trade(x)
+                                elif x.get("T") in ("c", "x"):
+                                    self.trade_notice(x)
                                 elif x.get("T") == "b" and x.get("S") in self.confirmed:
                                     from .market import bar
 
@@ -410,6 +554,9 @@ class Hub:
                 self.status("idle")
 
     async def close(self):
+        if self.refresh_task and not self.refresh_task.done():
+            self.refresh_task.cancel()
+            await asyncio.gather(self.refresh_task, return_exceptions=True)
         if self.task and not self.task.done():
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)

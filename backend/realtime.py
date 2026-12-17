@@ -64,6 +64,7 @@ class Hub:
         self.last_sync = None
         self.rest_lock = asyncio.Lock()
         self.checked = {}
+        self.legacy_checked = OrderedDict()
         self.last_flush = 0
         self.history = None
         self.session_quotes = None
@@ -166,6 +167,29 @@ class Hub:
             isStale=age < 0 or (current != "closed" and age > 120),
             **self.db.identity(s),
         )
+
+    def quarantine_legacy_pair(self, s):
+        if not self.session_quotes or s in self.legacy_checked:
+            return
+        q = self.get(s)
+        key = quote_ref(q)
+        if (
+            key
+            and q.get("tradeUpdate") == "corrected"
+            and q.get("currency") == "USD"
+            and q.get("isMock") is False
+            and self.session_quotes.conflicting_cached_correction(q, key)
+        ):
+            # The correction and its cached phase contradict each other.
+            # With no durable original source clock, never choose either price.
+            self.reject_trade(
+                s,
+                Rejected(key, instant(q["eventTime"]), "trade_corrected_pending"),
+                history_origin_unknown=True,
+            )
+        self.legacy_checked[s] = None
+        if len(self.legacy_checked) > 512:
+            self.legacy_checked.popitem(last=False)
 
     def session_control(self, s):
         revision, _ = self.integrity.state(s)
@@ -323,7 +347,7 @@ class Hub:
                 self._write_pending()
             self._finish_flush()
 
-    def reject_trade(self, s, rejection, *, notice=False):
+    def reject_trade(self, s, rejection, *, notice=False, history_origin_unknown=False):
         if observation_fault(rejection.event_at, clock()):
             return False
         old = self.get(s)
@@ -349,7 +373,9 @@ class Hub:
         was_invalid = self.integrity.invalid(key)
         with self.db.tx():
             rev = self.integrity.mark(s, key, rejection.reason, hide)
-            recorded = self._record_rejection(s, rejection, old, same, notice)
+            recorded = self._record_rejection(
+                s, rejection, old, same, notice, history_origin_unknown
+            )
             # Make the newer, now-invalid phase identity and history hold
             # durable with the quote barrier before emitting either control.
             self._write_pending(hidden=s if hide else None)
@@ -402,12 +428,16 @@ class Hub:
                 self.refresh_task = asyncio.create_task(self.refresh_integrity())
         return True
 
-    def _record_rejection(self, s, rejection, old, same, notice):
+    def _record_rejection(
+        self, s, rejection, old, same, notice, history_origin_unknown
+    ):
         key = rejection.ref
         if self.history and (key or not notice):
             day = key.day if key else str(rejection.event_at.astimezone(NY).date())
             prior = self.history.original_trade(key) if key else None
-            if same:
+            if history_origin_unknown:
+                original, price = None, None
+            elif same:
                 original, price = instant(old["eventTime"]), old["price"]
             elif prior:
                 original, price = prior
@@ -493,6 +523,8 @@ class Hub:
 
     async def snapshots(self, syms):
         async with self.rest_lock:
+            for s in syms:
+                self.quarantine_legacy_pair(s)
             # Catch repeated missing/failed symbols for the same TTL as usable snapshots.
             check = time.monotonic()
             todo = [s for s in syms if self.checked.get(s, (0, None))[0] <= check]

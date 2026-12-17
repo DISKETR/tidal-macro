@@ -5,16 +5,17 @@ import {quoteChartBaseline} from './watchChartModel.js'
 import {colorPreference,saveColor,closeSyncKey} from './watchDetailModel.js'
 import {createQuoteHook} from './watchStream.js'
 import {createStockChart} from './watchChart.jsx'
+import {createMarketChart} from './watchMarketChart.jsx'
+import {chartAmount,marketDetail,marketStamp} from './watchMarketDetailModel.js'
 import {symbolOK,validList,mergeIntraday,privateMode,createClient,errorLabel,num,money,timeLabel,sessionName,ranges,rangeNames,move,safeNews} from './watchlist.js'
 
 const empty=Object.freeze([])
 const sign=n=>num(n)?(n>0?'+':'')+n.toFixed(2):'—'
 const tone=n=>num(n)&&n>0?'up':num(n)&&n<0?'down':'flat'
-function source(q){return q?.feed?.toLowerCase()==='iex'?'Alpaca IEX · 单交易所':q?[q.source,q.feed].filter(Boolean).join(' / ')||'来源待核':'行情暂缺'}
 
 export function createWatchlist(React){
   const {useState,useRef,useEffect,useMemo,useLayoutEffect}=React
-  const useQuotes=createQuoteHook(React),useHistory=createHistoryHook(React),Chart=createStockChart(React)
+  const useQuotes=createQuoteHook(React),useHistory=createHistoryHook(React),Chart=createStockChart(React),MarketChart=createMarketChart(React)
   const {Sessions,Coverage,ProfileFields,Membership}=createWatchDetailParts(React)
   function useData(key,task){
     const [state,set]=useState(null)
@@ -51,24 +52,40 @@ export function createWatchlist(React){
     return <><h3>公司资料</h3><p>{profile?.name || profile?.companyName || p.error || (p.data?.profile?'资料来源待核，暂不展示':'暂无公司资料')}</p><ProfileFields profile={profile} source={p.data?.source}/>
       <h3>相关新闻</h3>{items.length?<ul>{items.slice(0,10).map((x,i)=>safeNews(x.url)&&<li key={x.id??i}><a href={safeNews(x.url)} target="_blank" rel="noopener noreferrer">{x.headline||x.title||'原文'}</a> <small>{x.source} {x.time?timeLabel(x.time):''}</small></li>)}</ul>:<p>{n.error||'暂无新闻'}</p>}</>
   }
-  function Detail({id,q,live,client,refresh,go,value,apply,signals,syncDetail,sessionLive}){
+  function Detail({id,q,live,client,refresh,go,value,apply,signals,syncDetail,sessionLive,sessionLabel}){
     const [range,choose]=useState('1D'),[more,show]=useState(false)
     const data=useHistory({key:id+range+'-'+refresh+'-'+(q?.quoteRevision||0)+'-'+(q?.regularCloseUnavailableReason||''),id,range,client,signals})
     const lastCheck=useRef(null),closeKey=closeSyncKey(id,data.data,q)
     useEffect(()=>{if(closeKey&&closeKey!==lastCheck.current&&syncDetail(id))lastCheck.current=closeKey},[closeKey,id,syncDetail])
     const points=useMemo(()=>mergeIntraday(data.data,live||empty,q),[data.data,live,q])
-    const fields=[['今开',q?.open],['昨收',q?.previousClose],['最高',q?.high],['最低',q?.low],['成交量（当前来源）',q?.volume],['52周最高',q?.week52High],['52周最低',q?.week52Low]]
-    return <><button className="watch-back" onClick={()=>backTo('watchlist')||go('watchlist')}>← 返回自选列表</button>
-      <div className="watch-lead"><small>美国股票 / {q?.currency||'USD'}</small><h2 data-page-title="" tabIndex={-1}>{id}</h2>{q?.name&&<p>{q.name}</p>}
-      <Membership client={client} id={id} value={value} apply={apply}/><small>最近成交 · 对比同源昨收</small><p className="watch-hero-price">{money(q?.price)} <Change q={q}/></p>
-      <p>成交：{sessionName(q?.session)} · {source(q)} · {q?.invalidateQuote?'原成交已撤销，等待核验 · ':q?.unavailable?'获取失败 · ':''}{q?.isCached?'缓存 · ':''}{timeLabel(q?.eventTime)}</p>
-      <p className="watch-muted">当前市场：{sessionName(q?.marketNow)}{q?.isStale?' · 最近成交距今较久':''}{q?.baselineDate?' · 昨收基准 '+q.baselineDate:''}</p>
-      {q?.session&&q.session!=='regular'&&<small>此报价不代表常规收盘；涨跌基准为同源昨收。</small>}</div>
-      <Sessions q={q} live={sessionLive}/><section className="watch-section"><h3>历史走势</h3><div className="watch-tools" aria-label="走势周期">{ranges.map((r,i)=><button aria-pressed={range===r} key={r} onClick={()=>choose(r)}>{rangeNames[i]}</button>)}</div>
-      {data.error?<p role="status">{data.error}</p>:!data.data?<p>读取走势中…</p>:<><Chart bars={points} symbol={id} range={range} previousClose={quoteChartBaseline(data.data,q)}/><small>{[data.data.source,data.data.feed,data.data.adjustment].filter(Boolean).join(' / ')}{points.at(-1)?.provisional?' · 最近成交暂记，等待正式分钟线':''}</small><Coverage history={data.data}/></>}</section>
-      <section className="watch-section"><h3>行情指标</h3><dl>{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{num(v)?(k.startsWith('成交量')?v.toLocaleString('en-US'):money(v)):k.startsWith('52周')?'来源未提供或未计算':'—'}</dd></div>)}</dl><small>未获有单位和口径的盈利、股息及估值指标时不作推算。</small></section>
+    const quote=marketDetail(id,q),fields=[['开盘',quote.open],['最高',quote.high],['最低',quote.low],['前一交易日常规收盘',quote.baseline],['成交量（股）',quote.volume]]
+    return <div className="watch-market-detail">
+      <div className="watch-market-title">
+        <button className="watch-back" aria-label="返回自选列表" onClick={()=>backTo('watchlist')||go('watchlist')}><span aria-hidden="true">←</span><span className="watch-market-back-text" aria-hidden="true"> 自选列表</span></button>
+        <div className="watch-market-identity"><h2 data-page-title="" tabIndex={-1}>{id}</h2>{q?.name&&<p>{q.name}</p>}
+          <small>{q?.exchange?'上市地 '+q.exchange+' · ':''}Alpaca IEX</small></div>
+        <Membership client={client} id={id} value={value} apply={apply}/>
+      </div>
+      <div className="watch-market-hero"><div className="watch-market-quote"><small>最近成交 · {sessionName(q?.session)}</small>
+        <p className="watch-hero-price">{money(quote.price)} {quote.price!==null&&<span>USD</span>}</p>
+        <p className={'watch-change '+tone(quote.change)} aria-label="变动">{quote.change===null||quote.percent===null?'暂无已核对基准':sign(quote.change)+' USD / '+sign(quote.percent)+'%'}</p>
+      </div>
+      <section aria-label="日度指标" className="watch-market-stats"><h3>日度指标 <small>IEX 快照</small></h3>
+        <dl>{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{chartAmount(v)}</dd></div>)}</dl>
+      </section>
+      <div className="watch-market-price-meta" aria-label="报价时间与状态"><small>成交 {marketStamp(quote.observed)}{quote.status?' · '+quote.status:''}</small>
+        <small>当前 {sessionName(q?.marketNow)}</small><small>私人行情 · {sessionLabel}</small>
+      </div></div>
+      <section className="watch-section watch-market-history"><h3>价格与成交量</h3><div className="watch-tools watch-market-periods" aria-label="走势周期">{ranges.map((r,i)=><button aria-pressed={range===r} key={r} onClick={()=>choose(r)}>{rangeNames[i]}</button>)}</div>
+      {data.error?<p role="status">{data.error}</p>:!data.data?<p>读取走势中…</p>:<><MarketChart symbol={id} bars={points} range={range} previousClose={quoteChartBaseline(data.data,q)}/><small>{[data.data.source,data.data.feed,data.data.adjustment].filter(Boolean).join(' / ')}</small><Coverage history={data.data}/></>}
+      </section>
+      <details className="watch-market-scope"><summary>行情口径与来源</summary>
+        <p>美国股票。上市地与成交来源不同；Alpaca IEX 是单一交易所，非全市场。</p>
+        <p>{quote.day?'交易日 '+quote.day+' · ':''}供应商日线未拆分盘前盘后；不是滚动 24 小时。{quote.baselineDay?' 前收交易日 '+quote.baselineDay+'，主价变动相比该同源前收。':''}</p>
+      </details>
+      <Sessions q={q} live={sessionLive}/>
       <button onClick={()=>show(!more)} aria-expanded={more}>公司资料与新闻</button>{more&&<MoreInfo client={client} id={id}/>}
-    </>
+    </div>
   }
   function Editor({value,client,apply,close}){
     const [base,setBase]=useState(value),[draft,setDraft]=useState(()=>value.symbols.slice()),[q,search]=useState(''),[term,setTerm]=useState('')
@@ -116,14 +133,16 @@ export function createWatchlist(React){
     const anchors=symbols.map(x=>'watch-'+x)
     const landing=useCollectionReturn(React,detail?null:'watchlist',anchors,anchors,!v&&!err)
     const times=Object.values(quotes.rows).map(q=>Date.parse(q.receivedAt)).filter(Number.isFinite)
-    return <section className="panel watch" ref={landing.ref} data-watch-colors={color}><div className="watch-meta"><span>私人行情 · {quotes.label}</span><label className="watch-palette">涨跌配色 <select aria-label="涨跌配色" value={color} onChange={e=>{setColor(e.target.value);saveColor(e.target.value)}}><option value="green-up">绿涨红跌（默认）</option><option value="red-up">红涨绿跌</option></select></label><button onClick={()=>retry(r=>r+1)}>重新同步</button></div>
+    const controls=<div className="watch-meta">{!detail&&<span>私人行情 · {quotes.label}</span>}<label className="watch-palette">涨跌配色 <select aria-label="涨跌配色" value={color} onChange={e=>{setColor(e.target.value);saveColor(e.target.value)}}><option value="green-up">绿涨红跌（默认）</option><option value="red-up">红涨绿跌</option></select></label><button onClick={()=>retry(r=>r+1)}>重新同步</button></div>
+    return <section className={'panel watch'+(detail&&id?' watch-private-detail':'')} ref={landing.ref} data-watch-colors={color}>{!detail&&controls}
       {err&&<p role="status">{err}。{v?'保留本页最后读取的列表。':'未载入私人列表。'}</p>}
-      {detail?(id?<Detail id={id} sessionLive={quotes.active.includes(id)} syncDetail={quotes.syncDetail} q={quotes.rows[id]} client={client} live={quotes.bars[id]} signals={quotes.historySignals[id]} refresh={refresh} go={go} value={v} apply={save}/>:<><p>股票代码无效</p><button onClick={()=>go('watchlist')}>返回自选列表</button></>):
+      {detail?(id?<Detail id={id} sessionLabel={quotes.label} sessionLive={quotes.active.includes(id)} syncDetail={quotes.syncDetail} q={quotes.rows[id]} client={client} live={quotes.bars[id]} signals={quotes.historySignals[id]} refresh={refresh} go={go} value={v} apply={save}/>:<><p>股票代码无效</p><button onClick={()=>go('watchlist')}>返回自选列表</button></>):
       <><div className="watch-head"><div><small>个人市场观察</small><h2 data-page-title="" {...landing.heading}>我的自选</h2>{landing.message&&<p id={landing.messageId} role="status">{landing.message}</p>}</div>{v&&!edit&&<button onClick={()=>setEdit(true)}>管理自选</button>}</div>
       {edit&&v?<Editor client={client} value={v} apply={x=>{save(x);setEdit(false);setErr('')}} close={()=>{setEdit(false);retry(x=>x+1)}}/>:
       !v?<p>{err?'没有可显示的列表':'读取列表中…'}</p>:!symbols.length?<p>还没有自选股。打开「管理自选」，搜索并添加第一只股票。</p>:
       <ul className="watch-rows">{symbols.map(s=><QuoteRow key={s} id={s} q={quotes.rows[s]} live={quotes.bars[s]} signals={quotes.historySignals[s]} active={quotes.active.includes(s)} client={client} open={open} amount={amount} toggle={toggle} reportVisible={reportVisible} refresh={refresh}/>)}</ul>}
       {!edit&&v&&<p className="watch-muted">价格来自私有服务；单一交易所的成交不代表全市场。{times.length?'最近接收：'+timeLabel(new Date(Math.max(...times)).toISOString()):'尚无已验证的行情时间。'}</p>}</>}
+      {detail&&<div className="watch-market-actions" aria-label="私有行情设置">{controls}</div>}
     </section>
   }
   return function Watchlist({page,focus,go}){

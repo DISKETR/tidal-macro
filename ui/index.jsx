@@ -1,5 +1,5 @@
 import {createWatchlist} from './watchlistView.jsx'
-import {privateMode} from './watchlist.js'
+import {privateMode,symbolOK} from './watchlist.js'
 import {hasStudyDeparture,createVisitControls,backTo,factorReturnReceipt} from './visit.js'
 import {createAtlas} from './atlas.jsx'
 import {searchGroups,filterMarketRows,searchIdentity} from './search.js'
@@ -153,6 +153,14 @@ export function createViews(api) {
     return [now,setNow]
   }
 
+  function StockSnapshotNotice({notice,focus}) {
+    if(!privateMode()||!symbolOK(focus)) return <p className="store-notice" role="status">{notice}</p>
+    return <details className="store-notice watch-macro-notice">
+      <summary aria-describedby="private-stock-macro-notice">宏观快照提示 <span>· 与个股报价分开</span></summary>
+      <p id="private-stock-macro-notice" role="status">{notice}</p>
+    </details>
+  }
+
   const labels={graph:'传导图',atlas:'原指标',fed:'联储政策',asset:'行情详情',
     btc:'比特币分析',replay:'相似案例',sources:'数据与来源',story:'新闻详情',home:'市场总览',learn:'交易学习'}
   function ReturnLink({page,focus}) {
@@ -190,7 +198,7 @@ export function createViews(api) {
   const findSearch=(series,stories,query)=>searchGroups({
     links:api.links,series,indicators:api.indicators,stories,headlineTerms,
   },query)
-  return {Watchlist,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
+  return {Watchlist,StockSnapshotNotice,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),
     ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}

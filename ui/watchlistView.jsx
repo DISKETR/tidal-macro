@@ -64,7 +64,7 @@ export function createWatchlist(React){
       <p className="watch-muted">当前市场：{sessionName(q?.marketNow)}{q?.isStale?' · 最近成交距今较久':''}{q?.baselineDate?' · 昨收基准 '+q.baselineDate:''}</p>
       {q?.session&&q.session!=='regular'&&<small>此报价不代表常规收盘；涨跌基准为同源昨收。</small>}</div>
       <Sessions q={q}/><section className="watch-section"><h3>历史走势</h3><div className="watch-tools" aria-label="走势周期">{ranges.map((r,i)=><button aria-pressed={range===r} key={r} onClick={()=>choose(r)}>{rangeNames[i]}</button>)}</div>
-      {data.error?<p role="status">{data.error}</p>:!data.data?<p>读取走势中…</p>:<><Chart bars={points} range={range} previousClose={q?.previousClose}/><small>{[data.data.source,data.data.feed,data.data.adjustment].filter(Boolean).join(' / ')}{points.at(-1)?.provisional?' · 最近成交暂记，等待正式分钟线':''}</small><Coverage history={data.data}/></>}</section>
+      {data.error?<p role="status">{data.error}</p>:!data.data?<p>读取走势中…</p>:<><Chart bars={points} symbol={id} range={range} previousClose={q?.previousClose}/><small>{[data.data.source,data.data.feed,data.data.adjustment].filter(Boolean).join(' / ')}{points.at(-1)?.provisional?' · 最近成交暂记，等待正式分钟线':''}</small><Coverage history={data.data}/></>}</section>
       <section className="watch-section"><h3>行情指标</h3><dl>{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{num(v)?(k.startsWith('成交量')?v.toLocaleString('en-US'):money(v)):k.startsWith('52周')?'来源未提供或未计算':'—'}</dd></div>)}</dl><small>未获有单位和口径的盈利、股息及估值指标时不作推算。</small></section>
       <button onClick={()=>show(!more)} aria-expanded={more}>公司资料与新闻</button>{more&&<MoreInfo client={client} id={id}/>}
     </>

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import {fileURLToPath} from 'node:url'
+import {build} from 'esbuild'
 import {mergeQuote,mergeIntraday} from '../ui/watchlist.js'
 import {regularReference,extendedChange,historyCoverage,closeSyncKey} from '../ui/watchDetailModel.js'
 const base={symbol:'AA',source:'alpaca',feed:'iex',price:102,session:'post',tradingDate:'2020-01-03',eventTime:'2020-01-03T22:00:00Z',
@@ -118,4 +120,46 @@ test('a next-day live bar changes the plotted day without mislabeling REST histo
  const info=historyCoverage(h).join('；')
  assert.match(info,/历史接口数据（不含实时追加）：1分钟线 2 根.*2025-11-28 至 2025-11-28/)
  assert.doesNotMatch(info,/当前可见|2025-12-01/)
+})
+
+test('plot selection binds ticker, range, kind and original time instead of position or stale OHLC',async()=>{
+ const {outputFiles:[file]}=await build({entryPoints:[fileURLToPath(new URL('../ui/watchChart.jsx',import.meta.url))],
+   bundle:true,format:'esm',write:false})
+ const {createStockChart}=await import('data:text/javascript;base64,'+Buffer.from(file.contents).toString('base64'))
+ const same=(a,b)=>a&&a.length===b.length&&a.every((v,i)=>Object.is(v,b[i]))
+ const state=[],deps=[],effects=[];let cursor=0
+ const React={Fragment:Symbol('Fragment'),createElement:(tag,props,...children)=>({tag,props,children}),
+   useState(init){const i=cursor++;if(!(i in state))state[i]=init;return [state[i],x=>{state[i]=typeof x==='function'?x(state[i]):x}]},
+   useMemo:fn=>fn(),useEffect(fn,ns){const i=cursor++;if(!same(deps[i],ns)){deps[i]=ns;effects.push(fn)}}}
+ const Chart=createStockChart(React)
+ const flatten=value=>Array.isArray(value)?value.flatMap(flatten):value&&typeof value==='object'?[value,...flatten(value.children)]:[]
+ const caption=v=>Array.isArray(v)?v.map(caption).join(''):typeof v==='string'?v:v&&typeof v==='object'?caption(v.children):''
+ const bar=(minute,close)=>({time:new Date(Date.UTC(2025,10,28,17,minute)).toISOString(),open:close-1,close,high:close+2,low:close-3,volume:1234})
+ const A=bar(57,97),B=bar(58,99),C=bar(59,101),X=bar(56,95)
+ const main={symbol:'AA',range:'1D'}
+ const redrawn=(bars,o={})=>{cursor=0;const tree=flatten(Chart({bars,...main,...o}));while(effects.length)effects.shift()()
+   return {svg:tree.find(e=>e.tag==='svg'),text:caption(tree.find(e=>e.tag==='small')?.children),
+     type:(label)=>tree.find(e=>e.tag==='button'&&e.children.includes(label)).props.onClick()}}
+ const press=(view,key)=>view.svg.props.onKeyDown({key,preventDefault(){}})
+ let ui=redrawn([A,B,C]);press(ui,'ArrowLeft');assert.match(redrawn([A,B,C]).text,/12:58:00 美东 · 收 99\.00/)
+ const updated={...bar(58,100),time:'2025-11-28T17:58:00+00:00'}
+ assert.match(redrawn([X,A,updated,C]).text,/12:58:00 美东 · 收 100\.00/)
+ ui=redrawn([X,A,updated,C]);press(ui,'ArrowLeft');assert.match(redrawn([X,A,updated,C]).text,/12:57:00 美东 · 收 97\.00/)
+ ui=redrawn([X,updated,C]);assert.doesNotMatch(ui.text,/收 /);assert.match(ui.text,/所选数据点已不可用/)
+ ui=redrawn([X,A,updated,C]);assert.doesNotMatch(ui.text,/收 /);assert.match(ui.text,/所选数据点已不可用/) // no implicit reselection
+ ui=redrawn([A,B,C]);press(ui,'ArrowLeft');assert.doesNotMatch(redrawn([A,B,C],{range:'1W'}).text,/收 /)
+ assert.doesNotMatch(redrawn([A,B,C]).text,/收 /)
+ ui=redrawn([A,B,C]);press(ui,'ArrowLeft');assert.doesNotMatch(redrawn([A,B,C],{symbol:'BB'}).text,/收 /)
+ assert.doesNotMatch(redrawn([A,B,C]).text,/收 /)
+ ui=redrawn([A,B,C]);press(ui,'ArrowLeft');redrawn([A,B,C]).type('K线')
+ ui=redrawn([A,B,C]);assert.doesNotMatch(ui.text,/收 /);press(ui,'ArrowLeft')
+ assert.match(redrawn([X,A,updated,C]).text,/开 99\.00 · 高 102\.00 · 低 97\.00 · 收 100\.00/)
+ ui=redrawn([X,A,updated,C]);press(ui,'Escape');assert.doesNotMatch(redrawn([X,A,updated,C]).text,/收 /)
+ // The picked aggregate must keep both original-time bounds; an insertion
+ // that regrouped raw candles may not inherit a former aggregate's selection.
+ redrawn([A,B,C]).type('折线')
+ const many=Array.from({length:352},(_,i)=>bar(i,100+i))
+ ui=redrawn(many);press(ui,'ArrowRight');assert.match(redrawn(many).text,/收 451\.00.*按段聚合/)
+ const changedStart=[...many.slice(0,-2),{...many.at(-2),time:new Date(Date.parse(many.at(-2).time)+1000).toISOString()},many.at(-1)]
+ assert.doesNotMatch(redrawn(changedStart).text,/收 /)
 })

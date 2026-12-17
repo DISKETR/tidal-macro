@@ -34,9 +34,11 @@ try{
  for(const width of [320,390,768,1440]){
   const page=await browser.newPage({viewport:{width,height:850},isMobile:width<500,hasTouch:width<500})
   page.setDefaultTimeout(7000)
+  let currentSocket
   const errors=[];page.on('pageerror',e=>errors.push(e.message))
   privatePage=false;requests=[];sends=0
-  await page.routeWebSocket('**/ws/v1/quotes',ws=>{sends++;ws.onMessage(raw=>{const msg=JSON.parse(raw);if(msg.type==='subscribe'){ws.send(JSON.stringify({type:'status',stream:'live',seq:1,epoch:1}));ws.send(JSON.stringify({type:'ack',requestId:msg.requestId,active:msg.symbols,seq:2,epoch:1}));}})})
+  assert(!html.includes(bracket));assert(html.includes('<meta name="tidal-watchlist-ui" content="1">'))
+  await page.routeWebSocket('**/ws/v1/quotes',ws=>{sends++;currentSocket=ws;ws.onMessage(raw=>{const msg=JSON.parse(raw);if(msg.type==='subscribe'){ws.send(JSON.stringify({type:'status',stream:'live',seq:1,epoch:1}));ws.send(JSON.stringify({type:'ack',requestId:msg.requestId,active:msg.symbols,seq:2,epoch:1}));}})})
   await page.goto(origin+'#watchlist');await page.getByText('此公开页面不连接行情服务。',{exact:false}).waitFor()
   await page.getByRole('button',{name:'返回市场总览'}).click();await page.waitForURL('**/#home');assert.equal(requests.length,0);assert.equal(sends,0)
   privatePage=true;list={version:1,symbols:['AA']};conflict=false
@@ -45,6 +47,13 @@ try{
   await page.getByRole('navigation',{name:'主要导航'}).getByRole('button',{name:'自选股',exact:true}).click()
   await page.getByRole('button',{name:'查看 AA 详情'}).waitFor();await page.getByText('91.00',{exact:true}).first().waitFor()
   await page.getByRole('button',{name:'AA 切换涨跌幅或涨跌额'}).click();await page.getByText('-9.00',{exact:true}).waitFor()
+  await page.getByText('推送已确认',{exact:true}).waitFor()
+  currentSocket.send(JSON.stringify({type:'trade',symbol:'AA',source:'alpaca',feed:'iex',currency:'USD',price:105,previousClose:100,eventTime:'2020-01-02T16:03:01Z',receivedAt:'2020-01-02T16:03:02Z',session:'regular',tradingDate:'2020-01-02',epoch:1,seq:3}))
+  await page.getByText('105.00',{exact:true}).waitFor()
+  currentSocket.send(JSON.stringify({type:'status',stream:'offline',epoch:1,seq:4}))
+  currentSocket.send(JSON.stringify({type:'ack',active:[],pending:['AA'],epoch:1,seq:5}))
+  await page.getByText('私人行情 · 行情源离线',{exact:true}).waitFor()
+  assert.equal(await page.getByText('推送已确认',{exact:true}).count(),0)
   await page.getByRole('button',{name:'查看 AA 详情'}).click();await page.waitForURL('**/#stock?symbol=AA')
   await page.getByRole('button',{name:'1周',exact:true}).click();await page.getByText('alpaca / iex / raw').waitFor();await page.getByRole('button',{name:'K线',exact:true}).click()
   await page.getByRole('button',{name:'公司资料与新闻'}).click();await page.getByText('Fixture A').waitFor()

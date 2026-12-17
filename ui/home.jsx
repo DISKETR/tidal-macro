@@ -20,6 +20,34 @@ const factorAnalysisAnchor='home:factor-analysis'
 const evidenceKeys = ['nasdaq','vix','real','etf','us10y','btc','eth','usd','gold','spx',
   'oi','longliq','fear','liquidity','m2','cpi']
 
+// A pinch-zoomed visual viewport can stay panned even after a layout scroll.
+// Only the explicit home shortcut owns this synchronous native alignment.
+function revealZoomedHomeAnchor(focused,returning=false) {
+  const viewport=window.visualViewport
+  if (!Number.isFinite(viewport?.scale) || viewport.scale<=1) return
+  const {offsetLeft,offsetTop,width,height}=viewport
+  if (![offsetLeft,offsetTop,width,height].every(Number.isFinite) || width<=0 || height<=0) return
+  const target=returning ? focused : focused.querySelector('.head h2')
+  if (!target) return
+  const {left,right,top,bottom}=target.getBoundingClientRect()
+  if (!(right>left && bottom>top)) return
+  const header=target.closest('main')?.querySelector('header.top')
+  const clearTop=Math.max(offsetTop,header?.getBoundingClientRect().bottom ?? 0)
+  const oversized=right-left>width
+  // At 4× a whole box may not fit. Prefer the CTA's label before its arrow,
+  // or the heading's title after its decorative leading icon.
+  const needLeft=oversized && !returning ? right-width : left
+  const needRight=oversized && returning ? left+width : right
+  const visibleX=needLeft>=offsetLeft-1 && needRight<=offsetLeft+width+1
+  const visibleY=top>=clearTop && bottom<=offsetTop+height
+  if (visibleX && visibleY) return
+  target.scrollIntoView({
+    block:visibleY?'nearest':returning && bottom>height?'end':'center',
+    inline:visibleX || !oversized?'nearest':returning?'start':'end',
+    behavior:'instant',
+  })
+}
+
 export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, CalendarIcon, LiveSpot,
   Comparison, Calendar, News, FedWatch, FlowIcon, DerivativesIcon, Stats, Scenario}) {
   const HomeChart=createHomeChart({React})
@@ -37,11 +65,12 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       !start.get('assets') || (navigation ? navigation.type!=='navigate' : performance.navigation?.type!==0)) {
     landing=null
   }
-  function focusComparison(root) {
+  function focusComparison(root,manual=false) {
     const plot=root?.querySelector('.compare')
     if (!plot) return false
     plot.focus({preventScroll:true})
     plot.scrollIntoView({block:'start',behavior:'instant'})
+    if (manual && document.activeElement===plot) revealZoomedHomeAnchor(plot)
     return true
   }
   function useChartLanding(ready,selection) {
@@ -195,7 +224,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const jumpButton=React.useRef(null)
     const [manualChart,setManualChart]=React.useState(false)
     const visitChart=()=>{
-      if (focusComparison(root.current)) setManualChart(true)
+      if (focusComparison(root.current,true)) setManualChart(true)
     }
     const backToBrief=()=>{
       // A wide resize can hide the narrow trigger while reading the chart.
@@ -203,6 +232,8 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       if (trigger) focusForExplicitScroll(trigger)
       else root.current?.focus({preventScroll:true})
       window.scrollTo({top:0,behavior:'instant'})
+      // Do not queue another reveal or reassert layout y=0 after native pan.
+      if (trigger && document.activeElement===trigger) revealZoomedHomeAnchor(trigger,true)
       if (manualChart) setManualChart(false)
     }
     const keys=['nasdaq','vix','real','etf']

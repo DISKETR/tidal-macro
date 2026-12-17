@@ -102,10 +102,10 @@
   /* Geometry and signed text still distinguish the marks without hue. */
   .app .returnPlot i[data-market-direction],.app .goldPair .pairMove i,
   .app .homePlotTip i.homeFlowMark { forced-color-adjust:none }
-  /* Only the ETF history adapter supplies this marker. Match the two fills
-     painted by the bundled renderer, not other paths or other instruments. */
+  /* Only the ETF history adapter supplies this marker. Target its two
+     directions and neutral zero, not either color on other instruments. */
   .app .historyChart[data-market-flow] [role="img"][_echarts_instance_] svg
-  :is(path,rect):is([fill="#2ebd85" i],[fill="#f6465d" i]) { fill:CanvasText }
+  :is(path,rect):is([fill="#2ebd85" i],[fill="#f6465d" i],[fill="#787e89" i]) { fill:CanvasText }
   .app .side nav button.active::before { border-inline-start-color:Highlight; forced-color-adjust:none }
   .app .dots span i { background:CanvasText; forced-color-adjust:none }
   .learning .lr-quiz button.lr-no { border-style:dashed }

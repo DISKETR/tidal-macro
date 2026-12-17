@@ -7,7 +7,7 @@ import {evidenceHref,linkedMetric,linkedRelease,reportLinks,selectArchive,source
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {visitIdentity} from './visit.js'
-import {reportMoveDirection} from './reportMove.js'
+import {signedReadingDirection} from './signedInk.js'
 
 const number=index=>String(index+1).padStart(2,'0')
 const text=value=>typeof value==='string'?value:''
@@ -81,7 +81,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
       {report.metrics.map((m,i)=>{
         const linked=quotes.has(m.key)
         const Tag=linked ? 'a':'div'
-        const direction=reportMoveDirection(m.move)
+        const direction=signedReadingDirection(m.move)
         return <Tag key={i} {...(linked ? linkProps(m,'quote-'+i) : {})}>
           <span>{m.name || '名称未收录'}{linked && ' ↗'}</span>
           <strong>{m.value || '未收录'}</strong>
@@ -129,7 +129,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
       heading.scrollIntoView({block:'start',behavior:'instant'})
     }
     return <>
-      <header className="rp-hero" data-btc-move={reportMoveDirection(report.metrics.find(m=>m.key==='btc')?.move)}>
+      <header className="rp-hero" data-btc-move={signedReadingDirection(report.metrics.find(m=>m.key==='btc')?.move)}>
         <div>
           <div className="rp-time"><b>{report.mode}</b>　{bjTime(report.created)} 北京时间</div>
           <h2>{report.theme}</h2>

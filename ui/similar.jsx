@@ -3,11 +3,11 @@ import {backTo,useCollectionReturn} from './visit.js'
 import {fmt,signed} from '../lib/research.ts'
 import {analogs,factors,horizons} from './analogs.js'
 import {day,utcDate,validDay,previousWeekday,bjTime} from './freshness.js'
+import {signedReadingClass} from './signedInk.js'
 
 const reading=(value,i)=>factors[i].points ? fmt(value)+' 点' : i===2 ? fmt(value)+'%'
   : signed(value,2,factors[i].spread?' 个百分点':'%')
 const difference=g=>signed(g.delta,2,factors[g.i].points?' 点':' 个百分点')
-const tint=x=>x===0 ? '' : x>0 ? 'pos' : 'neg'
 
 export function createSimilar({React,catalog,pickerTitle}) {
   function Method({result,btcOnly,relative}) {
@@ -76,7 +76,7 @@ export function createSimilar({React,catalog,pickerTitle}) {
           <div key={days} data-days={days}>
             <div className="row"><b>{days} 天后</b><small>有效 {n} 例</small></div>
             {!n ? <p>没有完整结果窗</p> : <>
-              <div className="matchMedian"><strong className={tint(median)}>{signed(median)}</strong> 中位数</div>
+              <div className="matchMedian"><strong className={signedReadingClass(signed(median))}>{signed(median)}</strong> 中位数</div>
               <div className="returnPlot" role="img" aria-label={'各例收益 '+returns.map(x=>signed(x)).join('、')}>
                 {returns.map((v,i)=>{
                   const direction=v>0?'up':v<0?'down':undefined
@@ -116,7 +116,7 @@ export function createSimilar({React,catalog,pickerTitle}) {
         <span className="matchMoves">{horizons.map(n=>{
           const result=row.outcomes[n]
           return <span key={n}><small>{n} 天后</small>
-            {result ? <b className={tint(result.change)}>{signed(result.change)}</b> : <small>路径缺测</small>}</span>
+            {result ? <b className={signedReadingClass(signed(result.change))}>{signed(result.change)}</b> : <small>路径缺测</small>}</span>
         })}</span>
         <span className="textlink">核对</span>
       </summary>

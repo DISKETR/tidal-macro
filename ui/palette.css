@@ -32,6 +32,7 @@
 }
 .app :is(.facts,.factor,.etfPanel,.assetReading,.sectorRows,.outcome .results,.candleReadout,.matchMedian,.matchMoves) .neg,
 .app .daily-report .rp-quotes .loss,
+.app .daily-report .rp-hero[data-btc-move=down] .rp-chart>div>span,
 .app .dashboard .move .num[data-market-direction=down] {
   --red:var(--market-down); background-color:var(--market-down-surface);
   border-radius:2px; box-decoration-break:clone;
@@ -59,7 +60,10 @@
 .app .daily-report .rp-entry h4 span[data-kind] { background:var(--surface); color:var(--accent) }
 .app .daily-report .rp-entry h4 span:is([data-kind="假设"],[data-kind="推断"]) { color:var(--attention) }
 .app .daily-report .rp-links a { color:var(--accent) }
+.app .daily-report .rp-hero .rp-chart>div>span { color:var(--mt) }
+.app .daily-report .rp-hero[data-btc-move=up] .rp-chart>div>span,
 .app .daily-report .rp-quotes .gain { color:var(--market-up) }
+.app .daily-report .rp-hero[data-btc-move=down] .rp-chart>div>span,
 .app .daily-report .rp-quotes .loss { color:var(--red) }
 
 .app .learning {
@@ -76,12 +80,15 @@
 .learning :is(.lr-no,.lr-red) { color:var(--red) }
 .learning .lr-quiz button.lr-ok { background:#18312b; border-color:#528674 }
 .learning .lr-quiz button.lr-no { background:#34272c; border-color:#aa6f7c }
+.app button.primary,.app button.primary:hover:not(:disabled),
 .learning button.lr-next,.learning button.lr-next:hover:not(:disabled) {
   background:var(--action); color:var(--action-ink); filter:none
 }
 @media (hover:hover) {
+  .app button.primary:hover:not(:disabled),
   .learning button.lr-next:hover:not(:disabled) { background:var(--action-hover) }
 }
+.app button.primary:disabled { background:var(--surface); color:var(--mt) }
 
 @media (prefers-contrast:more) {
   :root { --mt:#c5cbd5; --line:#898e99; --control-edge:#a0a5ae }
@@ -95,6 +102,10 @@
   /* Geometry and signed text still distinguish the marks without hue. */
   .app .returnPlot i[data-market-direction],.app .goldPair .pairMove i,
   .app .homePlotTip i.homeFlowMark { forced-color-adjust:none }
+  /* Only the ETF history adapter supplies this marker. Match the two fills
+     painted by the bundled renderer, not other paths or other instruments. */
+  .app .historyChart[data-market-flow] [role="img"][_echarts_instance_] svg
+  :is(path,rect):is([fill="#2ebd85" i],[fill="#f6465d" i]) { fill:CanvasText }
   .app .side nav button.active::before { border-inline-start-color:Highlight; forced-color-adjust:none }
   .app .dots span i { background:CanvasText; forced-color-adjust:none }
   .learning .lr-quiz button.lr-no { border-style:dashed }

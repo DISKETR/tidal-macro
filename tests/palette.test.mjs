@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import test from 'node:test'
+import {reportMoveDirection} from '../ui/reportMove.js'
 
 const css=readFileSync(new URL('../ui/desk.css',import.meta.url),'utf8')
 const tokens=Object.fromEntries([...css.matchAll(/--([a-z-]+):\s*#([\da-f]{6})\b/gi)]
@@ -65,11 +66,19 @@ test('the verified market inks stay separate from signals and retain their contr
   // Directional colors must also work when a browser ignores forced-colors.
   const scope='.facts,.factor,.etfPanel,.assetReading,.sectorRows,.outcome .results,.candleReadout,.matchMedian,.matchMoves'
   assert(plain.includes('.app :is('+scope+') .pos {\n  --teal:var(--market-up);'))
-  assert(plain.includes('.app :is('+scope+') .neg,\n.app .daily-report .rp-quotes .loss,\n.app .dashboard .move .num[data-market-direction=down] {\n  --red:var(--market-down); background-color:var(--market-down-surface);'))
+  assert(plain.includes('.app :is('+scope+') .neg,\n.app .daily-report .rp-quotes .loss,\n.app .daily-report .rp-hero[data-btc-move=down] .rp-chart>div>span,\n.app .dashboard .move .num[data-market-direction=down] {\n  --red:var(--market-down); background-color:var(--market-down-surface);'))
   assert.match(palette,/@media \(forced-colors:active\) \{\s*:root \{\s*--focus:Highlight; --market-up:CanvasText; --market-down:CanvasText;\s*--market-down-surface:transparent;/)
   assert.match(css,/--market-down-surface:var\(--bg\)/)
-  assert.doesNotMatch(plain,/\.app\s+(?:\.(?:pos|neg)|:is\(\.(?:pos|neg))/)
-  assert(load('report.jsx').includes("/^[-−]/.test(m.move)?'loss':m.move.startsWith('+')?'gain':undefined"))
+  const blanket=/(?:^|[},])\s*\.app\s+(?:\.(?:pos|neg)\b|:is\(\s*\.(?:pos|neg)\b)/m
+  for(const prior of [
+    '.app :is(.neg,.daily-report .loss) { --red:var(--market-down) }',
+    '.app :is( .pos, .neg ) { color:red }',
+    '.first {}\n.app .neg { color:red }',
+  ]) assert.match(prior,blanket)
+  assert.doesNotMatch(plain,blanket)
+  assert(load('report.jsx').includes('const direction=reportMoveDirection(m.move)'))
+  assert(load('report.jsx').includes('data-btc-move={reportMoveDirection('))
+  assert.match(plain,/\.rp-hero \.rp-chart>div>span \{ color:var\(--mt\) \}/)
   assert.match(load('replay.jsx'),/resultClass = status => status==='符合' \? 'pos' : status==='背离' \? 'neg'/)
   assert.match(plain,/\.learning :is\(\.lr-ok,\.lr-green\) \{ color:var\(--teal\) \}/)
 })
@@ -84,7 +93,7 @@ test('primary action, keyboard emphasis and hover do not require color-mix',()=>
   assert.equal(tokens['action-hover'],hover)
   assert.match(css,/--action-hover:#[\da-f]{6};/)
   atLeast('action-ink','action-hover',4.5)
-  assert.match(load('styles.css'),/\.boardSave:hover:not\(:disabled\) \{ background:var\(--action-hover\) \}/)
+  assert.match(load('styles.css'),/\.boardSave:hover:not\(:disabled\) \{ background:var\(--action-hover\); color:var\(--action-ink\) \}/)
   assert.match(palette,/\.lr-next:hover:not\(:disabled\) \{ background:var\(--action-hover\) \}/)
   for(const surface of ['bg','panel','surface','input','selected']) atLeast('emphasis',surface,3)
 })
@@ -94,11 +103,24 @@ test('market graphic roles share the reference inks without coloring each asset 
   assert.match(board,/const direction=last\(s\)>last\(s,1\) \? 'up' : last\(s\)<last\(s,1\) \? 'down' : undefined/)
   assert.match(board,/<Sparkline color=\{color\} values=\{status\.points\.slice\(-32\)/)
   const home=load('homeChart.jsx')
-  assert.match(home,/const flowColor=value=>value>0 \? 'var\(--market-up\)' : value<0 \? 'var\(--market-down\)' : colors\.flow/)
+  assert.match(home,/const flowColor=value=>Number\.isFinite\(value\) && value!==0\s*\? value>0 \? 'var\(--market-up\)' : 'var\(--market-down\)' : colors\.flow/)
   assert.match(home,/fill=\{flowColor\(bar\.value\)\}/)
+  assert.match(home,/Number\.isFinite\(value\)&&value!==0\?'homeFlowMark':undefined/)
+  assert.match(load('historyChart.jsx'),/data-market-flow=\{bar && seriesId==='etf'\?'':undefined\}/)
+  assert.match(palette,/\.historyChart\[data-market-flow\] \[role="img"\]\[_echarts_instance_\] svg\s+:is\(path,rect\):is\(\[fill="#2ebd85" i\],\[fill="#f6465d" i\]\) \{ fill:CanvasText \}/)
   assert.match(home,/stroke=\{seriesColors\[i\]\}/)
   const similar=load('similar.jsx')
   assert.match(similar,/const direction=v>0\?'up':v<0\?'down':undefined/)
   assert.match(similar,/background:direction\?'var\(--market-'\+direction\+'\)':'#adbed1'/)
   assert.match(palette,/\.app \.goldPair \.pairMove i \{ background:var\(--market-up\) \}/)
+})
+
+test('archival quote and chart captions classify verified nonzero signed numbers only',()=>{
+  const examples=[
+    ['+1.17%','up'],['-0.87%','down'],['−2.00 bp','down'],['+ 1,500.05 百万美元','up'],
+    ['+1,250.0 M','up'],['−12,750.04 B','down'],['+.005%','up'],['−.007 基点','down'],
+    ['+000.000%'],['-0.00 bp'],['−0%'],[0],['0.00%'],['—'],[''],[undefined],[null],
+    ['+—'],['- 未收录'],['+12,34%'],['+Infinity'],['1.1%'],['？'],['+1% 后补说明'],
+  ]
+  for(const [value,direction] of examples) assert.equal(reportMoveDirection(value),direction,String(value))
 })

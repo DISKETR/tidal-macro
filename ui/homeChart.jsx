@@ -36,7 +36,8 @@ function textWidth(host,fontFamily,text,size) {
   return width
 }
 
-const flowColor=value=>value>0 ? 'var(--market-up)' : value<0 ? 'var(--market-down)' : colors.flow
+const flowColor=value=>Number.isFinite(value) && value!==0
+  ? value>0 ? 'var(--market-up)' : 'var(--market-down)' : colors.flow
 const sampleLabel=(val,unit,kind)=>
   ((kind==='flow'?tinyFlowReadout(val):null)??fmt(val,Math.abs(val)<.01?5:2))+unit
 const layoutEqual=(a,b)=>a!==null&&a.width===b.width&&a.height===b.height&&a.font===b.font&&a.epoch===b.epoch
@@ -249,7 +250,7 @@ export function createHomeChart({React,events=emptyEvents}) {
         {labels.map((label,i)=>{
           const value=values[i][selectedIndex]
           return <div className="homePlotTipRow" key={i}>
-            <span><i className={kind==='flow'&&value!==0?'homeFlowMark':undefined} style={{backgroundColor:kind==='flow'?flowColor(value):seriesColors[i]}}/>{label}</span>
+            <span><i className={kind==='flow'&&Number.isFinite(value)&&value!==0?'homeFlowMark':undefined} style={{backgroundColor:kind==='flow'?flowColor(value):seriesColors[i]}}/>{label}</span>
             <b>{valueText(value)}</b>
           </div>
         })}

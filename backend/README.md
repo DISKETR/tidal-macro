@@ -49,3 +49,5 @@ SQLite v2 以标的、来源、feed、周期、复权、时段及 UTC 区间隔�
 
 Alpaca 成交 ID 按 uint64 精确保存在服务端；SQLite 高半区以可逆有符号编码存放（不迁移既有低半区），从不以 JavaScript 浮点数、浏览器持久化值或 UI 字段匹配撤销。
 历史复核控制用 `regularCloseUnavailableReason` 与 `regularCloseIntegrityAt`（UTC）。恢复出具明确 null 原因、较新的复核时间及新确认的常规参考；缺历史参考的推送不能自动复原旧浏览器缓存。
+
+处于盘中的历史复核另外推送 `history-invalidate`：限定原股票、纽约受影响交易日、固定 IEX 来源以及持久化的 UTC 复核锚点 `historyIntegrityAt`，不携带任何价格或前日收盘指令。图表只对重叠交易日主动重查；即使乱序收到旧查询，也不能在 `asOf` 晚于本锚点且 `historyIntegrityPending=false` 前恢复这一已受影响区间。

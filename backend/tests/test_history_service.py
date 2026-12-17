@@ -395,6 +395,94 @@ class HistoryCase(unittest.IsolatedAsyncioTestCase):
         other = self.h.closed_observation("AB", {}, self.at)
         self.assertNotIn("regularCloseUnavailableReason", other)
 
+    async def test_intraday_old_trade_revocation_notifies_only_affected_chart(self):
+        from backend.realtime import Hub
+
+        self.at = instant("2025-11-28T16:20:00Z")
+        stale = record("2025-11-28T15:59:00Z")
+        stale.update(close=100)
+        replacement = record("2025-11-28T15:59:00Z")
+        replacement.update(close=99)
+        entered = asyncio.Event()
+        late = asyncio.Event()
+        requests = 0
+
+        async def bars(w, cal):
+            nonlocal requests
+            requests += 1
+            if requests == 2:
+                entered.set()
+                await late.wait()
+            return [stale if requests < 3 else replacement]
+
+        self.p.history_bars = bars
+        original = await self.h.get("MU", "1D")
+        self.assertEqual(original["bars"][0]["close"], 100)
+        h = Hub(self.p, self.store, 3)
+        h.history = self.h
+        a, b = h.add(), h.add()
+        a.symbols = ["MU"]
+        b.symbols = ["AB"]
+        h.confirmed = {"MU", "AB"}
+        stamp = iso(self.at)
+        try:
+            with patch("backend.realtime.clock", side_effect=lambda: self.at):
+                h.trade(
+                    dict(T="t", S="MU", x="V", i=7, p=100, t="2025-11-28T15:59:58Z")
+                )
+                h.trade(
+                    dict(T="t", S="MU", x="V", i=90, p=102, t="2025-11-28T16:19:00Z")
+                )
+                self.at = instant("2025-11-28T16:29:00Z")
+                earlier = asyncio.create_task(self.h.get("MU", "1D"))
+                await asyncio.wait_for(entered.wait(), 0.5)
+                self.at = instant("2025-11-28T16:30:00Z")
+                stamp = iso(self.at)
+                h.trade_notice(dict(T="x", S="MU", i=7, x="V", p=100, a="C", t=stamp))
+                self.assertEqual(h.get("MU")["price"], 102)
+                self.assertIsNone(h.integrity.packet("MU"))
+                notices = [
+                    r for r in a.queue._queue if r["type"] == "history-invalidate"
+                ]
+                self.assertEqual(len(notices), 1)
+                n = notices[0]
+                self.assertEqual(
+                    (
+                        n["symbol"],
+                        n["affectedTradingDate"],
+                        n["historyIntegrityAt"],
+                        n["feed"],
+                    ),
+                    ("MU", "2025-11-28", stamp, "iex"),
+                )
+                self.assertNotIn("price", n)
+                self.assertNotIn("regularCloseUnavailableReason", n)
+                self.assertFalse(
+                    any(r["type"] == "history-invalidate" for r in b.queue._queue)
+                )
+                h.trade_notice(dict(T="x", S="MU", i=7, x="V", p=100, a="C", t=stamp))
+                self.assertEqual(
+                    sum(r["type"] == "history-invalidate" for r in a.queue._queue), 1
+                )
+                late.set()
+                out_of_order = await asyncio.wait_for(earlier, 0.5)
+                self.assertLess(out_of_order["asOf"], stamp)
+                self.assertEqual(out_of_order["historyIntegrityAt"], stamp)
+                self.assertTrue(out_of_order["historyIntegrityPending"])
+                self.assertEqual(out_of_order["bars"], [])
+                self.at += dt.timedelta(seconds=1)
+                valid = await self.h.get("MU", "1D")
+                self.assertGreater(valid["asOf"], stamp)
+                self.assertEqual(valid["historyIntegrityAt"], stamp)
+                self.assertFalse(valid["historyIntegrityPending"])
+                self.assertEqual(valid["bars"][0]["close"], 99)
+                other = await self.h.get("AB", "1D")
+                self.assertFalse(other["historyIntegrityPending"])
+                self.assertIsNone(other["historyIntegrityAt"])
+        finally:
+            late.set()
+            await h.close()
+
     async def test_maintenance_rotates_and_restarts_without_refetching_closed_sessions(
         self,
     ):

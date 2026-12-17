@@ -236,16 +236,29 @@ class Hub:
                 else None
             )
             price = old.get("price") if old and (same or possible) else original_price
+            integrity_at = clock()
             recorded = self.history.record_trade_review(
                 s,
                 day,
                 f"{key.exchange}:{key.ident}" if key else str(original),
-                clock(),
+                integrity_at,
                 original,
                 price,
             )
             if recorded:
-                ctrl = self.history.closed_observation(s, old or {}, clock())
+                history_event = {
+                    "type": "history-invalidate",
+                    "symbol": s,
+                    "affectedTradingDate": day,
+                    "historyIntegrityAt": iso(integrity_at),
+                    "source": "alpaca",
+                    "feed": "iex",
+                    "sessionFilter": "regular",
+                }
+                for p in self.peers:
+                    if s in p.symbols:
+                        p.emit(history_event)
+                ctrl = self.history.closed_observation(s, old or {}, integrity_at)
                 if ctrl.get("regularCloseUnavailableReason"):
                     for p in self.peers:
                         if s in p.symbols:

@@ -247,6 +247,8 @@ class History:
             "isCached": state != "provider",
             "isPartial": gap,
             "historyIntegrityPending": integrity_pending,
+            "historyIntegrityAt": max((v["notice_at"] for v in holds), default=None),
+            "historyAffectedTradingDates": sorted({v["trading_day"] for v in holds}),
             "sparse": _sparse(w, rows, cal),
             "postCloseReconciled": bool(
                 cov and cov["reconciled"] and not integrity_pending

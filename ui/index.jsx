@@ -1,11 +1,14 @@
 import {createVisitControls,backTo} from './visit.js'
+import {createAtlas} from './atlas.jsx'
+import {searchGroups,filterMarketRows,searchIdentity} from './search.js'
 import {createEvidence} from './evidenceView.jsx'
 import {createReport} from './report.jsx'
 import {reviewStory} from '../lib/news.js'
 import {headlineTerms} from '../lib/headlines.js'
 import {revealFocus} from './focus.js'
 import {bj} from '../lib/events.ts'
-import {readMarketSeries} from './market.js'
+import {fedLiquidityState,fedRatePoints,readMarketSeries} from './market.js'
+import {createLiveSpot} from './spotView.jsx'
 import {createHome} from './home.jsx'
 import {createNavigation} from './navigation.jsx'
 import {createStudy} from './study.jsx'
@@ -18,7 +21,9 @@ import {storyRelease} from './eventContext.js'
 import {createStoryRelease} from './storyRelease.jsx'
 import {createStoryMarket} from './storyMarket.jsx'
 import {createReplay} from './replay.jsx'
+import {createHistoryChart} from './historyChart.jsx'
 export {events} from '../lib/events.ts'
+export {expandFrozenMarket} from './frozenMarket.js'
 
 // Adapter for the existing single-file dashboard. Reuse its React instance,
 // chart renderer, source links and the exact calendar / replay catalog.
@@ -114,12 +119,15 @@ export function createViews(api) {
     return {series,goldWindow,now:nowAtSync,loading:loading && !local,local,setLocal,beginSync}
   }
   const useRoute = createRouter(React, pages)
-  const {Search,ChartDialog,Modal} = createDialogs(api)
+  const {Search,ChartDialog,Modal,useSearchLanding} = createDialogs(api)
+  const visits=createVisitControls(React)
+  const Atlas=createAtlas({...api,useValue:visits.useValue})
   const Comparison = createComparison({...api,ChartDialog})
   const Calendar = createCalendar(api)
   const StoryMarket = createStoryMarket(api)
   const StoryRelease = createStoryRelease(React)
-  const Home=createHome({...api,Comparison,Calendar})
+  const LiveSpot=createLiveSpot({React,Modal})
+  const Home=createHome({...api,Comparison,Calendar,LiveSpot})
   const Navigation=createNavigation({...api,Modal})
   const evidence=createEvidence(api)
   const Report=createReport(api,evidence)
@@ -142,7 +150,7 @@ export function createViews(api) {
     const label=labels[from]
     // The news, replay, sector and archived-evidence views already provide
     // contextual return controls with safe fallbacks for direct entry.
-    if (!label || (page==='replay' && focus==='similar') ||
+    if (!label || history.state?.tidalFrom?.trigger==='global-search' || (page==='replay' && focus==='similar') ||
         (page==='cross' && focus==='sectors')) return null
     return <button className="textlink contextReturn" onClick={()=>backTo(from)}>← 返回{label}</button>
   }
@@ -153,7 +161,7 @@ export function createViews(api) {
         <button className="textlink" onClick={()=>backTo('news') || go('news')}>← 新闻中心</button>
         <span className="stars">{'★'.repeat(story.score)}</span>
       </div>
-      <h1>{story.title}</h1>
+      <h1 data-page-title tabIndex={-1}>{story.title}</h1>
       {story.raw && story.title!==story.raw && <details>
         <summary>标题译文 · 展开英文原题</summary><p lang="en">{story.raw}</p>
       </details>}
@@ -166,6 +174,11 @@ export function createViews(api) {
     </section>
   }
 
-  return {Search, Navigation, Home, ReturnLink, ...createVisitControls(React), useMarketSeries, useRoute, Comparison, Calendar, Headline, StoryMarket, StoryRelease, storyRelease,
+  const findSearch=(series,stories,query)=>searchGroups({
+    links:api.links,series,indicators:api.indicators,stories,headlineTerms,
+  },query)
+  return {Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
+    useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
+    ...createHistoryChart(React,api.Chart),
     ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

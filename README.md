@@ -6,6 +6,12 @@ GitHub Pages 的构建来源选择 GitHub Actions。首次启用后在 Actions �
 
 发布工作流只发布 public 目录。个人笔记保留在当前设备的浏览器内，使用同一 github.io 域名的其他应用可能共享浏览器存储，勿填写敏感信息。项目只用于学习，行情可能有延迟。内嵌字体为 Noto Sans SC 修改子集，OFL 许可随网页分发。
 
+## 多端协作
+
+共享程序以 `main` 为准。接入双向同步的工作目录会自动检查已保存的源码，测试通过后可以提交到公开仓库。尚未完成的实验请使用独立分支。密钥、私人笔记、账户记录和本机运行目录请留在公开工作目录之外。
+
+修改界面时请编辑 `ui/` 源码，保留 `public/index.html` 中的打包标记。多端同时改动时先合并源码，再运行 `npm run build:ui` 和 `npm test`。代码提交、行情快照和 Pages 发布各有独立记录，可在 Actions 核对网页发布结果。
+
 ## 本地开发与验证
 
 页面入口是 `public/index.html`，支持直接打开本地快照。浏览器联调时，通过 HTTP 将 `public/` 挂在 `/tidal-macro/`，从 `/tidal-macro/#home` 进入。站内仍使用相对路径 `./store/`。现有 Pages 工作流继续在主分支发布 `public/`，Mac 分支仍只提供三个 JSON 文件。

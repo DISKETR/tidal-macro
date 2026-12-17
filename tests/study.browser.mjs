@@ -132,4 +132,86 @@ export async function checkStudy(browser,base) {
     assert.deepEqual(errors,[])
     console.log(browser.browserType().name()+' 320–1440px OK · public cases, sources, focus, Back, refresh and local study state')
   } finally { await page.close() }
+  for(const width of [1440,390])await checkAllStudyPuzzles(browser,base,width)
+}
+
+async function checkAllStudyPuzzles(browser,base,width) {
+  const phone=width===390
+  const page=await browser.newPage({viewport:{width,height:phone?844:936},isMobile:phone,hasTouch:phone})
+  page.setDefaultTimeout(12000)
+  const errors=[]
+  page.on('pageerror',error=>errors.push(error.message))
+  try {
+    await page.route('https://**/*',route=>route.abort())
+    const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd',learn=page.locator('.learning')
+    const act=target=>phone?target.tap():target.click()
+    const btn=(name,where=page)=>where.getByRole('button',{name,exact:typeof name==='string'})
+    const tab=name=>btn(name,learn.getByRole('group',{name:'学习栏目'}))
+    const puzzles=learn.locator('.lr-faq')
+    const cases=[
+      ['降息了，为什么 BTC 反而暴跌？','信用危机','fed'],
+      ['CPI 降温，为什么市场还会跌？','先比预期','cpi'],
+      ['为什么美元和黄金可以一起涨？','需要美元偿债','gold'],
+      ['美股创新高，BTC 为什么没跟？','少数权重股','nasdaq'],
+      ['ETF 连续净流入，币价怎么还跌？','ETF 只是买方之一','etf'],
+      ['战争爆发后，BTC 为什么有时涨、有时跌？','能源价格冲击','war'],
+      ['市场为什么在消息公布前就动了？','提前调整仓位','fedwatch'],
+      ['怎样区分预期差、利好出尽和利空出尽？','事前共识','crowded']
+    ]
+    async function enter(mode) {
+      if(mode==='course') {
+        await act(tab('学习路径'))
+        const fifth=learn.locator('.lr-lesson').nth(4)
+        await act(fifth)
+        assert.equal(await fifth.getAttribute('aria-pressed'),'true')
+        await act(btn(/挑战反常行情/,learn))
+      }else await act(tab('反常行情'))
+      await learn.getByRole('heading',{name:'当价格没有按预想走'}).waitFor()
+      assert.equal(await puzzles.count(),8)
+      assert.equal(await puzzles.locator('[aria-expanded=true],.lr-explanation').count(),0)
+    }
+    for(const mode of ['tab','course']) {
+      await page.goto('about:blank')
+      await page.goto(base+'#home'+query)
+      if(phone)await act(btn('打开菜单'))
+      await act(btn('交易学习',page.locator('nav:visible')))
+      await enter(mode)
+      for(const [i,[question,answer,id]] of cases.entries()) {
+        const row=puzzles.nth(i),toggle=row.locator('button[aria-expanded]'),write=btn('写下我的解释',row)
+        assert((await toggle.innerText()).includes(question))
+        assert.equal(await toggle.getAttribute('aria-expanded'),'false')
+        assert.equal(await row.locator('.lr-explanation').count(),0)
+        assert(await write.isVisible())
+        if(mode==='tab') {
+          await act(write)
+          await page.waitForURL(base+'#learn/notes'+query)
+          await learn.locator('textarea').waitFor()
+          assert((await learn.locator('h3').last().innerText()).includes(question))
+          await page.goBack();await page.waitForURL(base+'#learn'+query);await enter(mode)
+        }
+        await act(toggle)
+        assert.equal(await toggle.getAttribute('aria-expanded'),'true')
+        const reveal=row.locator('.lr-explanation')
+        await reveal.waitFor()
+        const explicitAnswer=await reveal.innerText()
+        assert(explicitAnswer.includes(answer)&&explicitAnswer.includes('如何证伪'),question)
+        if(mode==='course') {
+          const item=atlas.find(row=>row.id===id)
+          assert(item,id)
+          const source=btn(/^查看/,reveal)
+          assert((await source.innerText()).includes('查看'+item.name))
+          await act(source)
+          await page.waitForURL(base+'#atlas/'+id+query)
+          await page.locator('.atlas section').getByRole('heading',{name:item.name,exact:true}).first().waitFor()
+          await page.goBack();await page.waitForURL(base+'#learn'+query);await enter(mode)
+        }else{
+          await act(toggle)
+          assert.equal(await toggle.getAttribute('aria-expanded'),'false')
+          assert.equal(await reveal.count(),0)
+        }
+      }
+    }
+    assert.deepEqual(errors,[])
+    console.log(width+'px OK · every puzzle through both entry paths; optional notes and reveal, and the 8 exact metric targets')
+  } finally {await page.close()}
 }

@@ -34,23 +34,32 @@ export function openTraining(mode,choice,note,signals,released) {
   return {mode,direction:state.direction,signals:selectedSignals(signals)}
 }
 
+// This is the only shape allowed into history. The submission identifier
+// can locate a snapshot in this document; it never serializes the note.
+function disclosureRecord(reveal) {
+  if (reveal?.mode==='browse') return {mode:'browse'}
+  const direction=hypothesis(reveal?.direction)
+  const signals=selectedSignals(reveal?.signals)
+  if (reveal?.mode!=='trained' || !direction || signals.length!==2) return null
+  const id=reveal.submissionId
+  return Number.isSafeInteger(id) && id>0
+    ? {mode:'trained',direction,signals,submissionId:id} : {mode:'trained',direction,signals}
+}
+
 // Do not restore from a shared URL or a new document (including refresh).
 // Acceptance must belong to the exact case and attempt that revealed it.
 export function restoreTraining(payload,eventId,attempt,documentId) {
   if (!payload || payload.eventId!==eventId || payload.attempt!==attempt ||
       payload.documentId!==documentId || !documentId) return null
-  if (payload.reveal?.mode==='browse') return {mode:'browse'}
-  const direction=hypothesis(payload.reveal?.direction)
-  const signals=selectedSignals(payload.reveal?.signals)
-  return payload.reveal?.mode==='trained' && direction && signals.length===2
-    ? {mode:'trained',direction,signals} : null
+  return disclosureRecord(payload.reveal)
 }
 
 // A reveal can travel only along explicit drill-downs of this practice.
 // Attempts are scoped to a chain in this document, not to the event ID.
 export function createTrainingChains(documentId) {
   const active=new Map()
-  let sequence=0
+  const privateSubmissions=new WeakMap()
+  let sequence=0, submissionSequence=0
   function enter(eventId,saved) {
     const prior=active.get(saved?.chainId)
     if (prior && prior.eventId===eventId && saved.eventId===eventId &&
@@ -60,17 +69,42 @@ export function createTrainingChains(documentId) {
     return chain
   }
   function capture(chain,reveal=null,choice=null) {
-    return {chainId:chain.id,eventId:chain.eventId,documentId,attempt:chain.attempt,reveal,choice:hypothesis(choice)}
+    return {chainId:chain.id,eventId:chain.eventId,documentId,attempt:chain.attempt,
+      reveal:disclosureRecord(reveal),choice:hypothesis(choice)}
   }
   function matches(chain,saved) {
     return active.get(chain.id)===chain && saved?.chainId===chain.id &&
       saved.documentId===documentId && saved.eventId===chain.eventId && saved.attempt===chain.attempt
   }
   function restore(chain,saved) {
-    return matches(chain,saved) ? restoreTraining(saved,chain.eventId,chain.attempt,documentId) : null
+    if (!matches(chain,saved)) return null
+    const reveal=restoreTraining(saved,chain.eventId,chain.attempt,documentId)
+    return reveal?.submissionId && !submission(chain,reveal) ? null : reveal
+  }
+  function submit(chain,reveal,text) {
+    const record=disclosureRecord(reveal)
+    if (active.get(chain.id)!==chain || record?.mode!=='trained' || typeof text!=='string' || !text.trim()) return null
+    let entries=privateSubmissions.get(chain)
+    if (!entries) privateSubmissions.set(chain,entries=new Map())
+    const submissionId=++submissionSequence
+    // Separate submissions in linked entries can coexist even in the
+    // same attempt, until the reader explicitly starts a new attempt.
+    entries.set(submissionId,Object.freeze({attempt:chain.attempt,direction:record.direction,
+      signals:Object.freeze([...record.signals]),text}))
+    return {...record,submissionId}
+  }
+  function submission(chain,reveal) {
+    const item=privateSubmissions.get(chain)?.get(reveal?.submissionId)
+    return active.get(chain.id)===chain && item?.attempt===chain.attempt &&
+      reveal.mode==='trained' && reveal.direction===item.direction && reveal.signals?.length===item.signals.length &&
+      item.signals.every((signal,i)=>signal===reveal.signals[i]) ? item : null
+  }
+  function restart(chain) {
+    privateSubmissions.delete(chain)
+    chain.attempt++
   }
   const restoreChoice=(chain,saved)=>matches(chain,saved) ? hypothesis(saved.choice) : null
-  return {enter,capture,restore,restoreChoice,restart:chain=>{chain.attempt++}}
+  return {enter,capture,restore,restoreChoice,submit,submission,restart}
 }
 
 // Fixed study windows are time around the event; the chart range is a
@@ -84,4 +118,18 @@ export function fixedWindow(iso,minutes) {
 
 export function selectedCloses(bars) {
   return bars.length ? {start:bars[0].end,end:bars.at(-1).end} : null
+}
+
+const limits={
+  fed:'这里只能核对价格，不能验证短端利率、美元或信用利差。',
+  etf:'K 线不能核实基金份额、申赎净流量或投资者身份。',
+  oi:'K 线没有持仓量、订单簿或逐笔强平量，不能核实清算链。',
+  hike:'不能从这一图判断政策指引、实际利率或美元路径。',
+  cool:'不能核实经济增长、美元或现货 ETF 申赎。',
+  priced:'不能由事后走势证明消息前已计价。',
+  cpi:'K 线不替代 CPI 公告，也不能核实同期利率预期。'
+}
+export function analogyScope(topic,reverse,caseId) {
+  return {key:'replay-analogy:'+topic+':'+(reverse?'reverse':'forward')+':'+caseId,
+    limit:Object.hasOwn(limits,topic)?limits[topic]:'无法用单个价格序列核实其他变量。'}
 }

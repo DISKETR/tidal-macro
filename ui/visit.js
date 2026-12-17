@@ -29,9 +29,78 @@ export function saveVisit(fields,url) {
   }
 }
 
-export function pushVisit(fields,url) {
+let nativeFragment
+export const writingNativeFragment=()=>nativeFragment!==undefined && nativeFragment===location.hash
+
+// Observe only the opt-in operation, not any subsequent metadata replace.
+function reportPush(change,url,stillWanted) {
+  if (!stillWanted()) return {owned:false,threw:false}
+  const navigation=globalThis.window?.navigation
+  let first,reentered=false,threw=false
+  const observe=navigation && (event=>{
+    if (event.navigationType!=='push' || !event.destination?.sameDocument) return
+    if (first) reentered=true
+    else first=event
+  })
+  navigation?.addEventListener('navigate',observe,true)
+  try { change() }
+  catch { threw=true }
+  finally { navigation?.removeEventListener('navigate',observe,true) }
+  // An earlier capture listener can enter another fragment before this
+  // observer even sees the original cancelled push.
+  return {threw,owned:stillWanted() && !reentered &&
+    (!first || (!first.defaultPrevented && new URL(first.destination.url).hash===url))}
+}
+
+function reportFragment(url,state,stillWanted) {
+  const before=nativeFragment
+  nativeFragment=url
   try {
-    history.pushState({...fields,tidalEntry:entryId()},'',url)
+    const result=reportPush(()=>{location.hash=url},url,stillWanted)
+    if (!result.owned || result.threw || location.hash!==url) return false
+    // A cold, read-only fallback can visibly arrive, but it does not
+    // establish the normal History API's relationship to its source.
+    if (!state) return !storedEntry()
+    try { history.replaceState(state,'',url) }
+    catch {
+      // On read-only files syncVisit can still report a soft identity.
+      return stillWanted() && location.hash===url && !storedEntry()
+    }
+    return stillWanted() && location.hash===url && storedEntry()===state.tidalEntry
+  } finally { nativeFragment=before }
+}
+
+export function pushVisit(fields,url,stillWanted) {
+  const state={...fields,tidalEntry:entryId()}
+  const changedFragment=()=>typeof url==='string' && url.startsWith('#') && url!==location.hash &&
+    new URL(url,location.href).hash===url
+  // A native fragment visit during initial load can replace the old entry.
+  // Prefer explicit pushes until load and for deliberate same-URL visits.
+  const complete=typeof document!=='undefined' && document.readyState==='complete'
+  if (stillWanted) {
+    if (complete && changedFragment()) return reportFragment(url,state,stillWanted)
+    const sourceHash=location.hash,sourceEntry=visitIdentity()
+    const result=reportPush(()=>history.pushState(state,'',url),url,stillWanted)
+    if (!result.owned) return false
+    if (!result.threw) return location.hash===url && storedEntry()===state.tidalEntry
+    // Only a denied write while still at its original visit warrants retry.
+    // A cancelled or redirected operation must not trigger a new navigation.
+    return changedFragment() && sourceHash===location.hash && sourceEntry===visitIdentity() &&
+      reportFragment(url,null,stillWanted)
+  }
+  if (complete && changedFragment()) {
+    const before=nativeFragment
+    nativeFragment=url
+    try {
+      location.hash=url
+      if (location.hash!==url) return false
+      history.replaceState(state,'',url)
+      return true
+    } catch { return false }
+    finally { nativeFragment=before }
+  }
+  try {
+    history.pushState(state,'',url)
     return true
   } catch {
     location.hash=url
@@ -102,7 +171,8 @@ export function reportReturnOrigin(from) {
   return null
 }
 
-const trigger = key => Array.from(document.querySelectorAll('.viewport [data-return]'))
+const trigger = key => key==='global-search' ? document.getElementById('global-search')
+  : Array.from(document.querySelectorAll('.viewport [data-return]'))
   .find(el=>el.dataset.return===key)
 
 export function rememberVisit(page,key,url) {
@@ -110,26 +180,54 @@ export function rememberVisit(page,key,url) {
   if (!target) return
   const top=target.getBoundingClientRect().top
   const open=Array.from(document.querySelectorAll('details[open][data-panel]'),el=>el.dataset.panel)
-  const collection=page==='news' ? 'news' : key.startsWith('match:') ? 'matches' : undefined
+  const collection=page==='news' && key!=='global-search' ? 'news' : key.startsWith('match:') ? 'matches' : undefined
   // An origin has one latest trigger. Do not let an older evidence link
   // compete with a newer chart/search/control return for the same entry.
   if (!saveVisit({tidalSpot:{key,top,open,collection},evidenceLink:null,evidenceTop:null},url)) return
-  return {page,entry:visitIdentity(),caseId:key.startsWith('replay:') ? key.slice(7) : undefined}
+  return {page,entry:visitIdentity(),...(key==='global-search' ? {trigger:key} : {}),caseId:key.startsWith('replay:') ? key.slice(7) : undefined}
 }
 
 // An asynchronous restore belongs to the current visit only. A real
 // interaction, or focus moving into another control, makes it the user's turn.
 const interactions=['keydown','pointerdown','focusin','wheel']
-export function watchRestore(root) {
-  const state={target:null,interacted:false}
-  const cancel=event=>{
-    if (event.type!=='focusin' || (event.target!==state.target && event.target!==root.body))
-      state.interacted=true
+let routeHeadingFocus=null
+
+// Mark only the router's synchronous fallback, never other focus on this
+// heading. A delayed view may replace this interim focus if still untouched.
+export function focusRouteHeading(heading,guard) {
+  const previous=routeHeadingFocus
+  routeHeadingFocus={target:heading,entry:visitIdentity()}
+  try {
+    guard.target=heading
+    heading.tabIndex=-1
+    heading.focus({preventScroll:true})
+  } finally {
+    routeHeadingFocus=previous
   }
-  for (const type of interactions) root.addEventListener(type,cancel,{capture:true,passive:true})
+}
+
+export function watchRestore(root,{routeHeading=false,formInput=false,modalReturn,modalCommit,onCancel}={}) {
+  const state={target:null,routeFallback:null,interacted:false}
+  const types=formInput ? [...interactions,'touchstart','input','change'] : interactions
+  const cancel=event=>{
+    if (event.type==='change' && modalCommit?.(event)) return
+    if (event.type==='focusin') {
+      const header=routeHeading && routeHeadingFocus?.target===event.target &&
+        routeHeadingFocus.entry===visitIdentity()
+      if (header || modalReturn?.(event.target)) {
+        if (!state.interacted) state.routeFallback=event.target
+        return
+      }
+    }
+    if (!state.interacted && (event.type!=='focusin' || (event.target!==state.target && event.target!==root.body))) {
+      state.interacted=true
+      onCancel?.()
+    }
+  }
+  for (const type of types) root.addEventListener(type,cancel,{capture:true,passive:true})
   state.stop=()=>{
     state.interacted=true
-    for (const type of interactions) root.removeEventListener(type,cancel,true)
+    for (const type of types) root.removeEventListener(type,cancel,true)
   }
   return state
 }
@@ -137,7 +235,7 @@ export function watchRestore(root) {
 export function mayRestore(state,target,root=document) {
   if (!state || state.interacted || root.querySelector('dialog[open]')) return false
   const active=root.activeElement
-  if (active && active!==root.body && active!==target && active!==state.target) {
+  if (active && active!==root.body && active!==target && active!==state.target && active!==state.routeFallback) {
     state.interacted=true
     return false
   }
@@ -192,6 +290,11 @@ export function restoreVisit(spot,guard) {
   const target=trigger(spot.key)
   if (!target || !mayRestore(guard,target)) return
   openPanels(document,spot.open)
+  if (spot.key==='global-search') {
+    guard.target=target
+    target.focus({preventScroll:true})
+    return document.activeElement===target
+  }
   return focusTrigger(target,spot.top,guard)
 }
 

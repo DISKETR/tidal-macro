@@ -2,66 +2,103 @@ import {createSectors} from './sectorView.jsx'
 import {comparisonInputs,comparisonNote} from './observation.js'
 import {createObservationView} from './observationView.jsx'
 import {detailAxes} from './chartWindow.js'
-import {revealFocus} from './focus.js'
-import {comparisonIssues,comparisonIssueText,comparisonDeclaredUnit,pausedPair} from './compareReadiness.js'
+import {createHomeChart} from './homeChart.jsx'
+import {closelySpacedYears,historyYearMarks,numericTick} from './historyAxes.js'
+import {correlationText,isolatedRollingPoints,rollingCorrelationAxes,rollingExtent} from './rollingCorrelation.js'
+import {revealFocus,updateWithLocalFocus} from './focus.js'
 import {isKnownMarketSeries} from './market.js'
-import {common, pct, fmt, signed, names, palette} from '../lib/research.ts'
+import {comparisonIssues,comparisonIssueText,comparisonDeclaredUnit,pausedPair} from './compareReadiness.js'
+import {calendarDependencyNote,chartRebaseNote,dateIndexText,dateSpan,lowFrequencySubset,mainRecovery,plotValues,plotWindow} from './chartContext.js'
+import {common, signed, names, palette} from '../lib/research.ts'
 import {ranges, windows, visibleAssets, paired, rangeSuggestion, metricMode, removeAsset} from './state.js'
 
-const modes = {level:'当期净流量', diff:'一阶差分', ret:'收益率'}
-const standardize = (values) => {
-  const mean = values.reduce((sum,v) => sum + v,0) / values.length
-  const sd = Math.sqrt(values.reduce((sum,v) => sum + (v-mean)**2,0) / values.length)
-  return values.map(v => sd ? +((v-mean)/sd).toFixed(3) : 0)
+const modeText=(mode,unit)=>{
+  if (mode==='ret') return '相邻收益率（%）'
+  if (mode==='diff') return unit==='%' ? '一阶差分，取相邻差值（百分点）' : '相邻差值'+(unit?'（'+unit+'）':'')
+  return '当期净流量'+(unit?'（'+unit+'）':'')
 }
 
-export function createComparison({React, Chart, ChartDialog, Source, CompareIcon}) {
+export function createComparison({React, Chart, ChartDialog, Source, CompareIcon, events}) {
+  const HomeChart=createHomeChart({React,events})
   const {Provenance}=createObservationView(React)
-  function Correlation({series, records, pair, name, state, update}) {
-    const {window, lag} = state
+  function Correlation({series, records, pair, name, state, update, mainDates}) {
+    const {days, pairDays, window, lag}=state
     const hold=comparisonIssueText(comparisonIssues(series,pair),name,'当前配对')
-    const result = React.useMemo(() => hold ? pausedPair : paired(series, pair, state),
-      [series, pair.join(), state.days, window, lag, hold])
-    const {count, value, dates, rolling} = result
+    const result=React.useMemo(()=>hold ? pausedPair : paired(series,pair,state),
+      [series,pair.join(),days,pairDays,window,lag,hold])
+    const {count,value,dates,rolling,spans,rollingDates}=result
+    const rollingCount=rollingDates.length
+    const years=rollingCount>1 ? historyYearMarks(dates) : []
+    const extent=rollingCount>1 ? rollingExtent(rolling) : null
     const note=comparisonNote(records,pair,dates)
-    const points = rolling.filter(Number.isFinite)
-    const small = count < 20
-    const suggestion = React.useMemo(() => !hold && count < window && rangeSuggestion(series, pair, state),
-      [series, pair.join(), state.days, window, lag, count, hold])
-    const shorter = windows.filter(n => n <= count).at(-1)
+    const small=count<20
+    const rollingControl=React.useRef(null)
+    function recover(trigger,patch,moveFromRetained=false) {
+      updateWithLocalFocus(trigger,()=>update(patch),()=>rollingControl.current,{moveFromRetained})
+    }
+    const differing=dates.join()!==mainDates.join()
+    const {suggestion,shorter}=React.useMemo(()=>{
+      if (hold || rollingCount) return {}
+      return {
+        suggestion:rangeSuggestion(series,pair,state),
+        shorter:windows.filter(n=>n<window && n<=count).findLast(n=>
+          paired(series,pair,{...state,window:n}).rollingDates.length>0)
+      }
+    },[series,pair.join(),days,pairDays,window,lag,count,rollingCount,hold])
+    const compareRange=pairDays || days
     return <section className="panel correlation">
       <div className="row head">
         <h2>相关性 · {name(pair[0])} / {name(pair[1])}</h2>
         <span className={'coefficient' + (small ? ' limited' : '')}>
-          全段 r = {fmt(value,3)} · 有效配对 {count} 组
+          全段 r = {correlationText(value)} · 有效配对 {count} 组
           {hold ? ' · 暂停，口径待核实' : count < 3 ? ' · 数据不足' : !Number.isFinite(value) ? ' · 序列无变动，无法计算'
             : small ? ' · 小样本，结果易波动' : ' · 仅作区间描述'}
         </span>
       </div>
       {note && <p className="trustNote">{note}</p>}
+      <div className="pairCoverage">
+        <span>前两条可见序列独立配对 · 向前 {compareRange} 个自然日 · {
+          hold ? '共同观测日待核实' : dates.length+' 个共同观测日'}
+          {dates.length>0 && '（'+dates[0]+(dates.length>1 ? ' 至 '+dates.at(-1) : '')+'）'}</span>
+        {spans.length>0 && <span>实际用到：{spans.map(([start,end],i)=>name(pair[i])+' '+start+' 至 '+end).join('；')}</span>}
+        {!hold && differing && <small>配对与主图的日期或样本不同，结果不能当作主图全资产的相关性。</small>}
+        {pairDays && <button className="textlink" onClick={e=>recover(e.currentTarget,{pairDays:null})}>配对改回主图区间</button>}
+      </div>
       {hold ? <p className="desc" role="status">{hold}。暂停相关性计算。</p> :
-        <p className="desc">仅比较前两条可见序列，独立按这两项的共同观测日配对。
-        {pair.map((key,i) => name(key) + '用' + modes[result.modes[i]]).join('，')}。
-        {dates.length > 0 && <>观测区间 {dates[0]} 至 {dates.at(-1)}。</>}
-        少于 20 组标为小样本，达到 20 组也不代表关系稳定。</p>}
+        <p className="desc">{pair.map((key,i)=>name(key)+'用'+modeText(result.modes[i],series[key].unit)).join('，')}。
+          r 无单位；少于 20 组标为小样本，达到 20 组也不代表关系稳定。</p>}
       <div className="wrap rollControls">
-        <label>滚动窗口 <select aria-label="滚动窗口" value={window} onChange={e=>update({window:+e.target.value})}>
+        <label>滚动窗口 <select ref={rollingControl} aria-label="滚动窗口" value={window} onChange={e=>update({window:+e.target.value})}>
           {windows.map(n=><option value={n} key={n}>{n} 期</option>)}
         </select></label>
         <label>{name(pair[1])} 领先 <input type="range" min="-10" max="10" value={lag}
+          aria-valuetext={lag===0?'不偏移':name(pair[1])+(lag>0?'领先 ':'滞后 ')+Math.abs(lag)+' 期'}
           onChange={e=>update({lag:+e.target.value})}/> {lag} 期</label>
-        <small>{points.length} 个有效滚动值</small>
+        <small>{rollingCount} 个有效滚动值
+          {rollingCount>0 && ' · '+rollingDates[0]+(rollingCount>1 ? ' 至 '+rollingDates.at(-1) : '')}
+          {' · 每窗 '+window+' 组'}</small>
       </div>
-      {!hold && (count < window ? <div className="rollNotice">
-        滚动窗口需要 {window} 组，当前仅 {count} 组。全段系数不使用滚动窗口。
+      {!hold && (!rollingCount ? <div className="rollNotice">
+        {count<window ? '滚动窗口需要 '+window+' 组，当前仅 '+count+' 组。'
+          : '窗口内缺少变动，无法计算滚动系数。'}全段系数不使用滚动窗口。
         <div className="wrap">
-          {suggestion ? <button className="textlink" onClick={()=>update({days:suggestion.days})}>
-            扩至{suggestion.name}（{suggestion.count} 组）</button> : <small>现有更长区间也无法计算该窗口。</small>}
-          {shorter && <button className="textlink" onClick={()=>update({window:shorter})}>改用 {shorter} 期窗口</button>}
+          {suggestion && <button className="textlink" onClick={e=>recover(e.currentTarget,{pairDays:suggestion.days},true)}>
+            仅配对扩至{suggestion.name}（{suggestion.count} 组）</button>}
+          {shorter && <button className="textlink" onClick={e=>recover(e.currentTarget,{window:shorter},true)}>配对改用 {shorter} 期窗口</button>}
+          {!suggestion && !shorter && <small>现有区间和窗口没有可用的滚动值。</small>}
         </div>
-      </div> : points.length > 1 ? <Chart dates={dates} labels={['滚动相关系数']} values={[rolling]} h={170}/>
-        : <p>{points.length ? '仅一个有效窗口，r = ' + fmt(points[0],3) + '，无法形成趋势。'
-          : '窗口内缺少变动，无法计算滚动系数。'}</p>)}
+      </div> : rollingCount>1 ? (extent ? <div className="historyChart rollingPlot">
+        <p className="chartUnitNote">纵轴随当前滚动值缩放，范围不超过 −1 至 +1。
+          {extent.flat ? '有效窗口的系数相同，轴留白不代表波动。' : '悬停或触碰图表可查看原值。'}</p>
+        <Chart dates={dates} labels={['滚动相关系数']} values={[rolling]}
+          axes={(x,y)=>rollingCorrelationAxes(x,y,extent)} formatValue={numericTick}
+          isolatedPointIndices={isolatedRollingPoints(rolling)} h={170}/>
+        {years.length>0 && <div className="historyYearAxis" data-dense={closelySpacedYears(years,dates.length)}>
+          <span aria-hidden="true">横轴观测年份：</span>
+          <ol aria-label="滚动图横轴观测年份" role="list">{years.map(({year})=><li key={year}>{year}</li>)}</ol>
+        </div>}
+      </div> : <p className="rollNotice" role="status">滚动系数超出可绘制的理论范围，待核实。</p>)
+        : <p>仅一个有效窗口，r = {correlationText(rolling.find(Number.isFinite))}，无法形成趋势。</p>)}
       <small>正数代表第二项先发生，负数相反。每期为一个共同观测间隔，跨休市日可能包含多天。
         观测日和首次披露时刻可能不同，相关性不能证明因果或预测收益。</small>
     </section>
@@ -79,8 +116,9 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
       <summary>逐日读数</summary>
       <div className="readerLine">
         <time dateTime={date}>{date}</time>
+        <small>{index+1} / {dates.length} 期</small>
         <input type="range" min="0" max={dates.length-1} value={index} aria-label="选择图表观测日"
-          aria-valuetext={date} onChange={e=>setChosen(dates[+e.target.value])}/>
+          aria-valuetext={dateIndexText(date,index,dates.length)} onChange={e=>setChosen(dates[+e.target.value])}/>
       </div>
       <div className="readerData" aria-live="polite" aria-atomic="true">
         {labels.map((label,i)=><div key={i}>
@@ -97,18 +135,31 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     const [detail,setDetail]=React.useState(null)
     const activePeriod=React.useRef(null)
     const wasOpen=React.useRef(false)
-    const {assets, hidden, days, through} = state
+    const {assets,hidden,days,through,chartFrom,chartTo}=state
+    const locked=!!chartFrom && !!chartTo
     const {series,records}=React.useMemo(()=>comparisonInputs(market,assets,now,through),
       [market,assets.join(),now,through])
     const visible = visibleAssets(state)
     const name = key => names[key] || series[key].name
-    const issues=comparisonIssues(series,visible)
-    const hold=comparisonIssueText(issues,name,'当前选择')
-    const {dates, values} = React.useMemo(() => hold ? {dates:[],values:[]} : common(visible.map(k=>series[k]), days),
-      [series,days,visible.join(),hold])
+    const basketIssues=comparisonIssues(series,assets)
+    const issues=locked ? basketIssues : comparisonIssues(series,visible)
+    const hold=comparisonIssueText(issues,name,locked?'锁定资产组':'当前选择')
+    const completeBasket=!basketIssues.missing.length && !basketIssues.metadata.length
+    const {dates,values,lockMissing}=React.useMemo(()=>hold ? {dates:[],values:[],lockMissing:locked}
+      : plotWindow(series,assets,visible,state),[series,assets.join(),visible.join(),days,chartFrom,chartTo,hold,locked])
+    const all=React.useMemo(()=>hidden.length
+      ? (completeBasket ? common(assets.map(k=>series[k]),days).dates : []) : dates,
+      [series,assets.join(),days,hidden.length,dates,completeBasket])
+    const originalSpan=locked ? [chartFrom,chartTo] : dateSpan(all)
+    const changed=!locked && hidden.length>0 && !!originalSpan && dates.length>=2 && dates.join()!==all.join()
     const note=comparisonNote(records,visible,dates)
-    const mixed = !hold && visible.some(key => metricMode(key,series[key]) !== 'ret')
-    const chart = values.map(row => mixed ? standardize(row) : row.map(v => +pct(row[0],v).toFixed(4)))
+    const calendarNote=calendarDependencyNote(records,hidden,dates,locked,name)
+    const mixed = !hold && !lockMissing && visible.some(key => metricMode(key,series[key]) !== 'ret')
+    const chart=plotValues(values,mixed)
+    const shortage=dates.length<2 && !locked && !hold
+    const suggestion=React.useMemo(()=>shortage && mainRecovery(series,visible,days,ranges),
+      [series,visible.join(),days,shortage])
+    const low=shortage ? lowFrequencySubset(series,visible,days) : []
     // A background refresh may have removed the original dialog trigger.
     React.useLayoutEffect(()=>{
       if (wasOpen.current && !detail && dates.length<2) activePeriod.current?.focus()
@@ -117,6 +168,10 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     const choose = keys => update({assets:keys, hidden:[], through:null})
     const pair = visible.slice(0,2)
     const plotted={values:chart,dates,labels:visible.map(name),colors:visible.map(k=>palette[assets.indexOf(k)])}
+    const PlotChart=full ? Chart : HomeChart
+    function recoverMain(trigger,patch,moveFromRetained=false) {
+      updateWithLocalFocus(trigger,()=>update(patch),()=>activePeriod.current,{moveFromRetained})
+    }
     function remove(key,index) {
       const next=removeAsset(state,key)
       update(next)
@@ -135,7 +190,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           {backToBrief && query && <button className="textlink backToBrief" onClick={backToBrief}>回到研判 ↑</button>}
           {dates.length>=2 && <button className="expandChart" aria-haspopup="dialog" onClick={e=>{
             e.currentTarget.focus({preventScroll:true})
-            setDetail({...plotted,mixed,marks,raw:values,note,batch:records[visible[0]].snapshotAt})
+            setDetail({...plotted,mixed,marks,raw:values,note:[note,calendarNote].filter(Boolean).join(' · '),batch:records[visible[0]].snapshotAt})
           }}>放大图表</button>}
           <div className="seg">
             {[...ranges].map(([n,label]) => (full || n <= 365 || days === n) &&
@@ -143,11 +198,24 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           </div>
         </div>
         <div className="chartBasis">
-          <span>{hold ? '图表口径待核实' : mixed ? '区间标准分（σ）' : '区间累计涨跌幅'} · {
-            issues.metadata.length && !issues.missing.length ? '共同观测日待核实' : dates.length+' 个共同观测日'}</span>
-          {dates.length>1 && <span>{dates[0]} 至 {dates.at(-1)} · {mixed?'全段标准化':'首日为基准'}</span>}
+          <span>{days} 个自然日窗口 · {issues.metadata.length && !issues.missing.length
+            ? '共同观测日待核实' : dates.length+' 个共同观测日'}</span>
+          <span>{hold || lockMissing ? '图表口径待核实' : mixed ? '区间标准分（σ）' : '区间累计涨跌幅'}
+            {dates.length>1 && <> · {dates[0]} 至 {dates.at(-1)} · {mixed?'全段标准化':'首日为基准'}</>}</span>
         </div>
         {note && <p className="trustNote">{note}</p>}
+        {calendarNote && <p className="trustNote" data-calendar-dependency="locked">{calendarNote}</p>}
+        {mixed && <p className="chartUnitNote">不同口径用标准分同图：（原值 − 各自区间均值）÷ 各自标准差。σ 不是涨跌幅；全段相同记 0。</p>}
+        {originalSpan && <div className="chartLock">
+          {locked ? <small>已锁定 {chartFrom} 至 {chartTo} · {lockMissing
+            ? '原资产组共同日待核实' : '仍按原资产组共同日，显隐不改日期'}</small>
+            : changed ? <small>已按可见资产重算：{chartRebaseNote(all,dates,mixed)}。不是报价更新。</small>
+            : null}
+          <button className="textlink" data-locked={locked} onClick={e=>locked
+            ? recoverMain(e.currentTarget,{chartFrom:null,chartTo:null})
+            : update({chartFrom:originalSpan[0],chartTo:originalSpan[1]})}>
+            {locked?'解除窗口锁定':'锁定原窗口'}</button>
+        </div>}
         {through && <div className="wrap cutoff">
           <small>比较截止日 {through} · 只使用当日及以前的观测</small>
           <button className="textlink" onClick={()=>update({through:null})}>恢复最新</button>
@@ -167,6 +235,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
               <button aria-pressed={active} disabled={active && visible.length===1}
                 onClick={()=>update({hidden: active ? [...hidden,key] : hidden.filter(k=>k!==key)})}>
                 <i style={{background:palette[index]}}/>{name(key)}
+                {!series[key]?.points?.length && <small>缺少有效读数</small>}
                 {!mixed && active && dates.length>1 && <em style={{color:palette[index]}}>
                   {signed(chart[visible.indexOf(key)].at(-1),1)}</em>}
               </button>
@@ -182,9 +251,21 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
             </select>
           </label>}
         </div>
-        {hold ? <div className="empty"><span role="status">{hold}。暂停主图；不会替换资产。</span></div> :
-          <Chart {...plotted} unit={mixed ? 'σ' : '%'} h={full ? 320 : 'clamp(208px,21vw,312px)'} marks={marks}
-            axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={v=>signed(v,mixed?3:4,mixed?'σ':'%')}/>}
+        {!hold && dates.length>=2 ? <PlotChart {...plotted} kind={mixed?'sigma':'percent'} unit={mixed ? 'σ' : '%'} h={full ? 320 : 'clamp(208px,21vw,312px)'} marks={marks}
+          axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={v=>signed(v,mixed?3:4,mixed?'σ':'%')}/> :
+          <div className="empty mainEmpty">
+            {hold ? <span role="status">{hold}，暂停主图。{locked
+              ? '已保留原资产与区间。' : '不会替换资产。'}</span>
+              : lockMissing ? <span role="status">锁定端点缺少共同读数，暂停计算。可解除锁定。</span>
+              : '共同观测点不足：主图至少需要 2 个共同日。只有 '+dates.length+' 个，不补齐休市日或未披露数据。'}
+            {shortage && <div className="wrap">
+              {suggestion && <button className="textlink" onClick={e=>recoverMain(e.currentTarget,{days:suggestion.days},true)}>
+                主图扩至{suggestion.name}（{suggestion.count} 个共同日）</button>}
+              {low.length>0 && <button className="textlink" onClick={e=>recoverMain(e.currentTarget,{assets:assets.filter(k=>!low.includes(k)),
+                hidden:hidden.filter(k=>!low.includes(k))},true)}>移除低频项：{low.map(name).join('、')}</button>}
+              {!suggestion && !low.length && <small>更长区间仍不足。可换资产组合。</small>}
+            </div>}
+          </div>}
         {detail && <ChartDialog data={detail} close={()=>setDetail(null)}/>}
         <div className="row foot matchLinks">
           <button className="textlink" onClick={()=>go('replay','similar',{matchDate:through})}>历史相似行情 ↗</button>
@@ -197,9 +278,10 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
         <details className="quoteAudit">
           <summary>数据来源与频率</summary>
           <small>普通联动按共同观测日截取，未必是收盘；行业快照只用收盘序列。下列为各源末次标记，不代表图中每一点的采集时刻。</small>
-          {visible.map(key=>{
+          {(locked ? assets : visible).map(key=>{
             const unit=!series[key]?.points?.length && comparisonDeclaredUnit(market[key])
             return <div key={key}>
+              {locked && hidden.includes(key) && <small>未绘制 · 仅约束锁定日历</small>}
               <Provenance record={records[key]}/>
               {unit && <small>快照标注单位：{unit} · 暂无有效读数，不参与计算</small>}
               {market[key] && <Source m={market} id={key}/>}
@@ -207,7 +289,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           })}
         </details>
       </section>
-      {full && (pair.length===2 ? <Correlation pair={pair} series={series} records={records} name={name} state={state} update={update}/>
+      {full && (pair.length===2 ? <Correlation pair={pair} series={series} records={records} mainDates={dates} name={name} state={state} update={update}/>
         : <p className="notice">至少显示两个指标才能计算相关性。</p>)}
     </>
   }

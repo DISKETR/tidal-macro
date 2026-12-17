@@ -4,6 +4,7 @@ import vm from 'node:vm'
 import {readFileSync} from 'node:fs'
 import {atlas} from '../content/atlas.ts'
 import {bj} from '../lib/events.ts'
+import {candleSeries} from '../ui/candles.js'
 import {pathFor,verdict} from '../ui/cpi.js'
 import {checklistDestination} from '../ui/studyPlan.js'
 import {readRoute,routeHash,comparisonState,carryHypothesis,createRouter} from '../ui/state.js'
@@ -148,11 +149,11 @@ test('T05: all twelve checked-in labels identify their actual destination',()=>{
   assert.equal(checklistDestination(1,0,'bogus',atlas),undefined)
 })
 
-test('T03 + N01: ordinary navigation carries neither legacy reference nor private choice or disclosure',()=>{
+test('T03 + N01 + C01: ordinary navigation carries neither legacy reference nor private choice or disclosure',()=>{
   const assets=Object.fromEntries(['btc','nasdaq','gold'].map(key=>[key,{points:[['2026-12-15',1]]}]))
   const pages={home:0,replay:1,graph:2,calendar:3,cross:4}
   const react={useState:f=>[f(),()=>{}],useRef:current=>({current}),useEffect(){},useLayoutEffect(){}}
-  const stamp='days=7&assets=btc%2Cnasdaq'
+  const stamp='days=7&assets=btc%2Cnasdaq&chartFrom=2026-12-08&chartTo=2026-12-15&pairDays=30'
   const source='#graph/cpi%3Aus22?'+stamp+'&span=60&hypothesis=same'
   const location={hash:source,get href(){return 'https://example.invalid/'+this.hash}}
   const reveal={mode:'trained',direction:'same',signals:cpiSignals.slice(0,2)}
@@ -214,6 +215,8 @@ test('T03 + N01: ordinary navigation carries neither legacy reference nor privat
     assert.equal(route().selection.hypothesis,undefined)
     assert.equal(route().selection.node,undefined)
     assert.equal(route().selection.reverse,undefined)
+    assert.equal(route().selection.chartFrom,'2026-12-08')
+    assert.equal(route().selection.pairDays,30)
     navigate('cross','gold')
     assert.equal(location.hash,'#cross/gold?days=7&assets=btc%2Cgold')
     assert.equal(seen.size,6) // source plus five distinct destinations
@@ -309,4 +312,520 @@ test('T03: a parsed old link is not training-ready with saved notes and two sign
   assert.equal(machine.restoreChoice(origin,result),null)
   assert.equal(machine.restore(origin,result),null)
   assert.equal(machine.restoreChoice(origin,machine.capture(origin,null,'invalid')),null)
+})
+
+// These deliberately run the built application code. DOM, animation frames
+// and Native Navigation event ordering are modeled; actual device behavior
+// is covered separately by the browser scenarios.
+const shippedHTML=readFileSync(new URL('../public/index.html',import.meta.url),'utf8')
+const shipped=new vm.Script(shippedHTML.split('/* TIDAL_UI_START */')[1].split('/* TIDAL_UI_END */')[0]+';TidalUI')
+const runBundle=globals=>shipped.runInContext(vm.createContext({URL,URLSearchParams,TextEncoder,performance:{now:()=>0},...globals}))
+const exactQuery='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+const plainNode=(tag,props,...children)=>({tag,props:props||{},children})
+const elements=node=>Array.isArray(node)?node.flatMap(elements):node?.tag?[node,...elements(node.children)]:[]
+const wording=node=>Array.isArray(node)?node.map(wording).join(''):typeof node==='string'?node:node?.children?wording(node.children):''
+
+test('T04: built analogy controls name the historical case, observable and separate BJT/NY clock',()=>{
+  const ui=runBundle({location:{href:'http://127.0.0.1/tidal-macro/#graph',hash:'#graph',protocol:'http:',
+    origin:'http://127.0.0.1',pathname:'/tidal-macro/'},performance:{now:()=>0,getEntriesByType:()=>[]},
+    fetch(){throw Error('unexpected network')}})
+  const archive=vm.runInNewContext('('+shippedHTML.match(/var ty=(\{.*?\});/s)[1]+')')
+  const views=ui.createViews({React:{createElement:plainNode,Fragment:'fragment'},events:ui.events,replay:archive,pages:{},indicators:atlas})
+  const seen=new Set()
+  const cases=[
+    ['fed',false,'cut24','2024-09-19 02:00','2024-09-18 14:00',/短端利率.*信用利差/],
+    ['etf',false,'etp24','2024-01-11 22:30',null,/申赎净流量/],
+    ['oi',false,'tariff','2025-10-11 05:00','2025-10-10 17:00',/强平量.*不能核实清算链/],
+    ['hike',false,'dec26','2026-12-10 03:00','2026-12-09 14:00',/政策指引.*实际利率/],
+    ['cool',false,'nov26','2026-12-10 21:30',null,/增长.*现货 ETF 申赎/],
+    ['priced',false,'us22','2022-09-13 20:30',null,/消息前已计价/],
+    ['priced',true,'us22','2022-09-13 20:30',null,/消息前已计价/],
+    ['cpi',true,'us22','2022-09-13 20:30',null,/CPI 公告.*利率预期/]
+  ]
+  const scenarios=vm.runInNewContext(shippedHTML.match(/Kg=(\[\{name:.*?\}\]),ij=/s)[1])
+  for(const [topic,reverse,caseId,beijing,eastern,limit] of cases) {
+    const event=ui.events.find(e=>e.id===caseId), actions=[]
+    assert.equal(scenarios.find(e=>e.topic===topic).caseId,caseId)
+    assert.equal(archive[caseId].iso,event.iso)
+    assert.equal(bj(event.iso),beijing)
+    const resolution=['us22','nov26'].includes(caseId)?5:240, asOf=Date.parse('2026-12-16T14:00:00Z')
+    assert.deepEqual([false,true].map(disclosed=>candleSeries(event,archive[caseId],resolution,asOf,disclosed).length),
+      resolution===5?[20,25]:[20,36])
+    const root=views.ReplayAnalogy({caseId,topic,reverse,go(...args){actions.push(args)}})
+    const rows=elements(root), action=rows.find(el=>el.tag==='button')
+    const time=rows.find(el=>el.tag==='time'), date=rows.find(el=>el.props.className==='desc analogyTime')
+    const key='replay-analogy:'+topic+':'+(reverse?'reverse':'forward')+':'+caseId
+    const title=caseId==='tariff'?'关税消息与美股盘后观察':event.title
+    assert.equal(root.props['data-case-id'],caseId)
+    assert.equal(action.props['data-return'],key)
+    assert(wording(action).includes(beijing.slice(0,10)+'（北京）「'+title+'」BTC/USDT 现货 K 线'))
+    assert.equal(time.props.dateTime,event.iso)
+    assert.equal(wording(time),beijing+' 北京时间')
+    if(eastern) assert(wording(date).includes(eastern+' 美东；两地日期不同'))
+    const scope=wording(rows.find(el=>el.props.className==='desc analogyScope'))
+    assert.match(scope,limit)
+    assert.match(scope,/收盘变化.*同一时段出现不代表因果关系/)
+    if(caseId==='tariff')assert.match(wording(date),/盘后观察锚点.*不是消息首次发布时刻/)
+    if(caseId==='nov26') {
+      assert.match(wording(date),/2026-12-10 21:30.*统计期与口径：2026-11.*整体环比/)
+      assert.doesNotMatch(wording(date),/2026-11-10/)
+    }
+    assert.doesNotMatch(wording(root),/8\.3%|25 bp|21,913\.52|清算放大/)
+    action.props.onClick()
+    assert.deepEqual(actions,[['replay',caseId,undefined,key]])
+    seen.add(key)
+  }
+  assert.equal(seen.size,8)
+  assert.match(shippedHTML,/views\.ReplayAnalogy,\{caseId:f\.caseId,topic:f\.topic,reverse:s,go:t\}/)
+  assert.equal(wording(views.ReplayAnalogy({caseId:'absent',topic:'oi',go(){}})),'没有可核实的历史类比。')
+})
+
+function caseModel({graph=false,onGo}={}) {
+  const location={hash:(graph?'#graph/cpi%3Aus22':'#replay/us22')+exactQuery,get href(){return 'https://fixture.invalid/'+this.hash}}
+  const history={state:{tidalEntry:'origin'},replaceState(state,_,url){this.state=state;location.hash=new URL(url,location.href).hash}}
+  const body={}, together=new Map(), callbacks=new Map(), buttons=new Map(), hooks=[], effects=[]
+  let cursor=0, serial=0, y=0, isKeyboard=true, root
+  const scrolls=[], document={body,activeElement:body,querySelector:()=>null,
+    addEventListener(type,f){if(!together.has(type))together.set(type,new Set());together.get(type).add(f)},
+    removeEventListener(type,f){together.get(type)?.delete(f)},
+    elementFromPoint(x,h){return x>0 && h>56 && h<844?this.activeElement:body}}
+  const requestAnimationFrame=f=>{callbacks.set(++serial,f);return serial}
+  const window={location,innerHeight:844,requestAnimationFrame,cancelAnimationFrame:id=>callbacks.delete(id)}
+  document.defaultView=window
+  const emit=(type,target=document.activeElement)=>[...together.get(type)||[]].forEach(f=>f({type,target,isTrusted:true}))
+  const control=(name,inside=true)=>({name,isConnected:true,ownerDocument:document,tabIndex:0,
+    matches:s=>s===':focus-visible'&&isKeyboard,
+    closest:s=>s==='main'?{querySelector:()=>({contains:()=>false,getBoundingClientRect:()=>({bottom:56})})}:null,
+    getBoundingClientRect:()=>({left:20,right:164,width:144,top:500-y,bottom:544-y,height:44}),
+    contains(node){return node===this},scrollIntoView(){scrolls.push([this.name,y]);y=100},
+    focus(){document.activeElement=this;emit('focusin',this);if(inside)root.props.onFocus({target:this})}})
+  const slot=initial=>hooks[cursor++]??={value:typeof initial==='function'?initial():initial}
+  const React={Fragment:'fragment',createElement:plainNode,
+    useState(initial){const cell=slot(initial);return [cell.value,next=>{cell.value=typeof next==='function'?next(cell.value):next}]},
+    useRef(initial){return slot(()=>({current:initial})).value},
+    useLayoutEffect(run,deps){const cell=slot(()=>({deps:null}))
+      if(!cell.value.deps||deps.some((d,i)=>!Object.is(d,cell.value.deps[i]))){cell.value.deps=deps;effects.push(run)}}}
+  const notes={hypous22:'Check both signals.','signals:us22':'美元指数,BTC/USDT'}
+  const ui=runBundle({document,window,history,location,requestAnimationFrame,
+    localStorage:{getItem:key=>notes[key]||null},crypto:{randomUUID:()=>'test-doc'}})
+  const replay=Object.fromEntries(ui.events.map(e=>[e.id,{iso:e.iso}]))
+  const views=ui.createViews({React,events:ui.events,replay,pages:{},indicators:atlas})
+  const props={focus:graph?'cpi:us22':'us22',selection:{},now:Date.parse('2026-12-16T12:00:00Z'),
+    go:(...args)=>onGo?.({location,history},...args)}
+  const render=()=>{
+    const caseElement=(graph?views.Graph:views.Replay)(props)
+    cursor=0;root=caseElement.tag(caseElement.props)
+    const names=new Set()
+    for(const node of elements(root).filter(row=>row.tag==='button')) {
+      const name=wording(node);names.add(name)
+      if(!buttons.has(name))buttons.set(name,control(name))
+      const button=buttons.get(name);button.node=node;button.disabled=node.props.disabled===true
+      if(node.props.ref)node.props.ref.current=button
+    }
+    for(const [name,node] of buttons)if(!names.has(name)) {
+      node.isConnected=false
+      if(document.activeElement===node)document.activeElement=body
+      buttons.delete(name)
+    }
+    for(const effect of effects.splice(0))effect()
+  }
+  render()
+  return {history,location,press(name){const b=buttons.get(name);assert(b&&!b.disabled,name);b.node.props.onClick({currentTarget:b});render()},
+    focus(name){buttons.get(name).focus()},pointer(){isKeyboard=false},
+    userScroll(at,type){if(type)emit(type);y=at},outside(){control('reader next',false).focus()},
+    frame(){for(const [id,f] of [...callbacks])if(callbacks.delete(id))f()},
+    status:()=>({focus:document.activeElement.name||'BODY',y,scrolls:[...scrolls],pending:callbacks.size})}
+}
+
+test('T01/T02: the actual managed frame shows replacement but never recaptures a reader',()=>{
+  const submit='提交盲测并核验',hide='隐藏后续行情',browse='仅查看 · 揭晓实际结果与行情'
+  for(const [modality,from,to,input,expected] of [
+    ['key',submit,hide,'none',0],['key',submit,hide,'wheel',850],['key',hide,browse,'wheel',850],
+    ['key',submit,hide,'earlyWheel',850],['key',submit,hide,'lateWheel',850],
+    ['key',submit,hide,'outside',850],['pointer',browse,hide,'pointerdown',850],
+    ['pointer',hide,browse,'touchstart',850],['pointer',browse,hide,'geometry',100],
+    ['unfocused',browse,hide,'none',0]
+  ]) {
+    const f=caseModel()
+    f.press('高于预期')
+    if(from===hide)f.press(submit)
+    if(modality!=='key')f.pointer()
+    if(modality!=='unfocused')f.focus(from)
+    f.frame();f.frame();f.press(from)
+    if(input==='geometry')f.userScroll(850)
+    if(input==='earlyWheel')f.userScroll(850,'wheel')
+    f.frame()
+    const moved=input==='earlyWheel'||modality==='unfocused'?'BODY':to
+    assert.equal(f.status().focus,moved,[from,input].join(':'))
+    if(input==='outside'){f.userScroll(850,'wheel');f.outside()}
+    if(input==='lateWheel'){f.frame();f.frame();f.userScroll(850,'wheel')}
+    if(['wheel','pointerdown','touchstart'].includes(input))f.userScroll(850,input)
+    f.frame();f.frame();f.frame()
+    assert.deepEqual(f.status(),{focus:input==='outside'?'reader next':moved,
+      y:expected,scrolls:input==='geometry'?[[to,850]]:[],pending:0},[from,input].join(':'))
+  }
+})
+
+test('T03: focusable soft search receipts must not authorize training writes',()=>{
+  const exact='#replay/us22'+exactQuery
+  for(const mode of ['owned','soft','originMismatch','originPageMismatch','noReceipt','wrongHash','wrongEntry','sameEntry','differentCase']) {
+    const f=caseModel({graph:true,onGo({history,location},...args){
+      assert.deepEqual(args,['replay','us22',undefined,'case-next:us22',true])
+      location.hash=mode==='differentCase'?exact.replace('us22','nov26'):exact
+      history.state={tidalEntry:mode==='sameEntry'?'origin':'dest'}
+      if(mode!=='soft')history.state.tidalFrom={
+        page:mode==='originPageMismatch'?'home':'graph',entry:mode==='originMismatch'?'other':'origin'}
+      if(mode!=='noReceipt')return {hash:mode==='wrongHash'?exact.replace('days=7','days=30'):location.hash,
+        entry:mode==='wrongEntry'?'other':history.state.tidalEntry}
+    }})
+    f.press('高于预期');f.press('提交盲测并核验');f.press('在历史 K 线上验证 →')
+    const saved=f.history.state.trainingReveal
+    assert.equal(saved?.choice,mode==='owned'?'higher':undefined,mode)
+    assert.equal(saved?.reveal?.mode,mode==='owned'?'trained':undefined,mode)
+  }
+})
+
+test('T03/S6: built router verifies native and early receipts without fake origins or reader scroll',()=>{
+  const modes=[
+    ['mature normal','complete',true,null,null,true,true],
+    ['early normal','interactive',true,null,null,true,true],
+    ['no API early readonly','interactive',false,'deny','allow',true,false],
+    ['no API mature metadata readonly','complete',false,null,'allow',true,false],
+    ['early push-only denied','interactive',true,'deny','allow',true,false],
+    ['mature rejected','complete',true,null,'cancel',false,false],
+    ['early readonly rejected','interactive',false,'deny','reject',false,false],
+    ['early readonly diverted','interactive',false,'deny','other',false,false],
+    ['mature native same URL reentry','complete',true,null,'same',false,false],
+    ['mature native different days','complete',true,null,'different',false,false],
+    ['early cancel throws, no fallback','interactive',true,'cancel',null,false,false],
+    ['early same URL reentry throws, no fallback','interactive',true,'same',null,false,false],
+    ['early other days reentry throws, no fallback','interactive',true,'different',null,false,false],
+    ['early denied then fallback same URL reentry','interactive',true,'deny','same',false,false],
+    ['early denied then fallback different days','interactive',true,'deny','different',false,false],
+  ]
+  for(const [page,id,key,label] of [['asset','mu','global-search','home'],['replay','us22','case-next:us22','graph/cpi%3Aus22']]) {
+    for(const [name,ready,hasAPI,historyPolicy,fragmentPolicy,wantReceipt,wantOrigin] of modes) {
+      const start='#'+label+exactQuery, target='#'+page+'/'+id+exactQuery
+      const tag=[page,name].join(':')
+      const log=[], listeners=new Set(), rows=[{hash:start,state:{tidalEntry:'source'}}]
+      let index=0, seenFirst=false
+      const navigation={addEventListener(_,fn){listeners.add(fn)},removeEventListener(_,fn){listeners.delete(fn)}}
+      const source={dataset:{return:key},getBoundingClientRect:()=>({top:200})}
+      const window={navigation:hasAPI?navigation:undefined,scrollTo(...args){log.push(['scroll',...args])}}
+      const document={readyState:ready,getElementById:()=>source,querySelector:()=>null,querySelectorAll:q=>q.startsWith('.viewport ')?[source]:[]}
+      const location={get hash(){return rows[index].hash},set hash(hash){physical(hash,'fragment')},
+        get href(){return 'https://example.invalid/tidal-macro/'+this.hash}}
+      function physical(hash,method,state=null) {
+        if(method==='fragment'&&hash===location.hash)return
+        log.push([method,hash])
+        let type=method==='push'?historyPolicy:fragmentPolicy
+        if(method==='fragment' && !['reject','other'].includes(type) && seenFirst)type='allow'
+        if(type==='deny')throw Error('test disallows pushState')
+        if(type==='reject')return
+        if(type==='other')hash=hash.replace('days=7&','days=30&')
+        const event={navigationType:'push',hashChange:method==='fragment',defaultPrevented:false,
+          destination:{sameDocument:true,url:new URL(hash,location.href).href}}
+        // Simulate an earlier native listener, which may call into a
+        // completely independent fragment before this event is observed.
+        if(['cancel','same','different'].includes(type)&&!seenFirst) {
+          seenFirst=true;event.defaultPrevented=true
+          if(type!=='cancel')location.hash=type==='same'?hash:hash.replace('days=7&','days=30&')
+        }
+        for(const fn of [...listeners])fn(event)
+        if(event.defaultPrevented){if(method==='push')throw Error('cancelled by earlier capture');return}
+        rows.splice(++index,Infinity,{hash,state})
+      }
+      const readonly=!hasAPI&&name.includes('readonly')
+      const history={get state(){return rows[index].state},pushState(state,_,url){physical(url,'push',state)},
+        replaceState(state,_,uri){
+          if(readonly&&index)throw Error('test file cannot attach metadata')
+          rows[index]={hash:new URL(uri,location.href).hash,state}
+        }}
+      const ui=runBundle({document,window,location,history,crypto:{randomUUID:()=>tag}})
+      const React={useState:initial=>[initial(),()=>{}],useRef:current=>({current}),useLayoutEffect(){}}
+      const app=ui.createViews({React,events:ui.events,pages:{home:1,asset:1,graph:1,replay:1},replay:{},indicators:[]})
+      const series=Object.fromEntries(['btc','nasdaq','gold','usd','mu'].map(k=>[k,{}]))
+      const router=app.useRoute(series,false)
+      const receipt=router.navigate(page,id,undefined,key,true)
+      assert.equal(Boolean(receipt),wantReceipt,tag)
+      assert.equal(Boolean(history.state?.tidalFrom),wantOrigin,tag)
+      assert.equal(log.filter(([event])=>event==='scroll').length,wantReceipt?1:0,tag)
+      assert.equal(listeners.size,0,tag+' releases transient observer')
+      assert.equal(rows[0].state.tidalEntry,'source',tag)
+      if(receipt) {
+        assert.equal(location.hash,target,tag)
+        assert.equal(receipt.hash,target,tag)
+        assert.notEqual(receipt.entry,'source',tag)
+      }
+      if(wantOrigin)assert.equal(history.state.tidalFrom.entry,'source',tag)
+      if(name.startsWith('early cancel throws'))assert(!log.some(([x])=>x==='fragment'),tag)
+      if(name.includes('readonly')&&!wantOrigin)assert.equal(history.state?.tidalFrom,undefined,tag)
+      if(name.includes('diverted')||name.includes('different days')||name.includes('other days'))assert.match(location.hash,/days=30&/,tag)
+      if(name==='mature native same URL reentry'||name==='early denied then fallback same URL reentry')assert.equal(location.hash,target,tag)
+    }
+  }
+})
+
+test('T03: each submitted evidence snapshot is immutable, exact, and absent from history and other documents',()=>{
+  const doc=createTrainingChains('original-document')
+  const a=doc.enter('us22'), linked=doc.enter('us22',doc.capture(a)), b=doc.enter('us22')
+  assert.equal(a,linked)
+  const one='first private rationale',two='second private rationale'
+  const signalsA=cpiSignals.slice(2,4), signalsB=cpiSignals.slice(0,2)
+  const draftA=openTraining('trained','higher',one,signalsA,true)
+  const draftB=openTraining('trained','lower',two,signalsB,true)
+  const first=doc.submit(a,draftA,one), second=doc.submit(linked,draftB,two)
+  assert.notEqual(first.submissionId,second.submissionId)
+  const firstState=doc.capture(a,{...first,text:one,reason:one,private:{one}},'higher')
+  const secondState=doc.capture(linked,{...second,text:two},'lower')
+  assert(!JSON.stringify([firstState,secondState]).includes('private rationale'))
+  assert.deepEqual(Object.keys(firstState.reveal),['mode','direction','signals','submissionId'])
+  const kept=doc.submission(a,doc.restore(a,firstState))
+  assert.equal(kept.text,one)
+  assert.deepEqual(kept.signals,signalsA)
+  assert.equal(doc.submission(linked,doc.restore(linked,secondState)).text,two)
+  assert.throws(()=>kept.signals.pop(),TypeError)
+  draftA.signals.pop()
+  assert.deepEqual(kept.signals,signalsA)
+  assert.equal(doc.submission(b,first),null)
+  assert.equal(doc.submission(a,{...first,direction:'same'}),null)
+  assert.equal(doc.submission(a,{...first,signals:signalsB}),null)
+  assert.equal(doc.submission(a,{...first,submissionId:second.submissionId}),null)
+  assert.equal(doc.submit(a,openTraining('browse',null,one,signalsA,true),one),null)
+  assert.equal(doc.submit(a,first,'   '),null)
+  assert.deepEqual(doc.capture(a,{mode:'browse',text:one}).reveal,{mode:'browse'})
+  for(const id of ['new-tab','refresh','original-document']) {
+    const fresh=createTrainingChains(id)
+    const chain=fresh.enter('us22',firstState)
+    assert.equal(fresh.submission(chain,first),null)
+    assert.equal(fresh.restore(chain,firstState),null)
+  }
+  doc.restart(b)
+  assert.equal(doc.submission(a,first),kept)
+  doc.restart(a)
+  assert.equal(doc.submission(a,first),null)
+  assert.equal(doc.submission(a,second),null)
+  assert.equal(doc.restore(a,firstState),null)
+})
+
+function historyTrainingSession(documentId,storage,where='#graph/cpi%3Aus22'+exactQuery,initial={tidalEntry:'A'}) {
+  const slots=[{hash:where,state:initial}]
+  let at=0,activeHooks,offset=0,lastKey,caseHooks=[],notesHooks=[],denied=false,historyWrite='',blockFragment=false
+  const visit=node=>{slots.splice(++at,Infinity,node)}
+  const location={get hash(){return slots[at].hash},set hash(hash){if(!blockFragment && hash!==this.hash)visit({hash,state:null})},
+    get href(){return 'https://example.invalid/tidal-macro/'+this.hash}}
+  const history={get state(){return slots[at].state},
+    replaceState(state,_,url){
+      if(historyWrite==='deny')throw Error('fixture denied replaceState')
+      if(historyWrite!=='silent')slots[at]={hash:new URL(url,location.href).hash,state:structuredClone(state)}
+    },
+    pushState(state,_,url){visit({hash:new URL(url,location.href).hash,state:structuredClone(state)})}}
+  const body={}, trigger={dataset:{return:'case-next:us22'},getBoundingClientRect:()=>({top:235})}
+  const document={readyState:'complete',body,activeElement:body,querySelector:()=>null,querySelectorAll:q=>
+    q.startsWith('.viewport ')?[trigger]:[]}
+  const localStorage={getItem:key=>storage.get(key)??null,
+    setItem(key,value){if(denied)throw Error('test storage denied');storage.set(key,value)}}
+  const ui=runBundle({document,location,history,window:{location,scrollTo(){}},localStorage,crypto:{randomUUID:()=>documentId}})
+  const React={Fragment:'fragment',createElement:plainNode,
+    useState(init){const slot=activeHooks[offset++]??={value:typeof init==='function'?init():init}
+      return [slot.value,v=>{slot.value=typeof v==='function'?v(slot.value):v}]},
+    useRef(current){return activeHooks[offset++]??={current}},useLayoutEffect(){},useEffect(){}}
+  const rendering=(hooks,run)=>{activeHooks=hooks;offset=0;return run()}
+  const app=ui.createViews({React,events:ui.events,replay:Object.fromEntries(ui.events.map(e=>[e.id,{iso:e.iso}])),
+    pages:{home:1,news:1,replay:1,graph:1,calendar:1},indicators:atlas})
+  const route=()=>rendering([],()=>app.useRoute(Object.fromEntries(['btc','nasdaq','gold','usd'].map(k=>[k,{}])),false))
+  function render() {
+    const current=route()
+    if(!['graph','replay'].includes(current.page)) {lastKey=null;caseHooks=[];notesHooks=[];return null}
+    const component=current.page==='graph'?app.Graph:app.Replay
+    const row=component({focus:current.focus,go:current.navigate,update:current.update,selection:current.selection,
+      now:Date.parse('2026-12-16T12:00:00Z')})
+    if(lastKey!==row.props.key){lastKey=row.props.key;caseHooks=[];notesHooks=[]}
+    const root=rendering(caseHooks,()=>row.tag(row.props))
+    const memo=elements(root).find(n=>typeof n.tag==='function'&&n.props.setSignals)
+    const inputs=elements(rendering(notesHooks,()=>memo.tag(memo.props)))
+    const note=inputs.find(n=>n.tag==='textarea')
+    const audit=elements(root).find(n=>typeof n.tag==='function'&&n.props.audit)
+    return {root,note,inputs,audit}
+  }
+  return {history,location,deny(){denied=true},denyHistory(mode){historyWrite=mode},
+    cancelFragment(value){blockFragment=value},move(delta){at+=delta;assert(at>=0&&at<slots.length);render()},
+    copySameSlotData(){history.pushState({...history.state,tidalEntry:'different-native-slot'},'',location.href);render()},
+    changeCase(id){
+      const row=elements(render().root).find(n=>typeof n.tag==='function'&&n.props.change&&n.props.event)
+      const input=row.tag(row.props)
+      assert.equal(input.tag,'select')
+      input.props.onChange({target:{value:id}});render()
+    },
+    go(page,id){route().navigate(page,id);render()},
+    press(name){const action=elements(render().root).find(n=>n.tag==='button'&&wording(n)===name)
+      assert(action&&!action.props.disabled,name);action.props.onClick({});render()},
+    note(value){const t=render().note;assert(!t.props.readOnly);t.props.onChange({target:{value}})},
+    toggle(name){const label=render().inputs.find(n=>n.tag==='label'&&n.children.includes(name))
+      const input=elements(label).find(n=>n.tag==='input');assert(input&&!input.props.disabled,name);input.props.onChange()},
+    journal:()=>structuredClone(slots),
+    view(){
+      const {root,note,inputs,audit}=render()
+      const tag=elements(root).find(n=>n.tag==='span'&&n.props.className==='tag')
+      return {tag:wording(tag),value:note.props.value,readonly:note.props.readOnly,
+        picks:inputs.filter(n=>n.tag==='label'&&elements(n).some(k=>k.tag==='input'&&k.props.checked)).map(wording),
+        audited:audit?Array.from(audit.props.signals):null}
+    }}
+}
+
+test('T03: real Case/router Back and Forward show A exactly after B edits or removes shared drafts',()=>{
+  const storage=new Map(), a='A-提交当时的依据', b='B-改用短端利率'
+  const f=historyTrainingSession('practice-tab',storage)
+  const initial=['美元指数','BTC/USDT'], revised=['政策利率预期','美债 2 年期收益率']
+  f.press('高于预期');f.note(a)
+  for(const name of initial)f.toggle(name)
+  f.press('提交盲测并核验')
+  assert.deepEqual(f.view(),{tag:'已提交盲测',value:a,readonly:true,picks:initial,audited:initial})
+  f.press('在历史 K 线上验证 →')
+  const linked=f.history.state.trainingReveal.reveal.submissionId
+  assert.deepEqual(f.view(),{tag:'已提交盲测',value:a,readonly:true,picks:initial,audited:initial})
+  f.go('replay','cpi26');f.go('replay','us22')
+  assert.equal(f.view().tag,'当时已知')
+  assert.equal(f.history.state.trainingReveal,undefined)
+  f.press('低于预期');f.note(b)
+  for(const name of [...initial,...revised])f.toggle(name)
+  // Removing or replacing a shared signal must not change the old result.
+  f.toggle(revised[1])
+  assert.deepEqual(f.view(),{tag:'当时已知',value:b,readonly:false,picks:[revised[0]],audited:null})
+  f.move(-3)
+  assert.equal(f.history.state.tidalEntry,'A')
+  assert.equal(f.history.state.trainingReveal.reveal.submissionId,linked)
+  assert.deepEqual(f.view(),{tag:'已提交盲测',value:a,readonly:true,picks:initial,audited:initial})
+  assert(!JSON.stringify(f.journal()).includes(a))
+  assert(!JSON.stringify(f.journal()).includes(b))
+  assert.deepEqual(Object.fromEntries(storage),{hypous22:b,'signals:us22':revised[0]})
+  f.move(1);assert.deepEqual(f.view(),{tag:'已提交盲测',value:a,readonly:true,picks:initial,audited:initial})
+  f.move(2);assert.equal(f.view().value,b)
+  f.move(-3)
+  for(const id of ['new-tab','reloaded-tab']) {
+    const copy=historyTrainingSession(id,storage,f.location.hash,structuredClone(f.history.state))
+    assert.deepEqual(copy.view(),{tag:'当时已知',value:b,readonly:false,picks:[revised[0]],audited:null})
+  }
+  f.press('隐藏后续行情')
+  assert.deepEqual(f.view(),{tag:'当时已知',value:b,readonly:false,picks:[revised[0]],audited:null})
+  f.press('仅查看 · 揭晓历史数据')
+  assert.equal(f.view().tag,'仅查看 · 未计入盲测')
+  assert.equal(f.view().value,b)
+  assert(!f.history.state.trainingReveal?.reveal?.submissionId)
+  f.move(1)
+  assert.equal(f.view().tag,'当时已知','restarting A expires only its linked prior receipt')
+  f.move(2)
+  assert.equal(f.view().value,b)
+})
+
+test('T03: retraining uses latest available shared drafts but keeps local input on a denied write',()=>{
+  const storage=new Map([['hypous22','older shared draft'],['signals:us22','美元指数,BTC/USDT']])
+  const f=historyTrainingSession('readonly-draft-tab',storage)
+  f.deny();f.note('just typed');f.toggle('BTC/USDT');f.toggle('政策利率预期')
+  f.press('高于预期');f.press('提交盲测并核验')
+  assert.deepEqual(f.view().picks,['政策利率预期','美元指数'])
+  assert.deepEqual(f.view().audited,['美元指数','政策利率预期'])
+  storage.set('hypous22','changed in an independent tab')
+  f.press('隐藏后续行情')
+  assert.equal(f.view().value,'just typed')
+  assert.deepEqual(f.view().picks,['政策利率预期','美元指数'])
+
+  const next=new Map([['hypous22','previous'],['signals:us22','美元指数,BTC/USDT']])
+  const g=historyTrainingSession('clear-draft-tab',next)
+  g.press('高于预期');g.press('提交盲测并核验')
+  next.clear()
+  g.press('隐藏后续行情')
+  assert.equal(g.view().value,'')
+  assert.deepEqual(g.view().picks,[])
+})
+
+test('T03: an accepted disclosure survives ordinary navigation to another case or to the calendar, in exactly its slot',()=>{
+  const picks=['美元指数','BTC/USDT']
+  function train(f,note,choice='高于预期') {
+    f.press(choice); f.note(note); f.press('提交盲测并核验')
+  }
+  const seed=()=>new Map([['hypous22',''],['signals:us22',picks.join(',')]])
+  for(const mode of ['trained picker','browse picker','new attempt calendar','non-CPI picker']){
+    const f=historyTrainingSession('ordinary '+mode,seed(),
+      mode==='non-CPI picker'?'#replay/etp24'+exactQuery:undefined)
+    const from=f.location.hash, before=f.journal().length
+    let text='First explanation'
+    if(mode==='trained picker'||mode==='new attempt calendar')train(f,text)
+    if(mode==='browse picker')f.press('仅查看 · 揭晓历史数据')
+    if(mode==='non-CPI picker')f.press('揭晓实际结果与行情')
+    let retired
+    if(mode==='new attempt calendar'){
+      retired=f.history.state.trainingReveal.reveal.submissionId
+      f.press('隐藏后续行情')
+      assert.equal(f.history.state.trainingReveal.reveal,null)
+      text='New explanation after restarting'
+      train(f,text,'低于预期')
+    }
+    assert.equal(f.journal().length,before,mode)
+    assert.equal(f.location.hash,from,mode)
+    const actual=f.history.state.trainingReveal
+    assert.equal(actual.entry,'A',mode)
+    const trained=mode==='trained picker'||mode==='new attempt calendar'
+    assert.equal(actual.reveal.mode,trained?'trained':'browse',mode)
+    assert(!JSON.stringify(actual).includes(text),mode)
+    if(retired)assert.notEqual(actual.reveal.submissionId,retired)
+    const exposed=f.view()
+    if(trained){
+      assert.equal(exposed.value,text,mode)
+      assert.deepEqual(exposed.audited,picks,mode)
+    }else assert.equal(actual.reveal.submissionId,undefined,mode)
+    if(mode==='new attempt calendar')f.press('返回日历 ↗')
+    else f.changeCase(mode==='non-CPI picker'?'us22':'cpi26')
+    const target=f.location.hash
+    assert.notEqual(target,from,mode)
+    assert.equal(f.history.state?.trainingReveal,undefined,mode)
+    if(mode!=='new attempt calendar')assert.equal(f.view().tag,'当时已知',mode)
+    f.move(-1)
+    assert.equal(f.location.hash,from,mode)
+    assert.equal(f.history.state.tidalEntry,'A',mode)
+    assert.deepEqual(f.view(),exposed,mode)
+    f.move(1)
+    assert.equal(f.location.hash,target,mode)
+    assert.equal(f.history.state?.trainingReveal,undefined,mode)
+    f.move(-1)
+    assert.deepEqual(f.view(),exposed,mode)
+    const fresh=historyTrainingSession('reloaded '+mode,seed(),from,structuredClone(f.history.state))
+    assert.equal(fresh.view().tag,'当时已知',mode)
+  }
+})
+
+test('T03: cancellation keeps the source result, a copied same-document entry cannot adopt it, and storage denial is local',()=>{
+  const picks=['美元指数','BTC/USDT']
+  const start=()=>new Map([['hypous22','reason used for this activation'],['signals:us22',picks.join(',')]])
+  const f=historyTrainingSession('same document slots',start())
+  f.press('高于预期');f.press('提交盲测并核验')
+  const source=f.location.hash,state=f.history.state.trainingReveal, count=f.journal().length
+  f.cancelFragment(true)
+  f.changeCase('cpi26')
+  assert.equal(f.location.hash,source)
+  assert.equal(f.journal().length,count)
+  assert.equal(f.view().tag,'已提交盲测')
+  assert.deepEqual(f.history.state.trainingReveal,state)
+  f.cancelFragment(false)
+  f.copySameSlotData()
+  assert.equal(f.location.hash,source)
+  assert.equal(f.history.state.tidalEntry,'different-native-slot')
+  assert.deepEqual(f.history.state.trainingReveal,state,'fixture reuses the old opaque payload but not the visit')
+  assert.equal(f.view().tag,'当时已知')
+  assert.equal(f.view().audited,null)
+  f.move(-1)
+  assert.equal(f.view().tag,'已提交盲测')
+
+  for(const failure of ['deny','silent']){
+    const g=historyTrainingSession('write refusal '+failure,start())
+    g.press('高于预期');g.denyHistory(failure)
+    g.press('提交盲测并核验')
+    assert.equal(g.view().tag,'已提交盲测',failure)
+    assert.equal(g.view().readonly,true,failure)
+    assert.equal(g.history.state.trainingReveal.reveal,null,failure)
+    g.changeCase('cpi26')
+    assert.equal(g.view().tag,'当时已知',failure)
+    g.move(-1)
+    assert.equal(g.view().tag,'当时已知','a rejected record never claims persistence')
+  }
 })

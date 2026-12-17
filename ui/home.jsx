@@ -5,6 +5,7 @@ import {ranges} from './state.js'
 import {bj} from '../lib/events.ts'
 import {fmt, last, signed, change, names} from '../lib/research.ts'
 import {createDashboard} from './dashboardView.jsx'
+import {createHomeChart} from './homeChart.jsx'
 import {createGoldView} from './goldView.jsx'
 import {freshness,bjTime} from './freshness.js'
 import {createConditions} from './conditionCards.jsx'
@@ -14,11 +15,13 @@ import {observations, riskContext, nextEvent} from './insights.js'
 const labels={nasdaq:'纳指',vix:'VIX',us10y:'10Y 美债',real:'10Y 实际利率',
   oi:'OKX 名义持仓额',etf:'BTC ETF 净流量',usd:'美元指数',btc:'BTC'}
 const keyName = key => labels[key] || names[key] || key
+const factorAnalysisAnchor='home:factor-analysis'
 const evidenceKeys = ['nasdaq','vix','real','etf','us10y','btc','eth','usd','gold','spx',
   'oi','longliq','fear','liquidity','m2','cpi']
 
 export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, CalendarIcon, LiveSpot,
-  Comparison, Calendar, News, FedWatch, FlowIcon, Chart, DerivativesIcon, Stats, Scenario}) {
+  Comparison, Calendar, News, FedWatch, FlowIcon, DerivativesIcon, Stats, Scenario}) {
+  const HomeChart=createHomeChart({React})
   const GoldPair=createGoldView(React)
   const Conditions=createConditions(React)
   const Dashboard=createDashboard({React,Sparkline,BitcoinIcon})
@@ -140,7 +143,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
   function Event({now,calendar,go}) {
     const link=event=>({
       id:'schedule-'+event.id, 'data-evidence':'',
-      onClick:trigger=>{rememberLink(trigger);go('calendar',event.id)}
+      onClick:trigger=>{rememberLink(trigger,undefined,{preserveScroll:true});go('calendar',event.id)}
     })
     const scheduled=[...events,...calendar].sort(scheduleOrder)
     const next=nextEvent(scheduled,now)
@@ -207,7 +210,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       ref={root} tabIndex={-1} role="region" aria-label="行情与今日研判">
       {loading ? <HomeLoading/> : <small className="deskStamp">快照采集 · {asOf} 北京时间</small>}
       <div className="marketStrip">
-        <div className="spotGroup"><LiveSpot/></div>
+        <div className="spotGroup"><LiveSpot go={go}/></div>
         {!loading && <div className="facts" role="group" aria-label="日线观测与日终净额">
           {keys.map(id=><Fact key={id} id={id} s={m[id]} record={pins.get(id)} selection={selection} now={now}/>)}
         </div>}
@@ -286,7 +289,8 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
         </button>
       })}
       <Signals m={m} go={go} now={now} goldWindow={goldWindow}/>
-      <button className="textlink" aria-label="比特币详细分析" onClick={()=>go('btc')}>查看五维归因与反证 ↗</button>
+      <button className="textlink" data-return={factorAnalysisAnchor} aria-label="查看五维归因与反证 ↗ · 比特币详细分析"
+        onClick={()=>go('btc',undefined,undefined,factorAnalysisAnchor)}>查看五维归因与反证 ↗</button>
     </section>
   }
 
@@ -307,8 +311,8 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
           <strong className={'big '+(value>0?'pos':value<0?'neg':'')}>{signed(value,1,' M')}</strong>
           <small>{status.period} · {status.label} · 百万美元</small>
         </div>
-        <Chart dates={points.map(row=>row[0])} values={[points.map(row=>row[1])]}
-          labels={['ETF 日净流量']} bar h={152}/>
+        <HomeChart dates={points.map(row=>row[0])} values={[points.map(row=>row[1])]}
+          labels={['ETF 日净流量']} kind="flow" h={152}/>
         <small>{complete ? '近 5 个观测日合计　'+signed(recent.reduce((sum,row)=>sum+row[1],0),1,' 百万美元')
           : '近 5 个观测日数据不足'}</small>
       </>}

@@ -1,6 +1,9 @@
 @import "./desk.css";
+@import "./homeChart.css";
 @import "./observation.css";
 @import "./storyRelease.css";
+@import "./spot.css";
+@import "./chartContext.css";
 
 :root { --mt:#adbed1 }
 
@@ -51,10 +54,18 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 .searchBox .row svg { flex-shrink:0 }
 .searchBox .row input { min-width:0; min-height:44px; font-size:16px }
 .searchBox .icon { width:44px; height:44px; flex-shrink:0 }
-.searchBox>button { min-height:44px; align-items:center; overflow-wrap:anywhere; white-space:normal; scroll-margin-block:68px 8px }
-.searchDialog .searchBox>button small { flex-shrink:0 }
-.searchBox>button:is(:hover,:focus-visible) { background:#162735 }
-.searchBox p { padding:12px 0 }
+.searchBox .searchResult { min-height:44px; width:100%; display:grid; grid-template-columns:max-content minmax(0,1fr) max-content;
+  align-items:center; gap:10px; text-align:left; padding:6px 8px; overflow-wrap:anywhere; white-space:normal; scroll-margin-block:68px 8px }
+.searchBox .searchResult:is(:hover,:focus-visible) { background:#162735 }
+.searchBox .searchResult>small:first-child { color:#a9c2da }
+.searchBox .searchGroup h3 { font-size:12px; color:#b3bfd2; margin:8px 8px 2px }
+.searchBox .searchStatus { color:#b3bfd2; padding:8px }
+.searchIdentity { color:#a9c2da; font-size:12px }
+.searchBox .clearFilter,.app .clearFilter { min-height:44px }
+@media (max-width:470px) {
+  .searchBox .searchResult { grid-template-columns:max-content minmax(0,1fr); column-gap:8px; row-gap:0 }
+  .searchBox .searchResult .searchIdentity { grid-column:2 }
+}
 .expandChart,.chartDialog button,.chartControls button { padding:6px 12px; border:1px solid #345065; border-radius:8px; background:#132737; color:var(--teal); min-height:44px; font-size:14px }
 .chartDialog { width:100vw; height:100dvh; max-height:none; max-width:none; margin:0 }
 .chartSheet { width:min(100%,1600px); margin:auto; padding:0 max(16px,3vw) max(20px,env(safe-area-inset-bottom)); font-variant-numeric:tabular-nums }
@@ -132,13 +143,13 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 }
 
 .panel p, .panel p.desc, .factor, .panel .factor small:first-of-type, .factor b, .agenda b, .newsline b,
-.liveSpot .liveSpotLabel b, .liveSpot a>span, .tileName, .tile .num, .panel details { font-size:14px }
+.liveSpot .liveSpotLabel b, .liveSpot .spotButton>span, .tileName, .tile .num, .panel details { font-size:14px }
 .panel p.desc, .source, .tileName { color:var(--mt) }
 .marketHint small, .liveSpot small, .newsline small, .agendaDate small, .agenda .wide small,
 .statGrid small, .source, .foot small, .panel small, .wrap.legend, .legend em, .seg button, .tile small { font-size:13px }
 .newsline small span { color:#9ebfe5 }
 .newsline time small { font-size:12px }
-.story, .daily-report .rp-entry, .liveSpot a, .factor, .audit li { overflow-wrap:anywhere }
+.story, .daily-report .rp-entry, .liveSpot .spotButton, .factor, .audit li { overflow-wrap:anywhere }
 .story h1 { line-height:1.55 }
 .newsline b { overflow-wrap:anywhere }
 .story :is(summary,a,button) { scroll-margin-block:84px 10px }
@@ -567,4 +578,9 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:#03080fcc; backdrop
 :root {
   --ui-font:"Noto Sans SC","Noto Sans CJK SC",MacroHan,"PingFang SC",
     "Hiragino Sans GB","Microsoft YaHei","Heiti SC",system-ui,sans-serif;
+}
+
+.replayAnalogy .analogyEntry {
+  display:inline-flex;align-items:center;min-height:44px;max-width:100%;
+  height:auto;white-space:normal;overflow-wrap:anywhere;text-align:left;
 }

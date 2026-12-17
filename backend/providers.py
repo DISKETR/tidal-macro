@@ -23,6 +23,7 @@ from .market import (
     sessions,
 )
 
+from .week52 import FRESH_SECONDS, STALE_SECONDS, read_metric
 from .trade_integrity import SnapshotBatch, Rejected, ref, update_fault
 
 
@@ -88,6 +89,7 @@ class Providers:
         "bars": ("https://data.alpaca.markets", "/v2/stocks/bars"),
         "profile": ("https://finnhub.io", "/api/v1/stock/profile2"),
         "news": ("https://finnhub.io", "/api/v1/company-news"),
+        "week52": ("https://finnhub.io", "/api/v1/stock/metric"),
     }
 
     def __init__(self, settings, transport=None):
@@ -110,7 +112,7 @@ class Providers:
 
     async def get(self, key, params):
         host, path = self.ENDPOINTS[key]
-        fin = key in ("profile", "news")
+        fin = key in ("profile", "news", "week52")
         source = "finnhub" if fin else "alpaca"
         if (fin and not self.cfg.finnhub) or (
             not fin and not (self.cfg.key and self.cfg.secret)
@@ -144,7 +146,12 @@ class Providers:
                     if len(raw) + len(part) > 16_000_000:
                         raise Upstream("provider_response_limit")
                     raw.extend(part)
-                return json.loads(raw)
+                try:
+                    return json.loads(raw)
+                except (ValueError, UnicodeError):
+                    if key == "week52":
+                        raise Upstream("metric_incomplete") from None
+                    raise
         except (httpx.HTTPError, ValueError, UnicodeError):
             raise Upstream("provider_unavailable") from None
 
@@ -332,6 +339,40 @@ class Providers:
             }
 
         return await self.cached(("profile", s), 86400, load)
+
+    async def week52(self, symbol):
+        # Only the verified result lives in the shared, bounded in-memory cache.
+        key = ("week52", symbol)
+        now = time.monotonic()
+        old = self.cache.get(key)
+        if old and old[0] > now:
+            self.cache.move_to_end(key)
+            return {**old[1], "status": "cached"}
+        try:
+            raw = await self.get("week52", {"symbol": symbol, "metric": "all"})
+        except Upstream as exc:
+            if (
+                old
+                and old[0] + STALE_SECONDS - FRESH_SECONDS > time.monotonic()
+                and exc.kind in ("provider_rate_limit", "provider_unavailable")
+            ):
+                return {**old[1], "status": "stale", "reason": exc.kind}
+            self.cache.pop(key, None)
+            raise
+        result, reason = read_metric(symbol, raw, clock())
+        if result is None:
+            self.cache.pop(key, None)
+            return {
+                "symbol": symbol,
+                "source": "finnhub",
+                "status": "unavailable",
+                "reason": reason,
+            }
+        self.cache[key] = (time.monotonic() + FRESH_SECONDS, result)
+        self.cache.move_to_end(key)
+        if len(self.cache) > 128:
+            self.cache.popitem(last=False)
+        return {**result, "status": "fresh"}
 
     async def news(self, s):
         async def load():

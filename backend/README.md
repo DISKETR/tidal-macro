@@ -55,3 +55,18 @@ Alpaca 成交 ID 按 uint64 精确保存在服务端；SQLite 高半区以可逆
 处于盘中的历史复核另外推送 `history-invalidate`：限定原股票、纽约受影响交易日、固定 IEX 来源以及持久化的 UTC 复核锚点 `historyIntegrityAt`，不携带任何价格或前日收盘指令。图表只对重叠交易日主动重查；即使乱序收到旧查询，也不能在 `asOf` 晚于本锚点且 `historyIntegrityPending=false` 前恢复这一已受影响区间。
 
 若通知未提供可核实的原执行分钟与成交价，整个受影响交易日（以及覆盖它的汇总桶）暂停显示并返回 `history_original_minute_unverified`，不因请求成功、尾栏变化或同范围价格恰好更新而自动解除。其他交易日可继续读取；`historyPendingTradingDates` 单独列出现仍待定的日期。不会针对这种无法由行情棒证明的情况在 1D 循环重试。仅在官方原成交的同日、同场所、同 ID 执行证据成立后，再重取完整受影响窗口；若相关分钟仍含被撤销价格，继续隐藏而非猜测。最近有限的认证成交身份只留内存用于关联，不额外采集或提交逐笔数据。
+
+### Private 52-week reference
+
+`GET /api/v1/stocks/{symbol}/52-week` uses the same private origin and existing
+Finnhub token/budget as company profile and news. Only the exact requested symbol's
+verified positive high/low and both occurrence dates survive the fixed
+[Basic Financials GET](https://finnhub.io/docs/api#company-basic-financials).
+The provider does not supply a whole-window as-of date or verified denomination
+for these prices; `queriedAt` records this service's observation, not the provider's
+as-of. These values are never IEX chart points or an Alpaca quote comparator.
+The cleaned object is memory-only, fresh for 15 minutes. Temporary source failure
+or throttling can retain a clearly labeled previous result for at most six hours
+from successful query. Authentication/permission failure, malformed or incomplete
+payloads, and a different symbol do not fall back. No raw fundamentals set, EPS,
+market cap, or credential is returned.

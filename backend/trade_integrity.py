@@ -65,6 +65,7 @@ class Rejected:
     ref: TradeRef | None
     event_at: object
     reason: str
+    price: float | None = None
 
 
 class SnapshotBatch(dict):

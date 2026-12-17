@@ -279,6 +279,55 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
             self.book.display("MU", self.now)["sessionQuotes"]["regular"]["price"], 118
         )
 
+    async def test_unknown_previous_close_shields_post_and_next_pre_until_ohlc_evidence(
+        self,
+    ):
+        self.book.record(self.tick("2025-12-01T20:58:00Z", 120), self.now)
+        self.book.record(self.tick("2025-12-01T21:15:00Z", 125), self.now)
+        self.write_bars("2025-12-01", c=120)
+        self.hist.record_trade_review("MU", "2025-12-01", "V:777", self.now)
+        post = self.book.display("MU", self.now)["sessionQuotes"]["post"]
+        self.assertEqual(post["price"], 125)
+        self.assertIsNone(post["baselinePrice"])
+        self.assertEqual(
+            post["comparisonUnavailableReason"], "baseline_reverification_pending"
+        )
+        self.now = instant("2025-12-02T13:50:00Z")
+        self.p.cal_span = self.now.astimezone(NY).date()
+        self.book.record(self.tick("2025-12-02T13:15:00Z", 118), self.now)
+        prev = dt.date(2025, 12, 1)
+        self.hist.record_trade_review(
+            "MU", str(prev), "V:777", self.now, instant("2025-12-01T20:59:13Z"), 123
+        )
+        self.now += dt.timedelta(seconds=1)
+        raw = dict(
+            record("2025-12-01T20:59:00Z"), open=119, high=123, low=116, close=120
+        )
+
+        async def provider(*unused):
+            return [raw]
+
+        self.p.history_bars = provider
+        chart = await self.hist.get("MU", "1D", prev)
+        self.assertTrue(chart["historyIntegrityPending"])
+        pre = self.book.display("MU", self.now)["sessionQuotes"]["pre"]
+        self.assertEqual(pre["price"], 118)
+        self.assertIsNone(pre["changePercent"])
+        self.assertEqual(
+            pre["comparisonUnavailableReason"], "baseline_reverification_pending"
+        )
+        self.now += dt.timedelta(seconds=121)
+        raw["high"] = 121
+        self.assertFalse(
+            (await self.hist.get("MU", "1D", prev))["historyIntegrityPending"]
+        )
+        fixed = self.book.display("MU", self.now)["sessionQuotes"]["pre"]
+        self.assertEqual(
+            (fixed["price"], fixed["baselinePrice"], fixed["change"]), (118, 120, -2)
+        )
+        self.assertEqual(fixed["baselineDate"], "2025-12-01")
+        self.assertEqual(fixed["tradingDate"], "2025-12-02")
+
     def test_schema_three_legacy_observations_without_ids_stay_unverified(self):
         from backend.session_quotes import SCHEMA
 

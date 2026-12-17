@@ -174,6 +174,10 @@ class Hub:
             return old
         if self.session_quotes:
             self.session_quotes.record(q, clock())
+        if self.history and trade_ref:
+            self.history.remember_original(
+                trade_ref, instant(q["eventTime"]), q["price"]
+            )
         if old and old["eventTime"] > q["eventTime"]:
             return old
         if old and old.get("tradingDate") == q.get("tradingDate"):
@@ -206,7 +210,7 @@ class Hub:
             self.session_quotes.flush()
         self.last_flush = time.monotonic()
 
-    def reject_trade(self, s, rejection, *, notice=False, original_price=None):
+    def reject_trade(self, s, rejection, *, notice=False):
         if observation_fault(rejection.event_at, clock()):
             return False
         old = self.get(s)
@@ -231,26 +235,51 @@ class Hub:
         key = rejection.ref
         was_invalid = self.integrity.invalid(key)
         rev = self.integrity.mark(s, key, rejection.reason, hide)
-        if self.history and not was_invalid and (key or not notice):
+        if self.history and (key or not notice):
             day = key.day if key else str(rejection.event_at.astimezone(NY).date())
-            original = (
-                instant(old["eventTime"])
-                if same
-                else rejection.event_at
-                if not notice
-                else None
-            )
-            price = old.get("price") if old and (same or possible) else original_price
+            prior = self.history.original_trade(key) if key else None
+            if same:
+                original, price = instant(old["eventTime"]), old["price"]
+            elif prior:
+                original, price = prior
+            elif (
+                key
+                and not notice
+                and rejection.reason in ("trade_canceled", "trade_incorrect")
+            ):
+                # This is the rejected original trade's REST execution t, not
+                # a WS modification timestamp. Require the same proven ID.
+                original, price = rejection.event_at, rejection.price
+            else:
+                original, price = None, None
+            if (
+                observation_fault(original, clock())
+                or number(price, positive=True) is None
+            ):
+                original, price = None, None
+            integrity_at = clock()
             recorded = self.history.record_trade_review(
                 s,
                 day,
                 f"{key.exchange}:{key.ident}" if key else str(original),
-                clock(),
+                integrity_at,
                 original,
                 price,
             )
             if recorded:
-                ctrl = self.history.closed_observation(s, old or {}, clock())
+                history_event = {
+                    "type": "history-invalidate",
+                    "symbol": s,
+                    "affectedTradingDate": day,
+                    "historyIntegrityAt": iso(integrity_at),
+                    "source": "alpaca",
+                    "feed": "iex",
+                    "sessionFilter": "regular",
+                }
+                for p in self.peers:
+                    if s in p.symbols:
+                        p.emit(history_event)
+                ctrl = self.history.closed_observation(s, old or {}, integrity_at)
                 if ctrl.get("regularCloseUnavailableReason"):
                     for p in self.peers:
                         if s in p.symbols:
@@ -297,9 +326,6 @@ class Hub:
                 s,
                 Rejected(k, when, why),
                 notice=True,
-                original_price=number(
-                    x.get("op") if kind == "c" else x.get("p"), positive=True
-                ),
             )
 
     async def refresh_integrity(self):

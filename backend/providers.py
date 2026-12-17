@@ -17,6 +17,7 @@ from .market import (
     clock,
     instant,
     iso,
+    number,
     quote,
     session,
     sessions,
@@ -217,7 +218,10 @@ class Providers:
             if why:
                 at = instant(trade.get("t"))
                 out.rejected[s] = Rejected(
-                    ref(s, trade.get("x"), trade.get("i"), at), at, why
+                    ref(s, trade.get("x"), trade.get("i"), at),
+                    at,
+                    why,
+                    number(trade.get("p"), positive=True),
                 )
                 continue
             q = quote(s, trade, obj("prevDailyBar"), obj("dailyBar"), cal, now)

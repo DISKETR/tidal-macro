@@ -1,0 +1,363 @@
+"""Exactly one upstream stream; downstream selections and sequence numbers are private."""
+
+import asyncio
+from collections import OrderedDict
+import json
+import random
+import time
+import uuid
+from .market import NY, calc, clock, instant, iso, number, session
+from .providers import Upstream, stream_error
+from websockets.exceptions import WebSocketException
+
+
+class Peer:
+    def __init__(self):
+        self.symbols = []
+        self.queue = asyncio.Queue(maxsize=64)
+        self.overflow = False
+        self.epoch = uuid.uuid4().hex
+        self.seq = 0
+        self.request_id = None
+
+    def emit(self, msg):
+        if self.overflow:
+            return
+        if self.queue.full():
+            # Don't silently drop controls. Require reconnect + REST snapshot instead.
+            self.overflow = True
+            while not self.queue.empty():
+                self.queue.get_nowait()
+            msg = {"type": "reset", "reason": "slow_client"}
+        self.seq += 1
+        self.queue.put_nowait(dict(msg, epoch=self.epoch, seq=self.seq))
+
+
+class Hub:
+    def __init__(self, provider, db, limit):
+        self.p = provider
+        self.db = db
+        self.limit = limit
+        self.peers = []
+        self.changed = asyncio.Event()
+        self.confirmed = set()
+        self.task = None
+        self.state = "idle"
+        self.reason = None
+        self.quotes = OrderedDict()
+        self.dirty = {}
+        self.last_sync = None
+        self.rest_lock = asyncio.Lock()
+        self.checked = {}
+        self.last_flush = 0
+
+    def add(self):
+        if len(self.peers) >= 12:
+            raise Upstream("client_limit", 429)
+        p = Peer()
+        self.peers.append(p)
+        p.emit({"type": "status", "stream": self.state, "reason": self.reason})
+        return p
+
+    def remove(self, p):
+        if p in self.peers:
+            self.peers.remove(p)
+        self.changed.set()
+
+    def desired(self):
+        return list(dict.fromkeys(s for p in self.peers for s in p.symbols))[
+            : self.limit
+        ]
+
+    def ack(self, p):
+        allowed = set(self.desired())
+        p.emit(
+            {
+                "type": "ack",
+                "requestId": p.request_id,
+                "active": [
+                    s for s in p.symbols if s in self.confirmed and s in allowed
+                ],
+                "pending": [
+                    s for s in p.symbols if s in allowed and s not in self.confirmed
+                ],
+                "snapshotOnly": [s for s in p.symbols if s not in allowed],
+                "reason": "symbol_limit"
+                if any(s not in allowed for s in p.symbols)
+                else self.reason,
+            }
+        )
+
+    def select(self, p, kind, requested, request_id):
+        p.request_id = request_id
+        new = (
+            list(dict.fromkeys(p.symbols + requested))
+            if kind == "subscribe"
+            else [s for s in p.symbols if s not in requested]
+        )
+        if len(new) > 100:
+            raise ValueError("symbol_limit")
+        p.symbols = new
+        self.ack(p)
+        self.changed.set()
+        if self.desired() and (not self.task or self.task.done()):
+            self.task = asyncio.create_task(self.run())
+
+    def get(self, s):
+        q = self.quotes.get(s) or self.db.quote(s)
+        if not q:
+            return None
+        now = clock()
+        age = (now - instant(q["eventTime"])).total_seconds()
+        current = session(now, self.p.cal)
+        if (
+            current == "unknown"
+            and getattr(self.p, "cal_span", None) == now.astimezone(NY).date()
+        ):
+            current = "closed"
+        return dict(
+            q,
+            eventAgeSeconds=max(0, age),
+            marketNow=current,
+            streamState=self.state,
+            isStale=age < 0 or (current != "closed" and age > 120),
+            **self.db.identity(s),
+        )
+
+    def save(self, q):
+        s = q["symbol"]
+        old = self.get(s)
+        if old and old["eventTime"] > q["eventTime"]:
+            return old
+        if old and old.get("tradingDate") == q.get("tradingDate"):
+            for k in ("previousClose", "baselineDate", "open", "high", "low", "volume"):
+                if q.get(k) is None:
+                    q[k] = old.get(k)
+        q = calc(q)
+        self.quotes[s] = q
+        self.quotes.move_to_end(s)
+        self.dirty[s] = q
+        if len(self.quotes) > 512:
+            self.quotes.popitem(last=False)
+        self.last_sync = q["receivedAt"]
+        if time.monotonic() - self.last_flush >= 5 or len(self.dirty) > 256:
+            self.flush()
+        return q
+
+    def flush(self):
+        if self.dirty:
+            self.db.write_quotes(list(self.dirty.values()))
+            self.dirty.clear()
+        self.last_flush = time.monotonic()
+
+    async def snapshots(self, syms):
+        async with self.rest_lock:
+            # Per-symbol freshness suppresses repeated same-page calls and concurrent tabs.
+            check = time.monotonic()
+            todo = [s for s in syms if self.checked.get(s, 0) <= check]
+            error = None
+            if todo:
+                try:
+                    rows = await self.p.snapshots(todo)
+                    for s in todo:
+                        if s in rows:
+                            self.save(rows[s])
+                        self.checked[s] = check + 5
+                except Upstream as exc:
+                    error = exc.kind
+            if len(self.checked) > 2000:
+                self.checked = {s: v for s, v in self.checked.items() if v > check}
+            items = []
+            for s in syms:
+                q = self.get(s)
+                if not q:
+                    items.append({"symbol": s, "error": error or "no_data"})
+                elif error:
+                    items.append(dict(q, isStale=True, isCached=True, error=error))
+                else:
+                    items.append(dict(q, isCached=s not in todo))
+            return items
+
+    def status(self, value, reason=None):
+        self.state = value
+        self.reason = reason
+        for p in self.peers:
+            p.emit({"type": "status", "stream": value, "reason": reason})
+
+    def trade(self, x):
+        s = x.get("S")
+        t = instant(x.get("t"))
+        price = number(x.get("p"), positive=True)
+        if not t or price is None or s not in self.confirmed or s not in self.desired():
+            return
+        old = self.get(s)
+        date = str(t.astimezone(NY).date())
+        ts = iso(t)
+        if old and old["eventTime"] >= ts:
+            return
+        current = old if old and old["tradingDate"] == date else {}
+        now = clock()
+        q = self.save(
+            dict(
+                current,
+                symbol=s,
+                price=price,
+                previousClose=current.get("previousClose"),
+                baselineDate=current.get("baselineDate"),
+                currency="USD",
+                feed="iex",
+                source="alpaca",
+                eventTime=ts,
+                receivedAt=iso(now),
+                session=session(t, self.p.cal),
+                isStale=(now - t).total_seconds() > 120,
+                isMock=False,
+                tradingDate=date,
+                delaySeconds=None,
+            )
+        )
+        for p in self.peers:
+            if s in p.symbols:
+                p.emit(dict(q, type="trade"))
+
+    async def run(self):
+        retry = 1
+        try:
+            while self.desired():
+                self.changed.clear()
+                self.confirmed.clear()
+                self.status("connecting")
+                try:
+                    async with self.p.open_stream() as ws:
+                        await self.p.authenticate(ws)
+                        self.status("connecting", "awaiting_subscription")
+                        sent = set()
+                        while self.desired():
+                            want = set(self.desired())
+                            add = want - sent
+                            remove = sent - want
+                            if remove:
+                                await ws.send(
+                                    json.dumps(
+                                        {
+                                            "action": "unsubscribe",
+                                            "trades": sorted(remove),
+                                            "bars": sorted(remove),
+                                        }
+                                    )
+                                )
+                            if add:
+                                await ws.send(
+                                    json.dumps(
+                                        {
+                                            "action": "subscribe",
+                                            "trades": sorted(add),
+                                            "bars": sorted(add),
+                                        }
+                                    )
+                                )
+                            sent = want
+                            # Await both upstream traffic and selection changes even on quiet market days.
+                            self.changed.clear()
+                            packet = asyncio.ensure_future(ws.recv())
+                            change = asyncio.create_task(self.changed.wait())
+                            try:
+                                ready, _ = await asyncio.wait(
+                                    (packet, change),
+                                    timeout=20,
+                                    return_when=asyncio.FIRST_COMPLETED,
+                                )
+                                if packet not in ready:
+                                    continue
+                                msg = json.loads(packet.result())
+                            finally:
+                                for task in (packet, change):
+                                    if not task.done():
+                                        task.cancel()
+                                await asyncio.gather(
+                                    packet, change, return_exceptions=True
+                                )
+                            if not isinstance(msg, list):
+                                raise Upstream("stream_protocol")
+                            for x in msg:
+                                if not isinstance(x, dict):
+                                    continue
+                                if x.get("T") == "error":
+                                    raise stream_error(x.get("code"))
+                                if x.get("T") == "subscription":
+                                    self.confirmed = set(x.get("trades", [])) & sent
+                                    retry = 1
+                                    self.status(
+                                        "live" if self.confirmed else "connecting"
+                                    )
+                                    for p in self.peers:
+                                        self.ack(p)
+                                elif x.get("T") == "t":
+                                    self.trade(x)
+                                elif x.get("T") == "b" and x.get("S") in self.confirmed:
+                                    from .market import bar
+
+                                    b = bar(x)
+                                    if b:
+                                        for p in self.peers:
+                                            if x["S"] in p.symbols:
+                                                p.emit(
+                                                    {
+                                                        "type": "bar",
+                                                        "symbol": x["S"],
+                                                        "feed": "iex",
+                                                        "source": "alpaca",
+                                                        "session": session(
+                                                            instant(b["time"]),
+                                                            self.p.cal,
+                                                        ),
+                                                        "tradingDate": str(
+                                                            instant(b["time"])
+                                                            .astimezone(NY)
+                                                            .date()
+                                                        ),
+                                                        "bar": b,
+                                                    }
+                                                )
+                except (
+                    Upstream,
+                    OSError,
+                    TimeoutError,
+                    ValueError,
+                    WebSocketException,
+                ) as exc:
+                    reason = (
+                        exc.kind if isinstance(exc, Upstream) else "stream_unavailable"
+                    )
+                    self.confirmed.clear()
+                    self.status("offline", reason)
+                    for p in self.peers:
+                        self.ack(p)
+                    if reason in (
+                        "provider_not_configured",
+                        "provider_auth",
+                        "feed_not_entitled",
+                    ):
+                        return
+                    self.changed.clear()
+                    if not self.desired():
+                        break
+                    delay = max(30, retry) if reason == "connection_limit" else retry
+                    try:
+                        await asyncio.wait_for(
+                            self.changed.wait(), delay + random.uniform(0, 0.3)
+                        )
+                    except TimeoutError:
+                        pass
+                    retry = min(60, retry * 2)
+        finally:
+            self.confirmed.clear()
+            self.flush()
+            if not self.desired():
+                self.status("idle")
+
+    async def close(self):
+        if self.task and not self.task.done():
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+        self.flush()

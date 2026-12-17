@@ -11,6 +11,7 @@ import {checkStartup} from './loading.browser.mjs'
 import {checkGoldDollar} from './goldDollar.browser.mjs'
 import {checkHeadlines} from './headlines.browser.mjs'
 import {checkEvidence} from './evidence.browser.mjs'
+import {checkSources} from './sources.browser.mjs'
 import {checkReplayControls} from './replay.browser.mjs'
 import {site} from './site.mjs'
 import {checkDesk} from './desk.browser.mjs'
@@ -96,6 +97,7 @@ try {
   await checkTouch(browser,base,market,reports,clock)
   await checkReplayControls(browser,base,clock)
   await checkEvidence(browser,base,market,reports,clock)
+  if (!touchOnly) await checkSources(browser,base,{market,report,news:read('news'),clock})
   await checkGoldDollar(browser,base,market)
   await checkDesk(browser,base,market)
   if (!snapshot && !touchOnly) {

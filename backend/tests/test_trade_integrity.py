@@ -267,6 +267,48 @@ class Integrity(unittest.IsolatedAsyncioTestCase):
                     await h.close()
                     db.close()
 
+    async def test_revoked_rest_repeat_does_not_poison_verified_current_after_reconnect(
+        self,
+    ):
+        self.h.save(q())
+        self.h.trade_notice(notice())
+        self.p.response = lambda: {"MU": q()}
+        pending = (await self.h.snapshots(["MU"]))[0]
+        self.assertTrue(pending["invalidateQuote"])
+        self.assertNotIn("price", pending)
+        # A legitimately identified earlier trade can be the authoritative replacement.
+        valid = q(i=101, p=12, t=iso(NOW - dt.timedelta(seconds=4)))
+        self.h.save(valid)
+        for _ in range(2):
+            self.h.checked.clear()
+            row = (await self.h.snapshots(["MU"]))[0]
+            self.assertEqual(
+                (row["price"], row["quoteRevision"], row["isCached"]), (12, 2, True)
+            )
+            self.assertIsNone(row.get("error"))
+            self.assertFalse(row["isStale"])
+        monday = instant("2025-12-01T15:05:01Z")
+        self.p.cal = sessions(
+            [{"date": "2025-12-01", "open": "09:30", "close": "16:00"}]
+        )
+        self.p.cal_span = monday.astimezone(NY).date()
+        with patch("backend.realtime.clock", return_value=monday):
+            self.h.trade(
+                {"T": "t", **STD, "i": 102, "p": 120.15, "t": "2025-12-01T15:05:00Z"}
+            )
+            self.h.flush()
+            await self.h.close()
+            self.db.close()
+            self.db = Store(self.path)
+            self.h = Hub(self.p, self.db, 3)
+            after = (await self.h.snapshots(["MU"]))[0]
+            self.assertEqual(
+                (after["price"], after["quoteRevision"], after["quoteIntegrity"]),
+                (120.15, 2, "verified"),
+            )
+            self.assertNotIn("error", after)
+            self.assertFalse(after["isStale"])
+
     async def test_prior_notice_different_day_or_venue_does_not_erase_newer(self):
         recent = q(i=103, p=12, t=iso(NOW - dt.timedelta(microseconds=1)))
         self.h.save(recent)

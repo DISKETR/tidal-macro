@@ -5,7 +5,9 @@ from contextlib import asynccontextmanager
 import ipaddress
 import json
 from urllib.parse import urlsplit
+import anyio
 from fastapi import FastAPI, Request, WebSocket
+from starlette.websockets import WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from .config import Settings
 from .market import SYMBOL, RANGES, clock, instant, iso
@@ -218,7 +220,6 @@ def create_app(settings=None, provider=None):
         except Upstream:
             await ws.close(code=1013)
             return
-        await ws.accept()
 
         async def produce():
             while True:
@@ -266,14 +267,28 @@ def create_app(settings=None, provider=None):
                         peer.emit({"type": "snapshot", "items": rows})
                 h.select(peer, msg["type"], msg["symbols"], msg["requestId"])
 
-        tasks = [asyncio.create_task(consume()), asyncio.create_task(produce())]
+        tasks = []
         try:
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            await ws.accept()
+            tasks.append(asyncio.create_task(consume()))
+            tasks.append(asyncio.create_task(produce()))
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for t in done:
+                if not t.cancelled():
+                    t.result()
+        except WebSocketDisconnect:
+            # A normal transport disconnect while producing is equivalent to
+            # a websocket.disconnect message while consuming.
+            pass
         finally:
+            # No await before giving back the slot: both accept and AnyIO
+            # server/lifespan cancellation can be interrupted at any checkpoint.
+            h.remove(peer)
             for t in tasks:
                 t.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            h.remove(peer)
+            if tasks:
+                with anyio.move_on_after(2, shield=True):
+                    await asyncio.gather(*tasks, return_exceptions=True)
 
     if cfg.public:
         public = cfg.public.resolve()

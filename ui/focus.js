@@ -41,6 +41,15 @@ export function revealFocus(target,track) {
   requestAnimationFrame(()=>requestAnimationFrame(reveal))
 }
 
+// This caller owns an immediate scroll. Do not let normal Tab reveal enqueue
+// a second scroll for this same focus, or revive an already queued check.
+export function focusForExplicitScroll(target) {
+  handoffRevision.set(target,{})
+  const prior=managedTarget
+  managedTarget=target
+  try {target.focus({preventScroll:true})} finally {managedTarget=prior}
+}
+
 // A deliberate local action may remove its focused control. Preserve the
 // reader's place without taking control of a later keyboard or scroll action.
 export function updateWithLocalFocus(trigger,update,next,{moveFromRetained=false,afterCommit}={}) {

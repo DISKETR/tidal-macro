@@ -20,12 +20,19 @@ const why={
 export function sessionPanel(q){
   if(!q?.sessionQuotes||!q?.sessionQuoteStatus)return null // v1 backend fallback
   const known=q.sessionProvider==='alpaca'&&q.sessionFeed==='iex'&&q.sessionVenue==='IEXG'&&q.sessionZone==='America/New_York'
-  const sd=date.test(q.sessionDate||'')?q.sessionDate:null
+  const sd=date.test(q.sessionDate||'')?q.sessionDate:null, at=utcKey(q.sessionQuotesAt)
+  const topAt=utcKey(q.eventTime)
+  const comparable=topAt&&q.venueCode==='V'&&q.source==='alpaca'&&q.feed==='iex'&&q.currency==='USD'&&
+    !q.invalidateQuote&&q.isMock!==true&&positive(q.price)&&names.includes(q.session)&&stampDay(stamp(q.eventTime))===q.tradingDate
+  const newDay=!!(known&&comparable&&sd&&q.tradingDate>sd)
   const slots=names.map(phase=>{
     const status=q.sessionQuoteStatus[phase],o=q.sessionQuotes[phase],t=stamp(o?.eventTime),tk=utcKey(o?.eventTime)
     const fail=s=>({phase,price:null,status:s})
     if(!known)return fail('来源或成交场所未核实')
+    if(newDay)return fail('已出现新交易日成交，等待新分时核验')
     if(status!=='observed')return fail(unavailable[status]||'时段状态未核实')
+    if(comparable&&sd===q.tradingDate&&phase===q.session&&tk&&topAt>tk)
+      return fail('本时段已有较新成交，等待分时核验')
     if(!sd||!tk||!o||o.tradingDate!==sd||o.session!==phase||stampDay(t)!==sd||!positive(o.price)||
       o.source!=='alpaca'||o.feed!=='iex'||o.venue!=='IEXG'||o.currency!=='USD'||o.basis!=='observed_iex_trade')return fail('成交日期、价格或来源未核实')
     const bt=stamp(o.baselineTime),bk=utcKey(o.baselineTime),bd=o.baselineDate
@@ -37,7 +44,7 @@ export function sessionPanel(q){
     return {phase,price:o.price,observed:o.eventTime,date:sd,baseline:agreed?o.baselinePrice:null,baselineDate:agreed?bd:null,
       change:agreed?o.change:null,percent:agreed?o.changePercent:null,reason:agreed?null:(why[o.comparisonUnavailableReason]||'基准日期、价格或计算口径未核实')}
   })
-  return {date:known?sd:null,previous:known&&q.sessionDateBasis==='previous_calendar_session',slots}
+  return {date:known?sd:null,previous:known&&q.sessionDateBasis==='previous_calendar_session',checkedAt:known?at:null,newDay,slots}
 }
 
 const sessionFields=['sessionDate','sessionDateBasis','sessionFeed','sessionProvider','sessionVenue','sessionZone','sessionQuotes','sessionQuoteStatus','sessionQuotesAt']

@@ -78,3 +78,20 @@ test('independent #47 time-bucket semantics survive the new #50 chart and its vo
  const volume=chartSelection(earlier,'MU','1D','volume')
  assert.equal(check([earlier],volume,'MU','1D','volume').bar.volume,0)
 })
+
+test('the phase panel discloses the exact verification time and withholds a lagging active slot only',()=>{
+ const snapshot={...data,symbol:'AA',sessionQuotesAt:dt+'T21:16:00.000101Z',source:'alpaca',feed:'iex',currency:'USD',
+   venueCode:'V',price:103,session:'post',tradingDate:dt,eventTime:dt+'T21:16:00.000100Z'}
+ const old=sessionPanel(snapshot)
+ assert.equal(old.checkedAt,snapshot.sessionQuotesAt)
+ assert.equal(old.slots[2].price,null)
+ assert.match(old.slots[2].status,/较新成交.*等待/)
+ assert.match(old.slots[0].status,/未记录/)
+ const updated={...snapshot,sessionQuotes:{...snapshot.sessionQuotes,post:{...obs,eventTime:snapshot.eventTime,price:103,change:3,changePercent:3}}}
+ assert.equal(sessionPanel(updated).slots[2].price,103)
+ const shifted={...snapshot,tradingDate:'2025-11-27',eventTime:'2025-11-27T15:29:00Z',session:'regular'}
+ assert(sessionPanel(shifted).newDay)
+ assert(sessionPanel(shifted).slots.every(o=>o.price===null&&o.status.includes('新交易日')))
+ const unrelated={...snapshot,venueCode:'wrong'}
+ assert.equal(sessionPanel(unrelated).slots[2].price,102)
+})

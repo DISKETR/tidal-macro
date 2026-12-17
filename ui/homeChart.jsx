@@ -93,7 +93,7 @@ export function createHomeChart({React,events=emptyEvents}) {
     return box
   }
 
-  function ChartStructure({g,kind,seriesColors,marks,id}) {
+  function ChartStructure({g,kind,seriesColors,seriesKeys,marks,id}) {
     const {plot,axis,xs,ys,bars,baseY}=g
     const flow=kind==='flow', axisColor=flow?colors.flow:colors.compare
     const size=flow?10:11, graphBottom=plotBottom(plot)
@@ -124,7 +124,7 @@ export function createHomeChart({React,events=emptyEvents}) {
         <rect key={i} x={bar.x} y={bar.y} width={bar.width} height={bar.height} fill={flowColor(bar.value)}/>)}</g> :
         <g clipPath={'url(#'+id+'-full-box)'}>
           {series[0]?.area&&<path d={series[0].area} fill={'url(#'+id+'-area)'}/>}
-          {series.map((row,i)=>row.line&&<path key={i} d={row.line} fill="none"
+          {series.map((row,i)=>row.line&&<path key={i} data-observation-series={seriesKeys?.[i]} d={row.line} fill="none"
             stroke={seriesColors[i]} strokeWidth={i===0?2.25:1.65}/>)}
           {marks.map(({slot,title},i)=><line key={i} x1={xs[slot]} x2={xs[slot]} y1={plot.y} y2={graphBottom}
             stroke="#6d7d90" strokeDasharray="4 4"><title>{title}</title></line>)}
@@ -134,7 +134,7 @@ export function createHomeChart({React,events=emptyEvents}) {
     </>
   }
 
-  function Plot({dates,values,labels,seriesColors,kind,unit,height,withMarks,formatValue}) {
+  function Plot({dates,values,labels,seriesColors,seriesKeys,kind,unit,height,withMarks,formatValue}) {
     const host=useRef(null), pointer=useRef(null), pressed=useRef(null)
     const tip=useRef(null), tipBox=useRef(null), active=useRef(-1), touchAnchor=useRef(null)
     const [cursor,setCursor]=useState(null)
@@ -155,7 +155,7 @@ export function createHomeChart({React,events=emptyEvents}) {
     },[dates,withMarks])
     // Input motion updates the cursor and tooltip, not the durable series paths.
     const staticContents=useMemo(()=>coords&&<ChartStructure g={coords} kind={kind}
-      seriesColors={seriesColors} marks={marks} id={svgId}/>,[coords,kind,seriesColors,marks,svgId])
+      seriesColors={seriesColors} seriesKeys={seriesKeys} marks={marks} id={svgId}/>,[coords,kind,seriesColors,seriesKeys,marks,svgId])
     const selectedIndex=coords&&cursor ? dates.indexOf(cursor.date) : -1
     const plot=coords?.plot
     const valueText=formatValue||(val=>sampleLabel(val,unit,kind))
@@ -258,9 +258,9 @@ export function createHomeChart({React,events=emptyEvents}) {
     </div>
   }
 
-  return function HomeChart({dates,values,labels,colors:seriesColors=palette,kind,unit='',h,marks=false,formatValue}) {
+  return function HomeChart({dates,values,labels,colors:seriesColors=palette,seriesKeys,kind,unit='',h,marks=false,formatValue}) {
     if (dates.length<2) return <div className="empty">{empty}</div>
-    return <Plot dates={dates} values={values} labels={labels} seriesColors={seriesColors} kind={kind} unit={unit} height={h}
+    return <Plot dates={dates} values={values} labels={labels} seriesColors={seriesColors} seriesKeys={seriesKeys} kind={kind} unit={unit} height={h}
       withMarks={marks} formatValue={formatValue}/>
   }
 }

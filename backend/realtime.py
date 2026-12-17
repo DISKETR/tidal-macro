@@ -7,8 +7,8 @@ import random
 import time
 import uuid
 from .market import NY, calc, clock, instant, iso, number, session
-from .providers import Upstream, stream_error
-from websockets.exceptions import WebSocketException
+from .providers import Upstream, stream_error, failure
+from websockets.exceptions import WebSocketException, InvalidStatus
 
 
 class Peer:
@@ -50,6 +50,7 @@ class Hub:
         self.rest_lock = asyncio.Lock()
         self.checked = {}
         self.last_flush = 0
+        self.reconnect_after = 0.0
 
     def add(self):
         if len(self.peers) >= 12:
@@ -152,31 +153,51 @@ class Hub:
 
     async def snapshots(self, syms):
         async with self.rest_lock:
-            # Per-symbol freshness suppresses repeated same-page calls and concurrent tabs.
+            # Catch repeated missing/failed symbols for the same TTL as usable snapshots.
             check = time.monotonic()
-            todo = [s for s in syms if self.checked.get(s, 0) <= check]
-            error = None
+            todo = [s for s in syms if self.checked.get(s, (0, None))[0] <= check]
+            delivered = set()
             if todo:
                 try:
                     rows = await self.p.snapshots(todo)
+                    expires = time.monotonic() + 5
                     for s in todo:
                         if s in rows:
-                            self.save(rows[s])
-                        self.checked[s] = check + 5
+                            q = rows[s]
+                            saved = self.save(q)
+                            if saved["eventTime"] == q["eventTime"]:
+                                delivered.add(s)
+                        self.checked[s] = (expires, None if s in rows else "no_data")
                 except Upstream as exc:
-                    error = exc.kind
+                    expires = time.monotonic() + 5
+                    for s in todo:
+                        self.checked[s] = (expires, exc.kind)
             if len(self.checked) > 2000:
-                self.checked = {s: v for s, v in self.checked.items() if v > check}
+                self.checked = {s: v for s, v in self.checked.items() if v[0] > check}
             items = []
             for s in syms:
                 q = self.get(s)
+                reason = self.checked[s][1]
                 if not q:
-                    items.append({"symbol": s, "error": error or "no_data"})
-                elif error:
-                    items.append(dict(q, isStale=True, isCached=True, error=error))
+                    items.append({"symbol": s, "error": reason or "no_data"})
+                elif reason:
+                    items.append(dict(q, isStale=True, isCached=True, error=reason))
                 else:
-                    items.append(dict(q, isCached=s not in todo))
+                    items.append(dict(q, isCached=s not in delivered))
             return items
+
+    async def _wait_retry(self):
+        # Selection and socket activity may close an idle connection. They must
+        # not make a provider connection-limit retry happen before its deadline.
+        while self.desired():
+            remaining = self.reconnect_after - time.monotonic()
+            if remaining <= 0:
+                return
+            self.changed.clear()
+            try:
+                await asyncio.wait_for(self.changed.wait(), remaining)
+            except TimeoutError:
+                return
 
     def status(self, value, reason=None):
         self.state = value
@@ -224,6 +245,9 @@ class Hub:
         retry = 1
         try:
             while self.desired():
+                await self._wait_retry()
+                if not self.desired():
+                    break
                 self.changed.clear()
                 self.confirmed.clear()
                 self.status("connecting")
@@ -233,6 +257,7 @@ class Hub:
                         self.status("connecting", "awaiting_subscription")
                         sent = set()
                         while self.desired():
+                            self.changed.clear()
                             want = set(self.desired())
                             add = want - sent
                             remove = sent - want
@@ -258,7 +283,6 @@ class Hub:
                                 )
                             sent = want
                             # Await both upstream traffic and selection changes even on quiet market days.
-                            self.changed.clear()
                             packet = asyncio.ensure_future(ws.recv())
                             change = asyncio.create_task(self.changed.wait())
                             try:
@@ -329,6 +353,12 @@ class Hub:
                     reason = (
                         exc.kind if isinstance(exc, Upstream) else "stream_unavailable"
                     )
+                    if isinstance(exc, InvalidStatus):
+                        reason = failure(exc.response.status_code).kind
+                    if reason in ("connection_limit", "provider_rate_limit"):
+                        self.reconnect_after = max(
+                            self.reconnect_after, time.monotonic() + max(30, retry)
+                        )
                     self.confirmed.clear()
                     self.status("offline", reason)
                     for p in self.peers:
@@ -342,7 +372,10 @@ class Hub:
                     self.changed.clear()
                     if not self.desired():
                         break
-                    delay = max(30, retry) if reason == "connection_limit" else retry
+                    if reason in ("connection_limit", "provider_rate_limit"):
+                        retry = min(60, retry * 2)
+                        continue
+                    delay = retry
                     try:
                         await asyncio.wait_for(
                             self.changed.wait(), delay + random.uniform(0, 0.3)

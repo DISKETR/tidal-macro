@@ -37,7 +37,7 @@ function sampleScope(h){
   const mode=h.sessionFilter==='regular'?'仅常规交易时段':h.sessionFilter==='provider_bar'?'供应商聚合时段，未按常规盘另行筛选':'时段口径未核实'
   const basis=h.adjustment==='raw'?'未复权':'复权口径未核实'
   const series=normalBars(h.bars),date=t=>ny.format(Date.parse(t))
-  const extent=series.length?'当前可见'+(tf||'时间')+'线 '+series.length+' 根；首末数据桶日期（美东）'+date(series[0].time)+' 至 '+date(series.at(-1).time):'此区间没有可展示的数据桶'
+  const extent=series.length?'历史接口数据（不含实时追加）：'+(tf||'时间')+'线 '+series.length+' 根；历史数据首末日期（美东）'+date(series[0].time)+' 至 '+date(series.at(-1).time):'历史接口在此区间没有可展示的数据桶（不含实时追加）'
   return ['Alpaca IEX · '+mode+' · '+basis,extent,h.range==='ALL'?'全部仅指来源可用历史，不代表上市以来的完整记录':null].filter(Boolean)
 }
 export function historyCoverage(h){

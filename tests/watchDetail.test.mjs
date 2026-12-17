@@ -88,7 +88,7 @@ test('pure unknown-minute closing control retires formerly verified close withou
  assert.equal(confirmed.regularClose,99)
 })
 
-test('history states the displayed NY year/date, bucket count and session/adjustment evidence, never a listing-to-date claim',()=>{
+test('history states the supplied historical NY year/date, bucket count and session/adjustment evidence, never a listing-to-date claim',()=>{
  const h={range:'ALL',source:'alpaca',feed:'iex',adjustment:'raw',timeframe:'1Month',sessionFilter:'provider_bar',coverageStatus:'cached',bars:[
   {time:'2024-05-01T04:00:00Z',close:101},{time:'2017-12-01T05:00:00Z',close:99},{time:'2001-02-03T00:00:00Z',close:null},{time:'2017-12-01T05:00:00Z',close:100}]}
  const s=historyCoverage(h).join('；');assert.match(s,/2017-12-01 至 2024-05-01/);assert.match(s,/月线 2 根/);assert.match(s,/未按常规盘另行筛选/);assert.match(s,/未复权/);assert.match(s,/不代表上市以来/)
@@ -107,4 +107,15 @@ test('only a newer same-symbol verified 1D regular history permits one targeted 
  assert.match(closeSyncKey('AA',h,q),/AA\|2020-01-03/);assert.equal(closeSyncKey('AA',h,{...q,regularCloseIntegrityAt:h.asOf}),null)
  for(const m of [{symbol:'AB'},{range:'ALL'},{sessionFilter:'provider_bar'},{postCloseReconciled:false},{historyIntegrityPending:true},{isPartial:true},{bars:[]},{coverageStatus:'stale_calendar'},{feed:'sip'}])assert.equal(closeSyncKey('AA',{...h,...m},q),null)
  for(const m of [{symbol:'AB'},{session:'pre'},{invalidateQuote:true},{feed:'sip'},{tradingDate:'2020-01-04'}])assert.equal(closeSyncKey('AA',h,{...q,...m}),null)
+})
+
+test('a next-day live bar changes the plotted day without mislabeling REST history as visible chart rows',()=>{
+ const h={symbol:'AA',range:'1D',source:'alpaca',feed:'iex',adjustment:'raw',timeframe:'1Min',sessionFilter:'regular',
+   coverageStatus:'cached',tradingDate:'2025-11-28',postCloseReconciled:true,bars:[
+     {time:'2025-11-28T17:58:00Z',close:99},{time:'2025-11-28T17:59:00Z',close:100}]}
+ const newest={source:'alpaca',feed:'iex',session:'regular',tradingDate:'2025-12-01',bar:{time:'2025-12-01T15:10:00Z',close:103}}
+ assert.deepEqual(mergeIntraday(h,[newest],null),[newest.bar])
+ const info=historyCoverage(h).join('；')
+ assert.match(info,/历史接口数据（不含实时追加）：1分钟线 2 根.*2025-11-28 至 2025-11-28/)
+ assert.doesNotMatch(info,/当前可见|2025-12-01/)
 })

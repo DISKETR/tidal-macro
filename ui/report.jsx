@@ -8,6 +8,7 @@ import {evidenceHref,linkedMetric,linkedRelease,reportLinks,selectArchive,source
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {visitIdentity} from './visit.js'
+import {signedReadingDirection} from './signedInk.js'
 
 const readingEdition='阅读版，可能含展示勘误'
 const archiveIdentityNote='仅标识原始存档，不校验本导出文件。'
@@ -83,10 +84,11 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
       {report.metrics.map((m,i)=>{
         const linked=quotes.has(m.key)
         const Tag=linked ? 'a':'div'
+        const direction=signedReadingDirection(m.move)
         return <Tag key={i} {...(linked ? linkProps(m,'quote-'+i) : {})}>
           <span>{m.name || '名称未收录'}{linked && ' ↗'}</span>
           <strong>{m.value || '未收录'}</strong>
-          <div><b className={m.move.startsWith('-')?'loss':'gain'}>{m.move}</b>
+          <div><b className={direction==='up'?'gain':direction==='down'?'loss':undefined}>{m.move}</b>
             <small>{validDay(m.date) ? m.date : '日期未收录'}</small></div>
           {!linked && <small>{m.source && m.source+' · '}缺少可回溯依据</small>}
         </Tag>
@@ -140,7 +142,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
       heading.scrollIntoView({block:'start',behavior:'instant'})
     }
     return <>
-      <header className="rp-hero">
+      <header className="rp-hero" data-btc-move={signedReadingDirection(report.metrics.find(m=>m.key==='btc')?.move)}>
         <div>
           <div className="rp-time"><b>{report.mode}</b>　{bjTime(report.created)} 北京时间
             <span id="report-reading-edition">　当前为{readingEdition}</span>

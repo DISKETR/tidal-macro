@@ -12,6 +12,7 @@ import {freshness,bjTime} from './freshness.js'
 import {createConditions} from './conditionCards.jsx'
 import {calendarSource,scheduleOrder} from './eventContext.js'
 import {observations, riskContext, nextEvent} from './insights.js'
+import {signedReadingClass} from './signedInk.js'
 
 const labels={nasdaq:'纳指',vix:'VIX',us10y:'10Y 美债',real:'10Y 实际利率',
   oi:'OKX 名义持仓额',etf:'BTC ETF 净流量',usd:'美元指数',btc:'BTC'}
@@ -114,15 +115,14 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const missing=!Number.isFinite(value)
     const amount=flow ? signed(value,1,'') : fmt(value)+(id==='real'?'%':'')
     const delta=flow ? '' : status.usable ? change(s) : '—'
-    const tone=number=>number.startsWith('-')?'neg':number.startsWith('+')?'pos':''
     const body=<>
       <span className="readingName">{keyName(id)}{record && <span aria-hidden="true">↗</span>}</span>
       <span className="readout">
-        <strong className={flow && record?tone(amount):''}>
+        <strong className={flow && record?signedReadingClass(amount):undefined}>
           {record ? amount : '—'}
           {flow && record && <span> 百万美元</span>}
         </strong>
-        {record ? <span className={flow?'flowUnit':tone(delta)}>{flow?'日终净额':delta}</span> :
+        {record ? <span className={flow?'flowUnit':signedReadingClass(delta)}>{flow?'日终净额':delta}</span> :
           <span className="attention">{missing?'缺测':'待核实'}</span>}
       </span>
       {!missing && <small className="factDate">
@@ -286,7 +286,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
         const status=freshness(key,m[key],now)
         return <button key={key} className="factor" disabled={!m[key]} onClick={()=>go('asset',key)}>
           <span>{group}</span><small>{label}</small>
-          <b className={value.startsWith('-')?'neg':value.startsWith('+')?'pos':''}>{value}</b>
+          <b className={signedReadingClass(value)}>{value}</b>
           <small>{status.period} · {status.label}</small>
         </button>
       })}
@@ -303,6 +303,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const status=freshness('etf',s,now)
     const recent=points.slice(-5)
     const complete=recent.length===5 && recent.every(row=>Number.isFinite(row[1]))
+    const amount=signed(value,1,' M')
     return <section className="panel etfPanel">
       <div className="row head">
         <h2><FlowIcon/>现货 ETF 资金流</h2>
@@ -310,7 +311,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       </div>
       {!Number.isFinite(value) ? <p>— 暂无日终净额，缺测不代表零。</p> : <>
         <div className="row">
-          <strong className={'big '+(value>0?'pos':value<0?'neg':'')}>{signed(value,1,' M')}</strong>
+          <strong className={['big',signedReadingClass(amount)].filter(Boolean).join(' ')}>{amount}</strong>
           <small>{status.period} · {status.label} · 百万美元</small>
         </div>
         <HomeChart dates={points.map(row=>row[0])} values={[points.map(row=>row[1])]}

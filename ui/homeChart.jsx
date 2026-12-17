@@ -3,7 +3,7 @@ import {homeChartGeometry,tinyFlowReadout} from './homeChartGeometry.js'
 import {lineGeometry, hitSample, tooltipLocation} from './homeChartPaths.js'
 
 const colors={axis:'#263548',grid:'#223042',compare:'#adbed1',date:'#8498ae',flow:'#8296ae',
-  pointer:'#8498ae',up:'#38d5b3',down:'#fc7185'}
+  pointer:'#8498ae'}
 const empty='共同观测点不足，试试扩大时间范围或移除低频指标。'
 const fallback='MacroHan, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif'
 const emptyEvents=[]
@@ -36,7 +36,8 @@ function textWidth(host,fontFamily,text,size) {
   return width
 }
 
-const flowColor=value=>value<0 ? colors.down : colors.up
+const flowColor=value=>Number.isFinite(value) && value!==0
+  ? value>0 ? 'var(--market-up)' : 'var(--market-down)' : colors.flow
 const sampleLabel=(val,unit,kind)=>
   ((kind==='flow'?tinyFlowReadout(val):null)??fmt(val,Math.abs(val)<.01?5:2))+unit
 const layoutEqual=(a,b)=>a!==null&&a.width===b.width&&a.height===b.height&&a.font===b.font&&a.epoch===b.epoch
@@ -249,7 +250,7 @@ export function createHomeChart({React,events=emptyEvents}) {
         {labels.map((label,i)=>{
           const value=values[i][selectedIndex]
           return <div className="homePlotTipRow" key={i}>
-            <span><i style={{backgroundColor:kind==='flow'?flowColor(value):seriesColors[i]}}/>{label}</span>
+            <span><i className={kind==='flow'&&Number.isFinite(value)&&value!==0?'homeFlowMark':undefined} style={{backgroundColor:kind==='flow'?flowColor(value):seriesColors[i]}}/>{label}</span>
             <b>{valueText(value)}</b>
           </div>
         })}

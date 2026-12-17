@@ -1,15 +1,17 @@
 import {reviewArchive} from '../lib/news.js'
-import {legacyReportReference,sourceCategory} from '../lib/sourceRecords.js'
+import {legacyReportReference,sourceCategory,sourceIsoUTC} from '../lib/sourceRecords.js'
 import {bj} from '../lib/events.ts'
 import {fmt} from '../lib/research.ts'
 import {bjTime,validDay} from './freshness.js'
 import {stamp} from './closed.js'
-import {evidenceHref,linkedMetric,linkedRelease,reportLinks,selectArchive,sourceUrl,validMetric} from './evidence.js'
+import {evidenceHref,hasPin,linkedMetric,linkedRelease,reportLinks,sourceUrl,validMetric} from './evidence.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {visitIdentity} from './visit.js'
+import {downloadOriginalReport,hasUnadmittedReportProof,originalReportMarkdown,reportDownloadScope,retainedEditionNote} from './reportMarkdown.js'
 import {signedReadingDirection} from './signedInk.js'
 import {createRateNotice,createReportViewState,readPublishedReport} from './refresh.js'
+import {createReportSelection,historicalChoices,issuePin,reportSourceUrl} from './reportFixedArchive.js'
 import {reportCarryNotice} from './reportCarry.js'
 
 const readingEdition='阅读版，可能含展示勘误'
@@ -52,9 +54,11 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
 
   const RateNotice=readStore && createRateNotice(React,readStore)
   const memory=createReportViewState(()=>readReports(embeddedReports))
+  const resolveReport=createReportSelection()
+  const view=()=>({...memory.view(),fromLastRead:memory.failed && !!memory.archive})
   function useReports() {
     const online=/^https?:$/.test(location.protocol)
-    const [state,set]=React.useState(()=>online ? memory.view() :
+    const [state,set]=React.useState(()=>online ? view() :
       {reports:readReports(embeddedReports),notice:'本地内嵌存档'})
     React.useEffect(()=>{
       if (!online) return
@@ -74,8 +78,10 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
           const notice=reportVersionUrl && !release?'旧版发布未提供日报文件摘要，仅按现有日期索引读取。':
             release && !publication?.paired?'日报文件摘要已核对，本次文件发布时间尚缺成对服务器时刻佐证。':
             memory.failed?'在线存档已恢复读取。':''
-          memory.accept({reports,release,received:new Date().toISOString()},notice,publication)
-          set(memory.view())
+          const source=release?{kind:'verified-file',hash:release.reportHash,built:release.built,paired:publication?.paired===true}:
+            {kind:reportVersionUrl?'legacy':'unbound'}
+          memory.accept({reports,release,source,received:new Date().toISOString()},notice,publication)
+          set(view())
         } catch(error) {
           if (!active) return
           const prior=memory.archive
@@ -88,7 +94,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
           const message=(error?.retryAt?'在线存档刷新失败，':reason)+retained+
             (error?.clockConflict?'服务器时间记录不一致，暂不能确认替换版本。':'')
           memory.reject(error?.retryAt?{retryAt:error.retryAt,text:message}:message)
-          set(memory.view())
+          set(view())
         } finally {clearTimeout(timer);busy=false}
       }
       refresh()
@@ -151,7 +157,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
     </div>
   }
 
-  function Contents({report,selection,now,origin,issue,quotes}) {
+  function Contents({report,selection,now,origin,issue,quotes,fixed,retained,downloadHint}) {
     const entry=visitIdentity()
     const [selected,setSelected]=React.useState(null)
     const section=/^ref-(\d+)-/.exec(history.state?.evidenceLink)?.[1]
@@ -171,14 +177,20 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
         <div>
           <div className="rp-time"><b>{report.mode}</b>　{bjTime(report.created)} 北京时间
             <span id="report-reading-edition">　当前为{readingEdition}</span>
-            {issue && <small>　原始存档标识仅指向原始档。</small>}
+            {issue && <small>　{fixed?'正在查看固定签发版。':'按日期查看目录中现有版本。'}</small>}
           </div>
           <h2>{report.theme}</h2>
           <p><b>推断</b>　{report.lead}</p>
         </div>
         {chartAvailable(report) && <ReportChart r={report}/>}
         <div className="rp-asof">行情批次 {bjTime(report.asOf)}　消息截至 {bjTime(report.newsAsOf)}　{report.note}
-          {issue && <a className="textlink" href={origin}>本期链接 · {report.day} ↗</a>}
+          {issue && <a className="textlink" href={origin} aria-describedby="report-link-scope">本期链接 · {report.day} ↗</a>}
+          {issue && <p className="rp-hint" id="report-link-scope">
+            签发时间（UTC）：{sourceIsoUTC(issue.issued)}。链接只指向这一版；旧版若不在现有目录，不能用新版替代。
+            {retained?'目前仅列出已核实的保留版，不代表完整历史。':'日期索引每天仅保留当前一版，普通固定链接更新后可能失效。'}
+            {downloadHint}
+          </p>}
+          {!issue && <p className="rp-hint">{downloadHint}</p>}
         </div>
       </header>
       <div className="rp-layout">
@@ -207,8 +219,10 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
   }
 
   return function Report({selection,query,focus:day,go,now}) {
-    const {loading,reports,notice,release,carryRetained}=useReports()
-    const selected=React.useMemo(()=>selectArchive(reports,day,query),[reports,day,query])
+    const {loading,reports,notice,source,fromLastRead,release,carryRetained}=useReports()
+    const fixed=hasPin(query)
+    const selected=React.useMemo(()=>resolveReport(reports,day,query,loading),[reports,day,query,loading])
+    const retained=selected.retained
     const raw=selected.report
     const report=React.useMemo(()=>raw && readIssue(raw),[raw])
     const {issue,quotes}=React.useMemo(()=>reportLinks(raw),[raw])
@@ -216,11 +230,23 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
     const origin=report && evidenceHref('report',report.day,selection,issue)
     useReturnFocus(React,!metric && origin)
     if (loading) return <p role="status">正在读取日报存档…</p>
+    const shownDay=report?.day || day
+    const hasCurrentDay=reports.some(r=>r.day===shownDay)
+    const choices=!metric?historicalChoices(shownDay):[]
+    const currentDayHref=!metric && fixed && hasCurrentDay && evidenceHref('report',shownDay,selection)
     const canExport=report && !metric && [report.created,report.asOf,report.newsAsOf].every(t=>Number.isFinite(stamp(t)))
-    const carry=reportCarryNotice(release?.reportCarry,raw,{retained:carryRetained})
+    const unadmitted=hasUnadmittedReportProof(raw)
+    const canDownloadOriginal=canExport && issue && sourceIsoUTC(issue.issued) && !unadmitted
+    const coverage={source:source || {kind:'embedded'},retained,fromLastRead}
+    // A fixed edition recovered from the separately verified static originals
+    // did not come from the current file, even when it has the same issue day.
+    const carry=retained?undefined:reportCarryNotice(release?.reportCarry,raw,{retained:carryRetained})
+    const downloadScope=reportDownloadScope(coverage)
+    const downloadHint=canDownloadOriginal?downloadScope.hint:!canExport?'关键时间缺失，暂不能导出。':
+      unadmitted?'本期含未核实附加凭据，仅提供阅读版。':'签发标识无法核对，仅提供阅读版。'
     const download=()=>exportReport({...report,
       note:(report.note || '')+' '+readingEdition+'。行情数字取自本期存档。来源页可能已更新，外链不保证重现当时读数。'+
-        (issue?' 原始存档标识：'+issue.hash+'。'+archiveIdentityNote:'')+
+        (issue?' 原始存档标识：'+issue.hash+'。'+archiveIdentityNote:'')+' '+downloadScope.note+
         (carry?' '+[carry.title+'。',carry.explanation,carry.edition,carry.proof].join(' '):'')})
     return <div className="daily-report" onFocus={e=>{
       if (!e.target.closest('.evidence')) revealFocus(e.target,e.target.closest('.rp-layout nav'))
@@ -228,21 +254,37 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
       <div className="rp-tools">
         <span><ReportIcon size={18}/>市场研究日报</span>
         <label><CalendarIcon size={15}/>
-          <select aria-label="历史日报" value={report?.day || ''} onChange={e=>go('report',e.target.value)}>
-            {!report && <option value="" disabled>选择现有日报</option>}
+          <select aria-label="历史日报" value={report && hasCurrentDay?report.day:''} onChange={e=>go('report',e.target.value)}>
+            {(!report || !hasCurrentDay) && <option value="" disabled>
+              {retained?retained.day+'（保留版）':'选择现有日报'}</option>}
             {reports.map((r,i)=><option key={i} value={r.day}>{r.day}</option>)}
           </select><DownIcon size={14}/>
         </label>
         {canExport && <button type="button" aria-describedby="report-reading-edition" onClick={download}><DownloadIcon size={15}/>导出 Markdown</button>}
+        {canDownloadOriginal && <button type="button" aria-describedby="report-link-scope"
+          onClick={()=>downloadOriginalReport(originalReportMarkdown(raw,issue,origin,{...coverage,carry}))}><DownloadIcon size={15}/>{downloadScope.label}</button>}
       </div>
       {notice && <p className="rp-notice" role="status">{typeof notice==='string'?notice:<RateNotice {...{notice}}/>}</p>}
       {carry && <aside className="rp-notice" role="status" data-report-carry={carryRetained?'retained':'verified'}>
         <strong>{carry.title}</strong><p>{carry.explanation}</p><p>{carry.edition}</p><p>{carry.proof}</p>
       </aside>}
+      {retained && <p className="rp-notice" data-report-retained={retained.hash}>{retainedEditionNote}{' '}
+        <a className="textlink" href={reportSourceUrl(retained)} target="_blank" rel="noreferrer">原发布记录 ↗</a></p>}
+      {(choices.length>0 || currentDayHref) && <div className="rp-notice" aria-label="同日版本">
+        {choices.length>0 && <>本日已核实保留版（不代表全天）：
+          {choices.map(entry=><React.Fragment key={entry.hash}>{' '}
+            <a className="textlink" href={evidenceHref('report',entry.day,selection,issuePin(entry))}
+              aria-current={fixed && issue?.hash===entry.hash?'true':undefined}>
+              <time dateTime={entry.issued}>{bjTime(entry.issued)} 北京时间</time></a>
+          </React.Fragment>)}</>}
+        {currentDayHref && <>{' '}<a className="textlink" href={currentDayHref}>查看该日日报当前版 ↗</a></>}
+      </div>}
       {!report ? <Evidence title="这条日报存档不可用" back={evidenceHref('report','',selection)} label="查看现有日报">
-        <p role="status">{validDay(day) && day+' 期'}未找到匹配的存档内容。版本标识缺失、原记录已修订或日期不符时，固定链接不可用。可重新选择日期查看现存版本。</p>
+        <p role="status">{validDay(day) && day+' 期'}未找到匹配的存档内容。{fixed
+          ?'当前日期索引及已核实保留版中均没有与此链接完全匹配的原稿。不能据此判断原版已删除或过期，也不会以其他版本替代。'
+          :'当前没有可读取的这期日报。'}可重新选择日期查看现存版本。</p>
       </Evidence> : metric ? <ArchiveEvidence report={report} metric={metric} back={origin}/> :
-        <Contents key={report.day} {...{report,selection,now,origin,issue,quotes}}/>}
+        <Contents key={report.day} {...{report,selection,now,origin,issue,quotes,fixed,retained,downloadHint}}/>}
     </div>
   }
 }

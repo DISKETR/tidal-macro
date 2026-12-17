@@ -2,6 +2,7 @@ import {evidenceHref,snapshotRecord,sourceUrl} from './evidence.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {ranges} from './state.js'
+import {factorReturnAnchor} from './visit.js'
 import {bj} from '../lib/events.ts'
 import {fmt, last, signed, change, names} from '../lib/research.ts'
 import {createDashboard} from './dashboardView.jsx'
@@ -282,7 +283,9 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       <div className="head row"><h2><LogicIcon/>核心驱动与反证</h2></div>
       {rows.map(([group,label,value,key])=>{
         const status=freshness(key,m[key],now)
-        return <button key={key} className="factor" disabled={!m[key]} onClick={()=>go('asset',key)}>
+        const anchor=m[key] && factorReturnAnchor(key)
+        return <button key={key} className="factor" disabled={!m[key]} data-return={anchor || undefined}
+          onClick={()=>go('asset',key,undefined,anchor,true)}>
           <span>{group}</span><small>{label}</small>
           <b className={value.startsWith('-')?'neg':value.startsWith('+')?'pos':''}>{value}</b>
           <small>{status.period} · {status.label}</small>

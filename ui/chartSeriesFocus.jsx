@@ -16,17 +16,40 @@ export function cssTraceHex(color) {
   return parts?.every(n=>n<=255)?hex(parts):null
 }
 
+// Home SVG and the professional renderer both fill under the first trace
+// with that trace's hex ink, at 50/255 down to 1/255 alpha. Include flat
+// Canvas (0 alpha) and outward rounding of every sRGB channel; luminance
+// is monotone in each channel, even when the composited channels move in
+// opposite directions. This bounds the whole backing, not just one stop.
+const maxAreaAlpha=50/255
+function backingRange(canvas,firstInk,alpha=maxAreaAlpha) {
+  const stop=canvas.map((value,i)=>value+(firstInk[i]-value)*alpha)
+  return [luminance(canvas.map((n,i)=>Math.floor(Math.min(n,stop[i])))),
+    luminance(canvas.map((n,i)=>Math.ceil(Math.max(n,stop[i]))))]
+}
+function contrastOverBacking(color,[lo,hi]) {
+  const level=luminance(color)
+  if(level>hi)return (level+.05)/(hi+.05)
+  if(level<lo)return (lo+.05)/(level+.05)
+  return 1
+}
 function traceTheme(canvas,ink) {
   const bg=rgb(canvas), fg=rgb(ink)
-  // Allow margin for the fill under the first curve, not just bare Canvas.
-  if(!bg||!fg||ratio(bg,fg)<4.5||ratio(blend(bg,fg,.2),fg)<3)return null
+  if(!bg||!fg||ratio(bg,fg)<4.5||contrastOverBacking(fg,backingRange(bg,fg,.2))<3)return null
   return {canvas,ink}
+}
+function traceInk(original,ink,accept) {
+  for(let step=0;step<=20;step++){
+    const color=blend(original,ink,step/20)
+    if(accept(color))return color
+  }
+  return ink
 }
 
 // Change paint only; do not remove or reorder any observations. Keys come
 // from the same chart input that owns values, dates and labels, never SVG.
 export function traceColors(keys,colors,theme,focusKey='') {
-  if(!theme||!traceTheme(theme.canvas,theme.ink)||keys.length!==colors.length||new Set(keys).size!==keys.length)return colors
+  if(!theme||!traceTheme(theme.canvas,theme.ink)||!keys.length||keys.length!==colors.length||new Set(keys).size!==keys.length)return colors
   const background=rgb(theme.canvas), ink=rgb(theme.ink)
   if(focusKey && keys.includes(focusKey)) {
     const faint=`rgba(${ink.join(',')},0.1)`
@@ -35,16 +58,21 @@ export function traceColors(keys,colors,theme,focusKey='') {
     // opaque focused ink does not erase the focused line at intersections.
     return keys.map((key,i)=>key===focusKey?theme.ink:i===0?hex(blend(background,ink,.1)):faint)
   }
-  const shaded=blend(background,ink,.2)
-  return colors.map(value=>{
-    const original=rgb(value)
-    if(!original)return theme.ink
-    for(let step=0;step<=20;step++){
-      const candidate=blend(original,ink,step/20)
-      if(ratio(candidate,background)>=3.4&&ratio(candidate,shaded)>=3)return hex(candidate)
-    }
-    return theme.ink
+  // First choose a first-curve paint whose own fill leaves both it and
+  // fallback system ink legible. Then use that final paint's actual fill
+  // for every remaining trace, including after the first asset changes.
+  // Retain the previous margin against a 20% fallback-ink backing as
+  // well, regardless of which paint won the present first-line check.
+  const fallbackBacking=backingRange(background,ink,.2)
+  const readOn=(color,backing)=>ratio(color,background)>=3.4
+    &&contrastOverBacking(color,backing)>=3&&contrastOverBacking(color,fallbackBacking)>=3
+  const first=traceInk(rgb(colors[0])||ink,ink,color=>{
+    const backing=backingRange(background,color)
+    return readOn(color,backing)&&readOn(ink,backing)
   })
+  const backing=backingRange(background,first)
+  return [hex(first),...colors.slice(1).map(value=>
+    hex(traceInk(rgb(value)||ink,ink,color=>readOn(color,backing))))]
 }
 
 function readSystemTheme(query) {
@@ -93,7 +121,10 @@ export function createChartSeriesFocus(React) {
         <summary>强调曲线 · {name}</summary>
         <fieldset>
           <legend>选择一个资产，只强调它的走势</legend>
-          <label><input type="radio" name={group} value="" checked={!key} onChange={()=>select('')}/>全部曲线</label>
+          {/* Native change does not fire when the visible All radio is already
+              checked. A deliberate activation can still clear hidden memory. */}
+          <label><input type="radio" name={group} value="" checked={!key} onChange={()=>select('')}
+            onClick={missing?()=>select(''):undefined}/>全部曲线</label>
           {keys.map((id,i)=><label key={id}>
             <input type="radio" name={group} value={id} checked={key===id} onChange={()=>select(id)}/>
             {labels[i]}

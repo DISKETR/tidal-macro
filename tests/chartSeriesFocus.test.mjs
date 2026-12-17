@@ -44,6 +44,36 @@ test('all six tracks clear graph contrast on both system canvases',()=>{
   }
 })
 
+test('forced-color tracks contrast with the actual first-ink fill at every opacity, even when the first asset changes',()=>{
+  const custom={canvas:'#27430b',ink:'#10b8bc'}
+  const channel=color=>color.slice(1).match(/../g).map(value=>parseInt(value,16))
+  // The two shipped renderers use 50/255 and 1/255 stops of the
+  // first painted trace. Also sample unfilled Canvas (alpha 0).
+  const composite=(bg,fg,a)=>'#'+channel(bg).map((color,i)=>
+    Math.round(color+(channel(fg)[i]-color)*a).toString(16).padStart(2,'0')).join('')
+  for(const theme of [custom,white,black]) {
+    for(const start of [0,1,2,3,4,5]) {
+      const keys=[...six.slice(start),...six.slice(0,start)]
+      const colors=[...original.slice(start),...original.slice(0,start)]
+      const paint=traceColors(keys,colors,theme)
+      assert.deepEqual(paint,traceColors(keys,colors,theme,'already-hidden'))
+      for(let step=0;step<=100;step++) {
+        const alpha=(50/255)*step/100
+        for(const [i,ink] of paint.entries())
+          assert(ratio(ink,composite(theme.canvas,paint[0],alpha))>=3,
+            `${keys[i]} (${ink}) against fill from ${paint[0]} at alpha ${alpha}, canvas ${theme.canvas}`)
+        for(const focusKey of [keys[0],keys[2],keys[5]]) {
+          const focused=traceColors(keys,colors,theme,focusKey)
+          assert.equal(focused[keys.indexOf(focusKey)],theme.ink)
+          assert(ratio(theme.ink,composite(theme.canvas,focused[0],alpha))>=3,
+            `${focusKey} selected on ${theme.canvas} including its real fill`)
+        }
+      }
+    }
+  }
+  assert.equal(cssTraceHex('rgba(39, 67, 11, 0.4)'),null,'a translucent inferred canvas is not a proved color pair')
+})
+
 test('asset IDs choose their own ink, without adding, removing, renaming or reordering any series',()=>{
   const reversed=[...six].reverse(), hues=[...original].reverse()
   for(const keys of [six,reversed]) {
@@ -156,8 +186,28 @@ test('X06 native groups survive committed media changes without sharing identity
     assert.deepEqual(live(),[2,2],'returning to multiple series creates one new subscription each')
     const restored=left.render()
     assert.equal(groupId(restored.tree),leftId)
+    assert.equal(restored.trace.active,'gold','hiding and showing without choosing All must restore the original emphasis')
+    assert.equal(radios(restored.tree)[0].props.onClick,undefined,'unchecked All uses native change, not two handlers')
     radios(restored.tree)[0].props.onChange()
     assert.deepEqual(selected(left.render().tree),[''])
+    const again=left.render()
+    radios(again.tree).find(r=>r.props.value==='gold').props.onChange()
+    const withoutGold=six.filter(id=>id!=='gold')
+    const pending=left.render(withoutGold)
+    assert.deepEqual(selected(pending.tree),[''],'all is already the checked visible radio when a selected line is hidden')
+    assert(pending.trace.missing)
+    // A real activation of an already-selected radio has no native change.
+    // The click on its enabled control/label clears only the hidden memory.
+    const all=radios(pending.tree)[0]
+    assert.equal(typeof all.props.onClick,'function','an explicit activation of checked All must clear pending emphasis')
+    assert.equal(all.props.onKeyDown,undefined,'Space remains a native radio activation')
+    all.props.onClick()
+    const cleared=left.render(withoutGold)
+    assert(!cleared.trace.missing&&!cleared.trace.active)
+    assert.equal(radios(cleared.tree)[0].props.onClick,undefined,'no pending choice means the checked control has no special handler')
+    const shownAgain=left.render()
+    assert(!shownAgain.trace.active)
+    assert.deepEqual(selected(shownAgain.tree),[''])
 
     fg=bg
     media.change(light,true)

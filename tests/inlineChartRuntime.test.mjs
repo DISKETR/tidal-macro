@@ -175,3 +175,112 @@ test('six focused series keep the real SVG engine’s axes, raw values and overl
     }
   }
 })
+
+test('actual Home and professional areas use the first painted trace; custom Canvas ratios use their real SVG stops',async()=>{
+  const {build}=await import('esbuild')
+  const {hookFixture}=await import('./reactHookFixture.mjs')
+  const folder=new URL('../',import.meta.url).pathname
+  const {outputFiles:[{text}]}=await build({stdin:{resolveDir:folder,
+    contents:"export {createHomeChart} from './ui/homeChart.jsx';export {traceColors} from './ui/chartSeriesFocus.jsx'"},
+    write:false,bundle:true,format:'iife',globalName:'TraceRenderers',target:'es2022'})
+  const {createHomeChart,traceColors}=runInNewContext(text+'\nTraceRenderers',{
+    ResizeObserver:class {observe(){} disconnect(){}},
+  })
+  const {renderer}=inlineRealm()
+  const exactLegacy='function Xg('+between(html,'function Xg(','function h3(')
+  const Z9=runInNewContext(exactLegacy+'\nZ9',{
+    r2:{jsx:(_component,properties)=>properties}, Zg:'Zg', tidalGetChartRuntime:()=>renderer.get(),
+  })
+  const original={
+    labels:['BTC','Nasdaq','Gold','DXY','ETH','SPX'],seriesKeys:['btc','nasdaq','gold','usd','eth','spx'],
+    dates:['2026-12-08','2026-12-09','2026-12-10','2026-12-11','2026-12-12'],
+    values:[[0,10,10,10,0],[0,9.7,9.7,9.7,0],[0,9.8,9.8,9.8,0],[0,3,3,3,0],[0,8,null,8,0],[0,9.5,9.5,9.5,0]],
+    colors:['#38d5b3','#f4bd66','#809bff','#c79bff','#7dd3fc','#ed7895'],kind:'percent',unit:'%',h:320,
+  }
+  const themes=[{canvas:'#27430b',ink:'#10b8bc'},{canvas:'#ffffff',ink:'#000000'},{canvas:'#000000',ink:'#ffffff'}]
+  const renderJSON=x=>JSON.parse(JSON.stringify(x))
+  const channels=color=>color.slice(1,7).match(/../g).map(ch=>parseInt(ch,16))
+  const luminance=rgb=>rgb.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
+    .reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)
+  const actualRatio=(canvas,trace,fill,alpha)=>{
+    const bg=channels(canvas), area=channels(fill), a=luminance(channels(trace))
+    const b=luminance(bg.map((ch,i)=>Math.round(ch+(area[i]-ch)*alpha)))
+    return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)
+  }
+  const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node?.type?[node,...flatten(node.children)]:[]
+  function home(series) {
+    const hooks=hookFixture()
+    const React={...hooks,Fragment:Symbol('fragment'),
+      useRef:current=>hooks.useState(()=>({current}))[0],useMemo:render=>render(),
+      createElement:(type,props,...children)=>({type,props:props||{},children}),
+    }
+    const wrapper=createHomeChart({React})(series), life=hooks.instance()
+    const ownerDocument={
+      defaultView:{getComputedStyle:()=>({fontFamily:'sans-serif'})},
+      createElement:()=>({getContext:()=>({measureText:text=>({width:String(text).length*6})})}),
+    }
+    try{
+      const render=()=>{
+        const graph=life.render(()=>wrapper.type(wrapper.props))
+        graph.props.ref.current={ownerDocument,clientWidth:480,clientHeight:320}
+        life.commit()
+        return graph
+      }
+      render() // the native layout effect needs the assigned host before SVG exists
+      const staticElement=flatten(render()).find(x=>x.type?.name==='ChartStructure')
+      assert(staticElement,'the real static layer is present after layout')
+      const nodes=flatten(staticElement.type(staticElement.props))
+      return renderJSON({stops:nodes.filter(n=>n.type==='stop').map(n=>[n.props.stopColor,n.props.stopOpacity]),
+        lines:nodes.filter(n=>n.type==='path'&&n.props['data-observation-series']).map(n=>[n.props.stroke,n.props.d]),
+        axis:nodes.filter(n=>n.type==='text').flatMap(n=>n.children),values:wrapper.props.values})
+    }finally{life.dispose()}
+  }
+  const attrs=tag=>Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]+)"/g)].map(([,key,value])=>[key,value]))
+  function professional(series) {
+    const runtime=renderer.init(null,null,{renderer:'svg',ssr:true,width:480,height:320})
+    try{
+      // Use the literal shipped chart adapter, including its area paint.
+      const {option}=Z9({...series,formatValue:value=>String(value)})
+      runtime.setOption({animation:false,...option})
+      const svg=runtime.renderToSVGString()
+      const stops=[...svg.matchAll(/<stop\b[^>]*>/g)].map(([tag])=>{
+        const prop=attrs(tag), value=prop['stop-color']
+        return [value.slice(0,7),(value.length===9?parseInt(value.slice(-2),16)/255:1)*Number(prop['stop-opacity']||1)]
+      })
+      const tracks=[...svg.matchAll(/<path\b[^>]*>/g)].map(([tag])=>attrs(tag))
+        .filter(line=>[2.25,1.65].includes(Number(line['stroke-width'])))
+      return renderJSON({stops,lines:tracks.map(line=>[line.stroke,line.d,Number(line['stroke-opacity']||1)]),
+        axis:[...svg.matchAll(/<text\b[^>]*>([^<]*)<\/text>/g)].map(m=>m[1]),
+        values:runtime.getOption().series.map(line=>line.data)})
+    }finally{runtime.dispose()}
+  }
+  const shape=({lines,axis,values})=>JSON.stringify({paths:lines.map(([,d])=>d),axis,values})
+  const otherFirst={...original}
+  for(const key of ['labels','seriesKeys','values','colors'])otherFirst[key]=original[key].slice(1)
+  for(const renderer of [home,professional]) for(const data of [original,otherFirst]){
+    const native=renderer(data)
+    assert.equal(native.lines.length,data.seriesKeys.length)
+    assert.deepEqual(native.stops,[[data.colors[0],50/255],[data.colors[0],1/255]])
+    for(const theme of themes){
+      const colors=traceColors(data.seriesKeys,data.colors,theme), result=renderer({...data,colors})
+      assert.equal(shape(result),shape(native),renderer.name+' preserved geometry, axis and input values')
+      assert.deepEqual(result.stops,[[colors[0],50/255],[colors[0],1/255]])
+      for(const [i,[stroke]] of result.lines.entries()){
+        assert.equal(stroke,colors[i])
+        // Inspect the actual backing from both renderers, including the bare
+        // canvas and interior positions where the Z9 counterexample occurred.
+        for(const alpha of [0,result.stops[1][1],.1,.18647058823529408,.19223529411764706,result.stops[0][1]])
+          assert(actualRatio(theme.canvas,stroke,result.stops[0][0],alpha)>=3,
+            `${renderer.name} ${data.seriesKeys[i]} ${stroke}, fill ${result.stops[0][0]} @ ${alpha}`)
+      }
+      for(const i of [0,data.seriesKeys.length-1]){
+        const colors=traceColors(data.seriesKeys,data.colors,theme,data.seriesKeys[i]), focused=renderer({...data,colors})
+        assert.equal(shape(focused),shape(native),'focused line and reference curves keep actual path order and data')
+        assert.equal(focused.lines[i][0],theme.ink)
+        assert.deepEqual(focused.stops,[[colors[0],50/255],[colors[0],1/255]])
+        for(const [,alpha] of focused.stops)
+          assert(actualRatio(theme.canvas,focused.lines[i][0],focused.stops[0][0],alpha)>=3)
+      }
+    }
+  }
+})

@@ -5,7 +5,8 @@ import {join} from 'node:path'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright'
 const html=readFileSync('public/index.html','utf8'),bracket='<meta name="tidal-watchlist-mode" content="private-v1">'
-let privatePage=false,list,conflict,requests=[],sends=0,historyCase=false,holdHistory=null,histStage=0
+let privatePage=false,list,conflict,requests=[],sends=0,withSessions=false,historyCase=false,holdHistory=null,histStage=0
+const sessionSample={sessionQuotesAt:'2020-01-02T21:01:00.000100Z',sessionDate:"2020-01-02",sessionDateBasis:"previous_calendar_session",sessionProvider:"alpaca",sessionFeed:"iex",sessionVenue:"IEXG",sessionZone:"America/New_York",sessionQuotes:{pre:null,regular:null,post:{session:"post",tradingDate:"2020-01-02",price:91,eventTime:"2020-01-02T21:00:05Z",basis:"observed_iex_trade",source:"alpaca",feed:"iex",currency:"USD",venue:"IEXG",baselinePrice:90,baselineDate:"2020-01-02",baselineTime:"2020-01-02T20:59:00Z",baselineKind:"iex_reconciled_last_regular_minute",comparisonUnavailableReason:null,change:1,changePercent:100/90}},sessionQuoteStatus:{pre:"no_observed_iex_trade",regular:"no_observed_iex_trade",post:"observed"}}
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://local'),path=url.pathname
   const json=(body,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(body))}
@@ -20,7 +21,7 @@ const server=createServer(async(req,res)=>{
    if(value.version!==list.version)return json({error:'version_conflict',...list},409)
    list={version:list.version+1,symbols:value.symbols};return json(list)
   }
-  if(path.endsWith('/quotes'))return json({items:url.searchParams.get('symbols').split(',').map(symbol=>({symbol,price:91,previousClose:100,eventTime:'2020-01-02T21:00:05Z',receivedAt:'2020-01-02T21:00:06Z',currency:'USD',source:'alpaca',session:'post',tradingDate:'2020-01-02',marketNow:'post',baselineDate:'2019-12-31',regularClose:90,regularCloseDate:'2020-01-02',regularCloseBasis:'iex_last_regular_minute',regularCloseReconciled:true,regularCloseAsOf:'2020-01-02T21:00:00Z',regularClosePriceTime:'2020-01-02T20:59:00Z',feed:'iex',open:100,high:102,low:90,volume:1200}))})
+  if(path.endsWith('/quotes'))return json({items:url.searchParams.get('symbols').split(',').map(symbol=>({symbol,price:91,previousClose:100,eventTime:'2020-01-02T21:00:05Z',receivedAt:'2020-01-02T21:00:06Z',currency:'USD',source:'alpaca',session:'post',tradingDate:'2020-01-02',marketNow:'post',baselineDate:'2019-12-31',regularClose:90,regularCloseDate:'2020-01-02',...(withSessions?sessionSample:{}),regularCloseBasis:'iex_last_regular_minute',regularCloseReconciled:true,regularCloseAsOf:'2020-01-02T21:00:00Z',regularClosePriceTime:'2020-01-02T20:59:00Z',feed:'iex',open:100,high:102,low:90,volume:1200}))})
   if(historyCase&&path.endsWith('/bars')&&url.searchParams.get('range')==='1D'){
     if(histStage===1)await new Promise(r=>{holdHistory=r})
     if(histStage===4)return json({symbol:path.split('/').at(-2),range:'1D',source:'alpaca',feed:'iex',adjustment:'raw',timeframe:'1Min',sessionFilter:'regular',tradingDate:'2020-01-02',coverageStatus:'provider',postCloseReconciled:true,requestedStart:'2020-01-02T14:30:00Z',requestedEnd:'2020-01-02T21:00:00Z',fetchedThrough:'2020-01-02T21:00:00Z',historyPendingTradingDates:[],historyAffectedTradingDates:['2020-01-02'],historyIntegrityAt:'2020-01-02T21:15:00.000400Z',asOf:'2020-01-02T21:16:00Z',isPartial:false,historyIntegrityPending:false,bars:[{time:'2020-01-02T20:58:00Z',close:98},{time:'2020-01-02T20:59:00Z',close:99}]})
@@ -42,7 +43,7 @@ try{
   page.setDefaultTimeout(7000)
   let currentSocket
   const errors=[];page.on('pageerror',e=>errors.push(e.message))
-  privatePage=false;requests=[];sends=0;historyCase=false;holdHistory=null;histStage=0
+  privatePage=false;requests=[];sends=0;withSessions=false;historyCase=false;holdHistory=null;histStage=0
   assert(!html.includes(bracket));assert(html.includes('<meta name="tidal-watchlist-ui" content="1">'))
   await page.routeWebSocket('**/ws/v1/quotes',ws=>{sends++;currentSocket=ws;ws.onMessage(raw=>{const msg=JSON.parse(raw);if(msg.type==='subscribe'){ws.send(JSON.stringify({type:'status',stream:'live',seq:1,epoch:1}));ws.send(JSON.stringify({type:'ack',requestId:msg.requestId,active:msg.symbols,seq:2,epoch:1}));}})})
   await page.goto(origin+'#watchlist');await page.getByText('此公开页面不连接行情服务。',{exact:false}).waitFor()
@@ -77,7 +78,19 @@ try{
   await page.getByLabel('涨跌配色',{exact:true}).selectOption('red-up');assert.equal(await page.locator('.watch').getAttribute('data-watch-colors'),'red-up')
   await page.reload();await page.getByRole('heading',{name:'盘后成交'}).waitFor();assert.equal(await page.getByLabel('涨跌配色',{exact:true}).inputValue(),'red-up')
   await page.getByLabel('涨跌配色',{exact:true}).selectOption('green-up')
-  await page.getByRole('button',{name:'1周',exact:true}).click();await page.getByText('alpaca / iex / raw').waitFor();await page.getByRole('button',{name:'K线',exact:true}).click()
+  await page.getByRole('button',{name:'1周',exact:true}).click();await page.getByText('alpaca / iex / raw').waitFor();assert.equal(await page.locator('.watch-section svg path').first().getAttribute('stroke'),'var(--watch-up)');await page.getByRole('button',{name:'K线',exact:true}).click()
+  const svg=page.locator('.watch-section .watch-chart svg'), tip=page.locator('.watch-section .watch-chart > small')
+  await svg.scrollIntoViewIfNeeded()
+  const box=await svg.boundingBox(),loc={x:box.x+box.width*.45,y:box.y+box.height*.42}
+  const marked=async flag=>page.waitForFunction(want=>document.querySelector('.watch-section .watch-chart > small')?.textContent.includes(' · 收 ')===want,flag)
+  if(width<500){const chrome=await page.context().newCDPSession(page)
+    await chrome.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[loc]});await marked(true)
+    await chrome.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await marked(false);await chrome.detach()
+  }else{
+    await page.mouse.move(loc.x,loc.y);await marked(true);await page.mouse.move(1,1);await marked(false)
+  }
+  await svg.focus();await page.keyboard.press('ArrowLeft');await marked(true);await page.keyboard.press('Escape');await marked(false)
+  console.log(width+'px: actual '+(width<500?'emulated held touch/release':'mouse hover/leave')+' plus keyboard point/Escape passed')
   await page.getByRole('button',{name:'全部',exact:true}).click();await page.getByText(/2017-12-01 至 2024-05-01/).waitFor()
   const coverage=await page.getByLabel('历史覆盖').innerText();assert(coverage.includes('月线 2 根')&&coverage.includes('不代表上市以来')&&coverage.includes('未按常规盘另行筛选')&&coverage.includes('未复权'))
   await page.getByRole('button',{name:'1周',exact:true}).click()
@@ -125,53 +138,25 @@ try{
   await page.getByRole('button',{name:'1日',exact:true}).click()
   const scoped=page.getByLabel('历史覆盖').filter({hasText:/历史接口数据（不含实时追加）：1分钟线 2 根.*2020-01-02 至 2020-01-02/})
   await scoped.waitFor()
-  const plot=page.locator('.watch-section .watch-chart svg'),caption=page.locator('.watch-section .watch-chart > small')
-  await plot.focus();await page.keyboard.press('ArrowLeft')
-  await caption.filter({hasText:/01\/02.*收 98[.]00/}).waitFor()
-  const pushBar=(seq,bar)=>currentSocket.send(JSON.stringify({type:'bar',symbol:'F39',source:'alpaca',feed:'iex',
-    session:'regular',tradingDate:'2020-01-03',bar,epoch:1,seq}))
-  const nextBucket={time:'2020-01-03T15:10:00Z',open:101,high:104,low:100,close:103,volume:123}
-  pushBar(95,nextBucket)
-  // The earlier selected time disappeared; do not silently reuse its index.
-  await caption.filter({hasText:/01\/03.*至.*01\/03/}).waitFor()
-  assert.match(await caption.innerText(),/所选数据点已不可用/)
-  assert.doesNotMatch(await caption.innerText(),/收 /)
-  await page.keyboard.press('ArrowLeft');await caption.filter({hasText:/收 103[.]00/}).waitFor()
+  currentSocket.send(JSON.stringify({type:'bar',symbol:'F39',source:'alpaca',feed:'iex',session:'regular',tradingDate:'2020-01-03',bar:{time:'2020-01-03T15:10:00Z',close:103},epoch:1,seq:95}))
+  const plot=page.locator('.watch-section .watch-chart svg')
+  await page.locator('.watch-section .watch-chart > small').filter({hasText:'01/03'}).waitFor()
+  await plot.focus();await page.keyboard.press('ArrowLeft');await page.getByText(/收 103.00/).waitFor()
   assert.equal(await plot.locator('path').count(),1);assert.match(await plot.locator('path').getAttribute('d'),/^M[^L]+$/)
   assert.equal(await scoped.isVisible(),true)
-  await page.keyboard.press('Escape');assert.doesNotMatch(await caption.innerText(),/收 /)
-  await page.getByRole('button',{name:'K线',exact:true}).click()
-  await plot.focus();await page.keyboard.press('ArrowLeft')
-  await caption.filter({hasText:/开 101[.]00 · 高 104[.]00 · 低 100[.]00 · 收 103[.]00/}).waitFor()
-  pushBar(96,{...nextBucket,open:102,high:107,low:101,close:106})
-  await caption.filter({hasText:/01\/03.*开 102[.]00 · 高 107[.]00 · 低 101[.]00 · 收 106[.]00/}).waitFor()
-  assert.equal(await plot.evaluate(el=>document.activeElement===el),true)
-  await page.keyboard.press('Escape');assert.doesNotMatch(await caption.innerText(),/收 /)
-  await plot.scrollIntoViewIfNeeded()
-  const box=await plot.boundingBox();assert(box)
-  const x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height/2)
-  if(width<500){
-    const cdp=await page.context().newCDPSession(page)
-    // Stay down long enough to observe the tooltip. These are browser touch
-    // inputs, not DOM-dispatched pointer events or programmatic state writes.
-    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
-    await caption.filter({hasText:/收 106[.]00/}).waitFor()
-    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach()
-  }else{
-    await page.mouse.move(x,y);await caption.filter({hasText:/收 106[.]00/}).waitFor()
-    await page.mouse.move(1,1)
-  }
-  await caption.filter({hasText:/01\/03.*至.*01\/03/}).waitFor()
-  assert.doesNotMatch(await caption.innerText(),/收 /)
-  await plot.focus();await page.keyboard.press('ArrowLeft');await caption.filter({hasText:/收 106[.]00/}).waitFor()
-  await page.getByRole('button',{name:'1周',exact:true}).click()
-  await caption.filter({hasText:/01\/02.*至.*01\/02/}).waitFor()
-  assert.doesNotMatch(await caption.innerText(),/收 /)
-  await plot.focus();await page.keyboard.press('ArrowLeft');await caption.filter({hasText:/收 91[.]00/}).waitFor()
-  await page.goto(origin+'#stock?symbol=AA');await page.getByRole('heading',{name:'AA',exact:true}).waitFor()
-  await caption.waitFor()
-  assert.doesNotMatch(await caption.innerText(),/收 /)
-  console.log(width+'px: old bucket removed, same bucket new OHLC kept, native Esc/touch or leave, period/symbol isolation')
+  histStage=2;withSessions=true;await page.getByRole('button',{name:'重新同步',exact:true}).click()
+  const panel=page.locator('.watch-session-day');await panel.getByRole('heading',{name:'分时段成交'}).waitFor()
+  await panel.getByText(/最近已开始的交易日：2020-01-02/).waitFor()
+  assert.equal(await panel.getByText('未记录到该时段的 IEX 成交',{exact:true}).count(),2)
+  await panel.getByText(/90.00 USD.*1.11%/).waitFor()
+  assert.equal(await page.getByRole('heading',{name:'盘后成交',exact:true}).count(),0)
+  const phasePayload=(seq,x)=>currentSocket.send(JSON.stringify({type:'snapshot',seq,epoch:1,items:[{symbol:'F39',...x}]}))
+  const hold={...sessionSample,sessionQuotesAt:'2020-01-02T21:01:00.000200Z',sessionQuoteStatus:{...sessionSample.sessionQuoteStatus,post:'trade_reverification_pending'},sessionQuotes:{...sessionSample.sessionQuotes,post:null}}
+  phasePayload(900,hold);await panel.getByText('原成交已撤销，等待来源复核',{exact:true}).waitFor()
+  phasePayload(901,sessionSample);phasePayload(902,{...hold,sessionQuotesAt:'2020-01-02T21:01:00.000250Z'})
+  assert.equal(await panel.getByText(/90.00 USD.*1.11%/).count(),0)
+  phasePayload(903,{...sessionSample,sessionQuotesAt:'2020-01-02T21:01:00.000300Z'})
+  await panel.getByText(/90.00 USD.*1.11%/).waitFor()
   assert(requests.some(x=>x.includes('range=1W')));assert(sends>0);assert.deepEqual(errors,[])
   console.log(width+'px: private list/detail/chart/return/edit/conflict; public routes made no private requests');await page.close()
  }

@@ -1,6 +1,7 @@
 import {createHistoryHook} from './watchHistoryHook.js'
 import {backTo,useCollectionReturn} from './visit.js'
 import {createWatchDetailParts} from './watchDetailParts.jsx'
+import {quoteChartBaseline} from './watchChartModel.js'
 import {colorPreference,saveColor,closeSyncKey} from './watchDetailModel.js'
 import {createQuoteHook} from './watchStream.js'
 import {createStockChart} from './watchChart.jsx'
@@ -40,7 +41,7 @@ export function createWatchlist(React){
     const points=useMemo(()=>mergeIntraday(bars.data,live||empty,q),[bars.data,live,q])
     return <li ref={ref} className="watch-row"><button className="watch-stock" data-return={'watch-'+id} onClick={()=>open(id)} aria-label={'查看 '+id+' 详情'}>
       <span><strong>{id}</strong><small>{name||q?.name||'美国股票'}</small></span>
-      <span className="watch-mini" aria-hidden="true">{points.length?<Chart bars={points} range="1D" previousClose={q?.previousClose} compact/>:'—'}</span>
+      <span className="watch-mini" aria-hidden="true">{points.length?<Chart bars={points} range="1D" previousClose={quoteChartBaseline(bars.data,q)} compact/>:'—'}</span>
       <span className="watch-number"><b>{money(q?.price)}</b><small>{q?.invalidateQuote?'原成交已撤销 · 等待核验':q?.unavailable?(num(q.price)?'缓存 · 获取失败':'行情不可用'):q?.isCached?'缓存':q?.isStale?'较早成交':active?'推送已确认':q?'仅快照':'行情暂缺'}</small></span>
     </button><button className="watch-unit" onClick={toggle} aria-label={id+' 切换涨跌幅或涨跌额'}><Change q={q} amount={amount}/></button></li>
   })
@@ -50,7 +51,7 @@ export function createWatchlist(React){
     return <><h3>公司资料</h3><p>{profile?.name || profile?.companyName || p.error || (p.data?.profile?'资料来源待核，暂不展示':'暂无公司资料')}</p><ProfileFields profile={profile} source={p.data?.source}/>
       <h3>相关新闻</h3>{items.length?<ul>{items.slice(0,10).map((x,i)=>safeNews(x.url)&&<li key={x.id??i}><a href={safeNews(x.url)} target="_blank" rel="noopener noreferrer">{x.headline||x.title||'原文'}</a> <small>{x.source} {x.time?timeLabel(x.time):''}</small></li>)}</ul>:<p>{n.error||'暂无新闻'}</p>}</>
   }
-  function Detail({id,q,live,client,refresh,go,value,apply,signals,syncDetail}){
+  function Detail({id,q,live,client,refresh,go,value,apply,signals,syncDetail,sessionLive}){
     const [range,choose]=useState('1D'),[more,show]=useState(false)
     const data=useHistory({key:id+range+'-'+refresh+'-'+(q?.quoteRevision||0)+'-'+(q?.regularCloseUnavailableReason||''),id,range,client,signals})
     const lastCheck=useRef(null),closeKey=closeSyncKey(id,data.data,q)
@@ -63,8 +64,8 @@ export function createWatchlist(React){
       <p>成交：{sessionName(q?.session)} · {source(q)} · {q?.invalidateQuote?'原成交已撤销，等待核验 · ':q?.unavailable?'获取失败 · ':''}{q?.isCached?'缓存 · ':''}{timeLabel(q?.eventTime)}</p>
       <p className="watch-muted">当前市场：{sessionName(q?.marketNow)}{q?.isStale?' · 最近成交距今较久':''}{q?.baselineDate?' · 昨收基准 '+q.baselineDate:''}</p>
       {q?.session&&q.session!=='regular'&&<small>此报价不代表常规收盘；涨跌基准为同源昨收。</small>}</div>
-      <Sessions q={q}/><section className="watch-section"><h3>历史走势</h3><div className="watch-tools" aria-label="走势周期">{ranges.map((r,i)=><button aria-pressed={range===r} key={r} onClick={()=>choose(r)}>{rangeNames[i]}</button>)}</div>
-      {data.error?<p role="status">{data.error}</p>:!data.data?<p>读取走势中…</p>:<><Chart bars={points} symbol={id} range={range} previousClose={q?.previousClose}/><small>{[data.data.source,data.data.feed,data.data.adjustment].filter(Boolean).join(' / ')}{points.at(-1)?.provisional?' · 最近成交暂记，等待正式分钟线':''}</small><Coverage history={data.data}/></>}</section>
+      <Sessions q={q} live={sessionLive}/><section className="watch-section"><h3>历史走势</h3><div className="watch-tools" aria-label="走势周期">{ranges.map((r,i)=><button aria-pressed={range===r} key={r} onClick={()=>choose(r)}>{rangeNames[i]}</button>)}</div>
+      {data.error?<p role="status">{data.error}</p>:!data.data?<p>读取走势中…</p>:<><Chart bars={points} symbol={id} range={range} previousClose={quoteChartBaseline(data.data,q)}/><small>{[data.data.source,data.data.feed,data.data.adjustment].filter(Boolean).join(' / ')}{points.at(-1)?.provisional?' · 最近成交暂记，等待正式分钟线':''}</small><Coverage history={data.data}/></>}</section>
       <section className="watch-section"><h3>行情指标</h3><dl>{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{num(v)?(k.startsWith('成交量')?v.toLocaleString('en-US'):money(v)):k.startsWith('52周')?'来源未提供或未计算':'—'}</dd></div>)}</dl><small>未获有单位和口径的盈利、股息及估值指标时不作推算。</small></section>
       <button onClick={()=>show(!more)} aria-expanded={more}>公司资料与新闻</button>{more&&<MoreInfo client={client} id={id}/>}
     </>
@@ -117,7 +118,7 @@ export function createWatchlist(React){
     const times=Object.values(quotes.rows).map(q=>Date.parse(q.receivedAt)).filter(Number.isFinite)
     return <section className="panel watch" ref={landing.ref} data-watch-colors={color}><div className="watch-meta"><span>私人行情 · {quotes.label}</span><label className="watch-palette">涨跌配色 <select aria-label="涨跌配色" value={color} onChange={e=>{setColor(e.target.value);saveColor(e.target.value)}}><option value="green-up">绿涨红跌（默认）</option><option value="red-up">红涨绿跌</option></select></label><button onClick={()=>retry(r=>r+1)}>重新同步</button></div>
       {err&&<p role="status">{err}。{v?'保留本页最后读取的列表。':'未载入私人列表。'}</p>}
-      {detail?(id?<Detail id={id} syncDetail={quotes.syncDetail} q={quotes.rows[id]} client={client} live={quotes.bars[id]} signals={quotes.historySignals[id]} refresh={refresh} go={go} value={v} apply={save}/>:<><p>股票代码无效</p><button onClick={()=>go('watchlist')}>返回自选列表</button></>):
+      {detail?(id?<Detail id={id} sessionLive={quotes.active.includes(id)} syncDetail={quotes.syncDetail} q={quotes.rows[id]} client={client} live={quotes.bars[id]} signals={quotes.historySignals[id]} refresh={refresh} go={go} value={v} apply={save}/>:<><p>股票代码无效</p><button onClick={()=>go('watchlist')}>返回自选列表</button></>):
       <><div className="watch-head"><div><small>个人市场观察</small><h2 data-page-title="" {...landing.heading}>我的自选</h2>{landing.message&&<p id={landing.messageId} role="status">{landing.message}</p>}</div>{v&&!edit&&<button onClick={()=>setEdit(true)}>管理自选</button>}</div>
       {edit&&v?<Editor client={client} value={v} apply={x=>{save(x);setEdit(false);setErr('')}} close={()=>{setEdit(false);retry(x=>x+1)}}/>:
       !v?<p>{err?'没有可显示的列表':'读取列表中…'}</p>:!symbols.length?<p>还没有自选股。打开「管理自选」，搜索并添加第一只股票。</p>:

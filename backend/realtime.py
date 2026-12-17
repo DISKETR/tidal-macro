@@ -21,6 +21,11 @@ from .trade_integrity import (
 )
 
 
+# At most one pending local projection per symbol, irrespective of the number
+# of trades or open browsers. No supplier REST call or periodic polling.
+SESSION_PUSH_SECONDS = 1.0
+
+
 class Peer:
     def __init__(self):
         self.symbols = []
@@ -62,6 +67,7 @@ class Hub:
         self.last_flush = 0
         self.history = None
         self.session_quotes = None
+        self.session_pushes = {}
         self.reconnect_after = 0.0
         self.integrity = TradeIntegrity(db)
         self.refresh_needed = set()
@@ -161,7 +167,33 @@ class Hub:
             **self.db.identity(s),
         )
 
-    def save(self, q):
+    def session_control(self, s):
+        revision, _ = self.integrity.state(s)
+        return dict(
+            symbol=s, quoteRevision=revision, **self.session_quotes.display(s, clock())
+        )
+
+    def clear_session_pushes(self):
+        for pending in self.session_pushes.values():
+            pending.cancel()
+        self.session_pushes.clear()
+
+    def schedule_session_push(self, s):
+        if s not in self.session_pushes:
+            self.session_pushes[s] = asyncio.get_running_loop().call_later(
+                SESSION_PUSH_SECONDS, self.push_session, s
+            )
+
+    def push_session(self, s):
+        self.session_pushes.pop(s, None)
+        if self.state != "live" or s not in self.confirmed or s not in self.desired():
+            return
+        item = self.session_control(s)
+        for p in self.peers:
+            if s in p.symbols:
+                p.emit({"type": "snapshot", "items": [item]})
+
+    def save(self, q, *, push_session=False):
         s = q["symbol"]
         old = self.get(s)
         trade_ref = quote_ref(q)
@@ -173,7 +205,9 @@ class Hub:
         if revision and not trade_ref:
             return old
         if self.session_quotes:
-            self.session_quotes.record(q, clock())
+            recorded = self.session_quotes.record(q, clock())
+            if recorded and push_session:
+                self.schedule_session_push(s)
         if self.history and trade_ref:
             self.history.remember_original(
                 trade_ref, instant(q["eventTime"]), q["price"]
@@ -286,17 +320,26 @@ class Hub:
                             p.emit(
                                 {"type": "snapshot", "items": [dict(symbol=s, **ctrl)]}
                             )
+        scoped = None
         if self.session_quotes and not was_invalid and key:
-            item = dict(symbol=s, **self.session_quotes.display(s, clock()))
-            for p in self.peers:
-                if s in p.symbols:
-                    p.emit({"type": "snapshot", "items": [item]})
+            pending = self.session_pushes.pop(s, None)
+            if pending:
+                pending.cancel()
+            scoped = self.session_control(s)
         if rev is None or before:
+            if scoped:
+                for p in self.peers:
+                    if s in p.symbols:
+                        p.emit({"type": "snapshot", "items": [scoped]})
             return False
         self.dirty.pop(s, None)
         self.quotes.pop(s, None)
         self.checked.pop(s, None)
         payload = self.integrity.packet(s)
+        if scoped:
+            # Send the new cancellation and the matching independent phase
+            # evidence together. Do not briefly restore an aborted reference.
+            payload.update(scoped)
         for p in self.peers:
             if s in p.symbols:
                 p.emit({"type": "snapshot", "items": [payload]})
@@ -470,6 +513,8 @@ class Hub:
                 return
 
     def status(self, value, reason=None):
+        if value != "live":
+            self.clear_session_pushes()
         self.state = value
         self.reason = reason
         for p in self.peers:
@@ -517,7 +562,8 @@ class Hub:
                 isMock=False,
                 tradingDate=date,
                 delaySeconds=None,
-            )
+            ),
+            push_session=True,
         )
         if not publish or not q or q["eventTime"] != ts:
             return
@@ -675,6 +721,7 @@ class Hub:
                     retry = min(60, retry * 2)
         finally:
             self.confirmed.clear()
+            self.clear_session_pushes()
             self.flush()
             if not self.desired():
                 self.status("idle")
@@ -686,4 +733,5 @@ class Hub:
         if self.task and not self.task.done():
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
+        self.clear_session_pushes()
         self.flush()

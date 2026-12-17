@@ -1,5 +1,6 @@
 import {bj} from '../lib/events.ts'
 import {stamp} from './closed.js'
+import {reportSourceClock} from './reportClock.js'
 import {closeMinutes,confirmedClose,flowIssue,newYork,researchDate,validDay,utcDate,weekday} from './freshness.js'
 import {routeHash} from './state.js'
 import {version} from './version.js'
@@ -80,7 +81,7 @@ export function snapshotRecord(key,s,now) {
 
 export function validIssue(report) {
   const time=stamp(report?.created)
-  return Number.isFinite(time) && bj(time).slice(0,10)===report.day && stamp(report.asOf)<=time
+  return Number.isFinite(time) && bj(time).slice(0,10)===report.day && reportSourceClock(report.asOf)?.millis<=time
 }
 
 export function issueRecord(report) {

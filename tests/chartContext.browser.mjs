@@ -40,7 +40,7 @@ try {
     if (!url.startsWith(base)) return route.abort()
     const name=url.slice(base.length) || 'index.html'
     if (name==='index.html') return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
-    const key=/^store\/(version|news|calendar|market)\.json$/.exec(name)?.[1]
+    const key=/^store\/(version|news|calendar|market|report)\.json$/.exec(name)?.[1]
     if (key==='market' && heldMarket) {
       const gate=heldMarket
       heldMarket=null

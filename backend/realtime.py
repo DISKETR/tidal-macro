@@ -60,6 +60,8 @@ class Hub:
         self.rest_lock = asyncio.Lock()
         self.checked = {}
         self.last_flush = 0
+        self.history = None
+        self.session_quotes = None
         self.reconnect_after = 0.0
         self.integrity = TradeIntegrity(db)
         self.refresh_needed = set()
@@ -117,6 +119,8 @@ class Hub:
         self.changed.set()
         if self.desired() and (not self.task or self.task.done()):
             self.task = asyncio.create_task(self.run())
+        if self.history:
+            self.history.wake()
 
     def get(self, s):
         revision, reason = self.integrity.state(s)
@@ -168,6 +172,12 @@ class Hub:
             return old
         if revision and not trade_ref:
             return old
+        if self.session_quotes:
+            self.session_quotes.record(q, clock())
+        if self.history and trade_ref:
+            self.history.remember_original(
+                trade_ref, instant(q["eventTime"]), q["price"]
+            )
         if old and old["eventTime"] > q["eventTime"]:
             return old
         if old and old.get("tradingDate") == q.get("tradingDate"):
@@ -196,6 +206,8 @@ class Hub:
         if self.dirty:
             self.db.write_quotes(list(self.dirty.values()))
             self.dirty.clear()
+        if self.session_quotes:
+            self.session_quotes.flush()
         self.last_flush = time.monotonic()
 
     def reject_trade(self, s, rejection, *, notice=False):
@@ -220,7 +232,65 @@ class Hub:
                     and old.get("tradeExchange") in (None, rejection.ref.exchange)
                 )
         hide = same or possible or (not notice and not old)
-        rev = self.integrity.mark(s, rejection.ref, rejection.reason, hide)
+        key = rejection.ref
+        was_invalid = self.integrity.invalid(key)
+        rev = self.integrity.mark(s, key, rejection.reason, hide)
+        if self.history and (key or not notice):
+            day = key.day if key else str(rejection.event_at.astimezone(NY).date())
+            prior = self.history.original_trade(key) if key else None
+            if same:
+                original, price = instant(old["eventTime"]), old["price"]
+            elif prior:
+                original, price = prior
+            elif (
+                key
+                and not notice
+                and rejection.reason in ("trade_canceled", "trade_incorrect")
+            ):
+                # This is the rejected original trade's REST execution t, not
+                # a WS modification timestamp. Require the same proven ID.
+                original, price = rejection.event_at, rejection.price
+            else:
+                original, price = None, None
+            if (
+                observation_fault(original, clock())
+                or number(price, positive=True) is None
+            ):
+                original, price = None, None
+            integrity_at = clock()
+            recorded = self.history.record_trade_review(
+                s,
+                day,
+                f"{key.exchange}:{key.ident}" if key else str(original),
+                integrity_at,
+                original,
+                price,
+            )
+            if recorded:
+                history_event = {
+                    "type": "history-invalidate",
+                    "symbol": s,
+                    "affectedTradingDate": day,
+                    "historyIntegrityAt": iso(integrity_at),
+                    "source": "alpaca",
+                    "feed": "iex",
+                    "sessionFilter": "regular",
+                }
+                for p in self.peers:
+                    if s in p.symbols:
+                        p.emit(history_event)
+                ctrl = self.history.closed_observation(s, old or {}, integrity_at)
+                if ctrl.get("regularCloseUnavailableReason"):
+                    for p in self.peers:
+                        if s in p.symbols:
+                            p.emit(
+                                {"type": "snapshot", "items": [dict(symbol=s, **ctrl)]}
+                            )
+        if self.session_quotes and not was_invalid and key:
+            item = dict(symbol=s, **self.session_quotes.display(s, clock()))
+            for p in self.peers:
+                if s in p.symbols:
+                    p.emit({"type": "snapshot", "items": [item]})
         if rev is None or before:
             return False
         self.dirty.pop(s, None)
@@ -252,7 +322,11 @@ class Hub:
             return
         k = ref(s, x.get("x"), ident, when)
         if k:
-            self.reject_trade(s, Rejected(k, when, why), notice=True)
+            self.reject_trade(
+                s,
+                Rejected(k, when, why),
+                notice=True,
+            )
 
     async def refresh_integrity(self):
         # One batched refresh consumer and one call per 5s at most. Provider's
@@ -347,11 +421,24 @@ class Hub:
                 self.checked = {s: v for s, v in self.checked.items() if v[0] > check}
             items = []
             for s in syms:
+                current = clock()
                 pending = self.integrity.packet(s)
                 if pending:
-                    items.append(pending)
+                    scoped = (
+                        self.session_quotes.display(s, current)
+                        if self.session_quotes
+                        else {}
+                    )
+                    items.append(dict(pending, **scoped))
                     continue
                 q = self.get(s)
+                scoped = (
+                    self.session_quotes.display(s, current)
+                    if q and self.session_quotes
+                    else {}
+                )
+                if q and self.history:
+                    q.update(self.history.closed_observation(s, q, current))
                 q = public_quote(q) if q else q
                 reason = self.checked[s][1]
                 if (
@@ -362,9 +449,11 @@ class Hub:
                 if not q:
                     items.append({"symbol": s, "error": reason or "no_data"})
                 elif reason:
-                    items.append(dict(q, isStale=True, isCached=True, error=reason))
+                    items.append(
+                        dict(q, isStale=True, isCached=True, error=reason, **scoped)
+                    )
                 else:
-                    items.append(dict(q, isCached=s not in delivered))
+                    items.append(dict(q, isCached=s not in delivered, **scoped))
             return items
 
     async def _wait_retry(self):
@@ -403,8 +492,9 @@ class Hub:
         old = self.get(s)
         date = str(t.astimezone(NY).date())
         ts = iso(t)
-        if old and old["eventTime"] >= ts:
+        if old and old["eventTime"] == ts:
             return
+        publish = not old or old["eventTime"] < ts
         current = old if old and old["tradingDate"] == date else {}
         q = self.save(
             dict(
@@ -414,6 +504,7 @@ class Hub:
                 previousClose=current.get("previousClose"),
                 baselineDate=current.get("baselineDate"),
                 currency="USD",
+                venueCode=x.get("x") if x.get("x") == "V" else None,
                 feed="iex",
                 source="alpaca",
                 tradeId=x.get("i"),
@@ -428,7 +519,7 @@ class Hub:
                 delaySeconds=None,
             )
         )
-        if not q or q["eventTime"] != ts:
+        if not publish or not q or q["eventTime"] != ts:
             return
         for p in self.peers:
             if s in p.symbols:
@@ -507,6 +598,8 @@ class Hub:
                                     self.status(
                                         "live" if self.confirmed else "connecting"
                                     )
+                                    if self.history and self.confirmed:
+                                        self.history.wake()
                                     for p in self.peers:
                                         self.ack(p)
                                 elif x.get("T") == "t":

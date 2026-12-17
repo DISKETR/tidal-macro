@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import {bj} from '../lib/events.ts'
+import {storeFixture} from './storeFixture.mjs'
 
 // Fixture-only updates go through the same market.json and 同步缓存 path as
 // Pages. No test prices are written into the distributable or the Mac feed.
-export async function checkGoldDollar(browser,base,market) {
+export async function checkGoldDollar(browser,base,market,publication) {
   const webkit=browser.browserType().name()==='webkit'
   const page=await browser.newPage({viewport:{width:320,height:280},isMobile:true,hasTouch:true,
     timezoneId:webkit?'Asia/Shanghai':'America/Los_Angeles'})
@@ -28,8 +29,11 @@ export async function checkGoldDollar(browser,base,market) {
     return {...market,series,asOf,errors:{}}
   }
   let current=packet(0,2000,100)
+  const fixture=storeFixture(publication)
+  fixture.set('market',current)
   const sync=async data=>{
     current=data
+    fixture.set('market',current)
     await page.clock.setSystemTime(new Date(Date.parse(data.asOf)+1000))
     await page.getByRole('button',{name:'同步缓存'}).tap()
     await page.locator('.toast').filter({hasText:'已读取最新'}).waitFor()
@@ -56,7 +60,7 @@ export async function checkGoldDollar(browser,base,market) {
     await page.route('https://www.okx.com/**',r=>r.fulfill({
       status:503,headers:{'Access-Control-Allow-Origin':'*'},body:''
     }))
-    await page.route('**/store/market.json',r=>r.fulfill({json:current}))
+    await fixture.install(page,base)
     const home=base+'#home?days=30&assets=btc%2Cgold%2Cusd&hidden=btc'
     await page.goto(home)
     await status.filter({hasText:'等待下一组'}).waitFor()
@@ -145,33 +149,64 @@ export async function checkGoldDollar(browser,base,market) {
       await page.clock.fastForward(3500)
     }
 
-    await page.goto('about:blank')
-    current=packet(0,2300,106)
-    await page.clock.setSystemTime(new Date(clock+delay+1000))
-    await page.goto(home)
-    await inactive('等待下一组')
-    // Interrupt a single baseline with an older request still pending. Even
-    // if the pending request finishes later, it cannot seed a new window.
-    let release,started
-    const pending=new Promise(resolve=>{started=resolve})
-    const ready=new Promise(resolve=>{release=resolve})
-    await page.route('**/store/market.json',async route=>{
-      started()
-      await ready
-      await route.fulfill({json:packet(15,2350,107)})
-    },{times:1})
-    await page.clock.setSystemTime(new Date(clock+26*60000))
-    await page.getByRole('button',{name:'同步缓存'}).tap()
-    await pending
-    await fail()
-    const received=page.waitForResponse('**/store/market.json')
-    release()
-    await (await received).finished()
-    await frame()
-    await inactive('同步中断')
-    assert.match(await page.locator('.top').innerText(),/本地快照/)
-    await sync(packet(30,2410,108))
-    await inactive('等待下一组')
+    for (const late of [false,true]) {
+      await page.goto('about:blank')
+      current=packet(0,2300,106)
+      fixture.set('market',current)
+      await page.clock.setSystemTime(new Date(clock+delay+1000))
+      await page.goto(home)
+      await inactive('等待下一组')
+      // Normal requests must really be cancelled. In one separate document only,
+      // model a transport which delivers exactly one old market response despite
+      // cancellation. All other fetches, including the interrupt, remain native.
+      const witness=late && await page.evaluateHandle(expected=>{
+        const fetch=window.fetch, receipt={}
+        window.fetch=function(input,init) {
+          const url=new URL(input instanceof Request?input.url:input,location.href)
+          if (url.href!==expected) return fetch.call(this,input,init)
+          window.fetch=fetch
+          const {signal,...rest}=init
+          receipt.signal=signal
+          return fetch.call(this,input,rest)
+        }
+        return receipt
+      },new URL('store/market.json',base).href)
+      let release,started
+      const held=new Promise(resolve=>{started=resolve}), ready=new Promise(resolve=>{release=resolve})
+      fixture.set('market',packet(15,2350,107))
+      const stale=fixture.body('market')
+      await page.route('**/store/market.json',async route=>{
+        started(route.request())
+        await ready
+        await route.fulfill({body:stale,contentType:'application/json; charset=utf-8'})
+      },{times:1})
+      await page.clock.setSystemTime(new Date(clock+26*60000))
+      await page.getByRole('button',{name:'同步缓存'}).tap()
+      const old=await held
+      const outcome=late ? page.waitForResponse(r=>r.request()===old)
+        : page.waitForEvent('requestfailed',{predicate:r=>r===old})
+      try {
+        await fail()
+        if (late) {
+          assert(await witness.evaluate(r=>r.signal instanceof AbortSignal && r.signal.aborted))
+          release()
+          const response=await outcome
+          assert.equal(response.status(),200)
+          assert.equal(await response.finished(),null)
+          assert.deepEqual(await response.body(),Buffer.from(stale))
+        } else {
+          const failed=await outcome
+          assert.match(failed.failure().errorText,/abort|cancel/i)
+          // Cancellation was observed before permitting the held fixture to reply.
+        }
+      } finally { release(); if (witness) await witness.dispose() }
+      await frame()
+      await inactive('同步中断')
+      assert.equal(await panel.locator('.pairPoint').count(),0)
+      assert.match(await page.locator('.top').innerText(),/本地快照/)
+      await sync(packet(30,2410,108))
+      await inactive('等待下一组')
+    }
     await sync(packet(50,2460,109))
     await status.filter({hasText:'已触发'}).waitFor()
     await fail()

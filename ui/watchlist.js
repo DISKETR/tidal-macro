@@ -1,3 +1,4 @@
+import {mergeCloseIntegrity} from './watchCloseIntegrity.js'
 export const symbolOK = s => typeof s==='string' && /^[A-Z][A-Z0-9]{0,8}(?:[.-][A-Z0-9]{1,3})?$/.test(s)
 export const validList = x => Number.isSafeInteger(x?.version) && x.version>=0 &&
   Array.isArray(x.symbols) && x.symbols.length<=100 && x.symbols.every(symbolOK) && new Set(x.symbols).size===x.symbols.length
@@ -13,18 +14,44 @@ export function move(xs,from,to) {
 export const safeNews = value => {
   try {const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password?url.href:null}catch{return null}
 }
-export function mergeQuote(previous, next) {
+export function mergeQuote(previous,next){
+  if(!next||!symbolOK(next.symbol)||next.isMock===true)return previous
+  return mergeCloseIntegrity(mergeTrade(previous,next),previous,next)
+}
+function mergeTrade(previous, next) {
   if (!next || !symbolOK(next.symbol) || next.isMock===true) return previous
-  if (!num(next.price)||next.price<=0||!Number.isFinite(Date.parse(next.eventTime))) return next.error?
-    {...previous,symbol:next.symbol,unavailable:true,isStale:true}:previous
-  const same=previous && previous.symbol===next.symbol && previous.source===next.source && previous.feed===next.feed
-  if (same && Date.parse(previous.eventTime)>Date.parse(next.eventTime)) return previous
+  // A provider cancellation outranks event timestamps. A verified replacement
+  // can legitimately be older than the cancelled latest trade.
+  const priorRev=Number.isSafeInteger(previous?.quoteRevision)?previous.quoteRevision:0
+  const rev=next.quoteRevision===undefined?0:next.quoteRevision
+  if(!Number.isSafeInteger(rev)||rev<0||rev<priorRev)return previous
+  const prior=previous?.symbol===next.symbol?previous:null
+  const meta=prior?{name:prior.name,exchange:prior.exchange,currency:prior.currency}:{}
+  const floor=Number.isSafeInteger(prior?.invalidatedThrough)?prior.invalidatedThrough:-1
+  const mask=f=>({...meta,symbol:next.symbol,quoteRevision:rev,invalidatedThrough:f,invalidateQuote:f>=0,unavailable:true,isStale:true})
+  if(next.invalidateQuote===true){
+    if(!rev)return previous
+    if(rev===priorRev&&(floor>=rev || (prior?.quoteIntegrity==='verified'&&num(prior.price))))return previous
+    return mask(rev)
+  }
+  const priced=num(next.price)&&next.price>0&&Number.isFinite(Date.parse(next.eventTime))
+  if(rev>0){
+    const vetted=priced&&next.quoteIntegrity==='verified'&&next.source==='alpaca'&&next.feed==='iex'&&next.currency==='USD'
+    if(rev<=floor)return previous
+    if(!vetted||next.error){
+      if(!prior||rev>priorRev)return mask(floor)
+      return next.error&&!prior.invalidateQuote?{...prior,unavailable:true,isStale:true}:prior
+    }
+  }
+  if(!priced)return next.error?{...prior,symbol:next.symbol,unavailable:true,isStale:true}:prior
+  const same=prior && rev===priorRev && prior.source===next.source && prior.feed===next.feed
+  if(same&&Date.parse(prior.eventTime)>Date.parse(next.eventTime))return prior
   // A first premarket trade may lack today's OHLCV and validated baseline.
   // Never copy those fields from the previous New York trading date.
   const day=q=>q.tradingDate || nyDate.format(Date.parse(q.eventTime))
   const sameDay=same && day(previous)===day(next)
   const stable=same?{name:previous.name,exchange:previous.exchange,currency:previous.currency}:{}
-  const q={...(sameDay?previous:stable),...next,error:next.error??null,isCached:!!next.isCached,
+  const q={...(sameDay?previous:{...meta,...stable}),...next,error:next.error??null,isCached:!!next.isCached,
     unavailable:!!next.error,isStale:!!(next.isStale||next.error)}
   q.change=num(q.previousClose)&&q.previousClose>0 ? q.price-q.previousClose : null
   q.changePercent=q.change==null ? null : q.change/q.previousClose*100
@@ -87,6 +114,7 @@ export function streamStatus(old,m,allowed){
 }
 const nyDate=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'})
 export function mergeIntraday(history,live,quote){
+  if(quote?.invalidateQuote||history?.historyIntegrityPending===true)return []
   const base=normalBars(history?.bars)
   if(!history || history.range!=='1D')return base
   const rows=live.filter(m=>m.session==='regular' && m.feed===history.feed && m.source===history.source && /^\d{4}-\d{2}-\d{2}$/.test(m.tradingDate||'') && num(m.bar?.close)&&Number.isFinite(Date.parse(m.bar?.time))&&nyDate.format(Date.parse(m.bar.time))===m.tradingDate)

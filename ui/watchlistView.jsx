@@ -35,12 +35,12 @@ export function createWatchlist(React){
       const observer=new IntersectionObserver(([entry])=>{setVisible(entry.isIntersecting);reportVisible(id,entry.isIntersecting)},{rootMargin:'64px'})
       observer.observe(elem);return ()=>{observer.disconnect();reportVisible(id,false)}
     },[id,reportVisible])
-    const bars=useData(visible?id+'-'+refresh:'',s=>client.detail(id,'bars','1D',s))
+    const bars=useData(visible?id+'-'+refresh+'-'+(q?.quoteRevision||0)+'-'+(q?.regularCloseUnavailableReason||''):'',s=>client.detail(id,'bars','1D',s))
     const points=useMemo(()=>mergeIntraday(bars.data,live||empty,q),[bars.data,live,q])
     return <li ref={ref} className="watch-row"><button className="watch-stock" data-return={'watch-'+id} onClick={()=>open(id)} aria-label={'查看 '+id+' 详情'}>
       <span><strong>{id}</strong><small>{name||q?.name||'美国股票'}</small></span>
       <span className="watch-mini" aria-hidden="true">{points.length?<Chart bars={points} range="1D" previousClose={q?.previousClose} compact/>:'—'}</span>
-      <span className="watch-number"><b>{money(q?.price)}</b><small>{q?.unavailable?(num(q.price)?'缓存 · 获取失败':'行情不可用'):q?.isCached?'缓存':q?.isStale?'较早成交':active?'推送已确认':q?'仅快照':'行情暂缺'}</small></span>
+      <span className="watch-number"><b>{money(q?.price)}</b><small>{q?.invalidateQuote?'原成交已撤销 · 等待核验':q?.unavailable?(num(q.price)?'缓存 · 获取失败':'行情不可用'):q?.isCached?'缓存':q?.isStale?'较早成交':active?'推送已确认':q?'仅快照':'行情暂缺'}</small></span>
     </button><button className="watch-unit" onClick={toggle} aria-label={id+' 切换涨跌幅或涨跌额'}><Change q={q} amount={amount}/></button></li>
   })
   function MoreInfo({client,id}) {
@@ -51,13 +51,13 @@ export function createWatchlist(React){
   }
   function Detail({id,q,live,client,refresh,go,value,apply}){
     const [range,choose]=useState('1D'),[more,show]=useState(false)
-    const data=useData(id+range+'-'+refresh,s=>client.detail(id,'bars',range,s))
+    const data=useData(id+range+'-'+refresh+'-'+(q?.quoteRevision||0)+'-'+(q?.regularCloseUnavailableReason||''),s=>client.detail(id,'bars',range,s))
     const points=useMemo(()=>mergeIntraday(data.data,live||empty,q),[data.data,live,q])
     const fields=[['今开',q?.open],['昨收',q?.previousClose],['最高',q?.high],['最低',q?.low],['成交量（当前来源）',q?.volume],['52周最高',q?.week52High],['52周最低',q?.week52Low]]
     return <><button className="watch-back" onClick={()=>backTo('watchlist')||go('watchlist')}>← 返回自选列表</button>
       <div className="watch-lead"><small>美国股票 / {q?.currency||'USD'}</small><h2 data-page-title="" tabIndex={-1}>{id}</h2>{q?.name&&<p>{q.name}</p>}
       <Membership client={client} id={id} value={value} apply={apply}/><small>最近成交 · 对比同源昨收</small><p className="watch-hero-price">{money(q?.price)} <Change q={q}/></p>
-      <p>成交：{sessionName(q?.session)} · {source(q)} · {q?.unavailable?'获取失败 · ':''}{q?.isCached?'缓存 · ':''}{timeLabel(q?.eventTime)}</p>
+      <p>成交：{sessionName(q?.session)} · {source(q)} · {q?.invalidateQuote?'原成交已撤销，等待核验 · ':q?.unavailable?'获取失败 · ':''}{q?.isCached?'缓存 · ':''}{timeLabel(q?.eventTime)}</p>
       <p className="watch-muted">当前市场：{sessionName(q?.marketNow)}{q?.isStale?' · 最近成交距今较久':''}{q?.baselineDate?' · 昨收基准 '+q.baselineDate:''}</p>
       {q?.session&&q.session!=='regular'&&<small>此报价不代表常规收盘；涨跌基准为同源昨收。</small>}</div>
       <Sessions q={q}/><section className="watch-section"><h3>历史走势</h3><div className="watch-tools" aria-label="走势周期">{ranges.map((r,i)=><button aria-pressed={range===r} key={r} onClick={()=>choose(r)}>{rangeNames[i]}</button>)}</div>

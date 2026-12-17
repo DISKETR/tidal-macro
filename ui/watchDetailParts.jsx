@@ -5,7 +5,7 @@ export function createWatchDetailParts(React) {
     const ref=regularReference(q),ext=extendedChange(q)
     if(!q)return null
     return <section className="watch-section" aria-label="分时段报价">
-      <h3>常规收盘参考</h3>{ref?<><p><b>{money(ref.value)} {q.currency||'USD'}</b> · {ref.date}</p><small>{ref.basis}，非全市场官方收盘。{timeLabel(ref.observed)}。{ref.checked?'已做收盘后校正':'尚未校正'}</small></>:<p>当前来源未给出可核实的常规收盘参考。</p>}
+      <h3>常规收盘参考</h3>{ref?<><p><b>{money(ref.value)} {q.currency||'USD'}</b> · {ref.date}</p><small>{ref.basis}，非全市场官方收盘。{timeLabel(ref.observed)}。{ref.checked?'已做收盘后校正':'尚未校正'}</small></>:<p>{q.regularCloseUnavailableReason==='history_trade_reverification_pending'?'来源正在重新核验历史成交，旧收盘参考已隐藏。':'当前来源未给出可核实的常规收盘参考。'}</p>}
       {['pre','post'].includes(q.session)&&<><h3>{q.session==='pre'?'盘前成交':'盘后成交'}</h3>
         <p>{money(q.price)} {q.currency||'USD'} · {timeLabel(q.eventTime)}</p>
         <small>{ext?'相比'+ext.baseline+'（'+ext.date+'）：'+(ext.value>0?'+':'')+ext.value.toFixed(2)+'%':'未取得匹配日期和来源的常规基准，暂不计算此时段涨跌。'}</small></>}

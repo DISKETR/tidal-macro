@@ -21,8 +21,8 @@ const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
 const receipt={arm,html:sha(html),entry:home,input:Object.fromEntries([...parts].map(([k,v])=>[k,sha(v)])),cases:[]}
 const evidence=process.env.FACTOR_RETURN_PROOF
 const group=process.env.FACTOR_RETURN_GROUP || 'all'
-assert(['all','core','held','controls'].includes(group))
-assert(arm==='candidate'||group!=='controls','these controls require an owned factor history entry')
+assert(['all','core','held','controls','receipt'].includes(group))
+assert(arm==='candidate'||!['controls','receipt'].includes(group),'these controls require an owned factor history entry')
 const selector='.viewport .panel.logic button.factor'
 const slot=['path','key','index','entry']
 const sameVisit=one=>Object.fromEntries(slot.map(k=>[k,one[k]]))
@@ -30,6 +30,11 @@ const assertVisit=(old,back)=>assert.deepEqual(sameVisit(old),sameVisit(back))
 const settled=page=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
 const state=page=>page.evaluate(()=>factorReturnProof.read())
 const trace=page=>page.evaluate(()=>factorReturnProof.events)
+const preceding=page=>page.evaluate(()=>{
+  const current=navigation.currentEntry
+  const row=navigation.entries().find(entry=>entry.index===current.index-1)
+  return row ? {url:row.url,key:row.key,index:row.index} : null
+})
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,headless:true,
   args:['--disable-dev-shm-usage','--disable-background-networking']})
 receipt.browser=browser.version()
@@ -171,6 +176,46 @@ async function observe(width,id,mode) {
       assert.deepEqual(row.open.from.factor.native,{key:row.open.key,index:row.open.index})
       assert.equal(row.open.from.board,undefined,'ordinary factor is not a Board tile')
     }
+    if(mode==='receipt-entry' || mode==='receipt-token'){
+      // In the isolated page, keep both real slots and the actual old button.
+      const old=row.open.from.factor.source.token
+      await page.goBack({waitUntil:'domcontentloaded'})
+      await page.waitForURL(home);await factor().waitFor()
+      await click(factor())
+      await page.waitForURL(asset);await title.waitFor();await back.waitFor()
+      const before=row.beforeMutation=await state(page)
+      const prior=row.realPrevious=await preceding(page)
+      const originalNode=await back.evaluate(e=>factorReturnProof.readNode(e).node)
+      assert.notEqual(before.from.factor.source.token,old)
+      assert.equal(prior.url,home)
+      assert.equal(prior.key,row.start.key)
+      await photo('legitimate-before-lab-mutation')
+      row.injected=await page.evaluate(({old,mode})=>{
+        const record=structuredClone(history.state)
+        if(mode==='receipt-entry')record.tidalFrom.factor.entry='controlled-other-app-visit'
+        else record.tidalFrom.factor.source.token=old
+        history.replaceState(record,'',location.href)
+        return structuredClone(history.state.tidalFrom.factor)
+      },{old,mode})
+      assertVisit(before,await state(page))
+      assert.deepEqual(await preceding(page),prior)
+      assert.equal(await back.evaluate(e=>factorReturnProof.readNode(e).node),originalNode,
+        'actual old rendered JSX control, not a replacement or emulated handler')
+      const from=(await trace(page)).length
+      await click(back)
+      // Native Back is asynchronous. Record the trusted click and allow an
+      // asynchronous wrong traversal to show up before asserting the slot.
+      await settled(page);await page.waitForTimeout(160);await settled(page)
+      row.actions=(await trace(page)).slice(from)
+      assert(row.actions.some(e=>e.type==='click' && e.trusted&&e.target?.name.includes('返回市场总览')))
+      row.stayed=await state(page)
+      assertVisit(before,row.stayed)
+      assert.deepEqual(await preceding(page),prior)
+      await photo('stays-on-asset')
+      row.outcome='invalidated-context-cannot-traverse'
+      assert.deepEqual(row.pageErrors,[])
+      return
+    }
     if(mode==='reload-site'&&arm==='candidate')await click(back)
     else await page.goBack({waitUntil:'domcontentloaded'})
     await page.waitForURL(home)
@@ -274,6 +319,36 @@ async function observe(width,id,mode) {
         'same real, sticky search launcher owns the focus, not either asset source')
       row.outcome='three-real-sources-kept-distinct'
     }
+    if(mode==='receipt-transplant'){
+      // Prior slot is another real first-party page, never a lab-created external URL.
+      if(touch)await click(page.getByRole('button',{name:'打开菜单',exact:true}))
+      const nav=page.locator('nav[aria-label="主要导航"]:visible')
+      await click(nav.getByRole('button',{name:'历史复盘',exact:true}))
+      await page.waitForURL(/#replay/);await page.locator('.casePage').first().waitFor()
+      row.other=await state(page)
+      await page.goto(asset,{waitUntil:'domcontentloaded'})
+      await status('synced').waitFor();await title.waitFor()
+      const ordinary=row.ordinary=await state(page)
+      assert.notEqual(ordinary.key,row.open.key)
+      assert.equal(ordinary.from,null)
+      assert.equal(await back.count(),0)
+      const prior=row.realPrevious=await preceding(page)
+      assert.equal(prior.key,row.other.key)
+      assert(new URL(prior.url).hash.startsWith('#replay'))
+      await page.evaluate(old=>{
+        history.replaceState({...history.state,tidalFrom:old},'',location.href)
+      },row.open.from)
+      await page.reload({waitUntil:'domcontentloaded'})
+      await status('synced').waitFor();await title.waitFor()
+      row.afterFreshDocument=await state(page)
+      assertVisit(ordinary,row.afterFreshDocument)
+      assert.notEqual(ordinary.doc,row.afterFreshDocument.doc)
+      assert.deepEqual(row.afterFreshDocument.from,row.open.from)
+      assert.deepEqual(await preceding(page),prior)
+      assert.equal(await back.count(),0,'a stale factor cannot advertise returning Home from an unrelated slot')
+      await photo('stale-context-not-rendered')
+      row.outcome='copied-factor-with-real-replay-prior-rejected'
+    }
     if(mode==='flow-control'){
       await click(page.locator('.etfPanel').getByRole('button',{name:'明细 ↗',exact:true}))
       await page.waitForURL(asset);await title.waitFor()
@@ -341,6 +416,8 @@ try {
           await observe(width,id,mode)
         if(id==='etf')await observe(width,id,'flow-control')
       }
+      if(arm==='candidate' && id==='vix' && (group==='all' || group==='receipt'))
+        for(const mode of ['receipt-transplant','receipt-entry','receipt-token'])await observe(width,id,mode)
     }
 } finally {
   await browser.close()

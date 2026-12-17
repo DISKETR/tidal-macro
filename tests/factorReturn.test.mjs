@@ -13,11 +13,17 @@ const factors={us10y:'10Y 美债',vix:'VIX',etf:'ETF 净流量',fear:'恐惧与�
 const q='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
 const home='https://example.invalid/tidal-macro/#home'+q
 const anchor=id=>'home:factor:'+id
-const result=await build({stdin:{resolveDir:process.cwd(),contents:[
+const indexSource=readFileSync(new URL('../ui/index.jsx',import.meta.url),'utf8')
+const componentStart=indexSource.indexOf('  const labels={graph:')
+const componentEnd=indexSource.indexOf('  function Headline(',componentStart)
+assert(componentStart>=0 && componentEnd>componentStart,'locate actual production ReturnLink JSX')
+const result=await build({stdin:{loader:'jsx',resolveDir:process.cwd(),contents:[
   "export {createHome} from './ui/home.jsx';",
   "export {createRouter} from './ui/state.js';",
   "export {createDashboard} from './ui/dashboardView.jsx';",
-  "export * from './ui/visit.js'",
+  "export * from './ui/visit.js';",
+  'export function context(React,hasStudyDeparture,backTo,factorReturnReceipt){'+
+    indexSource.slice(componentStart,componentEnd)+'return ReturnLink}',
 ].join('\n')},bundle:true,format:'esm',target:'es2022',write:false})
 const code='data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64')
 let seq=0
@@ -26,7 +32,7 @@ const jsx={Fragment:Symbol('fragment'),createElement:(type,props,...children)=>(
 const flatten=x=>Array.isArray(x)?x.flatMap(flatten):x?.props?[x,...flatten(x.children)]:[]
 const words=x=>Array.isArray(x)?x.flatMap(words):x?.props?words(x.children):typeof x==='string'?[x]:[]
 
-async function scenario(run,{native=true,initial=home}={}) {
+async function scenario(run,{native=true,nativeListing=true,initial=home}={}) {
   const rows=[{url:initial,key:'native-0',state:{tidalEntry:'app-A',retained:true}}]
   let i=0, serial=0, loading=false, mode='', y=0, x=0, cancel, before
   const source=Object.create(null), offsets=[], touches=[], winEvents=new Map(),docEvents=new Map(),ne=new Set(),frames=[]
@@ -71,6 +77,7 @@ async function scenario(run,{native=true,initial=home}={}) {
       goNative(new URL(url,location.href).href,state)
     },back(){traverse(-1)}}
   const NAV={get currentEntry(){return {key:row().key,index:i,url:row().url}},
+    ...(nativeListing?{entries:()=>rows.map(({key,url},index)=>({key,url,index}))}:{}),
     addEventListener(type,f){assert.equal(type,'navigate');ne.add(f)},
     removeEventListener(type,f){assert.equal(type,'navigate');ne.delete(f)}}
   const window={get scrollX(){return x},get scrollY(){return y},scrollTo(top,left){y=top;x=left},
@@ -117,7 +124,7 @@ async function scenario(run,{native=true,initial=home}={}) {
         if(previous?.deps.length===deps.length && deps.every((v,j)=>Object.is(v,previous.deps[j])))return
         effects.push(()=>{previous?.dispose?.();cells[h]={deps,dispose:fn()}})
       },
-    },{home:true,asset:true})
+    },{home:true,asset:true,cross:true})
     return render()
   }
   function markup(name,id,m=series){
@@ -140,6 +147,14 @@ async function scenario(run,{native=true,initial=home}={}) {
       traverse(delta){traverse(delta);return render()},
       site(){assert(api.backTo('home'));return render()},
       mode(next){mode=next},cancelNext(f){cancel=f||(()=>{})},scrollByReader(){y+=321},
+      context(){return api.context(jsx,api.hasStudyDeparture,api.backTo,api.factorReturnReceipt)({page:view.page,focus:view.focus})},
+      clickContext(button){const answer=button.props.onClick();render();return answer},
+      changeHomeRange(){view.update({days:30});return render()},
+      cross(){view.navigate('cross','nasdaq');return render()},
+      oldContext(id){
+        control('ordinary-home')
+        view.navigate('asset',id,undefined,'ordinary-home');return render()
+      },
       oldFactor(id){const m={...series,[id]:undefined};return markup('Factors',id,m)},
       factor(id){
         const b=markup('Factors',id)
@@ -357,4 +372,139 @@ test('X01b the captured permission is not aliased to a later in-place edit of a 
   assert.equal(f.active,f.body)
   assert.deepEqual(f.touches,[])
   assert.deepEqual(f.offsets,[])
+}))
+
+test('X01b a valid context button returns to the actual latest range in the original Home slot, without moving old focus',()=>scenario(f=>{
+  f.factor('vix')
+  assert.equal(words(f.context().children).join(''),'← 返回市场总览')
+  f.traverse(-1)
+  assert.equal(f.active,f.control(anchor('vix')))
+  f.changeHomeRange()
+  const updated=f.location.href
+  assert(updated.includes('days=30'))
+  const nativeKey=f.rows[0].key
+  f.traverse(1)
+  const button=f.context()
+  assert.equal(words(button.children).join(''),'← 返回市场总览')
+  f.clickContext(button)
+  assert.equal(f.rows[f.index].key,nativeKey)
+  assert.equal(f.location.href,updated)
+  assert.equal(f.active,f.body)
+  assert.deepEqual(f.touches,[anchor('vix')])
+}))
+
+test('X01b an old genuine factor ticket on a later same asset after Cross does not render or navigate',()=>scenario(async f=>{
+  f.factor('vix')
+  const old=structuredClone(f.history.state.tidalFrom)
+  f.traverse(-1)
+  f.cross()
+  assert(f.location.hash.startsWith('#cross/nasdaq'))
+  f.ordinary('vix')
+  const target=f.location.href, id=f.history.state.tidalEntry
+  assert.notEqual(id,old.factor.entry)
+  f.history.replaceState({...f.history.state,tidalFrom:old},'',target)
+  await f.reload(false)
+  assert.equal(f.context(),null)
+  assert.equal(f.api.backTo('home'),false)
+  assert.equal(f.location.href,target)
+  assert.equal(f.history.state.tidalEntry,id)
+}))
+
+for(const changed of ['different-app-entry','different-genuine-token','replaced-by-generic'])test(
+  'X01b the already-rendered factor action rechecks its ticket after '+changed,()=>scenario(f=>{
+    f.factor('vix')
+    const stale=f.history.state.tidalFrom.factor.source.token
+    f.traverse(-1)
+    f.factor('vix')
+    const previous=structuredClone(f.history.state), target=f.location.href
+    assert.notEqual(stale,previous.tidalFrom.factor.source.token)
+    const button=f.context()
+    assert.equal(words(button.children).join(''),'← 返回市场总览')
+    const touched=f.touches.length, scrolled=f.offsets.length
+    const replacement=structuredClone(previous)
+    if(changed==='different-app-entry')replacement.tidalFrom.factor.entry='different-native-linked-app'
+    else if(changed==='different-genuine-token')replacement.tidalFrom.factor.source.token=stale
+    else replacement.tidalFrom={page:'home',entry:previous.tidalFrom.entry}
+    f.history.replaceState(replacement,'',target)
+    assert.equal(f.clickContext(button),false)
+    assert.equal(f.location.href,target)
+    assert.equal(f.index,1)
+    assert.deepEqual(f.history.state,replacement)
+    assert.equal(f.touches.length,touched)
+    assert.equal(f.offsets.length,scrolled)
+  }))
+
+test('X01b an unpaired well-formed token with the same intact native slots is not a valid link after reload',()=>scenario(async f=>{
+  f.factor('vix')
+  const stale=f.history.state.tidalFrom.factor.source.token
+  f.traverse(-1)
+  f.factor('vix')
+  const state=structuredClone(f.history.state)
+  const current=state.tidalFrom.factor.returnToken
+  assert.equal(current,state.tidalFrom.factor.source.token)
+  assert.notEqual(current,stale)
+  state.tidalFrom.factor.source.token=stale
+  f.history.replaceState(state,'',f.location.href)
+  await f.reload(false)
+  assert.equal(f.context(),null)
+  assert.equal(f.api.backTo('home'),false)
+  assert.equal(f.index,1)
+}))
+
+for(const [problem,change] of [
+  ['different key',s=>s.key='foreign-native-key'],
+  ['same key cross-origin',s=>s.url='https://outside.example.invalid/#home'],
+  ['same key wrong deployment',s=>s.url='https://example.invalid/not-tidal/#home'],
+  ['same key non-Home',s=>s.url='https://example.invalid/tidal-macro/#replay'],
+])test('X01b never advertises or executes Home when the actual previous slot is '+problem,()=>scenario(f=>{
+  f.factor('vix')
+  const current=f.location.href, button=f.context()
+  assert.equal(words(button.children).join(''),'← 返回市场总览')
+  change(f.rows[0])
+  assert.equal(f.context(),null)
+  assert.equal(f.clickContext(button),false)
+  assert.equal(f.location.href,current)
+  assert.equal(f.index,1)
+}))
+
+test('X01b a partial Navigation API cannot confirm a predecessor and does not downgrade to a blind command',()=>scenario(f=>{
+  f.factor('vix')
+  assert(f.history.state.tidalFrom.factor)
+  assert.equal(f.context(),null)
+  assert.equal(f.api.backTo('home'),false)
+  assert.equal(f.index,1)
+},{nativeListing:false}))
+
+test('X01b absent Navigation API permits the verified app pair, while old generic, Board and Search keep their own behavior',async()=>{
+  await scenario(f=>{
+    f.factor('vix')
+    const b=f.context()
+    assert.equal(words(b.children).join(''),'← 返回市场总览')
+    assert.equal(f.clickContext(b),true)
+    assert.equal(f.location.href,home)
+  },{native:false})
+  await scenario(f=>{
+    f.oldContext('vix')
+    const generic=f.context()
+    assert.equal(words(generic.children).join(''),'← 返回市场总览')
+    assert.equal(f.clickContext(generic),true)
+    assert.equal(f.location.href,home)
+    f.board('vix')
+    assert.equal(f.clickContext(f.context()),true)
+    assert.equal(f.active,f.control('board-tile:vix'))
+    f.search('vix')
+    assert.equal(f.context(),null)
+  })
+})
+
+test('X01b an older draft factor visit without the binding keeps native Back but cannot advertise contextual authority',()=>scenario(f=>{
+  f.factor('fear')
+  const state=structuredClone(f.history.state)
+  delete state.tidalFrom.factor.returnToken
+  f.history.replaceState(state,'',f.location.href)
+  assert.equal(f.context(),null)
+  assert.equal(f.api.backTo('home'),false)
+  f.traverse(-1)
+  assert.equal(f.location.href,home)
+  assert.equal(f.active,f.control(anchor('fear')))
 }))

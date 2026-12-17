@@ -170,9 +170,14 @@ export function syncVisit(cause) {
 // arbitrary native Back/Forward closes afterwards.
 export const dialogOrigin=()=>returning || {entry:visitIdentity()}
 
-export function backTo(page) {
+export function backTo(page, shownFactor) {
   const from=history.state?.tidalFrom
   if (from?.page!==page || history.length<2) return false
+  if (shownFactor || (from && Object.hasOwn(from,'factor'))) {
+    const live=factorReturnReceipt()
+    if (!live || (shownFactor && (!sameAssetSource(shownFactor.source,live.source) ||
+        shownFactor.target.entry!==live.target.entry || !sameNative(shownFactor.target.native,live.target.native)))) return false
+  }
   if (returning) return true
   const mark={entry:visitIdentity(),expected:from.entry}
   returning=mark
@@ -349,6 +354,32 @@ function readAssetDeparture(from,active) {
       !assetOriginTarget(active.hash,mark.id)) return null
   return {kind,mark:copyAssetMark(mark)}
 }
+
+// A contextual button promises Home, unlike unrestricted browser history.
+// Its own arrival and the actual previous history slot must still agree.
+export function factorReturnReceipt() {
+  const from=history.state?.tidalFrom, target=assetVisit()
+  const source=readAssetDeparture(from,target)
+  if (source?.kind!==factorOrigin || history.length<2 || from.study ||
+      from.factor.returnToken!==source.mark.token) return null
+  const navigation=globalThis.window?.navigation
+  if (navigation) {
+    if (!target.native.key || !(target.native.index>0)) return null
+    try {
+      const previous=navigation.entries().find(item=>item.index===target.native.index-1)
+      if (!previous || previous.key!==source.mark.native.key || typeof previous.url!=='string') return null
+      const home=new URL(previous.url), here=new URL(location.href)
+      if (home.protocol!==here.protocol || home.origin!==here.origin || home.pathname!==here.pathname ||
+          !assetOriginHome(home.hash)) return null
+      // A range change in that same Home slot is safe to revisit, but
+      // restoreVisit still requires the exact saved view to reclaim focus.
+    } catch { return null }
+  }
+  // Without Navigation API only the proven app pair and bound token are
+  // available. A partial or empty native listing must not take this path.
+  return {source,target}
+}
+
 function pushAssetVisit(fields,url,stillWanted) {
   const {tidalFrom:{assetIntent,...from},...destination}=fields
   const factor=assetIntent.source?.kind===factorOrigin
@@ -369,7 +400,8 @@ function pushAssetVisit(fields,url,stillWanted) {
       const actual=live?.tidalFrom
       const own=factor ? actual===undefined : actual?.page===from.page && actual.entry===from.entry
       if (active.entry && active.entry!==mark.entry && active.hash===url && own && nextNative(mark.native,active.native)) {
-        saveVisit({tidalFrom:{...from,[source.kind.field]:{source:mark,...active}}})
+        const proof={source:mark,...active,...(factor ? {returnToken:mark.token} : {})}
+        saveVisit({tidalFrom:{...from,[source.kind.field]:proof}})
       }
     } else if (!arrived && prior && !guard.interacted && stillWanted() && observed===current &&
         history.length===length && document.activeElement===owner && window.scrollX===x && window.scrollY===y &&

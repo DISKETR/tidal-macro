@@ -2,6 +2,7 @@ import {fmt,last,tickers} from '../lib/research.ts'
 import {ranges,dailyQuote} from './state.js'
 import {stocks} from './market.js'
 import {createObservationView} from './observationView.jsx'
+import {signedReadingDirection} from './signedInk.js'
 import {available,boardStatus,boardStore,canMove,cardIds,cardName,defaultCards,defaults,editBoard} from './dashboard.js'
 
 const symbols={eth:'♦',nasdaq:'N',spx:'S',gold:'Au',usd:'$',us10y:'10',us2y:'2',vix:'V',real:'R'}
@@ -127,18 +128,23 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
       <Times record={status}/>
     </div>
     const quote=coin && dailyQuote(s)
-    const color=last(s)>last(s,1) ? '#46dbad' : last(s)<last(s,1) ? '#ff8292' : '#b1c2d3'
+    const sparkDirection=last(s)>last(s,1) ? 'up' : last(s)<last(s,1) ? 'down' : undefined
+    const readingDirection=signedReadingDirection(status.delta)
+    const neutral='#b1c2d3'
+    const color=sparkDirection ? 'var(--market-'+sparkDirection+')' : neutral
     const unit=s.unit==='%' ? '%' : Object.hasOwn(stocks,id) ? ' USD' : ''
     const prior=status.from
     const delta=status.usable
     const title=[s.source, s.asOf, s.delay].filter(Boolean).join(' · ')
+    const returnKey='board-tile:'+id
     return <div className="tile">
-      <button className="tileOpen" data-asset={id} onClick={()=>go('asset',id)} title={title}>
+      <button className="tileOpen" data-asset={id} data-return={returnKey}
+        onClick={()=>go('asset',id,undefined,returnKey,true)} title={title}>
         {label}
         <strong>{fmt(last(s))}{unit}</strong>
         <span className="move">
           {delta ? <>
-            <span className="num" style={{color}}>{status.delta}</span>
+            <span className="num" data-market-direction={readingDirection} style={readingDirection?undefined:{color:neutral}}>{status.delta}</span>
             <Sparkline color={color} values={status.points.slice(-32).map(p=>p[1])}/>
           </> : <span className="movePlaceholder" aria-hidden="true">—</span>}
         </span>

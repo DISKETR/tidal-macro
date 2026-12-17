@@ -11,8 +11,10 @@ import {checkStartup} from './loading.browser.mjs'
 import {checkGoldDollar} from './goldDollar.browser.mjs'
 import {checkHeadlines} from './headlines.browser.mjs'
 import {checkEvidence} from './evidence.browser.mjs'
+import {checkSources} from './sources.browser.mjs'
 import {checkReplayControls} from './replay.browser.mjs'
 import {site} from './site.mjs'
+import {storedPublication,storeFixture} from './storeFixture.mjs'
 import {checkDesk} from './desk.browser.mjs'
 import {checkDashboard,checkBoardFallbacks} from './dashboard.browser.mjs'
 import {observations, riskContext} from '../ui/insights.js'
@@ -26,6 +28,7 @@ import evidence from '../content/cpi-evidence.json' with {type:'json'}
 
 const snapshot=process.env.TIDAL_SNAPSHOT
 const {root,read,clock,cleanup}=site(snapshot)
+const publication=storedPublication(root)
 const market=read('market')
 const series=readMarketSeries(market)
 const reports=read('report').reports
@@ -89,18 +92,19 @@ try {
     : await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
   const base='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
   await checkStudy(browser,base)
-  await checkRelative(browser,base)
-  await checkStartup(browser,base,root,market,snapshot)
+  await checkRelative(browser,base,publication)
+  await checkStartup(browser,base,root,market,snapshot,publication)
   await checkSpot(browser,base,clock,root)
-  await checkHeadlines(browser,base,read('news'),clock)
-  await checkTouch(browser,base,market,reports,clock)
+  await checkHeadlines(browser,base,read('news'),clock,publication)
+  await checkTouch(browser,base,market,reports,clock,publication)
   await checkReplayControls(browser,base,clock)
-  await checkEvidence(browser,base,market,reports,clock)
-  await checkGoldDollar(browser,base,market)
-  await checkDesk(browser,base,market)
+  await checkEvidence(browser,base,market,reports,clock,publication)
+  if (!touchOnly) await checkSources(browser,base,{market,report,news:read('news'),clock,publication})
+  await checkGoldDollar(browser,base,market,publication)
+  await checkDesk(browser,base,market,publication)
   if (!snapshot && !touchOnly) {
     await checkFirstRender(browser,base)
-    await checkBoardFallbacks(browser,base,market,clock)
+    await checkBoardFallbacks(browser,base,market,clock,publication)
   }
   for(const width of touchOnly ? [] : [1440,390,768,320]) {
     const page=await browser.newPage({viewport:{width,height:900},isMobile:width<768,hasTouch:width<1024})
@@ -701,11 +705,11 @@ try {
     await page.goto(base+'#home')
     const checkTime=Date.parse(market.asOf)+2000
     await page.clock.setSystemTime(new Date(checkTime))
-    let response
-    await page.route('**/store/market.json*',r=>r.fulfill({json:response}))
+    const proof=storeFixture(publication)
+    await proof.install(page,base)
     const ratesAlert=page.locator('.divergence').filter({hasText:'10 年期美债收益率与纳指同跌'})
     for (const key of ['vix','nasdaq']) {
-      response=structuredClone(market)
+      const response=structuredClone(market)
       response.asOf=new Date(checkTime-1000).toISOString()
       delete response.series[key].cached
       if (key==='vix') {
@@ -715,6 +719,7 @@ try {
       } else {
         response.errors={...response.errors,nasdaq:'刷新失败 URLError，沿用上次可用观测'}
       }
+      proof.set('market',response)
       await page.reload()
       const observation=brief.locator('.observation[data-series='+key+']')
       await observation.filter({hasText:key==='vix'?'盘中读数':'缓存'}).waitFor()

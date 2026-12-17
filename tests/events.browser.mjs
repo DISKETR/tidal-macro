@@ -7,6 +7,7 @@ import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {chromium,webkit} from 'playwright'
 import {site} from './site.mjs'
+import {storedPublication,storeFixture} from './storeFixture.mjs'
 import {events,bj,cpiProfiles} from '../lib/events.ts'
 
 const {root,read,clock,cleanup}=site(process.env.TIDAL_SNAPSHOT)
@@ -185,9 +186,9 @@ async function run(browser,base,width) {
         // An older or partial snapshot may omit an asset independently
         // of the story. A failed section must not replace the history entry.
         const original=read('market')
-        let variant='missing'
+        const fixture=storeFixture(storedPublication(root))
         let readCount=0
-        const marketRoute=async r=>{
+        const publish=variant=>{
           const next=structuredClone(original)
           next.asOf=new Date(at-(200-readCount++)*1000).toISOString()
           if (variant==='missing') delete next.series.gold
@@ -195,8 +196,13 @@ async function run(browser,base,width) {
           else if (variant==='empty') next.series.gold.points=[]
           else if (variant==='sparse') next.series.gold.points=next.series.gold.points
             .filter(([date],index,all)=>date==='2026-11-10' || index===0 || index===all.length-1)
-          await r.fulfill({json:next})
+          fixture.set('market',next)
         }
+        // Publish before the first version read, not while serving the market file.
+        publish('missing')
+        const marketRoute=r=>fixture.fulfill(r,'market')
+        const versionRoute=r=>fixture.fulfill(r,'version')
+        await page.route('**/store/version.json*',versionRoute)
         await page.route('**/store/market.json*',marketRoute)
         const status=page.locator('.storyMarket').getByRole('status')
         const snapshotState=page.locator('.storyMarket').getByText(/当前来源快照状态/)
@@ -217,7 +223,7 @@ async function run(browser,base,width) {
         await missing.waitFor()
         await checkSelection()
         for (const test of ['recover','unpopulated','recover','empty','recover','sparse','recover']) {
-          variant=test
+          publish(test)
           const response=page.waitForResponse(r=>r.url().includes('/store/market.json'))
           await click(button('同步缓存'))
           await response
@@ -233,6 +239,7 @@ async function run(browser,base,width) {
           await checkSelection()
         }
         await page.unroute('**/store/market.json*',marketRoute)
+        await page.unroute('**/store/version.json*',versionRoute)
         await click(button('回到本篇事件'))
         assert.equal(await choice.inputValue(),'cpi26')
         await fits()
@@ -302,7 +309,8 @@ async function run(browser,base,width) {
         await travel(-2,first)
         // A newly delivered partial snapshot must not reset the restored
         // asset or case, even when its restored asset is now missing.
-        variant='missing'
+        publish('missing')
+        await page.route('**/store/version.json*',versionRoute)
         await page.route('**/store/market.json*',marketRoute)
         try {
           const response=page.waitForResponse(r=>r.url().includes('/store/market.json'))
@@ -312,6 +320,7 @@ async function run(browser,base,width) {
           await inspect(first)
         } finally {
           await page.unroute('**/store/market.json*',marketRoute)
+          await page.unroute('**/store/version.json*',versionRoute)
         }
         await travel(2,second)
         await travel(-2,first)
@@ -466,7 +475,11 @@ async function run(browser,base,width) {
     const withoutFomc={...fixtureOriginal,checked:new Date(etNewYear-60000).toISOString(),
       items:fixtureOriginal.items.filter(e=>e.id!==fed.id)}
     assert.equal(withoutFomc.items.length,fixtureOriginal.items.length-1)
-    const mockCalendar=route=>route.fulfill({json:withoutFomc,headers:{'cache-control':'no-store'}})
+    const mock=storeFixture(storedPublication(root))
+    mock.set('calendar',withoutFomc)
+    const mockCalendar=route=>mock.fulfill(route,'calendar')
+    const mockVersion=route=>mock.fulfill(route,'version')
+    await page.route('**/store/version.json*',mockVersion)
     await page.route(calendarPattern,mockCalendar)
     try {
       for (const [t,href] of [[etNewYear-1,nextYear],[etNewYear,thisYear]]) {
@@ -477,6 +490,7 @@ async function run(browser,base,width) {
       }
     } finally {
       await page.unroute(calendarPattern,mockCalendar)
+      await page.unroute('**/store/version.json*',mockVersion)
     }
 
     // Replay the same home lead on the unmodified calendar after the

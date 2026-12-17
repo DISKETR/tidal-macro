@@ -7,6 +7,7 @@
     "refresh": "python3 feeds/refresh.py",
     "build:ui": "node scripts/build-ui.mjs",
     "test": "node scripts/build-ui.mjs --check && node --experimental-strip-types --test tests/*.test.mjs && python3 -B -m unittest discover -s tests",
+    "test:watchlist": "node --experimental-strip-types tests/watchlist.browser.mjs",
     "test:browser": "node --experimental-strip-types tests/browser.mjs"
   },
   "devDependencies": {

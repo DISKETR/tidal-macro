@@ -168,7 +168,11 @@ class Providers:
                         self.revoke_fin(key, token_wide=status == 401)
                 if status != 200:
                     if status == 429:
-                        self.deadline[source] = now + 60
+                        # A cooldown starts when the provider replies, not
+                        # when an in-flight concurrent request was sent.
+                        self.deadline[source] = max(
+                            self.deadline.get(source, 0), time.monotonic() + 60
+                        )
                     if key == "week52":
                         if 300 <= status < 400:
                             raise Upstream("provider_redirect_rejected")

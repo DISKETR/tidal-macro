@@ -232,3 +232,51 @@ class Week52AuthorizationRace(unittest.IsolatedAsyncioTestCase):
 
     async def test_late_503_after_endpoint_denial_keeps_separate_profile_scope_only(self):
         await self.run_race(503, 403, True)
+
+
+class SharedRateDeadline(unittest.IsolatedAsyncioTestCase):
+    async def test_cross_symbol_429_from_older_request_never_shortens_finnhub_budget(self):
+        import asyncio
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as temp:
+            cfg = Settings(Path(temp) / "watch.sqlite", key="fixture", secret="fixture", finnhub="fixture-only")
+            first_entered, release_old = asyncio.Event(), asyncio.Event()
+            time_at = [1000.0]
+            reached = []
+
+            async def provider(req):
+                reached.append((req.url.host, req.url.params.get("symbol"), time_at[0]))
+                if req.url.host == "paper-api.alpaca.markets":
+                    return httpx.Response(200, json=[])
+                if req.url.params.get("symbol") == "MU":
+                    first_entered.set()
+                    await release_old.wait()
+                return httpx.Response(429)
+
+            async def request(call):
+                with self.assertRaises(Upstream) as e:
+                    await call
+                self.assertEqual(e.exception.kind, "provider_rate_limit")
+
+            p = Providers(cfg, transport=httpx.MockTransport(provider))
+            async with p.client:
+                with patch("backend.providers.time", SimpleNamespace(monotonic=lambda: time_at[0])):
+                    delayed = asyncio.create_task(request(p.week52("MU")))
+                    try:
+                        await asyncio.wait_for(first_entered.wait(), 1)
+                        time_at[0] = 1010
+                        # Profile and news share the exact same Finnhub budget.
+                        await request(p.profile("TSLA"))
+                        self.assertEqual(p.deadline["finnhub"], 1070)
+                    finally:
+                        time_at[0] = 1011
+                        release_old.set()
+                    await delayed
+                    self.assertEqual(p.deadline["finnhub"], 1071)
+                    time_at[0] = 1065
+                    await request(p.week52("GOOG"))
+                    await request(p.news("AAPL"))
+                    self.assertEqual(len(reached), 2)
+                    self.assertEqual(await p.get("assets", {}), [])
+                    self.assertNotIn("alpaca", p.deadline)

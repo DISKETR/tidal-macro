@@ -198,3 +198,7 @@ python3 -B scripts/verify-cpi.py /path/to/archives
 ```
 
 默认只校验。需要重新生成证据清单时才加 `--write`，再运行 `npm run build:ui` 和回归测试。
+
+### 私有自选股：Mac 安装与回滚
+
+自选股后端与现有公开宏观采集分开运行。首次安装、受审 SHA、本人私有访问、SQLite 备份、回滚与安全卸载见[自选股 Mac 部署指南](docs/watchlist-mac.md)。请等包含前后端的版本完成独立验收后再安装。

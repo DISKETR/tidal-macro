@@ -1,6 +1,6 @@
 import {evidenceHref,snapshotRecord,sourceUrl} from './evidence.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
-import {revealFocus} from './focus.js'
+import {focusForExplicitScroll,revealFocus} from './focus.js'
 import {ranges} from './state.js'
 import {bj} from '../lib/events.ts'
 import {fmt, last, signed, change, names} from '../lib/research.ts'
@@ -199,8 +199,9 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     }
     const backToBrief=()=>{
       // A wide resize can hide the narrow trigger while reading the chart.
-      const trigger=manualChart && jumpButton.current?.getClientRects().length ? jumpButton.current : root.current
-      trigger?.focus({preventScroll:true})
+      const trigger=manualChart && jumpButton.current?.getClientRects().length ? jumpButton.current : null
+      if (trigger) focusForExplicitScroll(trigger)
+      else root.current?.focus({preventScroll:true})
       window.scrollTo({top:0,behavior:'instant'})
       if (manualChart) setManualChart(false)
     }

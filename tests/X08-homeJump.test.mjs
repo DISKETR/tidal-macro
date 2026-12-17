@@ -16,15 +16,17 @@ const label=node=>Array.isArray(node)?node.map(label).join(''):node?.children?la
 // Drive the actual Brief props and focus operations with separate mounted local
 // models. The full viewport checks independently use real Chromium controls;
 // this fixture only verifies runtime bounds/DOM ownership, not virtual focus.
-function fixture(){
-  const trace=[],slots=[]
-  let at=0,hasChart=true,visible=true
-  const window={scrollTo:args=>trace.push(['window-scroll',args.top,args.behavior])}
+function fixture({reveal=false}={}){
+  const trace=[],slots=[],frames=[]
+  const body={},header={contains:()=>false,getBoundingClientRect:()=>({bottom:56})}
+  let at=0,hasChart=true,visible=true,y=0,focusEvent
+  const document={body,activeElement:body,elementFromPoint:(_,top)=>top<56?header:document.activeElement}
+  const window={innerHeight:844,scrollTo:args=>{y=args.top;trace.push(['window-scroll',args.top,args.behavior])}}
   const location={hash:'#home',href:'https://example.invalid/tidal-macro/#home'}
   const unexpected=()=>assert.fail('local jump must not write history')
   const history={state:{tidalEntry:'original'},length:5,pushState:unexpected,replaceState:unexpected,back:unexpected}
-  const {createHome}=runInNewContext(text+'\nHomeSource',{window,history,location,URLSearchParams,
-    performance:{getEntriesByType:()=>[{type:'reload'}]},
+  const {createHome}=runInNewContext(text+'\nHomeSource',{window,document,history,location,URLSearchParams,
+    performance:{getEntriesByType:()=>[{type:'reload'}]},requestAnimationFrame:fn=>frames.push(fn),
   })
   const React={Fragment:Symbol('Fragment'),createElement:(type,props,...children)=>({type,props:props||{},children}),
     useRef(current){const i=at++;return slots[i]??={current}},
@@ -39,12 +41,21 @@ function fixture(){
   const Component=()=>null, Comparison=()=>null
   const Home=createHome({React,events:[],LiveSpot:Component,Comparison,Calendar:Component,
     News:Component,FedWatch:Component,Scenario:Component,Stats:Component})
-  const plot={focus:args=>trace.push(['chart-focus',args.preventScroll]),
-    scrollIntoView:args=>trace.push(['chart-scroll',args.block,args.behavior])}
-  const root={focus:args=>trace.push(['brief-focus',args.preventScroll]),querySelector:s=>{
+  const focus=(element,kind,args)=>{
+    trace.push([kind,args.preventScroll]);document.activeElement=element
+    if(reveal)focusEvent?.({target:element})
+  }
+  const plot={tabIndex:-1,focus(args){focus(this,'chart-focus',args)},
+    scrollIntoView:args=>{y=690;trace.push(['chart-scroll',args.block,args.behavior])}}
+  const root={tabIndex:-1,focus(args){focus(this,'brief-focus',args)},querySelector:s=>{
     assert.equal(s,'.compare');return hasChart?plot:null
   }}
-  const jump={getClientRects:()=>visible?[{height:44}]:[],focus:args=>trace.push(['trigger-focus',args.preventScroll])}
+  const jump={tabIndex:0,getClientRects:()=>visible?[{height:44}]:[],focus(args){focus(this,'trigger-focus',args)},
+    matches:selector=>selector===':focus-visible',contains:element=>element===jump,
+    closest:selector=>selector==='main'?{querySelector:()=>header}:null,
+    getBoundingClientRect:()=>({top:64-y,bottom:108-y,left:280,width:100,height:44}),
+    scrollIntoView(args){trace.push(['ordinary-reveal',args.block,y]);y=0},
+  }
   function render({loading=false,query=''}={}){
     at=0
     const view=Home({loading,m:{},now:Date.UTC(2026,11,16),go:unexpected,query,calendar:[],
@@ -53,13 +64,17 @@ function fixture(){
     assert(body)
     const brief=body.type(body.props)
     brief.props.ref.current=root
+    focusEvent=brief.props.onFocus
     const rendered=nodes(brief)
     const control=rendered.find(n=>n.props.className==='homeChartJump')
     if(control)control.props.ref.current=jump
     return {control,compare:rendered.find(n=>n.type===Comparison)?.props,
       stamp:rendered.find(n=>n.props.className==='deskStamp'),nodes:rendered}
   }
-  return {render,trace,location,history,providePlot:has=>{hasChart=has},showTrigger:show=>{visible=show}}
+  return {render,trace,location,history,providePlot:has=>{hasChart=has},showTrigger:show=>{visible=show},
+    nativeTab:()=>jump.focus({preventScroll:false}),readY:()=>y,wheel:delta=>{y+=delta},
+    focused:()=>document.activeElement===jump,frame:()=>{for(const f of frames.splice(0))f()},queued:()=>frames.length,
+  }
 }
 
 test('a mounted narrow entrance jumps only to the existing chart and returns to the actual trigger',()=>{
@@ -118,4 +133,32 @@ test('the desktop excludes the entire jump/time row; the native narrow target ke
   assert.match(narrow,/\.homeChartJump\s*\{[^}]+min-width:44px;\s*min-height:44px;/)
   assert.match(site,/\.deskStampRow\{display:none\}/)
   assert.match(site,/\.homeChartJump\{[^}]+min-width:44px;min-height:44px;/)
+})
+
+// These tests drive the actual Brief JSX and its ancestor revealFocus handler.
+// The RAF clock and wheel geometry here are deterministic models; independently
+// acquired browser receipts verify real focus, motion and rendering.
+for(const previousTab of [false,true]) test(`explicit return leaves newer scrolling alone (old queued Tab: ${previousTab})`,()=>{
+  const f=fixture({reveal:true})
+  const start=f.render()
+  if(previousTab){
+    f.nativeTab()
+    f.frame() // the original native focus now has its second frame pending
+    assert.equal(f.queued(),1)
+  }
+  start.control.props.onClick()
+  f.render().compare.backToBrief()
+  assert.equal(f.readY(),0)
+  assert.equal(f.focused(),true)
+  f.wheel(132)
+  f.frame();f.frame();f.frame()
+  assert.equal(f.readY(),132,'no pending or newly scheduled general reveal may override later reader motion')
+  assert.deepEqual(f.trace.filter(entry=>entry[0]==='ordinary-reveal'),[])
+  assert.equal(f.location.hash,'#home')
+  // A later genuine Tab remains a normal focus event, not a managed handoff.
+  f.render().control.props.onClick()
+  f.nativeTab()
+  assert.equal(f.readY(),0)
+  assert(f.trace.some(entry=>entry[0]==='ordinary-reveal'&&entry[1]==='center'))
+  assert.equal(f.queued(),1)
 })

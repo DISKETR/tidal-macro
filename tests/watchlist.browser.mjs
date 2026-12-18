@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright'
+import {chooseStockPeriod} from './watchPeriodDriver.mjs'
 const html=readFileSync('public/index.html','utf8'),bracket='<meta name="tidal-watchlist-mode" content="private-v1">'
 let privatePage=false,list,conflict,requests=[],sends=0,withSessions=false,historyCase=false,holdHistory=null,histStage=0
 const sessionSample={sessionQuotesAt:'2020-01-02T21:01:00.000100Z',sessionDate:"2020-01-02",sessionDateBasis:"previous_calendar_session",sessionProvider:"alpaca",sessionFeed:"iex",sessionVenue:"IEXG",sessionZone:"America/New_York",sessionQuotes:{pre:null,regular:null,post:{session:"post",tradingDate:"2020-01-02",price:91,eventTime:"2020-01-02T21:00:05Z",basis:"observed_iex_trade",source:"alpaca",feed:"iex",currency:"USD",venue:"IEXG",baselinePrice:90,baselineDate:"2020-01-02",baselineTime:"2020-01-02T20:59:00Z",baselineKind:"iex_reconciled_last_regular_minute",comparisonUnavailableReason:null,change:1,changePercent:100/90}},sessionQuoteStatus:{pre:"no_observed_iex_trade",regular:"no_observed_iex_trade",post:"observed"}}
@@ -24,11 +25,24 @@ const server=createServer(async(req,res)=>{
   if(path.endsWith('/quotes'))return json({items:url.searchParams.get('symbols').split(',').map(symbol=>({symbol,price:91,previousClose:100,eventTime:'2020-01-02T21:00:05Z',receivedAt:'2020-01-02T21:00:06Z',currency:'USD',source:'alpaca',session:'post',tradingDate:'2020-01-02',marketNow:'post',baselineDate:'2019-12-31',regularClose:90,regularCloseDate:'2020-01-02',...(withSessions?sessionSample:{}),regularCloseBasis:'iex_last_regular_minute',regularCloseReconciled:true,regularCloseAsOf:'2020-01-02T21:00:00Z',regularClosePriceTime:'2020-01-02T20:59:00Z',feed:'iex',open:100,high:102,low:90,volume:1200}))})
   if(historyCase&&path.endsWith('/bars')&&url.searchParams.get('range')==='1D'){
     if(histStage===1)await new Promise(r=>{holdHistory=r})
+    if(histStage===5)return json({symbol:path.split('/').at(-2),range:'1D',source:'alpaca',feed:'iex',adjustment:'raw',timeframe:'1Min',sessionFilter:'regular',tradingDate:'2020-01-03',coverageStatus:'provider',
+      requestedStart:'2020-01-03T14:30:00Z',requestedEnd:'2020-01-03T16:01:00Z',fetchedThrough:'2020-01-03T16:01:00Z',asOf:'2020-01-03T16:01:01Z',
+      historyPendingTradingDates:[],historyAffectedTradingDates:[],isPartial:false,historyIntegrityPending:false,bars:[{time:'2020-01-03T15:10:00Z',close:103}]})
     if(histStage===4)return json({symbol:path.split('/').at(-2),range:'1D',source:'alpaca',feed:'iex',adjustment:'raw',timeframe:'1Min',sessionFilter:'regular',tradingDate:'2020-01-02',coverageStatus:'provider',postCloseReconciled:true,requestedStart:'2020-01-02T14:30:00Z',requestedEnd:'2020-01-02T21:00:00Z',fetchedThrough:'2020-01-02T21:00:00Z',historyPendingTradingDates:[],historyAffectedTradingDates:['2020-01-02'],historyIntegrityAt:'2020-01-02T21:15:00.000400Z',asOf:'2020-01-02T21:16:00Z',isPartial:false,historyIntegrityPending:false,bars:[{time:'2020-01-02T20:58:00Z',close:98},{time:'2020-01-02T20:59:00Z',close:99}]})
-    const hour='2020-01-02T';return json({symbol:path.split('/').at(-2),source:'alpaca',feed:'iex',range:'1D',timeframe:'1Min',tradingDate:'2020-01-02',coverageStatus:'provider',adjustment:'raw',requestedStart:hour+'14:30:00Z',requestedEnd:hour+'21:00:00Z',fetchedThrough:hour+'21:00:00Z',refreshError:histStage===3?'history_original_minute_unverified':null,historyPendingTradingDates:histStage===3?['2020-01-02']:[],asOf:histStage>=2?hour+'21:15:00.000300Z':hour+'21:00:01Z',historyIntegrityAt:histStage===3?hour+'21:15:00.000400Z':histStage===2?hour+'21:15:00.000200Z':null,historyAffectedTradingDates:histStage>=2?['2020-01-02']:[],historyIntegrityPending:histStage===3,isPartial:histStage===3,bars:[{time:hour+'20:59:00Z',open:97,high:101,low:96,close:histStage===2?99:100,volume:55}]})
+    const hour='2020-01-02T';return json({symbol:path.split('/').at(-2),source:'alpaca',feed:'iex',range:'1D',timeframe:'1Min',sessionFilter:'regular',tradingDate:'2020-01-02',coverageStatus:'provider',adjustment:'raw',requestedStart:hour+'14:30:00Z',requestedEnd:hour+'21:00:00Z',fetchedThrough:hour+'21:00:00Z',refreshError:histStage===3?'history_original_minute_unverified':null,historyPendingTradingDates:histStage===3?['2020-01-02']:[],asOf:histStage>=2?hour+'21:15:00.000300Z':hour+'21:00:01Z',historyIntegrityAt:histStage===3?hour+'21:15:00.000400Z':histStage===2?hour+'21:15:00.000200Z':null,historyAffectedTradingDates:histStage>=2?['2020-01-02']:[],historyIntegrityPending:histStage===3,isPartial:histStage===3,bars:[{time:hour+'20:59:00Z',open:97,high:101,low:96,close:histStage===2?99:100,volume:55}]})
   }
-  if(path.endsWith('/bars')&&url.searchParams.get('range')==='ALL')return json({range:'ALL',source:'alpaca',feed:'iex',coverageStatus:'provider',adjustment:'raw',sessionFilter:'provider_bar',timeframe:'1Month',bars:[{time:'2017-12-01T05:00:00Z',close:90},{time:'2024-05-01T04:00:00Z',close:93}]})
-  if(path.endsWith('/bars'))return json({range:url.searchParams.get('range'),source:'alpaca',feed:'iex',adjustment:'raw',coverageStatus:'cached_on_error',isPartial:true,sparse:true,bars:[0,1,2].map((v)=>({time:'2020-01-02T16:0'+v+':00Z',open:90,low:89,high:93,close:90+v,volume:100}))})
+  if(path.endsWith('/bars')){
+   const range=url.searchParams.get('range'),symbol=path.split('/').at(-2),all=range==='ALL',weekly=range==='1W'
+   // Explicit real API raw source metadata; older cached rows still have no new per-row proof.
+   if(all)return json({symbol,range,source:'alpaca',feed:'iex',coverageStatus:'provider',adjustment:'raw',sessionFilter:'provider_bar',timeframe:'1Month',
+    requestedStart:'2016-01-01T05:00:00Z',requestedEnd:'2024-06-15T21:00:00Z',fetchedThrough:'2024-06-15T21:00:00Z',asOf:'2024-06-15T21:00:01Z',
+    bars:[{time:'2017-12-01T05:00:00Z',close:90},{time:'2024-05-01T04:00:00Z',close:93}]})
+   return json({symbol,range,source:'alpaca',feed:'iex',adjustment:'raw',coverageStatus:'cached_on_error',isPartial:true,sparse:true,
+    timeframe:weekly?'5Min':'1Min',sessionFilter:'regular',tradingDate:'2020-01-02',
+    requestedStart:weekly?'2019-12-27T05:00:00Z':'2020-01-02T14:30:00Z',requestedEnd:'2020-01-02T21:00:00Z',
+    fetchedThrough:'2020-01-02T21:00:00Z',asOf:'2020-01-02T21:00:01Z',
+    bars:[0,1,2].map(v=>({time:'2020-01-02T16:'+String(v*(weekly?5:1)).padStart(2,'0')+':00Z',open:90,low:89,high:93,close:90+v,volume:100}))})
+  }
   if(path.endsWith('/search'))return json({items:[{symbol:'BB',name:'Fixture B',market:'US',exchange:'Test'}]})
   if(path.endsWith('/profile'))return json({source:'finnhub',profile:{name:'Fixture A',currency:'USD',marketCapUnit:'million',marketCapitalization:10}})
   if(path.endsWith('/news'))return json({items:[]})
@@ -83,22 +97,23 @@ try{
    if(!await detail.evaluate(el=>el.open))await detail.locator('summary').click()
    await detail.getByText(/alpaca \/ iex \/ raw/).waitFor()
   }
-  await page.getByRole('button',{name:'1周',exact:true}).click();await showCoverage();await page.getByRole('button',{name:'切换为折线',exact:true}).click();assert.equal(await page.locator('.watch-market-plot svg path[stroke]').first().getAttribute('stroke'),'var(--watch-up)');await page.getByRole('button',{name:'切换为K线',exact:true}).click()
+  await chooseStockPeriod(page,'1W');await showCoverage();await page.getByRole('button',{name:'切换为折线',exact:true}).click();assert.equal(await page.locator('.watch-market-plot svg path[stroke]').first().getAttribute('stroke'),'var(--watch-up)');await page.getByRole('button',{name:'切换为K线',exact:true}).click()
   const svg=page.locator('.watch-section .watch-chart svg')
   await svg.scrollIntoViewIfNeeded()
   const box=await svg.boundingBox(),loc={x:box.x+box.width*.45,y:box.y+box.height*.42}
   const marked=async flag=>page.waitForFunction(want=>(document.querySelector('.watch-market-readout')?.dataset.picked==='true')===want,flag)
   if(width<500){const chrome=await page.context().newCDPSession(page)
     await chrome.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[loc]});await marked(true)
+    await new Promise(resolve=>setTimeout(resolve,550)) // #75 holds for 500ms before a tap preview becomes a saved cursor.
     await chrome.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{...loc,x:loc.x+29}]});await marked(true);await chrome.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await marked(true);await chrome.detach();await svg.focus();await page.keyboard.press('Escape');await marked(false)
   }else{
     await page.mouse.move(loc.x,loc.y);await marked(true);await page.mouse.move(1,1);await marked(false)
   }
   await svg.focus();await page.keyboard.press('ArrowLeft');await marked(true);await page.keyboard.press('Escape');await marked(false)
   console.log(width+'px: actual '+(width<500?'emulated held touch/release':'mouse hover/leave')+' plus keyboard point/Escape passed')
-  await page.getByRole('button',{name:'全部',exact:true}).click();await showCoverage();await page.getByText(/2017-12-01 至 2024-05-01/).waitFor()
+  await chooseStockPeriod(page,'ALL');await showCoverage();await page.getByText(/2017-12-01 至 2024-05-01/).waitFor()
   const coverage=await page.getByLabel('历史覆盖').innerText();assert(coverage.includes('月线 2 根')&&coverage.includes('不代表上市以来')&&coverage.includes('未按常规盘另行筛选')&&coverage.includes('未复权'))
-  await page.getByRole('button',{name:'1周',exact:true}).click()
+  await chooseStockPeriod(page,'1W')
   await page.getByRole('button',{name:'公司资料与新闻'}).click();await page.getByText('Fixture A').waitFor();await page.getByText('市值币种与单位未经来源核实，暂不展示',{exact:true}).waitFor();assert.equal(await page.getByText('10 百万 USD',{exact:true}).count(),0);await page.getByText(/未能刷新，显示缓存/).waitFor()
   await page.getByRole('button',{name:'返回自选列表',exact:false}).click();await page.getByRole('button',{name:'查看 AA 详情'}).waitFor()
   await page.getByRole('button',{name:'管理自选',exact:true}).click();await page.getByRole('searchbox').fill('BB');await page.getByRole('button',{name:/BB Fixture B/}).click()
@@ -119,9 +134,9 @@ try{
   assert.equal(await page.getByRole('button',{name:'从自选移除',exact:true}).isDisabled(),true)
   await page.getByRole('button',{name:'同步最新列表后重试'}).click();await page.getByRole('button',{name:'加入自选',exact:true}).waitFor()
   assert.deepEqual(list.symbols,['ZZ','AA']);assert(page.url().endsWith('#stock?symbol=F39'))
-  historyCase=true;await page.getByRole('button',{name:'1周',exact:true}).click()
+  historyCase=true;await chooseStockPeriod(page,'1W')
   await showCoverage()
-  await page.getByRole('button',{name:'1日',exact:true}).click();await showCoverage();await page.getByText(/来源已返回/).waitFor()
+  await chooseStockPeriod(page,'1D');await showCoverage();await page.getByText(/来源已返回/).waitFor()
   const priceText=await page.locator('.watch-hero-price').innerText()
   const calls=()=>requests.filter(x=>x.includes('F39/bars?range=1D')).length,beforeCalls=calls()
   const notice=(symbol,date,seq,ts='2020-01-02T21:15:00.000200Z')=>currentSocket.send(JSON.stringify({type:'history-invalidate',epoch:1,seq,symbol,source:'alpaca',feed:'iex',sessionFilter:'regular',affectedTradingDate:date,historyIntegrityAt:ts}))
@@ -138,9 +153,9 @@ try{
   histStage=3;notice('F39','2020-01-02',94,'2020-01-02T21:15:00.000400Z')
   await page.getByText(/来源不能证实原成交分钟/).waitFor();await page.getByText('此区间暂无可用走势',{exact:true}).waitFor()
   assert.equal(await page.locator('.watch-hero-price').innerText(),priceText)
-  // A new trading day may be plotted before the REST coverage window advances.
-  histStage=4;await page.getByRole('button',{name:'1周',exact:true}).click()
-  await page.getByRole('button',{name:'1日',exact:true}).click()
+  // A new trading day is never plotted under the previous REST coverage window.
+  histStage=4;await chooseStockPeriod(page,'1W')
+  await chooseStockPeriod(page,'1D')
   await showCoverage()
   const scoped=page.getByLabel('历史覆盖').filter({hasText:/历史接口数据（不含实时追加）：1分钟线 2 根.*2020-01-02 至 2020-01-02/})
   await scoped.waitFor()
@@ -148,11 +163,18 @@ try{
   await plot.focus();await page.keyboard.press('Escape')
   currentSocket.send(JSON.stringify({type:'bar',symbol:'F39',source:'alpaca',feed:'iex',session:'regular',tradingDate:'2020-01-03',bar:{time:'2020-01-03T15:10:00Z',close:103},epoch:1,seq:95}))
   const sample=page.getByLabel('K线数据')
+  await new Promise(r=>setTimeout(r,50))
+  assert.equal(await scoped.isVisible(),true)
+  assert.equal(await sample.locator('dd').nth(3).innerText(),'99')
+  assert.equal(await sample.filter({hasText:/2020[\/]01[\/]03/}).count(),0)
+  const fresh=page.waitForResponse(r=>r.url().includes('F39/bars?range=1D'))
+  histStage=5;await page.getByRole('button',{name:'重新同步',exact:true}).click();await fresh
   await sample.filter({hasText:/2020[\/]01[\/]03/}).locator('dd').nth(3).filter({hasText:/^103$/}).waitFor({state:'attached'})
-  await page.getByRole('button',{name:'切换为折线',exact:true}).click()
+  await showCoverage() // legitimate REST remounts this disclosure; read its actual updated result.
+  await page.getByLabel('历史覆盖').filter({hasText:/2020-01-03 至 2020-01-03/}).waitFor()
+  if(await page.getByRole('button',{name:'切换为折线',exact:true}).isVisible())await page.getByRole('button',{name:'切换为折线',exact:true}).click()
   await plot.focus();await page.keyboard.press('ArrowLeft');await sample.locator('dd').nth(3).filter({hasText:/^103$/}).waitFor()
   assert.equal(await plot.locator('path').count(),1);assert.match(await plot.locator('path').getAttribute('d'),/^M[^L]+$/)
-  assert.equal(await scoped.isVisible(),true)
   histStage=2;withSessions=true;await page.getByRole('button',{name:'重新同步',exact:true}).click()
   const panel=page.locator('.watch-session-day');await panel.getByRole('heading',{name:'分时段成交'}).waitFor()
   await panel.getByText(/最近已开始的交易日：2020-01-02/).waitFor()

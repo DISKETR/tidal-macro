@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {readFileSync} from 'node:fs'
 import {chromium} from 'playwright'
+import {chooseStockPeriod,actualCandleMode} from './watchPeriodDriver.mjs'
 const index=readFileSync('public/index.html','utf8'),day='2026-12-17',before='2026-12-16'
 let enabled=false,reads=[],stage=0
 const minute=n=>day+'T14:'+n+':00.000000Z'
@@ -19,7 +20,6 @@ const quote=id=>({...provider,symbol:id,price:id==='NVDA'?102:211,previousClose:
   sessionDate:day,sessionDateBasis:'current_session',sessionQuotesAt:last,sessionQuoteStatus:{pre:'no_observed_iex_trade',regular:'observed',post:'observed'},
   sessionQuotes:{pre:null,regular:session(100,day+'T20:59:00Z','regular'),post:session(102,last,'post')}})
 const periods=['1D','1W','1M','3M','6M','YTD','1Y','5Y','ALL']
-const labels=['1日','1周','1月','3月','6月','今年','1年','5年','全部']
 const server=createServer((req,res)=>{
   const u=new URL(req.url,'http://localhost'),p=u.pathname
   if(p==='/tidal-macro/'){res.setHeader('content-type','text/html; charset=utf-8');return res.end(enabled?index.replace('</head>','<meta name="tidal-watchlist-mode" content="private-v1"></head>'):index)}
@@ -32,11 +32,18 @@ const server=createServer((req,res)=>{
   if(p.endsWith('/profile'))value={symbol:p.split('/').at(-2),source:'finnhub',profile:{name:'Fixture Tesla Test Equity Incorporated'}}
   if(p.endsWith('/bars')){
     const symbol=p.split('/').at(-2),range=u.searchParams.get('range'),nv=symbol==='NVDA'
-    const mode=range==='1D'&&nv?stage:0
-    value={...provider,symbol,range,bars:mode===1?[]:[bar(30,nv?99:210),bar(31,nv?(mode===2?100.125:101.125):211.125,7337),bar(32,nv?103:213)],
-      adjustment:'raw',timeframe:'1Min',sessionFilter:'regular',tradingDate:day,requestedStart:day+'T14:30:00Z',requestedEnd:day+'T21:00:00Z',fetchedThrough:day+'T21:00:00Z',
-      isPartial:false,coverageStatus:'provider',historyIntegrityPending:mode===1,historyAffectedTradingDates:mode?[day]:[],historyPendingTradingDates:mode===1?[day]:[],
-      historyIntegrityAt:mode?heldAt:null,asOf:mode===2?checkedAt:mode===1?day+'T22:04:00Z':day+'T21:30:00Z',refreshError:mode===1?'history_trade_reverification_pending':null}
+    const mode=range==='1D'&&nv?stage:0, weekly=range==='1W', regular=range==='1D'||weekly
+    const td=mode===3?'2026-12-18':day
+    let rows=mode===1?[]:[bar(30,nv?99:210),bar(31,nv?(mode===2?100.125:101.125):211.125,7337),bar(32,nv?103:213)]
+    if(mode===3)rows=[{time:td+'T14:32:00.000000Z',open:104,high:106,low:103,close:105,volume:1328}]
+    if(weekly)rows=rows.map((b,i)=>({...b,time:bar(30+i*5,b.close).time}))
+    if(!regular)rows=rows.map((b,i)=>({...b,time:'2026-12-0'+(i+1)+'T05:00:00Z'}))
+    value={...provider,symbol,range,bars:rows,adjustment:'raw',timeframe:range==='1D'?'1Min':weekly?'5Min':range==='5Y'?'1Week':range==='ALL'?'1Month':'1Day',
+      sessionFilter:regular?'regular':'provider_bar',tradingDate:td,requestedStart:range==='1D'?td+'T14:30:00Z':weekly?'2026-12-11T05:00:00Z':'2016-01-01T05:00:00Z',
+      requestedEnd:td+'T21:00:00Z',fetchedThrough:td+'T21:00:00Z',isPartial:false,coverageStatus:'provider',
+      historyIntegrityPending:mode===1,historyAffectedTradingDates:mode===1||mode===2?[day]:[],historyPendingTradingDates:mode===1?[day]:[],
+      historyIntegrityAt:mode===1||mode===2?heldAt:null,asOf:mode===2?checkedAt:mode===1?day+'T22:04:00Z':td+'T21:30:00Z',
+      refreshError:mode===1?'history_trade_reverification_pending':null}
   }
   res.setHeader('content-type','application/json');res.end(JSON.stringify(value))
 })
@@ -61,8 +68,8 @@ try{for(const width of [390,1440]){
   assert.equal(await page.getByRole('button',{name:/^(下单|交易|买入|卖出)$/}).count(),0)
   const bounds=await page.locator('.watch-market-detail').evaluate(el=>({client:el.clientWidth,scroll:el.scrollWidth}))
   assert(bounds.scroll<=bounds.client+1,JSON.stringify(bounds))
-  await plot.waitFor()
-  const lead=await page.locator('.watch-market-title').boundingBox(),hero=await page.locator('.watch-market-hero').boundingBox(),period=await page.locator('.watch-market-periods').boundingBox(),plotBox=await plot.boundingBox()
+  await plot.waitFor();await actualCandleMode(page,mobile?el=>el.tap():el=>el.click())
+  const lead=await page.locator('.watch-market-title').boundingBox(),hero=await page.locator('.watch-market-hero').boundingBox(),period=await page.locator('.wp-primary').boundingBox(),plotBox=await plot.boundingBox()
   const viewport=await page.evaluate(()=>innerHeight)
   assert((width>=1000?Math.abs(lead.y-hero.y)<3&&hero.x>=lead.x+lead.width-1:lead.y<hero.y)&&hero.y<period.y&&period.y<viewport,JSON.stringify({lead,hero,period,viewport}))
   assert(plotBox.y+plotBox.height/2<=viewport,JSON.stringify({plotBox,viewport}))
@@ -76,11 +83,11 @@ try{for(const width of [390,1440]){
   console.log(JSON.stringify({width,heroTop:Math.round(hero.y),periodTop:Math.round(period.y),plotTop:Math.round(plotBox.y),height:viewport,plotHeight:Math.round(plotBox.height),visibleCandles}))
   for(let i=0;i<periods.length;i++){
     const want=periods[i]
-    if(i>0){const r=page.waitForResponse(r=>r.url().includes('NVDA/bars?range='+want));await page.getByRole('button',{name:labels[i],exact:true}).click();await r}
+    if(i>0){const r=page.waitForResponse(r=>r.url().includes('NVDA/bars?range='+want));await chooseStockPeriod(page,want,mobile?el=>el.tap():el=>el.click());await r}
     else assert(reads.some(x=>x.includes('NVDA/bars?range=1D')))
     await plot.waitFor()
   }
-  await page.getByRole('button',{name:'1日',exact:true}).click()
+  await chooseStockPeriod(page,'1D',mobile?el=>el.tap():el=>el.click());await plot.waitFor();await actualCandleMode(page,mobile?el=>el.tap():el=>el.click())
   await d.locator('strong').filter({hasText:'最新图点'}).waitFor({state:'attached'})
   assert.equal(await plot.locator('[data-market-candle]').count(),3)
   assert.equal(await plot.locator('[data-market-volume]').count(),3)
@@ -101,7 +108,7 @@ try{for(const width of [390,1440]){
   push(100,{type:'bar',symbol:'NVDA',source:'alpaca',feed:'iex',session:'regular',tradingDate:day,bar:bar(33,104)})
   await page.waitForFunction(()=>document.querySelectorAll('.watch-market-chart [data-market-volume]').length===4)
   assert.equal(await d.getAttribute('data-point-time'),when)
-  await page.getByRole('button',{name:/返回自选列表/}).click();await row.waitFor();await row.click()
+  await page.getByRole('button',{name:/返回自选列表/}).click();await row.waitFor();await row.click();await plot.waitFor();await actualCandleMode(page,mobile?el=>el.tap():el=>el.click())
   await d.getByText('101.125',{exact:true}).waitFor();assert.equal(await d.getAttribute('data-point-time'),when)
   stage=1;push(200,{type:'history-invalidate',symbol:'NVDA',source:'alpaca',feed:'iex',sessionFilter:'regular',affectedTradingDate:day,historyIntegrityAt:heldAt})
   await page.getByText(/受影响时段暂不显示/).waitFor();await plot.waitFor({state:'hidden'})
@@ -114,6 +121,12 @@ try{for(const width of [390,1440]){
   // The next trading day's live window can still have valid rows while a prior point is no longer in it.
   push(300,{type:'bar',symbol:'NVDA',source:'alpaca',feed:'iex',session:'regular',tradingDate:'2026-12-18',
     bar:{time:'2026-12-18T14:32:00.000000Z',open:104,high:106,low:103,close:105,volume:1328}})
+  // The stream alone must not replace a narrowly fenced older history window.
+  await new Promise(resolve=>setTimeout(resolve,50))
+  assert.equal(await d.getAttribute('data-point-time'),when)
+  assert.equal(await plot.locator('[data-bucket-time="2026-12-18T14:32:00.000000Z"]').count(),0)
+  const fresh=page.waitForResponse(r=>r.url().includes('NVDA/bars?range=1D'))
+  stage=3;await page.getByRole('button',{name:'重新同步',exact:true}).click();await fresh
   await d.getByText(/所选时间桶已暂不可用/).waitFor();await plot.waitFor()
   assert.equal(await plot.locator('[data-market-candle]').count(),1)
   assert.equal(await d.getByText('105',{exact:true}).count(),0)

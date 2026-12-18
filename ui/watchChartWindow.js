@@ -25,13 +25,13 @@ export function observedWindowSlots(times, affectedDates=[]){
 }
 
 
-export function chartWindowSlots(times,range,daily,affected){
+export function chartWindowSlots(times,range,daily,affected,exactBreaks=null){
  if(daily)return observedWindowSlots(times,affected)
  const coordinates=[],positions=new Map(),cues=[],discontinuity=new Set()
  let u=0
  for(let i=0;i<times.length;i++){
   if(i){
-   const gap=chartGap(times[i-1],times[i],range),step=gap?2.25:1
+   const gap=exactBreaks?exactBreaks.has(times[i]):chartGap(times[i-1],times[i],range),step=gap?2.25:1
    if(gap){
     discontinuity.add(times[i]);cues.push({at:u+step/2,left:times[i-1],right:times[i],separated:true})
    }

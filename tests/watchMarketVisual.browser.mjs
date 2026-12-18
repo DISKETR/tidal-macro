@@ -322,6 +322,13 @@ try{
   for(const n of [5,20])assert.equal(await svg.locator('[data-market-sma="'+n+'"] path').count(),1)
   assert.equal(await svg.locator('[data-market-candle]').count(),36)
   assert.equal(await svg.locator('[data-market-volume]').count(),36)
+  // The separate volume-average traces must equal the actual completed share
+  // buckets; do not manufacture either metric for a longer/provider range.
+  for(const n of [5,10]){
+    assert.equal(await svg.locator('[data-watch-volume-mean="'+n+'"] path').count(),1)
+    const avg=bars.slice(-n).reduce((a,b)=>a+b.volume/n,0).toLocaleString('en-US',{maximumFractionDigits:1})
+    assert.equal(await plot.locator('[data-volume-average="'+n+'"]').textContent(),'均'+n+': '+avg)
+  }
   await p.getByLabel('本图首末已核收盘').getByText(/%/).waitFor()
   const bucket=p.locator('.watch-market-bucket')
   await bucket.getByText('1日范围 · 每根1分钟',{exact:true}).waitFor()
@@ -336,6 +343,16 @@ try{
   assert(bar);assert.equal(await datum.locator('dd').nth(3).innerText(),bar.close.toLocaleString('en-US',{maximumFractionDigits:20}))
   const ff=await datum.boundingBox(),pl=await plot.boundingBox()
   assert(Math.abs(pl.y+(await p.evaluate(()=>scrollY))-e.y-startScroll)<1&&ff.y>=pl.y&&ff.y<pl.y+80&&ff.x>=pl.x&&ff.x<pl.x+20,JSON.stringify({width,pl,e,ff}))
+  assert.equal(await datum.locator('time').getAttribute('datetime'),picked)
+  assert.match(await datum.locator('time').getAttribute('title'),/美东$/)
+  const dot=await plot.locator('.watch-market-cross-dot').boundingBox(), wx=await svg.locator('[data-crosshair] line').first().evaluate(e=>e.getBoundingClientRect().x)
+  assert(dot&&Math.abs(dot.x+dot.width/2-wx)<1)
+  assert.equal(await datum.getByLabel('本桶收盘价相对本桶开盘价').locator('.watch-change').textContent(),
+    ((bar.close/bar.open-1)*100>0?'+':'')+((bar.close/bar.open-1)*100).toFixed(2)+'%')
+  if(width===390){
+    const x=await svg.boundingBox()
+    assert(ff.width<135&&e.width-x.width>=64,JSON.stringify({ff,e,x}))
+  }
   const theme=await themeProof(ctx,p,width)
   for(const [key,property,value] of [
    ['background','background',width>=1000?'rgb(24, 26, 32)':'rgb(32, 38, 48)'],['ticker','color','rgb(234, 236, 239)'],
@@ -442,6 +459,7 @@ try{
     const returned=p.waitForResponse(r=>r.url().includes('/bars?range='+range))
     await modes.getByRole('button',{name:label,exact:true}).click();await returned
     await bucket.getByText(declared,{exact:true}).waitFor()
+    assert.equal(await svg.locator('[data-watch-volume-mean] path').count(),range==='1D'?2:0)
    }
   }
   await p.getByRole('button',{name:'从自选移除'}).click();await p.getByRole('button',{name:'加入自选'}).waitFor()
@@ -457,6 +475,15 @@ try{
    assert(await localMacro.locator('summary').isVisible())
   }
   assert.equal(await p.getByRole('navigation',{name:'个股详情章节'}).getByRole('button',{name:'来源',exact:true}).getAttribute('aria-current'),'true')
+  // Quote and both moving averages are for the same explicitly selected raw bucket.
+  await svg.focus();await p.keyboard.press('Home')
+  assert.equal(await plot.locator('[data-volume-average="5"]').textContent(),'均5: —')
+  assert.equal(await plot.locator('[data-average="5"]').textContent(),'SMA(5): —')
+  for(let i=1;i<8;i++)await p.keyboard.press('ArrowRight')
+  const historicMean=bars.slice(3,8).reduce((a,b)=>a+b.volume/5,0).toLocaleString('en-US',{maximumFractionDigits:1})
+  assert.equal(await datum.getAttribute('data-point-time'),bars[7].time)
+  assert.equal(await plot.locator('[data-volume-average="5"]').textContent(),'均5: '+historicMean)
+  assert.equal(await plot.locator('[data-volume-average="10"]').textContent(),'均10: —')
   // Sweep every priced candle, positive or negative, including both edges.
   // Price-chip overlap is a measured DOM issue, not just a text snapshot.
   await svg.focus();await p.keyboard.press('Home')

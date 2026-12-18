@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {stockSma,periodMove} from '../ui/watchSmaModel.js'
+import {stockSma,stockVolumeSma,periodMove} from '../ui/watchSmaModel.js'
 const base=Date.parse('2026-12-17T14:30:00.000Z')
 const t=(i,step=60_000)=>new Date(base+i*step).toISOString()
 const b=(i,step)=>({time:t(i,step),open:101+i,high:104+i,low:99+i,close:102+i,volume:i})
@@ -54,4 +54,22 @@ test('only shown eligible source closes make the range move; gaps are not interp
  assert.equal(periodMove({...opts,history:{...h,historyIntegrityPending:true}}),null)
  assert.equal(periodMove({...opts,rows:[b(3)]}),null)
  assert.equal(periodMove({...opts,range:'5Y'}),null)
+})
+
+test('volume averages use verified shares, keep zero and split on omitted or corrected volume',()=>{
+  const h=sample(bars(25))
+  const vol=(history=h,rows=history.bars,period=5,range='1D')=>stockVolumeSma({symbol:'NVDA',range,history,rows,period})
+  const five=vol(),ten=vol(h,h.bars,10)
+  assert.equal(five.segments[0][0].time,Date.parse(t(4)))
+  assert.equal(five.segments[0][0].value,2) // 0,1,2,3,4; not 1,2,3,4 and missing.
+  assert.equal(ten.segments[0][0].value,4.5)
+  const mixed=h.bars.map((bar,i)=>i===6?{...bar,volume:null}:i===14?{...bar,volume:55}:bar)
+  assert.deepEqual(vol(h,mixed).segments.map(g=>g.map(x=>(x.time-base)/60_000)),[[4,5],[11,12,13],[19,20,21,22,23,24]])
+  assert.deepEqual(vol(h,mixed,10).segments.map(g=>g.length),[1])
+  for(const changes of [{isPartial:true},{historyIntegrityPending:true},{refreshError:'rate_limited'},{feed:'sip'},{adjustment:'split'}]){
+    assert.equal(vol({...h,...changes}).segments.length,0)
+  }
+  assert.equal(vol(h,h.bars,5,'1M').segments.length,0)
+  const empty=sample(bars(7).map(x=>({...x,volume:null})))
+  assert.equal(vol(empty).segments.length,0)
 })

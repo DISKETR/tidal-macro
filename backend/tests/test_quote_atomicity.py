@@ -257,3 +257,18 @@ class QuoteAtomicity(unittest.TestCase):
         self.hub.session_quotes.pending.clear()
         self.hub.quarantine_legacy_pair("MU")
         self.assertEqual(self.durable(), (None, (118, 944), (1, "trade_canceled"), 0))
+
+    def test_temporarily_future_legacy_pair_is_not_marked_checked(self):
+        self.seed_legacy_conflict()
+        backwards = instant("2025-12-01T21:15:00.500000Z")
+        with patch("backend.realtime.clock", return_value=backwards):
+            self.assertIsNone(self.hub.get("MU"))
+            self.hub.quarantine_legacy_pair("MU")
+            self.assertNotIn("MU", self.hub.legacy_checked)
+            self.assertEqual(self.durable(), (120.5, (120, 7), None, 0))
+        self.hub.quarantine_legacy_pair("MU")
+        self.assertEqual(
+            self.durable(), (120.5, (120, 7), (1, "trade_corrected_pending"), 0)
+        )
+        self.assertIsNone(self.hub.get("MU"))
+        self.assertIsNone(self.hub.session_control("MU")["sessionQuotes"]["post"])

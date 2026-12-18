@@ -172,7 +172,13 @@ class Hub:
         if not self.session_quotes or s in self.legacy_checked:
             return
         # Only consider a loaded legacy row, never a newer buffered trade.
-        q = self.get(s) if s not in self.quotes else None
+        if s in self.quotes:
+            return
+        q = self.get(s)
+        if q is None:
+            # A moved wall clock or a temporary hold can make a persisted
+            # record unreadable now. Recheck it before it can later be shown.
+            return
         key = quote_ref(q)
         if (
             key

@@ -277,6 +277,7 @@
  .watch-market-plot{--plot-height:clamp(346px,97.3vw,430px);--watch-axis-width:clamp(54px,17.5vw,72px)}
  .watch-market-float{inset:4px auto auto 12px}
  .watch-market-readout{padding:4px 5px;margin-block-start:4px}
+ .watch-market-readout[data-picked="true"]{min-inline-size:88px;box-sizing:border-box}
  .watch-market-axis .watch-market-price-chip,.watch-market-picked-time{font-weight:500}
 }
 @media(forced-colors:active){

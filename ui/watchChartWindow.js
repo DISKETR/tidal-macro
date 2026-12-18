@@ -1,3 +1,4 @@
+import {chartGap} from './watchChartModel.js'
 const ny=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'America/New_York'})
 function date(t){
  const p=Object.fromEntries(ny.formatToParts(t).map(({type,value})=>[type,value]))
@@ -21,4 +22,54 @@ export function observedWindowSlots(times, affectedDates=[]){
   previous=day;lastDay=ordinal;coordinates.push(at);positions.set(t,at)
  }
  return {coordinates,positions,cues,discontinuity,end:at}
+}
+
+
+export function chartWindowSlots(times,range,daily,affected){
+ if(daily)return observedWindowSlots(times,affected)
+ const coordinates=[],positions=new Map(),cues=[],discontinuity=new Set()
+ let u=0
+ for(let i=0;i<times.length;i++){
+  if(i){
+   const gap=chartGap(times[i-1],times[i],range),step=gap?2.25:1
+   if(gap){
+    discontinuity.add(times[i]);cues.push({at:u+step/2,left:times[i-1],right:times[i],separated:true})
+   }
+   u+=step
+  }
+  coordinates.push(u);positions.set(times[i],u)
+ }
+ return {coordinates,positions,cues,discontinuity,end:u}
+}
+
+const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x))
+function interpolate(x,y,v){
+ let lo=0,hi=x.length-1
+ if(v<=x[lo])return y[lo]
+ if(v>=x[hi])return y[hi]
+ while(hi-lo>1){const m=(lo+hi)>>>1;if(x[m]>v)hi=m;else lo=m}
+ return y[lo]+(v-x[lo])/(x[hi]-x[lo])*(y[hi]-y[lo])
+}
+
+// Edges are timestamps, not indices: insertion, cancellation and live append
+// cannot silently replace the history the reader was looking at. Interpolated
+// edges are viewport coordinates only and are never rendered as observations.
+export function chartWindowFrame(times,coordinates,capacity,anchor){
+ const end=coordinates.at(-1),latest=coordinates[Math.max(0,times.length-capacity)]
+ if(!anchor)return {left:latest,right:end}
+ const a=interpolate(times,coordinates,anchor[0]),b=interpolate(times,coordinates,anchor[1])
+ // When a corrected payload removes an entire old interval, clamp to the
+ // surviving loaded edge instead of leaving a blank, unpannable screen.
+ if(b-a<1||!coordinates.some(x=>x>=a&&x<=b)){
+  const span=end-latest,left=clamp(a,0,end-span)
+  return {left,right:left+span}
+ }
+ return {left:a,right:b}
+}
+
+export function panChartWindow(times,coordinates,frame,delta){
+ const end=coordinates.at(-1),size=frame.right-frame.left
+ const left=clamp(frame.left+delta,0,Math.max(0,end-size)),right=left+size
+ if(end-right<1e-7)return null
+ return [interpolate(coordinates,times,left),interpolate(coordinates,times,right)]
 }

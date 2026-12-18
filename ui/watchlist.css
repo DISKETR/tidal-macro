@@ -107,6 +107,12 @@
 .watch-market-plot{--plot-height:clamp(405px,65vw,550px);position:relative;display:grid;--watch-axis-width:clamp(48px,8vw,80px);grid-template-columns:minmax(0,1fr) var(--watch-axis-width);min-width:0;min-height:var(--plot-height)}
 .watch-market-chart .watch-market-plot svg{height:var(--plot-height);margin:0;overflow:hidden;touch-action:pan-y}
 .watch-market-chart .watch-market-plot svg:focus-visible{outline-offset:-2px}
+.watch-private-detail [data-watch-window]:not([data-watch-window="all"]) .watch-market-plot svg{cursor:grab}
+.watch-private-detail [data-watch-dragging] .watch-market-plot svg{cursor:grabbing}
+.watch-private-detail .watch-market-pan-tools{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-inline:10px;border-top:1px solid var(--watch-terminal-line)}
+.watch-private-detail .watch-market-pan-tools small{font-size:.72rem}
+.watch-private-detail .watch-market-pan-tools button{min-height:44px;white-space:nowrap}
+.watch-private-detail .watch-market-pan-tools button[aria-disabled=true]{color:var(--watch-terminal-muted);cursor:default}
 .watch-market-grid,.watch-market-cross,.watch-market-cross line{vector-effect:non-scaling-stroke}
 .watch-market-gap{stroke:var(--watch-terminal-muted);opacity:.32;stroke-dasharray:2 5;vector-effect:non-scaling-stroke}
 .watch-market-gap.severe{opacity:.62;stroke-dasharray:3 4}

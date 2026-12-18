@@ -197,7 +197,7 @@ class QuoteAtomicity(unittest.TestCase):
         self.hub.session_quotes.flush()
         self.hub.quarantine_legacy_pair("MU")
         self.assertEqual(
-            self.durable(), (None, (120, 7), (1, "trade_corrected_pending"), 1)
+            self.durable(), (120.5, (120, 7), (1, "trade_corrected_pending"), 0)
         )
         self.assertIsNone(self.hub.get("MU"))
         post = self.hub.session_control("MU")
@@ -206,7 +206,7 @@ class QuoteAtomicity(unittest.TestCase):
         hold = self.store.db.execute(
             "SELECT minute_at,rejected_price FROM history_trade_review WHERE symbol='MU'"
         ).fetchone()
-        self.assertEqual(tuple(hold), (None, None))
+        self.assertIsNone(hold)
         reread = Store(self.file)
         self.addCleanup(reread.close)
         hub = Hub(self.provider, reread, 3)
@@ -219,7 +219,7 @@ class QuoteAtomicity(unittest.TestCase):
         self.assertEqual(
             hub.session_control("MU")["sessionQuotes"]["post"]["price"], 121
         )
-        self.assertEqual(self.durable(), (121, (121, 10), (2, None), 1))
+        self.assertEqual(self.durable(), (121, (121, 10), (2, None), 0))
 
     def test_guard_does_not_guess_at_other_scope_or_agreeing_prices(self):
         self.seed_legacy_conflict()

@@ -109,6 +109,7 @@ class SessionQuotes:
                 """SELECT 1 FROM iex_session_quotes
                 WHERE symbol=? AND trade_exchange=? AND trading_day=? AND trade_id=?
                 AND source=? AND feed=? AND currency=? AND event_at=? AND price!=?
+                AND phase IN ('regular','pre','post')
                 LIMIT 1""",
                 (*key.values(), *SOURCE, q["eventTime"], q["price"]),
             ).fetchone()

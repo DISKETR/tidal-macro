@@ -7,7 +7,7 @@ import {createQuoteHook} from './watchStream.js'
 import {createStockChart} from './watchChart.jsx'
 import {createMarketChart} from './watchMarketChart.jsx'
 import {stockSma,stockVolumeSma,periodMove} from './watchSmaModel.js'
-import {stockDailyMean} from './watchDailyAverages.js'
+import {stockDailyMean,stockDailyMove} from './watchDailyAverages.js'
 import {createWeek52} from './watchWeek52.jsx'
 import {chartAmount,marketDetail,marketStamp} from './watchMarketDetailModel.js'
 import {symbolOK,validList,mergeIntraday,privateMode,createClient,errorLabel,num,money,timeLabel,sessionName,ranges,rangeNames,move,safeNews} from './watchlist.js'
@@ -57,6 +57,15 @@ export function createWatchlist(React){
   }
   function Detail({id,q,live,client,refresh,go,value,apply,signals,syncDetail,sessionLive,sessionLabel,macroNotice}){
     const [range,choose]=useState('1D'),[more,show]=useState(false),[view,setView]=useState('candles'),[activeTab,setTab]=useState('price'),[indicators,setIndicators]=useState({5:true,20:true}),[clearToken,requestClear]=useState(0),[picked,setPicked]=useState(false)
+    const [viewWindow,setViewWindow]=useState(null)
+    const [narrow,setNarrow]=useState(()=>globalThis.matchMedia?.('(max-width: 650px)').matches||false)
+    useEffect(()=>{
+      const m=globalThis.matchMedia?.('(max-width: 650px)')
+      if(!m)return
+      const sync=()=>setNarrow(m.matches)
+      sync();m.addEventListener?.('change',sync)
+      return ()=>m.removeEventListener?.('change',sync)
+    },[])
     const priceRef=useRef(null),sessionsRef=useRef(null),infoRef=useRef(null),sourceRef=useRef(null)
     const data=useHistory({key:id+range+'-'+refresh+'-'+(q?.quoteRevision||0)+'-'+(q?.regularCloseUnavailableReason||''),id,range,client,signals})
     const lastCheck=useRef(null),closeKey=closeSyncKey(id,data.data,q)
@@ -64,10 +73,14 @@ export function createWatchlist(React){
     const points=useMemo(()=>mergeIntraday(data.data,live||empty,q),[data.data,live,q])
     const quote=marketDetail(id,q),fields=[['日高',quote.high],['日低',quote.low],['今开',quote.open],['前收',quote.baseline],['成交量（股）',quote.volume]]
     const quoteStatusParts=quote.status?.match(/[^，]+，?/g)||empty
+    const observedStamp=marketStamp(quote.observed),hasEasternSuffix=observedStamp.endsWith(' 美东')
     const history=data.data
     const barSpan=history?.symbol===id&&history.range===range&&history.source==='alpaca'&&history.feed==='iex'&&
       ({'1Min':'1分钟','5Min':'5分钟','1Day':'1日','1Week':'1周','1Month':'1月'})[history.timeframe]
     const dayMode=barSpan==='1日'
+    const canWindow=dayMode&&points.length>35
+    const explicit=viewWindow?.symbol===id?viewWindow.recent:null
+    const recent=canWindow&&(explicit??narrow)
     const overlays=useMemo(()=>[5,20].filter(n=>indicators[n]).map(n=>{
       const opts={symbol:id,range,history,rows:points,period:n}
       return {n,...(dayMode?stockDailyMean({...opts,measure:'close'}):stockSma(opts))}
@@ -77,7 +90,11 @@ export function createWatchlist(React){
       return {n,...(dayMode?stockDailyMean({...opts,measure:'shares'}):stockVolumeSma(opts))}
     }),[id,range,history,points,dayMode])
     const perf=useMemo(()=>periodMove({symbol:id,range,history,rows:points}),[id,range,history,points])
+    const dayPerf=useMemo(()=>dayMode?[5,20,60].map(n=>({n,result:stockDailyMove({symbol:id,range,history,rows:points,period:n})})):null,[id,range,history,points,dayMode])
+    const dayAsOf=dayPerf?.find(x=>x.result)?.result.ended
     const rangeLabel=range==='ALL'?'来源可用范围':rangeNames[ranges.indexOf(range)]+'范围'
+    const bucketSummary=<span className="watch-market-bucket">{rangeLabel} · {barSpan?(view==='line'?'每点':'每根')+barSpan:'采样粒度待核'}</span>
+    const shortGrain=barSpan?(view==='line'?barSpan+'点':barSpan==='1日'?'日K':barSpan==='1周'?'周K':barSpan==='1月'?'月K':barSpan+'K'):'待核'
     const historyWarning=!!(history?.historyIntegrityPending||history?.displayUnverifiedCalendarWindow||history?.refreshError||history?.isPartial||
       ['cached_on_error','stale_calendar','withheld'].includes(history?.coverageStatus))
     const historyAlert=history?.historyIntegrityPending?'历史成交待核验，受影响数据已隐藏':
@@ -107,7 +124,7 @@ export function createWatchlist(React){
       <div className="watch-market-hero"><div className="watch-market-quote"><small>最近成交 · {sessionName(q?.session)}</small>
         <p className="watch-hero-price">{money(quote.price)} {quote.price!==null&&<span>USD</span>}</p>
         <p className={'watch-change '+tone(quote.change)} aria-label="变动">{quote.change===null||quote.percent===null?'暂无已核对基准':sign(quote.change)+' USD / '+sign(quote.percent)+'%'}</p>
-        <small className="watch-market-observation">成交 {marketStamp(quote.observed)}{quoteStatusParts.length>0&&<>{' '}<span className="watch-market-observation-state">
+        <small className="watch-market-observation">成交 {hasEasternSuffix?<>{observedStamp.slice(0,-3)} <span className="watch-market-time-zone">美东</span></>:observedStamp}{quoteStatusParts.length>0&&<>{' '}<span className="watch-market-observation-state">
           {quoteStatusParts.map((part,i)=><React.Fragment key={i}>{i>0&&<wbr/>}<span className="watch-market-observation-phrase">{i===0?'·\u00a0':''}{part}</span></React.Fragment>)}
         </span></>}</small>
       </div>
@@ -118,32 +135,41 @@ export function createWatchlist(React){
         <small>{q?.exchange?'上市地 '+q.exchange+' · ':''}Alpaca IEX</small><small title={sessionLabel}>{sessionLabel}</small>
       </div></div>
       <section className="watch-section watch-market-history" aria-label="价格与成交量">
-        <div className="watch-market-toolbar">
-          <div className="watch-market-periods" role="group" aria-label="走势周期">{ranges.map((r,i)=><button aria-pressed={range===r} key={r} onClick={()=>choose(r)}>{rangeNames[i]}</button>)}</div>
+        <div className={'watch-market-toolbar'+(canWindow?' has-daily-window':'')}>
+          <div className="watch-market-periods" role="group" aria-label="走势周期">{ranges.map((r,i)=><button aria-pressed={range===r} aria-label={rangeNames[i]} aria-describedby={range===r?'watch-market-selected-grain':undefined} key={r} onClick={()=>choose(r)}>{rangeNames[i]}{range===r&&<span className="watch-market-active-grain" id="watch-market-selected-grain" title={barSpan?(view==='line'?'每点':'每根')+barSpan:'数据源未提供可识别的粒度'}>·{shortGrain}</span>}</button>)}</div>
+          {canWindow&&<button className="watch-market-window" aria-label="仅显示近35根日K"
+            title={recent?'显示范围内全部日K':'仅看最近35根日K'} aria-pressed={recent} onClick={()=>setViewWindow({symbol:id,recent:!recent})}>{recent?'近35根':'全图窗'}</button>}
           <button className="watch-market-mode" aria-pressed={view==='line'} aria-label={view==='line'?'切换为K线':'切换为折线'} title={view==='line'?'切换为K线':'切换为折线'} onClick={()=>setView(v=>v==='line'?'candles':'line')}>
             <svg aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">{view==='line'?<path d="M3 3v12m6-10v11m6-13v12M1.5 6h3v5h-3zm6 2h3v4h-3zm6-1h3v4h-3" />:<path d="M2 3v12h14M3.5 12l4-4 3 2 5-6" />}</svg>
           </button>
         </div>
         {historyWarning&&<p className="watch-market-native-warning" role="status">{historyAlert}</p>}
         {data.error?<p className="watch-market-inline" role="status">{data.error}</p>:!data.data?<p className="watch-market-inline">读取走势中…</p>:<>
-          <MarketChart symbol={id} bars={points} range={range} view={view} bucketSpan={barSpan||null} rangeLabel={rangeLabel} overlays={overlays} volumeOverlays={volumeOverlays} clearToken={clearToken} onPicked={setPicked} previousClose={quoteChartBaseline(data.data,q)}/>
+          <MarketChart symbol={id} bars={points} range={range} view={view} bucketSpan={barSpan||null} rangeLabel={rangeLabel} lastBars={recent?35:null} affectedDates={history?.historyAffectedTradingDates} overlays={overlays} volumeOverlays={volumeOverlays} clearToken={clearToken} onPicked={setPicked} previousClose={quoteChartBaseline(data.data,q)}/>
           <div className="watch-market-indicators" role="group" aria-label="已核实收盘均线">
             {[5,20].map(n=><button key={n} aria-pressed={!!indicators[n]} onClick={()=>setIndicators(s=>({...s,[n]:!s[n]}))}
               title={dayMode?'最近 '+n+' 根经日界后再次取得的 IEX 原始日桶收盘价均值，不保证连续交易日':'最近 '+n+' 根连续已核实 IEX 桶的收盘均值'}>SMA {n}{dayMode?' 日K':''}</button>)}
             <small>量（股）</small>
             {picked&&<button className="watch-market-clear" onClick={()=>requestClear(n=>n+1)}>清除选点</button>}
           </div>
-          <div className="watch-market-performance" aria-label="本图首末已核收盘">
-            <small><span className="watch-market-bucket">{rangeLabel} · {barSpan?(view==='line'?'每点':'每根')+barSpan:'采样粒度待核'}</span> · 本图首末已核收盘</small>
+          {dayPerf?<section className="watch-market-observed-move" aria-label="已核日K首末原价比较">
+            <div className="watch-market-observed-values">{dayPerf.map(({n,result})=><div key={n}>
+              <small>{n}个日K</small><span className={'watch-change '+(result?tone(result.value):'flat')}
+                title={result?result.started+' '+money(result.firstClose)+' → '+result.ended+' '+money(result.lastClose)+' USD；非连续交易日或全市场':'没有足够的可核原始日桶端点'}>{result?sign(result.value)+'%':'—'}</span>
+            </div>)}</div>
+            <small>{bucketSummary} · IEX原价、未复权不含息{dayAsOf?' · 至 '+dayAsOf:' · 资料不足'}</small>
+          </section>:<div className="watch-market-performance" aria-label="本图首末已核收盘">
+            <small>{bucketSummary} · 本图首末已核收盘</small>
             {perf?<><strong className={'watch-change '+tone(perf.value)}>{sign(perf.value)}%</strong><small>{marketStamp(perf.first)} → {marketStamp(perf.last)}</small></>:<small>暂不可比</small>}
-          </div>
+          </div>}
           {historyWarning&&<div className="watch-market-inline"><Coverage history={data.data}/></div>}
           <details className="watch-market-coverage"><summary>历史覆盖与图表口径</summary>
             {!historyWarning&&<Coverage history={data.data}/>}
             <p>{[data.data.source,data.data.feed,data.data.adjustment].filter(Boolean).join(' / ')}。股数与价格共用时间轴，缺值不补零。</p>
             {overlays.map(({n,reason})=><p key={n}>SMA {n}{dayMode?' 日K':''} · {reason||(dayMode?'最近有核实来源的已结束日桶收盘价算术均值，不保证连续交易日。':'最近连续已核实收盘桶的简单平均。')}</p>)}
-            {dayMode?<p>日K是美东日期的 IEX 供方原始桶，未复权；不是官方收盘。日量按供方规则累计，不等于仅常规时段或全市场股数。日K均线与量均 5 / 10 只使用逐桶核实在日界后再次取得的原始记录；缺日、未结束、仍待订正或股数缺失，不补、不冒充连续交易日。</p>:
+            {dayMode?<p>日K是美东日期的 IEX 供方原始桶，未复权（拆股会影响原价对比）；不是官方收盘。日量按供方规则累计，不等于仅常规时段或全市场股数。日K均线、量均和首末原价变化只使用日界后已取得可核凭据的原始记录，未结束、待订正或缺股数不补。比较按观察桶数量，不代表连续交易日。</p>:
               <p>量均 5 / 10 只用同一美东交易日内连续、已核实并结束的 IEX 分钟桶股数。缺量、待核或没有足够的桶时，不画该段。周桶与月桶暂不计算均线。</p>}
+            {canWindow&&<p>近35根只改图窗：实际已观察的日桶近距排布，长间隔与已知缺除另作标记，不画不存在的日K。全图窗按自然时间排布；均值及原价比较仍用所选范围内完整可核的样本。</p>}
             <p>周期按钮选择历史范围，采样粒度来自数据源返回。同一美东交易日内缺桶、尚未结束或待重核时不跨接。VWAP 缺少可核加权数据，暂不支持；不从 OHLC 代算。</p>
           </details>
         </>}

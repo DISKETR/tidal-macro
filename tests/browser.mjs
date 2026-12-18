@@ -17,6 +17,7 @@ import {site} from './site.mjs'
 import {storedPublication,storeFixture} from './storeFixture.mjs'
 import {checkDesk} from './desk.browser.mjs'
 import {checkDashboard,checkBoardFallbacks} from './dashboard.browser.mjs'
+import {checkHomeDrilldownReturn} from './homeDrilldownReturn.browser.mjs'
 import {observations, riskContext} from '../ui/insights.js'
 import {readMarketSeries} from '../ui/market.js'
 import {analogs} from '../ui/analogs.js'
@@ -193,6 +194,11 @@ try {
     await activate(conditions.locator('.conditionMethod summary'))
     await activate(prices.locator('summary'))
     await checkDashboard(page,base,width,market,layout)
+    if (!snapshot && (width===1440 || width===390)) {
+      await checkHomeDrilldownReturn(page,base,width)
+      await page.goto(base+'#home')
+      await page.locator('header.top .status[data-state=synced]').waitFor()
+    }
     const brief=page.locator('.brief')
     assert((await brief.innerText()).includes(riskContext(series,clock).summary))
     assert((await brief.locator('[data-series=etf].observation').innerText()).includes('已披露交易日 '+series.etf.points.at(-1)[0]))

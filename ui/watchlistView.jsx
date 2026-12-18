@@ -64,7 +64,12 @@ export function createWatchlist(React){
     const quote=marketDetail(id,q),fields=[['日高',quote.high],['日低',quote.low],['今开',quote.open],['前收',quote.baseline],['成交量（股）',quote.volume]]
     const overlays=useMemo(()=>[5,20].filter(n=>indicators[n]).map(n=>({n,...stockSma({symbol:id,range,history:data.data,rows:points,period:n})})),[id,range,data.data,points,indicators])
     const perf=useMemo(()=>periodMove({symbol:id,range,history:data.data,rows:points}),[id,range,data.data,points])
-    const historyWarning=!!(data.data?.historyIntegrityPending||data.data?.displayUnverifiedCalendarWindow||data.data?.refreshError)
+    const history=data.data
+    const historyWarning=!!(history?.historyIntegrityPending||history?.displayUnverifiedCalendarWindow||history?.refreshError||history?.isPartial||
+      ['cached_on_error','stale_calendar','withheld'].includes(history?.coverageStatus))
+    const historyAlert=history?.historyIntegrityPending?'历史成交待核验，受影响数据已隐藏':
+      history?.displayUnverifiedCalendarWindow||history?.coverageStatus==='stale_calendar'?'历史交易日历待核验':
+      history?.refreshError||history?.coverageStatus==='cached_on_error'?'历史刷新失败 · 保留可核快照':'历史区间仅部分覆盖'
     useEffect(()=>{setTab('price');show(false)},[id])
     const tabs=[['price','价格',priceRef],['session','分时',sessionsRef],['info','信息',infoRef],['sources','来源',sourceRef]]
     function selectTab(key,ref){
@@ -104,6 +109,7 @@ export function createWatchlist(React){
             <svg aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">{view==='line'?<path d="M3 3v12m6-10v11m6-13v12M1.5 6h3v5h-3zm6 2h3v4h-3zm6-1h3v4h-3" />:<path d="M2 3v12h14M3.5 12l4-4 3 2 5-6" />}</svg>
           </button>
         </div>
+        {historyWarning&&<p className="watch-market-native-warning" role="status">{historyAlert}</p>}
         {data.error?<p className="watch-market-inline" role="status">{data.error}</p>:!data.data?<p className="watch-market-inline">读取走势中…</p>:<>
           <MarketChart symbol={id} bars={points} range={range} view={view} overlays={overlays} clearToken={clearToken} onPicked={setPicked} previousClose={quoteChartBaseline(data.data,q)}/>
           <div className="watch-market-indicators" role="group" aria-label="已核实收盘均线">

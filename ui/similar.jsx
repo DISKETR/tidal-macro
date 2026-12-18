@@ -1,5 +1,5 @@
 import {bj} from '../lib/events.ts'
-import {backTo,rememberVisit,useCollectionReturn} from './visit.js'
+import {backTo,rememberVisit,useCollectionReturn,visitIdentity} from './visit.js'
 import {fmt,signed} from '../lib/research.ts'
 import {analogs,factors,horizons} from './analogs.js'
 import {day,utcDate,validDay,previousWeekday,bjTime} from './freshness.js'
@@ -146,11 +146,42 @@ export function createSimilar({React,catalog,pickerTitle}) {
     </details>
   }
 
+  function useDateDraft(value,pinned,mode) {
+    const field=React.useRef(null)
+    const draft=React.useRef(false)
+    const previous=React.useRef(null)
+    const visit=visitIdentity()
+    function sync(control=field.current) {
+      if (!control) return
+      // Write only at a deliberate boundary or while idle. The browser owns
+      // the uncommitted date, including incomplete native date segments.
+      if (control.defaultValue!==value) control.defaultValue=value
+      if (control.value!==value) control.value=value
+    }
+    React.useLayoutEffect(()=>{
+      const prior=previous.current
+      const changed=!prior || prior.visit!==visit || prior.pinned!==pinned || prior.mode!==mode
+      previous.current={visit,pinned,mode}
+      if (changed) draft.current=false
+      const input=field.current
+      if (changed || (!draft.current && input?.ownerDocument.activeElement!==input)) sync(input)
+    },[value,pinned,mode,visit])
+    function blur(event) {
+      const input=event.currentTarget
+      if (input.validity.badInput || input.value!==input.defaultValue) draft.current=true
+      if (!draft.current) sync(input)
+    }
+    return {field,edit:()=>{draft.current=true},blur,
+      commit:()=>{draft.current=false},
+      clear:()=>{draft.current=false;if (pinned==null) sync()}}
+  }
+
   return function Similar({m,now,selection,go,update,loading}) {
     const {btcOnly=false,relative=false,matchDate}=selection
     const result=React.useMemo(()=>analogs(m,now,{btcOnly,relative,matchDate}),[m,now,btcOnly,relative,matchDate])
     const {first,available,target,issue,rows,distributions,eligible,compared,qualified}=result
     const date=matchDate ?? target?.date
+    const dateDraft=useDateDraft(validDay(date)?date:'',matchDate,btcOnly?'btc':relative?'relative':'joint')
     const from=catalog.find(e=>e.id===history.state?.tidalFrom?.caseId)
     const anchors=rows.map(row=>'match:'+target.date+':'+row.date)
     const landing=useCollectionReturn(React,'matches',anchors,null,loading)
@@ -176,15 +207,19 @@ export function createSimilar({React,catalog,pickerTitle}) {
             <button aria-pressed={btcOnly} onClick={()=>update({btcOnly:true,relative:false})}>仅 BTC</button>
             <button aria-pressed={relative} onClick={()=>update({btcOnly:false,relative:true})}>相对强弱</button>
           </div>
-          <form key={date} onSubmit={e=>{
+          <form onSubmit={e=>{
             e.preventDefault()
             const value=e.currentTarget.elements.date.value
-            if (validDay(value)) update({matchDate:value})
+            if (validDay(value)) {
+              dateDraft.commit()
+              update({matchDate:value})
+            }
           }}>
-            <label>观测日（UTC）<input type="date" name="date" required defaultValue={validDay(date)?date:''} max={utcDate(now-day)}/></label>
+            <label>观测日（UTC）<input type="date" name="date" required
+              ref={dateDraft.field} onInput={dateDraft.edit} onBlur={dateDraft.blur} max={utcDate(now-day)}/></label>
             <button className="textlink" type="submit">按此日匹配</button>
-            <button className="textlink" type="button" onClick={e=>{
-              e.currentTarget.form.reset()
+            <button className="textlink" type="button" onClick={()=>{
+              dateDraft.clear()
               update({matchDate:null})
             }}>最近完整日</button>
           </form>

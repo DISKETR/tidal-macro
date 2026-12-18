@@ -18,6 +18,7 @@ import {storedPublication,storeFixture} from './storeFixture.mjs'
 import {checkDesk} from './desk.browser.mjs'
 import {checkDashboard,checkBoardFallbacks} from './dashboard.browser.mjs'
 import {checkHomeDrilldownReturn} from './homeDrilldownReturn.browser.mjs'
+import {checkSimilarDateDraft} from './similarDateDraft.browser.mjs'
 import {observations, riskContext} from '../ui/insights.js'
 import {readMarketSeries} from '../ui/market.js'
 import {analogs} from '../ui/analogs.js'
@@ -105,6 +106,7 @@ try {
   await checkDesk(browser,base,market,publication)
   if (!snapshot && !touchOnly) {
     await checkFirstRender(browser,base)
+    await checkSimilarDateDraft(browser,base,publication)
     await checkBoardFallbacks(browser,base,market,clock,publication)
   }
   for(const width of touchOnly ? [] : [1440,390,768,320]) {

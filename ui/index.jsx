@@ -153,8 +153,9 @@ export function createViews(api) {
     return [now,setNow]
   }
 
+  function isPrivateStockDetail(focus){return privateMode()&&symbolOK(focus)}
   function StockSnapshotNotice({notice,focus}) {
-    if(!privateMode()||!symbolOK(focus)) return <p className="store-notice" role="status">{notice}</p>
+    if(!isPrivateStockDetail(focus)) return <p className="store-notice" role="status">{notice}</p>
     return <details className="store-notice watch-macro-notice">
       <summary aria-describedby="private-stock-macro-notice">宏观快照提示 <span>· 与个股报价分开</span></summary>
       <p id="private-stock-macro-notice" role="status">{notice}</p>
@@ -198,7 +199,7 @@ export function createViews(api) {
   const findSearch=(series,stories,query)=>searchGroups({
     links:api.links,series,indicators:api.indicators,stories,headlineTerms,
   },query)
-  return {Watchlist,StockSnapshotNotice,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
+  return {Watchlist,StockSnapshotNotice,isPrivateStockDetail,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),
     ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}

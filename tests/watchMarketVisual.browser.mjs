@@ -1,0 +1,145 @@
+// Real Chromium on the generated UI, synthetic read-only IEX-shaped fixtures.
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFileSync,mkdirSync} from 'node:fs'
+import {join} from 'node:path'
+import {chromium} from 'playwright'
+const fixtureStore=process.env.TIDAL_VISUAL_STORE||'public/store',healthy=process.env.TIDAL_VISUAL_HEALTHY==='true'
+const fixtureBuilt=Date.parse(JSON.parse(readFileSync(join(fixtureStore,'version.json'))).built)+1000
+const html=readFileSync('public/index.html','utf8'),day='2026-12-01',before='2026-11-30'
+const t=i=>new Date(Date.parse(day+'T14:30:00Z')+60_000*i).toISOString()
+const rnd=(n)=>Math.round(n*1000)/1000
+const bars=Array.from({length:36},(_,i)=>{
+ const close=rnd(142-i*.56+5.1*Math.sin(i*.51)+2.7*Math.cos(i*1.26)+(i>26?(i-26)*.68:0))
+ const open=rnd(i===0?145:142-(i-1)*.56+5.1*Math.sin((i-1)*.51)+2.7*Math.cos((i-1)*1.26)+(i>27?(i-27)*.68:0))
+ return {time:t(i),open,high:rnd(Math.max(open,close)+.4+(i%5)*.41),low:rnd(Math.min(open,close)-.5-(i%4)*.33),close,volume:Math.round(560+210*(i%6)+3400*(i%8===5?1:.15)+i*17)}
+})
+const quote={symbol:'NVDA',source:'alpaca',feed:'iex',venue:'IEXG',currency:'USD',price:130.42,
+  previousClose:126.55,baselineDate:before,tradingDate:day,eventTime:day+'T21:28:35.000000Z',receivedAt:day+'T21:28:35.000000Z',
+  name:'NVIDIA · 演示标的',exchange:'NASDAQ',high:147.83,low:120.72,open:141.7,volume:132400,session:'post',marketNow:'post',
+  isCached:false,isStale:false}
+let enabled=false,requests=[],symbols=['NVDA'],version=1
+const srv=createServer(async(req,res)=>{
+ const u=new URL(req.url,'http://x'),p=u.pathname
+ if(p==='/tidal-macro/'){res.setHeader('content-type','text/html; charset=utf-8');return res.end(enabled?html.replace('</head>','<meta name="tidal-watchlist-mode" content="private-v1"></head>'):html)}
+ if(healthy)res.setHeader('Date',new Date(fixtureBuilt).toUTCString())
+ if(/^\/tidal-macro\/store\/(market|news|calendar|report|version)\.json$/.test(p)){res.setHeader('content-type','application/json');return res.end(readFileSync(join(fixtureStore,p.split('/').at(-1))))}
+ if(!p.startsWith('/api/v1/')){res.statusCode=404;return res.end()}
+ requests.push({method:req.method,path:p})
+ let response={}
+ if(p.endsWith('/watchlist')){
+  if(req.method==='PUT'){let body='';for await(const chunk of req)body+=chunk;const x=JSON.parse(body);assert.equal(x.version,version);symbols=x.symbols;version++}
+  response={version,symbols}
+ }
+ if(p.endsWith('/quotes'))response={items:[quote]}
+ if(p.endsWith('/bars')){
+  const range=u.searchParams.get('range')
+  response={symbol:'NVDA',source:'alpaca',feed:'iex',range,bars,adjustment:'raw',timeframe:range==='1D'?'1Min':'1Day',sessionFilter:range==='1D'?'regular':'provider_bar',
+    tradingDate:day,requestedStart:t(0),requestedEnd:day+'T21:00:00.000Z',fetchedThrough:day+'T21:00:00.000Z',asOf:day+'T21:24:00.000Z',
+    isPartial:false,coverageStatus:'provider',historyIntegrityPending:false,historyPendingTradingDates:[],historyAffectedTradingDates:[]}
+ }
+ res.setHeader('content-type','application/json');res.end(JSON.stringify(response))
+})
+await new Promise(r=>srv.listen(0,'127.0.0.1',r))
+const base='http://127.0.0.1:'+srv.address().port+'/tidal-macro/'
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+try{
+ for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'320,390,1440').split(',').map(Number)){
+  enabled=false;requests=[];symbols=['NVDA'];version=1;let sockets=0
+  const mobile=width<600,height=mobile?844:960
+  const ctx=await browser.newContext({viewport:{width,height},hasTouch:mobile,isMobile:mobile,locale:'zh-CN'}),p=await ctx.newPage()
+  p.setDefaultTimeout(9000)
+  if(healthy)await p.clock.setFixedTime(new Date(fixtureBuilt))
+  await p.route('**/*',async r=>r.request().url().startsWith('http://127.0.0.1:')?r.continue():r.abort())
+  let outgoing
+  await p.routeWebSocket('**/ws/v1/quotes',ws=>{sockets++;outgoing=ws;ws.onMessage(raw=>{
+   const msg=JSON.parse(raw);if(msg.type==='subscribe'){ws.send(JSON.stringify({type:'status',stream:'live',epoch:1,seq:1}));ws.send(JSON.stringify({type:'ack',requestId:msg.requestId,active:msg.symbols,epoch:1,seq:2}))}
+  })})
+  await p.goto(base+'#stock?symbol=NVDA');await p.getByText(/此公开页面不连接行情服务/).waitFor();assert.deepEqual(requests,[]);assert.equal(sockets,0)
+  enabled=true;await p.reload();
+  const plot=p.locator('.watch-market-plot'),svg=plot.getByRole('img')
+  const price=p.locator('.watch-hero-price'),stats=p.getByLabel('日度指标'),modes=p.getByRole('group',{name:'走势周期'})
+  await price.getByText('USD').waitFor();await svg.waitFor()
+  const startScroll=await p.evaluate(()=>scrollY)
+  const [a,b,c,d,e]=await Promise.all([p.locator('.watch-market-title').boundingBox(),p.locator('.watch-market-tabs').boundingBox(),
+    p.locator('.watch-market-hero').boundingBox(),modes.boundingBox(),plot.boundingBox()])
+  assert(a.y<b.y&&b.y<c.y&&c.y<d.y&&d.y<e.y)
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true)
+  assert.equal(await stats.getByText('132,400',{exact:true}).count(),1)
+  assert(e.y+e.height*.77<height,JSON.stringify({width,e,height}));if(mobile)assert(a.y<=20&&e.x<=1&&e.width>=width-1&&e.y<(width===390?318:325),JSON.stringify({width,a,b,c,d,e}))
+  console.log(JSON.stringify({preflight:width,a,b,c,d,e,notices:await p.locator('.viewport > .watch-macro-notice').evaluateAll(items=>items.map(el=>el.getBoundingClientRect().height))}))
+  for(const n of [5,20])assert.equal(await svg.locator('[data-market-sma="'+n+'"] path').count(),1)
+  assert.equal(await svg.locator('[data-market-candle]').count(),36)
+  assert.equal(await svg.locator('[data-market-volume]').count(),36)
+  await p.getByLabel('本图首末已核收盘').getByText(/%/).waitFor()
+  const pick=async()=>{
+   if(mobile){const box=await svg.boundingBox();await p.touchscreen.tap(box.x+box.width*.88,box.y+box.height*.36)}
+   else {await svg.focus();await p.keyboard.press('End');await p.keyboard.press('ArrowLeft')}
+  }
+  await pick()
+  const datum=p.getByLabel('K线数据')
+  await p.locator('[data-crosshair]').waitFor()
+  const picked=await datum.getAttribute('data-point-time'),bar=bars.find(x=>x.time===picked)
+  assert(bar);assert.equal(await datum.locator('dd').nth(3).innerText(),bar.close.toLocaleString('en-US',{maximumFractionDigits:20}))
+  const ff=await datum.boundingBox(),pl=await plot.boundingBox()
+  assert(Math.abs(pl.y+(await p.evaluate(()=>scrollY))-e.y-startScroll)<1&&ff.y>=pl.y&&ff.y<pl.y+80&&ff.x>=pl.x&&ff.x<pl.x+20,JSON.stringify({width,pl,e,ff}))
+  if(process.env.TIDAL_VISUAL_SCREEN&&width!==320){
+   mkdirSync(process.env.TIDAL_VISUAL_SCREEN,{recursive:true})
+   await p.evaluate(()=>{document.activeElement?.blur();window.scrollTo(0,0)})
+   // Screenshot badge is not shipped or rendered on normal pages.
+   await p.evaluate(()=>{const b=document.createElement('div');b.textContent='合成演示 · 非实时行情';Object.assign(b.style,{position:'fixed',right:'7px',bottom:'7px',zIndex:10000,font:'700 12px system-ui',background:'#fcd535',color:'#202630',padding:'5px 8px',borderRadius:'5px'});document.body.append(b)})
+   await p.screenshot({path:join(process.env.TIDAL_VISUAL_SCREEN,'stock-'+width+'-'+(healthy?'healthy-':'')+'fixture.png')})
+  }
+  let allPeriodGestures='visible on desktop'
+  if(mobile){
+   const track=modes,all=track.getByRole('button',{name:'全部',exact:true}),prev=track.getByRole('button',{name:'5年',exact:true})
+   const b=await track.boundingBox()
+   assert(await track.evaluate(e=>e.scrollWidth>e.clientWidth))
+   const touch=await ctx.newCDPSession(p),pt=(x,y)=>({x,y,id:1,radiusX:2,radiusY:2,force:.7})
+   const y=b.y+b.height/2,x=b.x+b.width-28
+   await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[pt(x,y)]})
+   for(const dx of [16,34,65,94,128,168])await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[pt(x-dx,y)]})
+   await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await touch.detach()
+   await p.waitForFunction(()=>document.querySelector('.watch-market-periods').scrollLeft>20)
+   async function assertInline(el){
+    const a=await el.boundingBox(),t=await track.boundingBox()
+    assert(a.x>=t.x-1&&a.x+a.width<=t.x+t.width+1,JSON.stringify({a,t}))
+    const mode=await p.locator('.watch-market-mode').boundingBox()
+    assert(a.x+a.width<=mode.x+1,'period title must not be covered by the mode control')
+    return a
+   }
+   const a=await assertInline(all),request=p.waitForResponse(r=>r.url().includes('/bars?range=ALL'))
+   await p.touchscreen.tap(a.x+a.width/2,a.y+a.height/2);await request
+   await all.waitFor();assert.equal(await all.getAttribute('aria-pressed'),'true')
+   await prev.focus();await p.keyboard.press('Tab')
+   assert(await all.evaluate(e=>document.activeElement===e));await assertInline(all)
+   const back=p.waitForResponse(r=>r.url().includes('/bars?range=1D'))
+   await track.getByRole('button',{name:'1日',exact:true}).click();await back
+   await svg.waitFor();assert.equal(await datum.getAttribute('data-point-time'),picked)
+   allPeriodGestures='native horizontal touch swipe, tap and keyboard Tab exposed 全部'
+  }
+  const requestsBefore=requests.length
+  await p.getByRole('button',{name:'SMA 20',exact:true}).click();assert.equal(await svg.locator('[data-market-sma="20"]').count(),0)
+  assert.equal(requests.length,requestsBefore)
+  await p.getByRole('button',{name:'切换为折线'}).click();assert.equal(await svg.locator('[data-market-candle]').count(),0)
+  await p.getByRole('button',{name:'切换为K线'}).click();assert.equal(await svg.locator('[data-market-candle]').count(),36)
+  assert.equal(await datum.getAttribute('data-point-time'),picked)
+  await p.getByRole('button',{name:'从自选移除'}).click();await p.getByRole('button',{name:'加入自选'}).waitFor()
+  assert.equal(await p.getByRole('button',{name:'加入自选'}).getAttribute('aria-pressed'),'false')
+  await p.getByRole('navigation',{name:'个股详情章节'}).getByRole('button',{name:'来源',exact:true}).click()
+  await p.getByText(/Alpaca IEX 是单一交易所/).waitFor()
+  assert.equal(await p.locator('.viewport > .watch-macro-notice').count(),0)
+  const localMacro=p.locator('.watch-market-scope details.watch-macro-notice')
+  if(healthy)assert.equal(await localMacro.count(),0,'fresh macro should not invent a warning')
+  else {
+   await localMacro.locator('summary').click()
+   assert((await localMacro.locator('p').innerText()).trim().length>8)
+   assert(await localMacro.locator('summary').isVisible())
+  }
+  assert.equal(await p.getByRole('navigation',{name:'个股详情章节'}).getByRole('button',{name:'来源',exact:true}).getAttribute('aria-current'),'true')
+  await p.getByRole('button',{name:'返回自选列表'}).click();await p.getByRole('heading',{name:'我的自选'}).waitFor()
+  console.log(JSON.stringify({width,height,headerY:Math.round(a.y),tabsY:Math.round(b.y),quoteY:Math.round(c.y),periodY:Math.round(d.y),plotY:Math.round(e.y),plotWidth:Math.round(e.width),plotHeight:Math.round(e.height),
+    visibleCandles:36,plotTooltip:true,volumeShared:true,sma:2,noHorizontalScroll:true,publicProbes:0,allPeriodGestures,controls:'native zoom-range / SMA / chart-mode / source / star / back'}))
+  await ctx.close()
+ }
+}finally{await browser.close();await new Promise(r=>srv.close(r))}

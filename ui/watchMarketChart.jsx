@@ -121,7 +121,12 @@ export function createMarketChart(React){
           </g>))}
           {selected&&<g className="watch-market-cross" data-crosshair=""><line x1={x(at)} x2={x(at)} y1="0" y2={T}/><line x1={L} x2={R} y1={y(selected.close)} y2={y(selected.close)}/></g>}
         </svg>
-        <div className="watch-market-axis" aria-hidden="true"><small style={{top:(100*(P+G/2)/T)+'%'}}>USD</small>{grid.map((v,i)=><span key={i} style={{top:(100*y(v)/T)+'%'}}>{axisAmount(v)}</span>)}
+        <div className="watch-market-axis" aria-hidden="true"><small style={{top:(100*(P+G/2)/T)+'%'}}>USD</small>{grid.map((v,i)=>{
+            // The smallest drawing is 346 CSS px: 28 plot units yield at least
+            // 26 px between centers, enough for the chip and stationary label.
+            if(selected&&Math.abs(y(v)-y(selected.close))<28)return null
+            return <span key={i} data-price-tick="" style={{top:(100*y(v)/T)+'%'}}>{axisAmount(v)}</span>
+          })}
           {maxVolume>0&&<span style={{top:(100*(P+G+13)/T)+'%'}}>{axisAmount(maxVolume)}</span>}
           <span className="watch-market-volaxis">股</span>
           {selected&&<span className="watch-market-price-chip" style={{top:(100*y(selected.close)/T)+'%'}}>{axisAmount(selected.close)}</span>}

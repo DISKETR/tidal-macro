@@ -131,7 +131,7 @@ export function createWatchlist(React){
         </>}
       </section>
       <section className="watch-market-anchor" ref={sessionsRef} tabIndex={-1} aria-label="分时">
-        <Sessions q={q} live={sessionLive}/>
+        {q?<Sessions q={q} live={sessionLive}/>:<p className="watch-muted">暂未取得可核实的分时成交。</p>}
       </section>
       <section className="watch-market-anchor" ref={infoRef} tabIndex={-1} aria-label="公司信息">
         <Week52 id={id} client={client} refresh={refresh}/>

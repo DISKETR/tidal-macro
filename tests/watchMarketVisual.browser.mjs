@@ -18,7 +18,7 @@ const quote={symbol:'NVDA',source:'alpaca',feed:'iex',venue:'IEXG',currency:'USD
   previousClose:126.55,baselineDate:before,tradingDate:day,eventTime:day+'T21:28:35.000000Z',receivedAt:day+'T21:28:35.000000Z',
   name:'NVIDIA · 演示标的',exchange:'NASDAQ',high:147.83,low:120.72,open:141.7,volume:132400,session:'post',marketNow:'post',
   isCached:false,isStale:false}
-let enabled=false,requests=[],symbols=['NVDA'],version=1
+let enabled=false,quoteAvailable=true,requests=[],symbols=['NVDA'],version=1
 const srv=createServer(async(req,res)=>{
  const u=new URL(req.url,'http://x'),p=u.pathname
  if(p==='/tidal-macro/'){res.setHeader('content-type','text/html; charset=utf-8');return res.end(enabled?html.replace('</head>','<meta name="tidal-watchlist-mode" content="private-v1"></head>'):html)}
@@ -31,7 +31,7 @@ const srv=createServer(async(req,res)=>{
   if(req.method==='PUT'){let body='';for await(const chunk of req)body+=chunk;const x=JSON.parse(body);assert.equal(x.version,version);symbols=x.symbols;version++}
   response={version,symbols}
  }
- if(p.endsWith('/quotes'))response={items:[quote]}
+ if(p.endsWith('/quotes'))response={items:quoteAvailable?[quote]:[]}
  if(p.endsWith('/bars')){
   const range=u.searchParams.get('range')
   response={symbol:'NVDA',source:'alpaca',feed:'iex',range,bars,adjustment:'raw',timeframe:range==='1D'?'1Min':'1Day',sessionFilter:range==='1D'?'regular':'provider_bar',
@@ -45,7 +45,7 @@ const base='http://127.0.0.1:'+srv.address().port+'/tidal-macro/'
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
 try{
  for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'320,390,1440').split(',').map(Number)){
-  enabled=false;requests=[];symbols=['NVDA'];version=1;let sockets=0
+  enabled=false;quoteAvailable=true;requests=[];symbols=['NVDA'];version=1;let sockets=0
   const mobile=width<600,height=mobile?844:960
   const ctx=await browser.newContext({viewport:{width,height},hasTouch:mobile,isMobile:mobile,locale:'zh-CN'}),p=await ctx.newPage()
   p.setDefaultTimeout(9000)
@@ -137,9 +137,30 @@ try{
    assert(await localMacro.locator('summary').isVisible())
   }
   assert.equal(await p.getByRole('navigation',{name:'个股详情章节'}).getByRole('button',{name:'来源',exact:true}).getAttribute('aria-current'),'true')
+  // Sweep every priced candle, positive or negative, including both edges.
+  // Price-chip overlap is a measured DOM issue, not just a text snapshot.
+  await svg.focus();await p.keyboard.press('Home')
+  for(let i=0;i<bars.length;i++){
+   const at=bars[i].time
+   await p.waitForFunction(t=>document.querySelector('[data-point-time]')?.dataset.pointTime===t,at)
+   const info=await plot.evaluate(el=>{
+    const chip=el.querySelector('.watch-market-price-chip')?.getBoundingClientRect()
+    const tick=[...el.querySelectorAll('[data-price-tick]')].map(t=>t.getBoundingClientRect())
+    return {chip:!!chip,visible:tick.length,overlap:chip?tick.some(t=>Math.max(t.left,chip.left)<Math.min(t.right,chip.right)&&Math.max(t.top,chip.top)<Math.min(t.bottom,chip.bottom)):true}
+   })
+   assert(info.chip&&!info.overlap&&info.visible>=3,JSON.stringify({width,i,info}))
+   await p.keyboard.press('ArrowRight')
+  }
+  await p.keyboard.press('Escape');assert.equal(await plot.locator('.watch-market-price-chip').count(),0)
+  assert.equal(await plot.locator('[data-price-tick]').count(),5)
   await p.getByRole('button',{name:'返回自选列表'}).click();await p.getByRole('heading',{name:'我的自选'}).waitFor()
+  if(width===390&&!healthy){
+   quoteAvailable=false;await p.goto(base+'#stock?symbol=NVDA');await p.reload()
+   await p.getByRole('navigation',{name:'个股详情章节'}).getByRole('button',{name:'分时',exact:true}).click()
+   await p.getByLabel('分时',{exact:true}).getByText('暂未取得可核实的分时成交。',{exact:true}).waitFor()
+  }
   console.log(JSON.stringify({width,height,headerY:Math.round(a.y),tabsY:Math.round(b.y),quoteY:Math.round(c.y),periodY:Math.round(d.y),plotY:Math.round(e.y),plotWidth:Math.round(e.width),plotHeight:Math.round(e.height),
-    visibleCandles:36,plotTooltip:true,volumeShared:true,sma:2,noHorizontalScroll:true,publicProbes:0,allPeriodGestures,controls:'native zoom-range / SMA / chart-mode / source / star / back'}))
+    visibleCandles:36,plotTooltip:true,volumeShared:true,rightAxisSweep:36,absentPhaseSlotsExplicit:true,sma:2,noHorizontalScroll:true,publicProbes:0,allPeriodGestures,controls:'native zoom-range / SMA / chart-mode / source / star / back'}))
   await ctx.close()
  }
 }finally{await browser.close();await new Promise(r=>srv.close(r))}

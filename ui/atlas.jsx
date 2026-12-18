@@ -114,6 +114,20 @@ export function createAtlas({React,indicators,AtlasIcon,ExternalIcon,Source,Char
   const groups=['全部',...new Set(indicators.map(item=>item.group))]
   const byId=new Map(indicators.map(item=>[item.id,item]))
   const {HistoryChart}=createHistoryChart(React,Chart)
+  function ReadingBoundaries({metric}) {
+    const rows=[
+      ['易误读的情况',metric.exception],
+      ['如何交叉核对',metric.verify],
+      ['什么情况不支持这套解读',metric.invalid],
+    ].filter(([,text])=>typeof text==='string' && text.trim())
+    if (!rows.length) return null
+    return <details className="atlasReading" key={metric.id}>
+      <summary>本指标的解读边界</summary>
+      <dl>{rows.map(([label,text])=><React.Fragment key={label}>
+        <dt>{label}</dt><dd>{text}</dd>
+      </React.Fragment>)}</dl>
+    </details>
+  }
   function Detail({metric,series,go}) {
     const item=series[metric.id]
     const points=item?.points.slice(-maxHistory) ?? []
@@ -137,10 +151,14 @@ export function createAtlas({React,indicators,AtlasIcon,ExternalIcon,Source,Char
         </div>
         <h3>跨资产影响</h3>
         <p>{metric.assets}</p>
+        <ReadingBoundaries metric={metric}/>
         <h3>历史案例</h3>
         <p>{metric.example} <a href={metric.exampleUrl} target="_blank" rel="noreferrer" className="textlink">案例来源 ↗</a></p>
       </section>
-      <Scenario m={series} focus={metric.id} go={go} key={metric.id}/>
+      <section className="atlasTeaching" aria-label="独立教学情境" aria-describedby="atlas-teaching-scope">
+        <p id="atlas-teaching-scope" className="desc">下面是可独立切换的教学情境，不代表当前指标的走势或结论。</p>
+        <Scenario m={series} focus={metric.id} go={go} key={metric.id}/>
+      </section>
     </section>
   }
 

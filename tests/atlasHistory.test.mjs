@@ -17,8 +17,9 @@ const React={Fragment,createElement:(type,props,...children)=>({type,props:{...p
   useRef:current=>({current}),useLayoutEffect:()=>{},useState:value=>[value,()=>{}]}
 const Chart=()=>null, Source=()=>null, Scenario=()=>null, Icon=()=>null
 const stops=new Set([Chart,Source,Scenario])
-const view=createAtlas({React,indicators:atlas,AtlasIcon:Icon,ExternalIcon:Icon,Chart,Source,Scenario,
-  useValue:(_name,initial)=>[initial,()=>{}]})
+const atlasAPI={React,indicators:atlas,AtlasIcon:Icon,ExternalIcon:Icon,Chart,Source,Scenario,
+  useValue:(_name,initial)=>[initial,()=>{}]}
+const view=createAtlas(atlasAPI)
 function render(node) {
   if (Array.isArray(node)) return node.flatMap(render)
   if (node==null || typeof node==='boolean') return []
@@ -94,4 +95,41 @@ test('C05: Atlas does not draw invented history for one observation or a disclos
   assert(!absent.some(n=>n?.props?.className==='historyReadings'),'an unopened reader adds no controls to an absent Atlas source')
   assert(absent.some(n=>n?.props?.className==='historyChart'),'the stable healthy/absent reader region can retain an already-open reader')
 
+})
+
+
+function teachingBoundary(nodes){
+  return nodes.find(n=>n?.props?.className==='atlasTeaching')
+}
+test('X04: reading boundaries come from the selected Atlas card, separate from teaching scenarios',()=>{
+  for(const [id,other,critical] of [['trends','dvol','不同窗口的 100 不能直接比较'],['dvol','trends','本身不区分方向']]){
+    const nodes=elements(id),metric=atlas.find(m=>m.id===id),previous=atlas.find(m=>m.id===other)
+    const disclosure=nodes.find(n=>n?.props?.className==='atlasReading')
+    assert.equal(disclosure?.type,'details');assert.equal(disclosure.props.key,id)
+    assert.equal(find(render(disclosure),'summary')?.children[0],'本指标的解读边界')
+    const copy=render(disclosure).filter(v=>typeof v==='string')
+    assert(copy.includes(metric.exception)&&copy.includes(metric.verify)&&copy.includes(metric.invalid))
+    assert(copy.some(v=>v.includes(critical)))
+    assert(!copy.includes(previous.exception)&&!copy.includes(previous.verify)&&!copy.includes(previous.invalid))
+    const teaching=teachingBoundary(nodes)
+    assert.equal(teaching.props['aria-label'],'独立教学情境')
+    assert.equal(teaching.props['aria-describedby'],'atlas-teaching-scope')
+    assert.equal(find(render(teaching),Scenario).focus,id)
+    assert(!render(teaching).includes(metric.exception))
+  }
+})
+
+test('X04: missing reading guidance stays absent without borrowing another indicator or hiding the source',()=>{
+  const real=atlas.find(m=>m.id==='trends')
+  const open=metric=>render(createAtlas({...atlasAPI,indicators:[metric]})({
+    m:{},focus:metric.id,go,selectIndicator:go,
+  }))
+  const none=open({...real,exception:undefined,verify:null,invalid:'  '})
+  assert(!none.some(n=>n?.props?.className==='atlasReading'))
+  assert(none.includes('当前未接入该项数值，点击来源查看原始披露。'))
+  assert(none.some(n=>n?.type==='a'&&n.props.href===real.url))
+  const one=open({...real,exception:undefined,verify:real.verify,invalid:42})
+  const copy=render(one.find(n=>n?.props?.className==='atlasReading')).filter(v=>typeof v==='string')
+  assert.deepEqual(copy,['本指标的解读边界','如何交叉核对',real.verify])
+  assert.equal(find(render(teachingBoundary(one)),Scenario).focus,'trends')
 })

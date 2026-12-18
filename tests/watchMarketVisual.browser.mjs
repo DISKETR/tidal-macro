@@ -14,16 +14,20 @@ const bars=Array.from({length:36},(_,i)=>{
  const open=rnd(i===0?145:142-(i-1)*.56+5.1*Math.sin((i-1)*.51)+2.7*Math.cos((i-1)*1.26)+(i>27?(i-27)*.68:0))
  return {time:t(i),open,high:rnd(Math.max(open,close)+.4+(i%5)*.41),low:rnd(Math.min(open,close)-.5-(i%4)*.33),close,volume:Math.round(560+210*(i%6)+3400*(i%8===5?1:.15)+i*17)}
 })
-const quote={symbol:'NVDA',source:'alpaca',feed:'iex',venue:'IEXG',currency:'USD',price:130.42,
+const quote={symbol:'NVDA',source:'alpaca',feed:'iex',venue:'IEXG',currency:'USD',price:130.42,change:3.87,changePercent:3.06,
   previousClose:126.55,baselineDate:before,tradingDate:day,eventTime:day+'T21:28:35.000000Z',receivedAt:day+'T21:28:35.000000Z',
   name:'NVIDIA · 演示标的',exchange:'NASDAQ',high:147.83,low:120.72,open:141.7,volume:132400,session:'post',marketNow:'post',
   isCached:false,isStale:false}
-let enabled=false,quoteAvailable=true,requests=[],symbols=['NVDA'],version=1
+const gate=()=>{let release;const promise=new Promise(r=>{release=r});return {promise,release}}
+let enabled=false,quoteAvailable=true,requests=[],symbols=['NVDA'],version=1,cold=null
 const srv=createServer(async(req,res)=>{
  const u=new URL(req.url,'http://x'),p=u.pathname
  if(p==='/tidal-macro/'){res.setHeader('content-type','text/html; charset=utf-8');return res.end(enabled?html.replace('</head>','<meta name="tidal-watchlist-mode" content="private-v1"></head>'):html)}
  if(healthy)res.setHeader('Date',new Date(fixtureBuilt).toUTCString())
- if(/^\/tidal-macro\/store\/(market|news|calendar|report|version)\.json$/.test(p)){res.setHeader('content-type','application/json');return res.end(readFileSync(join(fixtureStore,p.split('/').at(-1))))}
+ if(/^\/tidal-macro\/store\/(market|news|calendar|report|version)\.json$/.test(p)){
+  if(cold){await cold.macro.promise;if(p.endsWith('/version.json')){res.statusCode=503;return res.end()}}
+  res.setHeader('content-type','application/json');return res.end(readFileSync(join(fixtureStore,p.split('/').at(-1))))
+ }
  if(!p.startsWith('/api/v1/')){res.statusCode=404;return res.end()}
  requests.push({method:req.method,path:p})
  let response={}
@@ -31,10 +35,15 @@ const srv=createServer(async(req,res)=>{
   if(req.method==='PUT'){let body='';for await(const chunk of req)body+=chunk;const x=JSON.parse(body);assert.equal(x.version,version);symbols=x.symbols;version++}
   response={version,symbols}
  }
- if(p.endsWith('/quotes'))response={items:quoteAvailable?[quote]:[]}
+ if(p.endsWith('/quotes')){
+  if(cold)await cold.quotes.promise
+  const selected=cold?u.searchParams.get('symbols')?.split(',')||[]:['NVDA']
+  response={items:quoteAvailable?selected.map(symbol=>symbol==='TSLA'?{...quote,symbol,name:'Tesla · 演示标的'}:quote):[]}
+ }
  if(p.endsWith('/bars')){
+  if(cold)await (p.includes('/TSLA/')&&++cold.tslaReads>1?cold.detailBars:cold.bars).promise
   const range=u.searchParams.get('range')
-  response={symbol:'NVDA',source:'alpaca',feed:'iex',range,bars,adjustment:'raw',timeframe:range==='1D'?'1Min':'1Day',sessionFilter:range==='1D'?'regular':'provider_bar',
+  response={symbol:cold?p.split('/').at(-2):'NVDA',source:'alpaca',feed:'iex',range,bars,adjustment:'raw',timeframe:range==='1D'?'1Min':'1Day',sessionFilter:range==='1D'?'regular':'provider_bar',
     tradingDate:day,requestedStart:t(0),requestedEnd:day+'T21:00:00.000Z',fetchedThrough:day+'T21:00:00.000Z',asOf:day+'T21:24:00.000Z',
     isPartial:false,coverageStatus:'provider',historyIntegrityPending:false,historyPendingTradingDates:[],historyAffectedTradingDates:[]}
  }
@@ -43,8 +52,118 @@ const srv=createServer(async(req,res)=>{
 await new Promise(r=>srv.listen(0,'127.0.0.1',r))
 const base='http://127.0.0.1:'+srv.address().port+'/tidal-macro/'
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+const mobile390={viewport:{width:390,height:844},hasTouch:true,isMobile:true,locale:'zh-CN'}
+const localOnly=(p)=>p.route('**/*',r=>r.request().url().startsWith('http://127.0.0.1:')?r.continue():r.abort())
+const coldGates=()=>({macro:gate(),quotes:gate(),bars:gate(),detailBars:gate(),tslaReads:0})
+async function coldTsla(){
+ // This list lives on the private service, not browser storage. All attempts
+ // start in separate untouched contexts, with the same pre-existing list.
+ enabled=false;requests=[];quoteAvailable=true;symbols=['NVDA','TSLA'];version=7
+ cold=coldGates();cold.macro.release()
+ let sockets=0
+ const pub=await browser.newContext(mobile390)
+ try{
+  const p=await pub.newPage()
+  await localOnly(p);await p.routeWebSocket('**/ws/v1/quotes',()=>{sockets++})
+  for(const hash of ['#watchlist','#stock?symbol=TSLA']){
+   await p.goto(base+hash);await p.getByText(/此公开页面不连接行情服务/).waitFor()
+   await p.locator('.viewport > p.store-notice').waitFor()
+   assert.equal(await p.locator('.watch-list-macro').count(),0)
+   await p.waitForLoadState('networkidle')
+  }
+  assert.deepEqual(requests,[]);assert.equal(sockets,0)
+ }finally{await pub.close();cold=null}
+ for(const phase of ['pending','visible','macro-between-touch-events','quote-and-stream-between-touch-events','mini-between-touch-events']){
+  const ctx=await browser.newContext(mobile390)
+  enabled=true;requests=[];cold=coldGates()
+  try{
+   await ctx.addInitScript(()=>{
+    window.initialStockTouch=[]
+    for(const part of ['pointerdown','pointerup','pointercancel','click'])document.addEventListener(part,e=>{
+     const current=e.target.closest?.('button')
+     window.initialStockTouch.push({part,touch:e.pointerType==='touch',trusted:e.isTrusted,button:current?.dataset.return||null,
+      top:current?.getBoundingClientRect().top??null,notice:!!document.querySelector('.watch-list-macro'),hash:location.hash})
+    },true)
+   })
+   const p=await ctx.newPage();p.setDefaultTimeout(9000);await localOnly(p)
+   if(healthy)await p.clock.setFixedTime(new Date(fixtureBuilt))
+   let announceStream
+   await p.routeWebSocket('**/ws/v1/quotes',ws=>{announceStream=()=>{
+    ws.send(JSON.stringify({type:'status',stream:'live',epoch:1,seq:1}))
+   }}) // All other scenarios keep the streaming quote state cold through the first touch.
+   const mini=p.waitForRequest(r=>new URL(r.url()).pathname==='/api/v1/stocks/TSLA/bars')
+   const quote=p.waitForRequest(r=>new URL(r.url()).pathname==='/api/v1/quotes')
+   await p.goto(base+'#watchlist');await Promise.all([mini,quote])
+   const row=p.getByRole('button',{name:'查看 TSLA 详情'}),notice=p.locator('.watch-list-macro')
+   if(phase==='visible'){cold.macro.release();await notice.waitFor()}
+   assert.equal(await row.count(),1)
+   assert.deepEqual(await p.evaluate(()=>({hash:location.hash,spot:!!history.state?.tidalSpot,scrolled:window.scrollY})),{hash:'#watchlist',spot:false,scrolled:0})
+   const b=await row.boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2
+   assert(await row.evaluate((e,{x,y})=>e.contains(document.elementFromPoint(x,y)),{x,y}),'hit stock, not adjacent percentage toggle or sticky bar')
+   if(phase.endsWith('between-touch-events')){
+    const touch=await ctx.newCDPSession(p)
+    await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1,radiusX:2,radiusY:2,force:.7}]})
+    await p.waitForFunction(()=>initialStockTouch.some(e=>e.part==='pointerdown'&&e.touch&&e.button==='watch-TSLA'))
+    if(phase.startsWith('macro')){
+     cold.macro.release();await notice.getByText(/^宏观快照：/).waitFor()
+     assert.equal(await notice.getAttribute('role'),'status')
+     assert((await notice.boundingBox()).y>b.y+b.height,'late macro notice belongs below the visible rows')
+    }else if(phase.startsWith('quote')){
+     await p.waitForFunction(()=>!!document.querySelector('.watch-meta')&&!document.querySelector('.watch-meta').textContent.includes('行情源已连接'))
+     assert.equal(typeof announceStream,'function')
+     cold.quotes.release();announceStream()
+     await p.getByText('私人行情 · 行情源已连接',{exact:true}).waitFor()
+     await row.getByText('130.42',{exact:true}).waitFor()
+    }else{
+     cold.bars.release()
+     await row.locator('.watch-mini svg').waitFor()
+    }
+    const settled=await row.boundingBox()
+    assert(Math.abs(settled.y-b.y)<=1,JSON.stringify({phase,b,settled}))
+    assert(await row.evaluate((e,{x,y})=>e.contains(document.elementFromPoint(x,y)),{x,y}),'asynchronous changes must not retarget the first press')
+    await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await touch.detach()
+   }else await p.touchscreen.tap(x,y)
+   try{await p.waitForURL(u=>u.hash==='#stock?symbol=TSLA')}catch(e){
+    throw Error(phase+' first touch: '+JSON.stringify(await p.evaluate(()=>({hash:location.hash,events:initialStockTouch}))),{cause:e})
+   }
+   const trace=await p.evaluate(()=>initialStockTouch)
+   assert(trace.some(e=>e.part==='pointerdown'&&e.trusted&&e.touch&&e.button==='watch-TSLA'),JSON.stringify({phase,trace}))
+   assert.equal(trace.filter(e=>e.part==='click'&&e.trusted&&e.button==='watch-TSLA').length,1,JSON.stringify({phase,trace}))
+   const plot=p.locator('.watch-market-plot')
+   assert.equal(await plot.locator('[data-market-candle]').count(),0,'route cannot depend on any history response')
+   cold.macro.release();cold.bars.release();cold.detailBars.release();cold.quotes.release()
+   await p.locator('.watch-hero-price').getByText('USD').waitFor()
+   await plot.locator('[data-market-candle]').nth(35).waitFor()
+   const g=await plot.boundingBox()
+   await p.touchscreen.tap(g.x+g.width*.55,g.y+g.height*.32)
+   await plot.getByLabel('K线数据').waitFor()
+   const back=p.getByRole('button',{name:'返回自选列表'}),k=await back.boundingBox()
+   await p.touchscreen.tap(k.x+k.width/2,k.y+k.height/2)
+   await p.waitForURL(u=>u.hash==='#watchlist');await row.waitFor()
+   if(phase.startsWith('macro')){
+    const toggle=p.getByRole('button',{name:'TSLA 切换涨跌幅或涨跌额'}),other=p.getByRole('button',{name:'查看 NVDA 详情'})
+    await toggle.getByText(/%/).waitFor()
+    const a=await toggle.boundingBox()
+    await p.touchscreen.tap(a.x+a.width/2,a.y+a.height/2)
+    await toggle.getByText('+3.87',{exact:true}).waitFor()
+    assert.equal(new URL(p.url()).hash,'#watchlist')
+    const n=await other.boundingBox()
+    await p.touchscreen.tap(n.x+n.width/2,n.y+n.height/2)
+    await p.waitForURL(u=>u.hash==='#stock?symbol=NVDA')
+   }
+   assert.deepEqual(symbols,['NVDA','TSLA']);assert.equal(version,7)
+   assert.equal(requests.filter(r=>r.method==='PUT').length,0,'touch and return cannot write watchlist')
+   console.log(JSON.stringify({mobileColdTouch:phase,exactHashBeforeData:true,firstTouchClicks:1,privateCandles:36,returnToPersistedList:true,publicREST:0,publicWS:0}))
+  }finally{
+   for(const latch of Object.values(cold))latch?.release?.()
+   await ctx.close();cold=null
+  }
+ }
+}
 try{
- for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'320,390,1440').split(',').map(Number)){
+ const widths=(process.env.TIDAL_VISUAL_WIDTHS||'320,390,1440').split(',').map(Number)
+ if(widths.includes(390))await coldTsla()
+ for(const width of (process.env.TIDAL_VISUAL_COLD_ONLY==='true'?[]:widths)){
   enabled=false;quoteAvailable=true;requests=[];symbols=['NVDA'];version=1;let sockets=0
   const mobile=width<600,height=mobile?844:960
   const ctx=await browser.newContext({viewport:{width,height},hasTouch:mobile,isMobile:mobile,locale:'zh-CN'}),p=await ctx.newPage()

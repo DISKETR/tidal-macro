@@ -127,7 +127,7 @@ export function createViews(api) {
   if (privateMode() && Array.isArray(api.links) && !api.links.some(([page])=>page==='watchlist')) api.links.push(['watchlist','自选股',api.CompareIcon])
   const Watchlist=createWatchlist(React)
   const useRoute = createRouter(React, pages)
-  const {Search,ChartDialog,Modal,useSearchLanding} = createDialogs(api)
+  const {Search,ChartDialog,Modal,useSearchLanding,useSearchSession,isSearchShortcut} = createDialogs(api)
   const visits=createVisitControls(React)
   const Atlas=createAtlas({...api,useValue:visits.useValue})
   const Comparison = createComparison({...api,ChartDialog})
@@ -153,9 +153,11 @@ export function createViews(api) {
     return [now,setNow]
   }
 
-  function isPrivateStockDetail(focus){return privateMode()&&symbolOK(focus)}
-  function StockSnapshotNotice({notice,focus}) {
-    if(!isPrivateStockDetail(focus)) return <p className="store-notice" role="status">{notice}</p>
+  function isPrivateMarketView(page,focus) {
+    return privateMode()&&(page==='watchlist'||(page==='stock'&&symbolOK(focus)))
+  }
+  function StockSnapshotNotice({notice,page}) {
+    if(page==='watchlist')return <p className="store-notice watch-list-macro" role="status">宏观快照：{notice}</p>
     return <details className="store-notice watch-macro-notice">
       <summary aria-describedby="private-stock-macro-notice">宏观快照提示 <span>· 与个股报价分开</span></summary>
       <p id="private-stock-macro-notice" role="status">{notice}</p>
@@ -199,7 +201,7 @@ export function createViews(api) {
   const findSearch=(series,stories,query)=>searchGroups({
     links:api.links,series,indicators:api.indicators,stories,headlineTerms,
   },query)
-  return {Watchlist,StockSnapshotNotice,isPrivateStockDetail,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
+  return {Watchlist,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),
     ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}

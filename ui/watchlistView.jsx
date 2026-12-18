@@ -200,6 +200,9 @@ export function createWatchlist(React){
       <ul className="watch-rows">{symbols.map(s=><QuoteRow key={s} id={s} q={quotes.rows[s]} live={quotes.bars[s]} signals={quotes.historySignals[s]} active={quotes.active.includes(s)} client={client} open={open} amount={amount} toggle={toggle} reportVisible={reportVisible} refresh={refresh}/>)}</ul>}
       {!edit&&v&&<p className="watch-muted">价格来自私有服务；单一交易所的成交不代表全市场。{times.length?'最近接收：'+timeLabel(new Date(Math.max(...times)).toISOString()):'尚无已验证的行情时间。'}</p>}</>}
       {detail&&<div className="watch-market-actions" aria-label="私有行情设置">{controls}</div>}
+      {/* Macro sync is independent of stock quotes. Never insert its late
+          notification above a touchable, already visible private list. */}
+      {!detail&&macroNotice}
     </section>
   }
   return function Watchlist({page,focus,go,macroNotice}){

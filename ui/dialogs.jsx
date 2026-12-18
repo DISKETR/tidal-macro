@@ -103,29 +103,94 @@ function watchRevealedResult(box,dialog,row,release) {
   }
 }
 
+function isSearchShortcut(event) {
+  const native=event.nativeEvent || event
+  return !event.defaultPrevented && !native.isComposing && native.keyCode!==229 &&
+    !event.altKey && !event.shiftKey && !event.getModifierState?.('AltGraph') &&
+    Boolean(event.ctrlKey)!==Boolean(event.metaKey) && (event.key==='k' || event.key==='K')
+}
+
+const noFocusOwner=(doc,active=doc.activeElement)=>!active || active===doc.body || active===doc.documentElement
+
+function visibleSearchLauncher(doc,hit=false) {
+  const launcher=doc.getElementById('global-search')
+  if (!launcher?.isConnected || launcher.disabled) return
+  const {top,bottom,left,right,width,height}=launcher.getBoundingClientRect()
+  const win=doc.defaultView, visual=win.visualViewport
+  const x=visual?.offsetLeft ?? 0, y=visual?.offsetTop ?? 0
+  if (width<=0 || height<=0 || left<x || top<y ||
+      right>x+(visual?.width ?? win.innerWidth) || bottom>y+(visual?.height ?? win.innerHeight)) return
+  if (!hit || launcher.contains(doc.elementFromPoint((left+right)/2,(top+bottom)/2))) return launcher
+}
+
 export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
   const {useRange,RangeButtons,RangeInputs}=createChartRange(React)
   let closingSearch
   const searchEdits=new WeakMap()
+  function useSearchSession() {
+    const [session,setSession]=React.useState(null)
+    const serial=React.useRef(0)
+    const id=session?.id
+    function setOpen(open) {
+      if (!open) {setSession(null);return}
+      if (document.querySelector('dialog[open]')) return
+      // Native Escape removes open before its queued close event. A fresh
+      // command needs a fresh mount even while the old node is connected.
+      setSession({id:++serial.current,query:''})
+    }
+    return {id,setOpen,query:session?.query ?? '',setQuery(query){
+      setSession(active=>active && active.id===id && active.query!==query ? {...active,query} : active)
+    },close(){
+      // A queued close or text change only belongs to the previous session.
+      setSession(active=>active?.id===id ? null : active)
+    }}
+  }
+
   function Modal({name,kind,close,children}) {
     const ref=React.useRef(null)
     const dismissing=React.useRef(false)
+    const cancelWithoutOwner=React.useRef(null)
     const closeCurrent=React.useRef(close)
     closeCurrent.current=close
     React.useLayoutEffect(()=>{
       const dialog=ref.current
       const openedAt=dialogOrigin()
       dismissing.current=false
-      const owner=document.activeElement
+      const doc=document
+      const owner=doc.activeElement, ownerless=noFocusOwner(doc,owner)
       const input=kind==='searchDialog' ? dialog.querySelector('input') : null
-      if (input) searchEdits.set(input,{initial:input.value,last:null})
+      const edit=input && {initial:input.value,last:null,ownerless}
+      if (edit) searchEdits.set(input,edit)
       dialog.showModal()
       const dismiss=()=>{
         if (kind!=='searchDialog') return dialog.close()
-        const previous=closingSearch
+        const previous=closingSearch, wasOpen=dialog.open
         closingSearch={dialog,owner}
         try {dialog.close()}
-        finally {closingSearch=previous}
+        finally {
+          if (edit && wasOpen && !dialog.open) edit.closedByApp=true
+          closingSearch=previous
+        }
+      }
+      if (kind==='searchDialog' && ownerless) {
+        const entry=visitIdentity(), hash=location.hash
+        const sameVisit=()=>entry && visitIdentity()===entry && location.hash===hash &&
+          !Object.hasOwn(dialogOrigin(),'expected')
+        cancelWithoutOwner.current=event=>{
+          if (!sameVisit() || event.currentTarget!==dialog || !dialog.open || !dialog.isConnected ||
+              !dialog.contains(doc.activeElement) || doc.querySelectorAll('dialog[open]').length!==1 ||
+              !visibleSearchLauncher(doc)) return
+          // Do not wait for the queued onClose to position the next Tab.
+          event.preventDefault()
+          dismissing.current=true
+          dismiss()
+          const active=doc.activeElement
+          if (sameVisit() && !doc.querySelector('dialog[open]') &&
+              (noFocusOwner(doc,active) || dialog.contains(active))) {
+            visibleSearchLauncher(doc,true)?.focus({preventScroll:true})
+          }
+          closeCurrent.current()
+        }
       }
       const stop=observeVisitChanges(entry=>{
         if (entry===openedAt.entry || !dialog.open) return
@@ -135,6 +200,7 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
       })
       return ()=>{
         stop()
+        cancelWithoutOwner.current=null
         dismissing.current=true
         try {dismiss()}
         finally {if (input) searchEdits.delete(input)}
@@ -144,8 +210,12 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
       onClose={event=>{if(!dismissing.current && !event.currentTarget.open) closeCurrent.current()}}
       onClick={e=>{if(e.target===e.currentTarget) e.currentTarget.close()}}
       onKeyDown={e=>{
-        if (e.key==='Escape') e.stopPropagation()
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k') {
+        if (e.key==='Escape') {
+          e.stopPropagation()
+          if (!e.defaultPrevented && !e.repeat && e.nativeEvent?.isTrusted && !e.nativeEvent.isComposing &&
+              e.keyCode!==229 && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) cancelWithoutOwner.current?.(e)
+        }
+        if (e.currentTarget.open && isSearchShortcut(e)) {
           e.preventDefault()
           e.stopPropagation()
         }
@@ -200,10 +270,15 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
         edit.initial!==input.value ? input.value : null
       let committed=false
       function modalCommit(event) {
-        // Closing a focused, edited text box can commit the text already
-        // chosen. Ignore only that one native change, not a later edit.
-        if (committed || submitted===null || !event.isTrusted || closingSearch?.dialog!==dialog ||
+        // A native dialog with no opener can commit already chosen text
+        // as focus falls back to BODY after close() returned.
+        if (committed || submitted===null || !event.isTrusted ||
             event.target!==input || !input.isConnected || input.value!==submitted) return false
+        const closing=closingSearch?.dialog===dialog
+        const ownerlessCommit=edit?.ownerless && edit.closedByApp && !dialog.open && dialog.contains(input) &&
+          request?.hash && !request.stopped && live(request) && noFocusOwner(document) &&
+          !document.querySelector('dialog[open]')
+        if (!closing && !ownerlessCommit) return false
         committed=true
         return true
       }
@@ -273,8 +348,14 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
       finally {cancelMore()}
       if (row) revealed.current=watchRevealedResult(box.current,request.dialog,row,releaseRevealed)
     },[more,query,results])
+    function canInteract() {
+      // Native dismissal can close the dialog before React receives close.
+      // An event in the old panel must not act on a different open dialog.
+      const dialog=box.current?.closest('dialog.searchDialog')
+      return dialog?.open === true && dialog.isConnected !== false
+    }
     const pick=item=>{
-      if (!item || choosing.current) return
+      if (!item || choosing.current || !canInteract()) return
       choosing.current=true
       choose(item.page,item.id)
     }
@@ -284,12 +365,13 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
           <SearchIcon size={18} aria-hidden="true"/>
           <input aria-label="搜索资产、指标、新闻" value={query} placeholder="输入 BTC、通胀、黄金…"
             onChange={e=>{
+              if (!canInteract()) return
               const input=e.currentTarget, edit=searchEdits.get(input)
               if (edit && e.nativeEvent.type==='input' && e.nativeEvent.isTrusted) edit.last=input.value
               setQuery(input.value)
             }}
             onKeyDown={e=>{
-              if (e.key!=='Enter' || e.nativeEvent.isComposing || e.keyCode===229) return
+              if (e.key!=='Enter' || e.nativeEvent.isComposing || e.keyCode===229 || !canInteract()) return
               // Cancel the input's default Enter before unmounting the modal.
               // Otherwise it can activate the restored search button again.
               e.preventDefault()
@@ -362,5 +444,5 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
       </section>
     </Modal>
   }
-  return {Search,ChartDialog,Modal,useSearchLanding}
+  return {Search,ChartDialog,Modal,useSearchLanding,useSearchSession,isSearchShortcut}
 }

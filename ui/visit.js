@@ -111,6 +111,23 @@ export function pushVisit(fields,url,stillWanted) {
   }
 }
 
+export const atlasEntryAnchor=id=>'atlas-row:'+id
+const atlasRowId=key=>typeof key==='string' && /^atlas-row:[a-z0-9_-]+$/i.test(key) ? key.slice(10) : null
+const atlasPath=hash=>typeof hash==='string' && /^#atlas(?:\/[a-z0-9_-]+)?(?:\?|$)/i.test(hash)
+const sameAtlasOrigin=(a,b)=>!!a && !!b && a.entry===b.entry && a.hash===b.hash &&
+  a.key===b.key && sameNative(a.native,b.native)
+function atlasRecordedSource(spot,active) {
+  const source=spot?.atlas
+  return atlasRowId(spot?.key) && atlasPath(active.hash) &&
+    active.entry && sameAtlasOrigin(source,{...active,key:spot.key}) ? source : null
+}
+function atlasRecordedDeparture(from,hash) {
+  const source=from?.atlas
+  const id=atlasRowId(source?.key)
+  return from?.page==='atlas' && source?.entry && source.entry===from.entry &&
+    id && atlasPath(source.hash) && hash.split('?')[0]==='#atlas/'+id ? source : null
+}
+
 export function observeVisitChanges(listener) {
   dialogs.add(listener)
   return ()=>dialogs.delete(listener)
@@ -143,9 +160,15 @@ export function syncVisit(cause) {
       sameAssetSource(previous.assetReturn?.proof,source)) {
     assetReturn=previous.assetReturn
   }
-  observed={hash,entry,native,studyFrom:from,recovery,assetFrom:readAssetDeparture(departure,active),assetReturn}
+  const atlasSource=atlasRecordedSource(rawSpot,active)
+  // A list row belongs to the visit it actually opened. A reload/direct URL,
+  // Forward, or a jump that skips the departure is not that row's Back.
+  const atlasReturn=atlasSource && ((moved && cause==='popstate' && sameAtlasOrigin(previous?.atlasFrom,atlasSource)) ||
+    (!moved && previous?.hash===hash && sameAtlasOrigin(previous.atlasReturn,atlasSource))) ? atlasSource : null
+  observed={hash,entry,native,studyFrom:from,recovery,assetFrom:readAssetDeparture(departure,active),assetReturn,
+    atlasFrom:atlasRecordedDeparture(departure,hash),atlasReturn}
   const spot=studyReturn()?.spot ?? (assetOrigin(rawSpot?.key) ? assetReturn?.spot ?? null
-    : isStudyAnchor(rawSpot?.key) ? null : rawSpot)
+    : atlasRowId(rawSpot?.key) ? atlasReturn ? rawSpot : null : isStudyAnchor(rawSpot?.key) ? null : rawSpot)
   const sameAddress=!!previous && moved && previous.hash===hash && cause==='popstate'
   if (moved) {
     if (returning) {
@@ -433,11 +456,15 @@ export function rememberVisit(page,key,url) {
   const old=mark && history.state?.tidalSpot
   const oldSource=mark && readAssetSource(old,origin)
   const prior=oldSource ? copyAssetSpot(old,oldSource.kind) : null
-  const tidalSpot={key,top,open,collection,...(mark ? {[kind.field]:mark} : {})}
+  const list=page==='atlas' && atlasRowId(key) && target.closest('.atlas .ilist')
+  const atlas=list && visitIdentity() ? {entry:visitIdentity(),hash:location.hash,key,native:studyNative()} : null
+  const tidalSpot={key,top,open,collection,...(mark ? {[kind.field]:mark} : {}),
+    ...(atlas ? {atlas,atlasTop:list.scrollTop,atlasLeft:list.scrollLeft} : {})}
   if (!saveVisit({tidalSpot,evidenceLink:null,evidenceTop:null},url)) return
   const source=mark && readAssetSource(history.state?.tidalSpot,assetVisit())
   return {page,entry:visitIdentity(),...(key==='global-search' ? {trigger:key} : {}),
-    caseId:key.startsWith('replay:') ? key.slice(7) : undefined,...(source ? {assetIntent:{source,prior}} : {})}
+    caseId:key.startsWith('replay:') ? key.slice(7) : undefined,...(source ? {assetIntent:{source,prior}} : {}),
+    ...(atlas ? {atlas} : {})}
 }
 
 // An asynchronous restore belongs to the current visit only. A real
@@ -552,6 +579,15 @@ export function restoreVisit(spot,guard) {
   }
   const target=trigger(spot.key)
   if (!target || !mayRestore(guard,target)) return
+  if (atlasRowId(spot.key)) {
+    const active={hash:location.hash,entry:storedEntry(),native:studyNative()}
+    const source=atlasRecordedSource(spot,active), list=target.closest('.atlas .ilist')
+    if (!list || !sameAtlasOrigin(observed?.atlasReturn,source)) return false
+    // Undo the selected-row viewport adjustment only in the original list.
+    // The shared focus guard still defers if the reader has started typing.
+    if (Number.isFinite(spot.atlasTop)) list.scrollTop=spot.atlasTop
+    if (Number.isFinite(spot.atlasLeft)) list.scrollLeft=spot.atlasLeft
+  }
   openPanels(document,spot.open)
   if (spot.key==='global-search') {
     guard.target=target

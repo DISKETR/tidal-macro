@@ -1,6 +1,7 @@
 import {fmt,last} from '../lib/research.ts'
 import {localIndicatorMatch,searchIdentity} from './search.js'
 import {createHistoryChart} from './historyChart.jsx'
+import {atlasEntryAnchor} from './visit.js'
 
 const maxHistory=80
 
@@ -205,7 +206,7 @@ export function createAtlas({React,indicators,AtlasIcon,ExternalIcon,Source,Char
         <div className="ilist" ref={list} onFocus={e=>viewport.current?.focus(e.target)}>
           {matches.map(item=>{
             const identity=searchIdentity('atlas',item.id,item)
-            return <button key={item.id} aria-pressed={selected===item} ref={selected===item?active:null}
+            return <button key={item.id} data-return={atlasEntryAnchor(item.id)} aria-pressed={selected===item} ref={selected===item?active:null}
               onClick={()=>selectIndicator(item.id)}>
               {item.name}{identity && <small className="searchIdentity">{identity}</small>}
             </button>

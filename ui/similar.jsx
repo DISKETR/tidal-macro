@@ -1,5 +1,5 @@
 import {bj} from '../lib/events.ts'
-import {backTo,useCollectionReturn} from './visit.js'
+import {backTo,rememberVisit,useCollectionReturn} from './visit.js'
 import {fmt,signed} from '../lib/research.ts'
 import {analogs,factors,horizons} from './analogs.js'
 import {day,utcDate,validDay,previousWeekday,bjTime} from './freshness.js'
@@ -154,11 +154,19 @@ export function createSimilar({React,catalog,pickerTitle}) {
     const from=catalog.find(e=>e.id===history.state?.tidalFrom?.caseId)
     const anchors=rows.map(row=>'match:'+target.date+':'+row.date)
     const landing=useCollectionReturn(React,'matches',anchors,null,loading)
+    const replayFallback='similar-replay-fallback'
+    function returnToReplay() {
+      if (from && backTo('replay')) return
+      // From cross-market there is no earlier event entry; preserve only this
+      // invoking control on the source visit, not a synthetic event origin.
+      rememberVisit('replay',replayFallback)
+      go('replay')
+    }
     return <div className="matches" ref={landing.ref}>
       <section className="panel matchQuery">
         <div className="row head">
           <h2 {...landing.heading}>历史相似行情</h2>
-          <button className="textlink" onClick={()=>from && backTo('replay') || go('replay')}>
+          <button className="textlink" data-return={replayFallback} onClick={returnToReplay}>
             返回事件回放{from && ' · '+bj(from.iso).slice(0,10)+' '+pickerTitle(from)} ↗</button>
         </div>
         {landing.message && <p id={landing.messageId} className="returnStatus" role="status">{landing.message}</p>}

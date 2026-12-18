@@ -111,14 +111,15 @@ export function createSources(React) {
     </>
   }
 
-  function WatchEvidence({watch,selected}) {
+  function WatchEvidence({watch,selected,fedOrigin=false}) {
     const current=watch && selected && {...watch,...selected}
     const [scope,status]=watchHorizon(selected?.meeting,watch?.viewNyDay)
     return <div className="watchEvidence">
       {fedDistribution(current)?<>
         <small>{current.date} 交易日 · 美国会议日 {current.meeting}{watch.cached && ' · 沿用缓存'}
           {' · '}<span data-watch-horizon={scope}>{status}</span></small>
-        <details>
+        {/* Remember only the full Fed origin panel in the existing history-entry return receipt. */}
+        <details data-panel={fedOrigin?'fed-watch-evidence':undefined}>
           <summary>站内同步快照与来源</summary>
           <p>降息 {current.cut}% · 持平 {current.hold}% · 加息 {current.hike}%。这是期货定价，不是联储承诺。</p>
           {Number.isSafeInteger(watch.base) && <p>相对交易日政策区间 {rateBand(watch.base)}。</p>}

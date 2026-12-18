@@ -123,10 +123,11 @@ class HistoryStore:
         ).fetchone()
         return dict(row) if row else None
 
-    def bars(self, key, start, end):
+    def bars(self, key, start, end, *, include_observation=False):
+        observation = ", observed_at AS _request_started_at" if include_observation else ""
         rows = self.db.execute(
-            """
-            SELECT start_at AS time,o AS open,h AS high,l AS low,c AS close,v AS volume FROM market_bars
+            f"""
+            SELECT start_at AS time,o AS open,h AS high,l AS low,c AS close,v AS volume{observation} FROM market_bars
             WHERE symbol=? AND source=? AND feed=? AND timeframe=? AND adjustment=? AND session_filter=?
             AND start_at>=? AND start_at<? ORDER BY start_at
         """,

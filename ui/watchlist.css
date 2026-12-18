@@ -201,6 +201,11 @@
 /* Keep the drawing and its axis one surface. Visible scale text and all
    controls stay in the document rather than being stretched by the SVG. */
 .watch-market-axis{border-inline-start:0}
+.watch-market-grain-mark{
+  color:var(--watch-terminal-muted);position:absolute;z-index:2;inset:3px 5px auto auto;
+  font-size:9px;line-height:12px;white-space:nowrap;pointer-events:none;
+  background:var(--watch-terminal-surface);
+}
 .watch-market-axis .watch-market-axis-rule{
   inset-inline:0;height:1px;background:var(--watch-terminal-line)
 }

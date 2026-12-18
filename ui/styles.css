@@ -145,6 +145,12 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:var(--scrim); backd
 
 .panel p, .panel p.desc, .factor, .panel .factor small:first-of-type, .factor b, .agenda b, .newsline b,
 .liveSpot .liveSpotLabel b, .liveSpot .spotButton>span, .tileName, .tile .num, .panel details { font-size:14px }
+.atlasReading { margin-block:12px }
+.atlasReading > summary { min-height:44px; padding-block:11px; box-sizing:border-box; cursor:pointer; color:var(--teal) }
+.atlasReading > summary:focus-visible { outline:2px solid var(--focus); outline-offset:2px }
+.atlasReading dt { font-weight:600 }
+.atlasReading dd { margin:2px 0 10px }
+.atlasTeaching > .desc { margin:4px 0 8px }
 .panel p.desc, .source, .tileName { color:var(--mt) }
 .marketHint small, .liveSpot small, .newsline small, .agendaDate small, .agenda .wide small,
 .statGrid small, .source, .foot small, .panel small, .wrap.legend, .legend em, .seg button, .tile small { font-size:13px }

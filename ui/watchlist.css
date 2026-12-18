@@ -88,6 +88,8 @@
 .watch-market-stats dl>div{display:flex;align-items:baseline;justify-content:space-between;gap:4px;line-height:1.15}
 .watch-market-stats dt{color:var(--watch-terminal-muted);white-space:nowrap}
 .watch-market-stats dd{min-width:0;margin:0;text-align:right;overflow-wrap:anywhere;color:var(--watch-terminal-ink)}
+.watch-market-stats [data-watch-day-volume] dt{white-space:normal;overflow-wrap:anywhere}
+.watch-market-stats [data-watch-day-volume] dd{flex:none;white-space:nowrap;overflow-wrap:normal}
 .watch-market-price-meta{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:2px 8px;margin-top:3px}
 .watch-market-price-meta small{font-size:.65rem}
 .watch-private-detail .watch-market-history{margin-block:0}

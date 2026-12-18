@@ -282,7 +282,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
             </section>
             <Event now={now} calendar={calendar} go={go}/>
           </div>
-          <Comparison {...props} backToBrief={backToBrief} briefReturnLabel={manualChart?'返回顶部 ↑':undefined}/>
+          <Comparison {...props} homeDrilldowns backToBrief={backToBrief} briefReturnLabel={manualChart?'返回顶部 ↑':undefined}/>
         </div>
         <div className="briefSources">
           <Provenance m={m} now={now}/>
@@ -358,7 +358,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     return <section className="panel etfPanel">
       <div className="row head">
         <h2><FlowIcon/>现货 ETF 资金流</h2>
-        {s && <button className="textlink" onClick={()=>go('asset','etf')}>明细 ↗</button>}
+        {s && <button className="textlink" data-return="home:etf-detail" onClick={()=>go('asset','etf',undefined,'home:etf-detail')}>明细 ↗</button>}
       </div>
       {!Number.isFinite(value) ? <p>— 暂无日终净额，缺测不代表零。</p> : <>
         <div className="row">
@@ -391,7 +391,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
             <section className="panel">
               <div className="head row">
                 <h2><DerivativesIcon/>合约与清算</h2>
-                <button className="textlink" onClick={()=>go('btc')}>更多 ↗</button>
+                <button className="textlink" data-return="home:risk-analysis" onClick={()=>go('btc',undefined,undefined,'home:risk-analysis')}>更多 ↗</button>
               </div>
               <Stats m={m} go={go} ids={['oi','funding','longliq','shortliq']}/>
               <p className="desc">清算额为 24 小时快照，不能用来推断未来清算价格。</p>
@@ -399,7 +399,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
           </div>
           <Factors {...props}/>
         </div>
-        <Scenario m={m} go={go} compact/>
+        <Scenario m={m} go={go} compact homeExpandReturn="home:compact-graph"/>
       </>}
     </>
   }

@@ -132,7 +132,9 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     </details>
   }
 
-  function Regular({m:market, now, full, go, selection:state, update, backToBrief, briefReturnLabel, query}) {
+  function Regular({m:market, now, full, go, selection:state, update, backToBrief, briefReturnLabel, query, homeDrilldowns=false}) {
+    const similarReturn=homeDrilldowns ? 'home:comparison-similar' : undefined
+    const correlationReturn=homeDrilldowns ? 'home:comparison-correlation' : undefined
     const [marks, setMarks] = React.useState(!!full)
     const [detail,setDetail]=React.useState(null)
     const activePeriod=React.useRef(null)
@@ -278,11 +280,13 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           </div>}
         {detail && <ChartDialog data={detail} close={()=>setDetail(null)}/>}
         <div className="row foot matchLinks">
-          <button className="textlink" onClick={()=>go('replay','similar',{matchDate:through})}>历史相似行情 ↗</button>
+          <button className="textlink" data-return={similarReturn}
+            onClick={()=>go('replay','similar',{matchDate:through},similarReturn)}>历史相似行情 ↗</button>
           <button className="textlink" data-return="sectors"
             onClick={()=>go('cross','sectors',undefined,'sectors')}>美股行业对照 ↗</button>
           {full ? <label><input type="checkbox" checked={marks} onChange={()=>setMarks(!marks)}/> 事件标记</label>
-            : <button className="textlink" onClick={()=>go('cross')}>相关性分析 ↗</button>}
+            : <button className="textlink" data-return={correlationReturn}
+              onClick={()=>go('cross',undefined,undefined,correlationReturn)}>相关性分析 ↗</button>}
         </div>
         {dates.length>1 && <DailyReader data={plotted} mixed={mixed}/>}
         <details className="quoteAudit">

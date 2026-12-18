@@ -6,7 +6,7 @@ import {colorPreference,saveColor,closeSyncKey} from './watchDetailModel.js'
 import {createQuoteHook} from './watchStream.js'
 import {createStockChart} from './watchChart.jsx'
 import {createMarketChart} from './watchMarketChart.jsx'
-import {stockSma,periodMove} from './watchSmaModel.js'
+import {stockSma,stockVolumeSma,periodMove} from './watchSmaModel.js'
 import {createWeek52} from './watchWeek52.jsx'
 import {chartAmount,marketDetail,marketStamp} from './watchMarketDetailModel.js'
 import {symbolOK,validList,mergeIntraday,privateMode,createClient,errorLabel,num,money,timeLabel,sessionName,ranges,rangeNames,move,safeNews} from './watchlist.js'
@@ -64,6 +64,7 @@ export function createWatchlist(React){
     const quote=marketDetail(id,q),fields=[['日高',quote.high],['日低',quote.low],['今开',quote.open],['前收',quote.baseline],['成交量（股）',quote.volume]]
     const quoteStatusParts=quote.status?.match(/[^，]+，?/g)||empty
     const overlays=useMemo(()=>[5,20].filter(n=>indicators[n]).map(n=>({n,...stockSma({symbol:id,range,history:data.data,rows:points,period:n})})),[id,range,data.data,points,indicators])
+    const volumeOverlays=useMemo(()=>[5,10].map(n=>({n,...stockVolumeSma({symbol:id,range,history:data.data,rows:points,period:n})})),[id,range,data.data,points])
     const perf=useMemo(()=>periodMove({symbol:id,range,history:data.data,rows:points}),[id,range,data.data,points])
     const history=data.data
     const barSpan=history?.symbol===id&&history.range===range&&history.source==='alpaca'&&history.feed==='iex'&&
@@ -117,7 +118,7 @@ export function createWatchlist(React){
         </div>
         {historyWarning&&<p className="watch-market-native-warning" role="status">{historyAlert}</p>}
         {data.error?<p className="watch-market-inline" role="status">{data.error}</p>:!data.data?<p className="watch-market-inline">读取走势中…</p>:<>
-          <MarketChart symbol={id} bars={points} range={range} view={view} overlays={overlays} clearToken={clearToken} onPicked={setPicked} previousClose={quoteChartBaseline(data.data,q)}/>
+          <MarketChart symbol={id} bars={points} range={range} view={view} dateBucket={['1日','1周','1月'].includes(barSpan)?barSpan:null} overlays={overlays} volumeOverlays={volumeOverlays} clearToken={clearToken} onPicked={setPicked} previousClose={quoteChartBaseline(data.data,q)}/>
           <div className="watch-market-indicators" role="group" aria-label="已核实收盘均线">
             {[5,20].map(n=><button key={n} aria-pressed={!!indicators[n]} onClick={()=>setIndicators(s=>({...s,[n]:!s[n]}))} title={'最近 '+n+' 根连续已核实 IEX 桶的收盘均值'}>SMA {n}</button>)}
             <small>量（股）</small>
@@ -132,6 +133,7 @@ export function createWatchlist(React){
             {!historyWarning&&<Coverage history={data.data}/>}
             <p>{[data.data.source,data.data.feed,data.data.adjustment].filter(Boolean).join(' / ')}。股数与价格共用时间轴，缺值不补零。</p>
             {overlays.map(({n,reason,segments})=><p key={n}>SMA {n} · {reason||'最近连续已核实收盘桶的简单平均。'}</p>)}
+            <p>量均 5 / 10 只用同一美东交易日内连续、已核实并结束的 IEX 分钟桶股数。缺量、待核或没有足够的桶时，不画该段。日、周、月目前未逐桶取得完整交易日日历与收盘定稿，暂不计算均线。</p>
             <p>周期按钮选择历史范围，采样粒度来自数据源返回。同一美东交易日内缺桶、尚未结束或待重核时不跨接。VWAP 缺少可核加权数据，暂不支持；不从 OHLC 代算。</p>
           </details>
         </>}

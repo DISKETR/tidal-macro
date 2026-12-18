@@ -109,6 +109,8 @@ try {
     await checkFirstRender(browser,base)
     await checkSimilarDateDraft(browser,base,publication)
     await checkCalendarReturn(browser,base,clock)
+    for(const nativeMode of ['entry-missing','mixed','late-loss'])
+      await checkCalendarReturn(browser,base,clock,{nativeMode,onlyCompatibility:true})
     await checkBoardFallbacks(browser,base,market,clock,publication)
   }
   for(const width of touchOnly ? [] : [1440,390,768,320]) {

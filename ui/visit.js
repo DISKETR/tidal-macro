@@ -155,7 +155,12 @@ function calendarCanReturn() {
   const source=calendarRecordedDeparture(history.state?.tidalFrom,active)
   if (!source || history.length<2) return false
   const navigation=globalThis.window?.navigation
-  if (!navigation) return true
+  // An implementation may expose the API object but no current entry.
+  // Reuse the proven app pair only if neither end supplied native metadata;
+  // never erase a native proof or accept a half-observed index.
+  const appOnly=[source.native,active.native].every(site=>site?.key===null && site?.index===null)
+  if (appOnly) return true
+  if (!navigation) return false
   try {
     if (!active.native.key || !(active.native.index>0)) return false
     const previous=navigation.entries().find(item=>item.index===active.native.index-1)

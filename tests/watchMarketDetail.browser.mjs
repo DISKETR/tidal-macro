@@ -89,6 +89,14 @@ try{for(const width of [390,1440]){
   else {await page.mouse.move(px.x,px.y);await plot.locator('[data-crosshair]').waitFor();await page.mouse.click(px.x,px.y);await page.mouse.move(1,1)}
   await d.getByText('101.125',{exact:true}).waitFor();assert.equal(await d.getAttribute('data-point-time'),when);assert.equal(await d.getAttribute('data-picked'),'true')
   for(const t of ['100.125','103.125','98.125','7,337'])await d.getByText(t,{exact:true}).waitFor()
+  assert.equal(await d.locator('dd').nth(3).textContent(),'101.125')
+  await plot.focus();await page.keyboard.press('Home')
+  assert.equal(await d.locator('dd').nth(3).textContent(),'99')
+  await page.locator('.watch-hero-price').filter({hasText:'102.00 USD'}).waitFor()
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await d.getAttribute('data-point-time'),when)
+  assert.equal(await d.locator('dd').nth(3).textContent(),'101.125')
+  await page.locator('.watch-hero-price').filter({hasText:'102.00 USD'}).waitFor()
   const push=(seq,m)=>socket.send(JSON.stringify({epoch:1,seq,...m}))
   push(100,{type:'bar',symbol:'NVDA',source:'alpaca',feed:'iex',session:'regular',tradingDate:day,bar:bar(33,104)})
   await page.waitForFunction(()=>document.querySelectorAll('.watch-market-chart [data-market-volume]').length===4)
@@ -111,6 +119,13 @@ try{for(const width of [390,1440]){
   assert.equal(await d.getByText('105',{exact:true}).count(),0)
   await plot.focus();await page.keyboard.press('Home')
   await d.getByText('105',{exact:true}).waitFor()
+  const chosenDate=await d.getAttribute('data-point-time')
+  push(330,{type:'trade',...provider,symbol:'NVDA',currency:'USD',price:106.125,previousClose:104,
+    baselineDate:'2026-12-17',eventTime:'2026-12-18T14:35:00.000000Z',receivedAt:'2026-12-18T14:35:01.000000Z',
+    session:'regular',marketNow:'regular',tradingDate:'2026-12-18'})
+  await page.locator('.watch-hero-price').filter({hasText:'106.125 USD'}).waitFor()
+  assert.equal(await d.getAttribute('data-point-time'),chosenDate)
+  assert.equal(await d.locator('dd').nth(3).textContent(),'105')
   await page.getByRole('button',{name:/返回自选列表/}).click();await page.getByRole('button',{name:'查看 TSLA 详情'}).click()
   await page.locator('.watch-hero-price').filter({hasText:'211.00 USD'}).waitFor()
   await page.getByText(/缓存成交/).waitFor();await plot.waitFor();assert.equal(await d.getAttribute('data-picked'),'false')

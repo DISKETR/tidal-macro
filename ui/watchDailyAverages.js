@@ -13,9 +13,10 @@ function nyTime(utc){
 const empty=reason=>({segments:[],label:'1Day',reason})
 
 /** N observed post-day IEX bars, not N calendar/exchange sessions, and not an official close. */
-export function stockDailyMean({symbol,range,history,rows,period,measure}){
-  if(!daySpans.has(range)||!['shares','close'].includes(measure)||!(measure==='shares'?[5,10]:[5,20]).includes(period))
-    return empty('该范围没有供方原始日桶均值。')
+function dailySeries({symbol,range,history,rows,period,measure}, compare){
+  const periods=compare?[5,20,60]:measure==='shares'?[5,10]:[5,20]
+  if(!daySpans.has(range)||!['shares','close'].includes(measure)||!periods.includes(period))
+    return empty('该范围没有供方原始日桶比较。')
   if(history?.symbol!==symbol||history.range!==range||history.timeframe!=='1Day'||history.sessionFilter!=='provider_bar'||
      history.source!=='alpaca'||history.feed!=='iex'||history.adjustment!=='raw'||
      !['provider','cached'].includes(history.coverageStatus)||history.isPartial!==false||history.historyIntegrityPending!==false||
@@ -60,13 +61,31 @@ export function stockDailyMean({symbol,range,history,rows,period,measure}){
     // line over a long break or a displayed bucket without a receipt.
     const crossesKnownWithdrawal=lastAcceptedDate!==null&&[...affected].some(d=>lastAcceptedDate<d&&d<date.day)
     if(crossesKnownWithdrawal||lastDay!==null&&(seq<=lastDay||seq-lastDay>5))reset()
-    lastDay=seq;lastAcceptedDate=date.day;samples.push(value)
+    lastDay=seq;lastAcceptedDate=date.day;samples.push({time:Date.parse(t),value})
     if(samples.length>period)samples.shift()
     if(samples.length===period){
-      const sum=samples.reduce((s,x)=>s+x/period,0)
-      if(num(sum))segment.push({time:Date.parse(t),value:sum})
+      const first=samples[0]
+      const result=compare?(value/first.value-1)*100:samples.reduce((s,x)=>s+x.value/period,0)
+      if(num(result))segment.push({time:Date.parse(t),value:result,...(compare?{first:first.time,firstClose:first.value,lastClose:value}:{})})
     }
   }
   reset()
   return segments.length?{segments,label:'1Day',reason:null}:empty('可核、已结束的日桶不足；缺值不补零。')
+}
+
+export const stockDailyMean=opts=>dailySeries(opts,false)
+
+// Compare first/last *raw* IEX closes, with the same per-row proof and
+// interruption policy as the daily averages. Never reuse a prior run of
+// observations when the latest completed endpoint is not yet supported.
+export function stockDailyMove(opts){
+  const result=dailySeries({...opts,measure:'close'},true).segments.at(-1)?.at(-1)
+  if(!result)return null
+  const asOf=utcKey(opts.history?.asOf),now=asOf&&nyTime(asOf).day
+  if(!now)return null
+  const ended=nyTime(new Date(result.time).toISOString()).day
+  const since=opts.rows.filter(b=>Date.parse(b?.time)>result.time)
+  if(opts.history.historyAffectedTradingDates.some(d=>d>ended)||
+     since.length>1||since.length===1&&nyTime(since[0].time).day!==now)return null
+  return {...result,ended,started:nyTime(new Date(result.first).toISOString()).day,period:opts.period}
 }

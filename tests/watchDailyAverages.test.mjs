@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {stockDailyMean} from '../ui/watchDailyAverages.js'
+import {stockDailyMean,stockDailyMove} from '../ui/watchDailyAverages.js'
 const tz=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',hour:'2-digit',hourCycle:'h23'})
 const midnight=d=>{
   const t=[4,5].map(h=>d+'T0'+h+':00:00.000Z').find(s=>tz.format(Date.parse(s))==='00')
@@ -98,4 +98,26 @@ test('an affected date absent from the response still separates both sample wind
     assert.equal(segments[1][0].time,Date.parse(h.bars[i+5].time))
     for(let k=1;k<5;k++)assert(!segments.flat().some(z=>z.time===Date.parse(h.bars[i+k].time)))
   }
+})
+
+test('observed-price comparisons keep exact first/last raw closes and never fall back across a recently affected endpoint',()=>{
+  const h=fixture(),rows=h.bars, asOf=rows.at(-1).time.slice(0,10)+'T20:00:00.000Z'
+  const active={...h,asOf,fetchedThrough:asOf}
+  delete active.dailyObservedAfterNyDay[rows.at(-1).time]
+  const recent=rows.at(-2)
+  for(const n of [5,20,60]){
+    const movement=stockDailyMove({symbol:'NVDA',range:'3M',history:active,rows,period:n})
+    assert.equal(movement.period,n)
+    assert.equal(movement.lastClose,recent.close)
+    assert.equal(movement.firstClose,rows.at(-(n+1)).close)
+    assert.equal(movement.value,(recent.close/rows.at(-(n+1)).close-1)*100)
+    assert.equal(movement.ended,recent.time.slice(0,10))
+  }
+  const late=structuredClone(active)
+  delete late.dailyObservedAfterNyDay[recent.time] // two successive unsupported endpoints
+  assert.equal(stockDailyMove({symbol:'NVDA',range:'3M',history:late,rows,period:5}),null)
+  const held={...active,historyAffectedTradingDates:[rows.at(-1).time.slice(0,10)]}
+  assert.equal(stockDailyMove({symbol:'NVDA',range:'3M',history:held,rows,period:5}),null)
+  const tiny={...active,bars:rows.slice(-10)}
+  assert.equal(stockDailyMove({symbol:'NVDA',range:'3M',history:tiny,rows:tiny.bars,period:20}),null)
 })

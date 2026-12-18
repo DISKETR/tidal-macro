@@ -162,7 +162,12 @@ async function scenario(run,{native=true,nativeListing=true,initial=home}={}) {
         b.props.onClick()
         return render()
       },
-      flow(){markup('Flow','etf').props.onClick();return render()},
+      flow(){
+        const b=markup('Flow','etf')
+        if(b.props['data-return'])control(b.props['data-return'])
+        b.props.onClick()
+        return render()
+      },
       board(id){
         const dash=api.createDashboard({React:jsx})
         const tree=flatten(dash({m:series,now:Date.parse(market.asOf),go:(...args)=>view.navigate(...args)}))
@@ -261,11 +266,21 @@ test('X01b the distinct real ETF flow detail does not borrow the same asset’s 
   assert.equal(f.active,f.control(anchor('etf')))
   f.flow()
   assert.equal(f.location.hash,'#asset/etf'+q)
-  assert.deepEqual(f.call,['asset','etf'])
-  assert.equal(f.history.state.tidalFrom,undefined)
+  const flow='home:etf-detail'
+  assert.deepEqual(f.call,['asset','etf',undefined,flow])
+  const from=f.history.state.tidalFrom
+  assert.equal(from.page,'home')
+  assert.equal(from.trigger,undefined)
+  assert.equal(from.factor,undefined)
+  assert.equal(from.board,undefined)
   f.traverse(-1)
-  assert.equal(f.active,f.body)
-  assert.deepEqual(f.touches,[anchor('etf')])
+  assert.equal(f.active,f.control(flow))
+  assert.equal(f.history.state.tidalSpot.key,flow)
+  f.factor('etf')
+  assert(f.history.state.tidalFrom.factor.source.token.startsWith('factor:'))
+  f.traverse(-1)
+  assert.equal(f.active,f.control(anchor('etf')))
+  assert.deepEqual(f.touches,[anchor('etf'),flow,anchor('etf')])
 }))
 
 test('X01b absence/denial does not invent a factor or contextual return',()=>scenario(f=>{

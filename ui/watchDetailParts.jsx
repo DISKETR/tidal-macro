@@ -50,7 +50,10 @@ export function createWatchDetailParts(React) {
       }catch(e){if(!c.signal.aborted)setErr(errorLabel(e))}
       finally{inFlight.current=null;if(!c.signal.aborted)setPending(false)}
     }
-    return <div className="watch-membership"><button aria-pressed={selected} disabled={pending||conflict||full} onClick={toggle}>{selected?'从自选移除':full?'自选已满 100 只':'加入自选'}</button>
+    const label=selected?'从自选移除':full?'自选已满 100 只':'加入自选'
+    return <div className="watch-membership"><button className="watch-market-star" aria-label={label} title={label} aria-pressed={selected} disabled={pending||conflict||full} onClick={toggle}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill={selected?'currentColor':'none'} stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="m12 2.8 2.8 5.8 6.4.9-4.6 4.5 1.1 6.3-5.7-3-5.7 3 1.1-6.3-4.6-4.5 6.4-.9z"/></svg>
+    </button>
       {err&&<p role="alert">{err}。未覆盖其他设备的列表。</p>}
       {conflict&&<button disabled={pending} onClick={resync}>同步最新列表后重试</button>}</div>
   }

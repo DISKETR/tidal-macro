@@ -1,0 +1,285 @@
+// Real Chromium on the generated UI, synthetic read-only IEX-shaped fixtures.
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFileSync,mkdirSync} from 'node:fs'
+import {join} from 'node:path'
+import {chromium} from 'playwright'
+const fixtureStore=process.env.TIDAL_VISUAL_STORE||'public/store',healthy=process.env.TIDAL_VISUAL_HEALTHY==='true'
+const fixtureBuilt=Date.parse(JSON.parse(readFileSync(join(fixtureStore,'version.json'))).built)+1000
+const html=readFileSync('public/index.html','utf8'),day='2026-12-01',before='2026-11-30'
+const t=i=>new Date(Date.parse(day+'T14:30:00Z')+60_000*i).toISOString()
+const rnd=(n)=>Math.round(n*1000)/1000
+const bars=Array.from({length:36},(_,i)=>{
+ const close=rnd(142-i*.56+5.1*Math.sin(i*.51)+2.7*Math.cos(i*1.26)+(i>26?(i-26)*.68:0))
+ const open=rnd(i===0?145:142-(i-1)*.56+5.1*Math.sin((i-1)*.51)+2.7*Math.cos((i-1)*1.26)+(i>27?(i-27)*.68:0))
+ return {time:t(i),open,high:rnd(Math.max(open,close)+.4+(i%5)*.41),low:rnd(Math.min(open,close)-.5-(i%4)*.33),close,volume:Math.round(560+210*(i%6)+3400*(i%8===5?1:.15)+i*17)}
+})
+const quote={symbol:'NVDA',source:'alpaca',feed:'iex',venue:'IEXG',currency:'USD',price:130.42,change:3.87,changePercent:3.06,
+  previousClose:126.55,baselineDate:before,tradingDate:day,eventTime:day+'T21:28:35.000000Z',receivedAt:day+'T21:28:35.000000Z',
+  name:'NVIDIA · 演示标的',exchange:'NASDAQ',high:147.83,low:120.72,open:141.7,volume:132400,session:'post',marketNow:'post',
+  isCached:false,isStale:false}
+const gate=()=>{let release;const promise=new Promise(r=>{release=r});return {promise,release}}
+let enabled=false,quoteAvailable=true,requests=[],symbols=['NVDA'],version=1,cold=null
+const srv=createServer(async(req,res)=>{
+ const u=new URL(req.url,'http://x'),p=u.pathname
+ if(p==='/tidal-macro/'){res.setHeader('content-type','text/html; charset=utf-8');return res.end(enabled?html.replace('</head>','<meta name="tidal-watchlist-mode" content="private-v1"></head>'):html)}
+ if(healthy)res.setHeader('Date',new Date(fixtureBuilt).toUTCString())
+ if(/^\/tidal-macro\/store\/(market|news|calendar|report|version)\.json$/.test(p)){
+  if(cold){await cold.macro.promise;if(p.endsWith('/version.json')){res.statusCode=503;return res.end()}}
+  res.setHeader('content-type','application/json');return res.end(readFileSync(join(fixtureStore,p.split('/').at(-1))))
+ }
+ if(!p.startsWith('/api/v1/')){res.statusCode=404;return res.end()}
+ requests.push({method:req.method,path:p})
+ let response={}
+ if(p.endsWith('/watchlist')){
+  if(req.method==='PUT'){let body='';for await(const chunk of req)body+=chunk;const x=JSON.parse(body);assert.equal(x.version,version);symbols=x.symbols;version++}
+  response={version,symbols}
+ }
+ if(p.endsWith('/quotes')){
+  if(cold)await cold.quotes.promise
+  const selected=cold?u.searchParams.get('symbols')?.split(',')||[]:['NVDA']
+  response={items:quoteAvailable?selected.map(symbol=>symbol==='TSLA'?{...quote,symbol,name:'Tesla · 演示标的'}:quote):[]}
+ }
+ if(p.endsWith('/bars')){
+  if(cold)await (p.includes('/TSLA/')&&++cold.tslaReads>1?cold.detailBars:cold.bars).promise
+  const range=u.searchParams.get('range')
+  response={symbol:cold?p.split('/').at(-2):'NVDA',source:'alpaca',feed:'iex',range,bars,adjustment:'raw',timeframe:range==='1D'?'1Min':'1Day',sessionFilter:range==='1D'?'regular':'provider_bar',
+    tradingDate:day,requestedStart:t(0),requestedEnd:day+'T21:00:00.000Z',fetchedThrough:day+'T21:00:00.000Z',asOf:day+'T21:24:00.000Z',
+    isPartial:false,coverageStatus:'provider',historyIntegrityPending:false,historyPendingTradingDates:[],historyAffectedTradingDates:[]}
+ }
+ res.setHeader('content-type','application/json');res.end(JSON.stringify(response))
+})
+await new Promise(r=>srv.listen(0,'127.0.0.1',r))
+const base='http://127.0.0.1:'+srv.address().port+'/tidal-macro/'
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+const mobile390={viewport:{width:390,height:844},hasTouch:true,isMobile:true,locale:'zh-CN'}
+const localOnly=(p)=>p.route('**/*',r=>r.request().url().startsWith('http://127.0.0.1:')?r.continue():r.abort())
+const coldGates=()=>({macro:gate(),quotes:gate(),bars:gate(),detailBars:gate(),tslaReads:0})
+async function coldTsla(){
+ // This list lives on the private service, not browser storage. All attempts
+ // start in separate untouched contexts, with the same pre-existing list.
+ enabled=false;requests=[];quoteAvailable=true;symbols=['NVDA','TSLA'];version=7
+ cold=coldGates();cold.macro.release()
+ let sockets=0
+ const pub=await browser.newContext(mobile390)
+ try{
+  const p=await pub.newPage()
+  await localOnly(p);await p.routeWebSocket('**/ws/v1/quotes',()=>{sockets++})
+  for(const hash of ['#watchlist','#stock?symbol=TSLA']){
+   await p.goto(base+hash);await p.getByText(/此公开页面不连接行情服务/).waitFor()
+   await p.locator('.viewport > p.store-notice').waitFor()
+   assert.equal(await p.locator('.watch-list-macro').count(),0)
+   await p.waitForLoadState('networkidle')
+  }
+  assert.deepEqual(requests,[]);assert.equal(sockets,0)
+ }finally{await pub.close();cold=null}
+ for(const phase of ['pending','visible','macro-between-touch-events','quote-and-stream-between-touch-events','mini-between-touch-events']){
+  const ctx=await browser.newContext(mobile390)
+  enabled=true;requests=[];cold=coldGates()
+  try{
+   await ctx.addInitScript(()=>{
+    window.initialStockTouch=[]
+    for(const part of ['pointerdown','pointerup','pointercancel','click'])document.addEventListener(part,e=>{
+     const current=e.target.closest?.('button')
+     window.initialStockTouch.push({part,touch:e.pointerType==='touch',trusted:e.isTrusted,button:current?.dataset.return||null,
+      top:current?.getBoundingClientRect().top??null,notice:!!document.querySelector('.watch-list-macro'),hash:location.hash})
+    },true)
+   })
+   const p=await ctx.newPage();p.setDefaultTimeout(9000);await localOnly(p)
+   if(healthy)await p.clock.setFixedTime(new Date(fixtureBuilt))
+   let announceStream
+   await p.routeWebSocket('**/ws/v1/quotes',ws=>{announceStream=()=>{
+    ws.send(JSON.stringify({type:'status',stream:'live',epoch:1,seq:1}))
+   }}) // All other scenarios keep the streaming quote state cold through the first touch.
+   const mini=p.waitForRequest(r=>new URL(r.url()).pathname==='/api/v1/stocks/TSLA/bars')
+   const quote=p.waitForRequest(r=>new URL(r.url()).pathname==='/api/v1/quotes')
+   await p.goto(base+'#watchlist');await Promise.all([mini,quote])
+   const row=p.getByRole('button',{name:'查看 TSLA 详情'}),notice=p.locator('.watch-list-macro')
+   if(phase==='visible'){cold.macro.release();await notice.waitFor()}
+   assert.equal(await row.count(),1)
+   assert.deepEqual(await p.evaluate(()=>({hash:location.hash,spot:!!history.state?.tidalSpot,scrolled:window.scrollY})),{hash:'#watchlist',spot:false,scrolled:0})
+   const b=await row.boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2
+   assert(await row.evaluate((e,{x,y})=>e.contains(document.elementFromPoint(x,y)),{x,y}),'hit stock, not adjacent percentage toggle or sticky bar')
+   if(phase.endsWith('between-touch-events')){
+    const touch=await ctx.newCDPSession(p)
+    await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1,radiusX:2,radiusY:2,force:.7}]})
+    await p.waitForFunction(()=>initialStockTouch.some(e=>e.part==='pointerdown'&&e.touch&&e.button==='watch-TSLA'))
+    if(phase.startsWith('macro')){
+     cold.macro.release();await notice.getByText(/^宏观快照：/).waitFor()
+     assert.equal(await notice.getAttribute('role'),'status')
+     assert((await notice.boundingBox()).y>b.y+b.height,'late macro notice belongs below the visible rows')
+    }else if(phase.startsWith('quote')){
+     await p.waitForFunction(()=>!!document.querySelector('.watch-meta')&&!document.querySelector('.watch-meta').textContent.includes('行情源已连接'))
+     assert.equal(typeof announceStream,'function')
+     cold.quotes.release();announceStream()
+     await p.getByText('私人行情 · 行情源已连接',{exact:true}).waitFor()
+     await row.getByText('130.42',{exact:true}).waitFor()
+    }else{
+     cold.bars.release()
+     await row.locator('.watch-mini svg').waitFor()
+    }
+    const settled=await row.boundingBox()
+    assert(Math.abs(settled.y-b.y)<=1,JSON.stringify({phase,b,settled}))
+    assert(await row.evaluate((e,{x,y})=>e.contains(document.elementFromPoint(x,y)),{x,y}),'asynchronous changes must not retarget the first press')
+    await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await touch.detach()
+   }else await p.touchscreen.tap(x,y)
+   try{await p.waitForURL(u=>u.hash==='#stock?symbol=TSLA')}catch(e){
+    throw Error(phase+' first touch: '+JSON.stringify(await p.evaluate(()=>({hash:location.hash,events:initialStockTouch}))),{cause:e})
+   }
+   const trace=await p.evaluate(()=>initialStockTouch)
+   assert(trace.some(e=>e.part==='pointerdown'&&e.trusted&&e.touch&&e.button==='watch-TSLA'),JSON.stringify({phase,trace}))
+   assert.equal(trace.filter(e=>e.part==='click'&&e.trusted&&e.button==='watch-TSLA').length,1,JSON.stringify({phase,trace}))
+   const plot=p.locator('.watch-market-plot')
+   assert.equal(await plot.locator('[data-market-candle]').count(),0,'route cannot depend on any history response')
+   cold.macro.release();cold.bars.release();cold.detailBars.release();cold.quotes.release()
+   await p.locator('.watch-hero-price').getByText('USD').waitFor()
+   await plot.locator('[data-market-candle]').nth(35).waitFor()
+   const g=await plot.boundingBox()
+   await p.touchscreen.tap(g.x+g.width*.55,g.y+g.height*.32)
+   await plot.getByLabel('K线数据').waitFor()
+   const back=p.getByRole('button',{name:'返回自选列表'}),k=await back.boundingBox()
+   await p.touchscreen.tap(k.x+k.width/2,k.y+k.height/2)
+   await p.waitForURL(u=>u.hash==='#watchlist');await row.waitFor()
+   if(phase.startsWith('macro')){
+    const toggle=p.getByRole('button',{name:'TSLA 切换涨跌幅或涨跌额'}),other=p.getByRole('button',{name:'查看 NVDA 详情'})
+    await toggle.getByText(/%/).waitFor()
+    const a=await toggle.boundingBox()
+    await p.touchscreen.tap(a.x+a.width/2,a.y+a.height/2)
+    await toggle.getByText('+3.87',{exact:true}).waitFor()
+    assert.equal(new URL(p.url()).hash,'#watchlist')
+    const n=await other.boundingBox()
+    await p.touchscreen.tap(n.x+n.width/2,n.y+n.height/2)
+    await p.waitForURL(u=>u.hash==='#stock?symbol=NVDA')
+   }
+   assert.deepEqual(symbols,['NVDA','TSLA']);assert.equal(version,7)
+   assert.equal(requests.filter(r=>r.method==='PUT').length,0,'touch and return cannot write watchlist')
+   console.log(JSON.stringify({mobileColdTouch:phase,exactHashBeforeData:true,firstTouchClicks:1,privateCandles:36,returnToPersistedList:true,publicREST:0,publicWS:0}))
+  }finally{
+   for(const latch of Object.values(cold))latch?.release?.()
+   await ctx.close();cold=null
+  }
+ }
+}
+try{
+ const widths=(process.env.TIDAL_VISUAL_WIDTHS||'320,390,1440').split(',').map(Number)
+ if(widths.includes(390))await coldTsla()
+ for(const width of (process.env.TIDAL_VISUAL_COLD_ONLY==='true'?[]:widths)){
+  enabled=false;quoteAvailable=true;requests=[];symbols=['NVDA'];version=1;let sockets=0
+  const mobile=width<600,height=mobile?844:960
+  const ctx=await browser.newContext({viewport:{width,height},hasTouch:mobile,isMobile:mobile,locale:'zh-CN'}),p=await ctx.newPage()
+  p.setDefaultTimeout(9000)
+  if(healthy)await p.clock.setFixedTime(new Date(fixtureBuilt))
+  await p.route('**/*',async r=>r.request().url().startsWith('http://127.0.0.1:')?r.continue():r.abort())
+  let outgoing
+  await p.routeWebSocket('**/ws/v1/quotes',ws=>{sockets++;outgoing=ws;ws.onMessage(raw=>{
+   const msg=JSON.parse(raw);if(msg.type==='subscribe'){ws.send(JSON.stringify({type:'status',stream:'live',epoch:1,seq:1}));ws.send(JSON.stringify({type:'ack',requestId:msg.requestId,active:msg.symbols,epoch:1,seq:2}))}
+  })})
+  await p.goto(base+'#stock?symbol=NVDA');await p.getByText(/此公开页面不连接行情服务/).waitFor();assert.deepEqual(requests,[]);assert.equal(sockets,0)
+  enabled=true;await p.reload();
+  const plot=p.locator('.watch-market-plot'),svg=plot.getByRole('img')
+  const price=p.locator('.watch-hero-price'),stats=p.getByLabel('日度指标'),modes=p.getByRole('group',{name:'走势周期'})
+  await price.getByText('USD').waitFor();await svg.waitFor()
+  const startScroll=await p.evaluate(()=>scrollY)
+  const [a,b,c,d,e]=await Promise.all([p.locator('.watch-market-title').boundingBox(),p.locator('.watch-market-tabs').boundingBox(),
+    p.locator('.watch-market-hero').boundingBox(),modes.boundingBox(),plot.boundingBox()])
+  assert(a.y<b.y&&b.y<c.y&&c.y<d.y&&d.y<e.y)
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true)
+  assert.equal(await stats.getByText('132,400',{exact:true}).count(),1)
+  assert(e.y+e.height*.77<height,JSON.stringify({width,e,height}));if(mobile)assert(a.y<=20&&e.x<=1&&e.width>=width-1&&e.y<(width===390?318:325),JSON.stringify({width,a,b,c,d,e}))
+  console.log(JSON.stringify({preflight:width,a,b,c,d,e,notices:await p.locator('.viewport > .watch-macro-notice').evaluateAll(items=>items.map(el=>el.getBoundingClientRect().height))}))
+  for(const n of [5,20])assert.equal(await svg.locator('[data-market-sma="'+n+'"] path').count(),1)
+  assert.equal(await svg.locator('[data-market-candle]').count(),36)
+  assert.equal(await svg.locator('[data-market-volume]').count(),36)
+  await p.getByLabel('本图首末已核收盘').getByText(/%/).waitFor()
+  const pick=async()=>{
+   if(mobile){const box=await svg.boundingBox();await p.touchscreen.tap(box.x+box.width*.88,box.y+box.height*.36)}
+   else {await svg.focus();await p.keyboard.press('End');await p.keyboard.press('ArrowLeft')}
+  }
+  await pick()
+  const datum=p.getByLabel('K线数据')
+  await p.locator('[data-crosshair]').waitFor()
+  const picked=await datum.getAttribute('data-point-time'),bar=bars.find(x=>x.time===picked)
+  assert(bar);assert.equal(await datum.locator('dd').nth(3).innerText(),bar.close.toLocaleString('en-US',{maximumFractionDigits:20}))
+  const ff=await datum.boundingBox(),pl=await plot.boundingBox()
+  assert(Math.abs(pl.y+(await p.evaluate(()=>scrollY))-e.y-startScroll)<1&&ff.y>=pl.y&&ff.y<pl.y+80&&ff.x>=pl.x&&ff.x<pl.x+20,JSON.stringify({width,pl,e,ff}))
+  if(process.env.TIDAL_VISUAL_SCREEN&&width!==320){
+   mkdirSync(process.env.TIDAL_VISUAL_SCREEN,{recursive:true})
+   await p.evaluate(()=>{document.activeElement?.blur();window.scrollTo(0,0)})
+   // Screenshot badge is not shipped or rendered on normal pages.
+   await p.evaluate(()=>{const b=document.createElement('div');b.textContent='合成演示 · 非实时行情';Object.assign(b.style,{position:'fixed',right:'7px',bottom:'7px',zIndex:10000,font:'700 12px system-ui',background:'#fcd535',color:'#202630',padding:'5px 8px',borderRadius:'5px'});document.body.append(b)})
+   await p.screenshot({path:join(process.env.TIDAL_VISUAL_SCREEN,'stock-'+width+'-'+(healthy?'healthy-':'')+'fixture.png')})
+  }
+  let allPeriodGestures='visible on desktop'
+  if(mobile){
+   const track=modes,all=track.getByRole('button',{name:'全部',exact:true}),prev=track.getByRole('button',{name:'5年',exact:true})
+   const b=await track.boundingBox()
+   assert(await track.evaluate(e=>e.scrollWidth>e.clientWidth))
+   const touch=await ctx.newCDPSession(p),pt=(x,y)=>({x,y,id:1,radiusX:2,radiusY:2,force:.7})
+   const y=b.y+b.height/2,x=b.x+b.width-28
+   await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[pt(x,y)]})
+   for(const dx of [16,34,65,94,128,168])await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[pt(x-dx,y)]})
+   await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await touch.detach()
+   await p.waitForFunction(()=>document.querySelector('.watch-market-periods').scrollLeft>20)
+   async function assertInline(el){
+    const a=await el.boundingBox(),t=await track.boundingBox()
+    assert(a.x>=t.x-1&&a.x+a.width<=t.x+t.width+1,JSON.stringify({a,t}))
+    const mode=await p.locator('.watch-market-mode').boundingBox()
+    assert(a.x+a.width<=mode.x+1,'period title must not be covered by the mode control')
+    return a
+   }
+   const a=await assertInline(all),request=p.waitForResponse(r=>r.url().includes('/bars?range=ALL'))
+   await p.touchscreen.tap(a.x+a.width/2,a.y+a.height/2);await request
+   await all.waitFor();assert.equal(await all.getAttribute('aria-pressed'),'true')
+   await prev.focus();await p.keyboard.press('Tab')
+   assert(await all.evaluate(e=>document.activeElement===e));await assertInline(all)
+   const back=p.waitForResponse(r=>r.url().includes('/bars?range=1D'))
+   await track.getByRole('button',{name:'1日',exact:true}).click();await back
+   await svg.waitFor();assert.equal(await datum.getAttribute('data-point-time'),picked)
+   allPeriodGestures='native horizontal touch swipe, tap and keyboard Tab exposed 全部'
+  }
+  const requestsBefore=requests.length
+  await p.getByRole('button',{name:'SMA 20',exact:true}).click();assert.equal(await svg.locator('[data-market-sma="20"]').count(),0)
+  assert.equal(requests.length,requestsBefore)
+  await p.getByRole('button',{name:'切换为折线'}).click();assert.equal(await svg.locator('[data-market-candle]').count(),0)
+  await p.getByRole('button',{name:'切换为K线'}).click();assert.equal(await svg.locator('[data-market-candle]').count(),36)
+  assert.equal(await datum.getAttribute('data-point-time'),picked)
+  await p.getByRole('button',{name:'从自选移除'}).click();await p.getByRole('button',{name:'加入自选'}).waitFor()
+  assert.equal(await p.getByRole('button',{name:'加入自选'}).getAttribute('aria-pressed'),'false')
+  await p.getByRole('navigation',{name:'个股详情章节'}).getByRole('button',{name:'来源',exact:true}).click()
+  await p.getByText(/Alpaca IEX 是单一交易所/).waitFor()
+  assert.equal(await p.locator('.viewport > .watch-macro-notice').count(),0)
+  const localMacro=p.locator('.watch-market-scope details.watch-macro-notice')
+  if(healthy)assert.equal(await localMacro.count(),0,'fresh macro should not invent a warning')
+  else {
+   await localMacro.locator('summary').click()
+   assert((await localMacro.locator('p').innerText()).trim().length>8)
+   assert(await localMacro.locator('summary').isVisible())
+  }
+  assert.equal(await p.getByRole('navigation',{name:'个股详情章节'}).getByRole('button',{name:'来源',exact:true}).getAttribute('aria-current'),'true')
+  // Sweep every priced candle, positive or negative, including both edges.
+  // Price-chip overlap is a measured DOM issue, not just a text snapshot.
+  await svg.focus();await p.keyboard.press('Home')
+  for(let i=0;i<bars.length;i++){
+   const at=bars[i].time
+   await p.waitForFunction(t=>document.querySelector('[data-point-time]')?.dataset.pointTime===t,at)
+   const info=await plot.evaluate(el=>{
+    const chip=el.querySelector('.watch-market-price-chip')?.getBoundingClientRect()
+    const tick=[...el.querySelectorAll('[data-price-tick]')].map(t=>t.getBoundingClientRect())
+    return {chip:!!chip,visible:tick.length,overlap:chip?tick.some(t=>Math.max(t.left,chip.left)<Math.min(t.right,chip.right)&&Math.max(t.top,chip.top)<Math.min(t.bottom,chip.bottom)):true}
+   })
+   assert(info.chip&&!info.overlap&&info.visible>=3,JSON.stringify({width,i,info}))
+   await p.keyboard.press('ArrowRight')
+  }
+  await p.keyboard.press('Escape');assert.equal(await plot.locator('.watch-market-price-chip').count(),0)
+  assert.equal(await plot.locator('[data-price-tick]').count(),5)
+  await p.getByRole('button',{name:'返回自选列表'}).click();await p.getByRole('heading',{name:'我的自选'}).waitFor()
+  if(width===390&&!healthy){
+   quoteAvailable=false;await p.goto(base+'#stock?symbol=NVDA');await p.reload()
+   await p.getByRole('navigation',{name:'个股详情章节'}).getByRole('button',{name:'分时',exact:true}).click()
+   await p.getByLabel('分时',{exact:true}).getByText('暂未取得可核实的分时成交。',{exact:true}).waitFor()
+  }
+  console.log(JSON.stringify({width,height,headerY:Math.round(a.y),tabsY:Math.round(b.y),quoteY:Math.round(c.y),periodY:Math.round(d.y),plotY:Math.round(e.y),plotWidth:Math.round(e.width),plotHeight:Math.round(e.height),
+    visibleCandles:36,plotTooltip:true,volumeShared:true,rightAxisSweep:36,absentPhaseSlotsExplicit:true,sma:2,noHorizontalScroll:true,publicProbes:0,allPeriodGestures,controls:'native zoom-range / SMA / chart-mode / source / star / back'}))
+  await ctx.close()
+ }
+}finally{await browser.close();await new Promise(r=>srv.close(r))}

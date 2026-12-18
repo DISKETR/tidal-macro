@@ -3,6 +3,7 @@ import {ranges,dailyQuote} from './state.js'
 import {stocks} from './market.js'
 import {createObservationView} from './observationView.jsx'
 import {signedReadingDirection} from './signedInk.js'
+import {focusTrigger} from './visit.js'
 import {available,boardStatus,boardStore,canMove,cardIds,cardName,defaultCards,defaults,editBoard} from './dashboard.js'
 
 const symbols={eth:'♦',nasdaq:'N',spx:'S',gold:'Au',usd:'$',us10y:'10',us2y:'2',vix:'V',real:'R'}
@@ -181,8 +182,12 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
         setSaved(true)
       }
       setEditing(false)
-      toggle.current.focus()
-      toggle.current.scrollIntoView({block:'nearest'})
+      const target=toggle.current
+      if (!target) return
+      target.focus()
+      target.scrollIntoView({block:'nearest'})
+      // Keep the normal return position unless the fixed header still covers it.
+      if (document.activeElement===target) focusTrigger(target)
     }
     return <section className="dashboard" aria-labelledby="boardTitle"
       onKeyDown={e=>{if (editing && e.key==='Escape') close()}}>

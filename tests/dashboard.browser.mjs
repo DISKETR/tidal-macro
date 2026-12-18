@@ -44,6 +44,47 @@ export async function checkDashboard(page,base,width,market,layout) {
   assert.deepEqual(await tileOrder(board),defaultCards)
   assert.equal(await storage(page),null)
 
+  if (width===390 || width===1440) {
+    await edit()
+    await press(button('全部隐藏'))
+    await focusAt(add('btc'))
+    const toggle=await board.locator('.boardToggle').elementHandle()
+    const point=await toggle.evaluate(el=>{
+      const header=document.querySelector('header.top')
+      const bottom=header.getBoundingClientRect().bottom
+      // Establish the clipped scroll state independently of the day's headline heights.
+      window.scrollBy({top:el.getBoundingClientRect().top-Math.max(0,bottom-38),behavior:'instant'})
+      const r=el.getBoundingClientRect()
+      const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
+      return {behindHeader:header.contains(hit),scrollY:window.scrollY}
+    })
+    assert(point.behindHeader,'fixture must place the Board toggle behind the actual sticky header')
+    if (width===390) {
+      const cancel=button('取消')
+      const hit=await cancel.evaluate(el=>{
+        const r=el.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2
+        return {x,y,hitsCancel:el.contains(document.elementFromPoint(x,y))}
+      })
+      assert(hit.hitsCancel,'touch Cancel must be in the real hit slot before activation')
+      // Use the physical hit point; locator auto-scrolling would change the seeded scroll.
+      await page.touchscreen.tap(hit.x,hit.y)
+    } else {
+      await page.keyboard.press('Escape')
+    }
+    await button('自定义看板').waitFor()
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+    const returned=await toggle.evaluate(el=>{
+      const r=el.getBoundingClientRect(), header=document.querySelector('header.top').getBoundingClientRect()
+      const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
+      return {active:el===document.activeElement, hit:el.contains(hit), top:r.top, header:header.bottom, scrollY:window.scrollY}
+    })
+    assert(returned.active && returned.hit && returned.top>=returned.header+6,
+      'closed Board must return visible focus to the same original button: '+JSON.stringify({before:point,after:returned}))
+    assert.deepEqual(await tileOrder(board),defaultCards)
+    assert.equal(await storage(page),null,'Cancel or Escape must not commit the discarded editor draft')
+    assert.equal(page.url(),base+hash)
+  }
+
   await edit()
   await press(button('全部隐藏'))
   await focusAt(add('btc'))

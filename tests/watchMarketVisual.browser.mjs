@@ -4,6 +4,7 @@ import {createServer} from 'node:http'
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {chromium} from 'playwright'
+import {chooseStockPeriod,actualCandleMode} from './watchPeriodDriver.mjs'
 const fixtureStore=process.env.TIDAL_VISUAL_STORE||'public/store',healthy=process.env.TIDAL_VISUAL_HEALTHY==='true',fixtureCache=process.env.TIDAL_VISUAL_CACHE==='true'
 const fixtureFailure=process.env.TIDAL_VISUAL_FAILURE==='true',fixtureSuffix=(healthy?'healthy-':'')+(fixtureFailure?'failed-':fixtureCache?'cached-':'')
 const fixtureBuilt=Date.parse(JSON.parse(readFileSync(join(fixtureStore,'version.json'))).built)+1000
@@ -47,8 +48,10 @@ const srv=createServer(async(req,res)=>{
   // 1M deliberately lacks timeframe: the frontend must not derive it
   // from the requested range. The remaining fixtures use declared buckets.
   const timeframe=({'1D':'1Min','1W':'5Min','1M':undefined,'5Y':'1Week','ALL':'1Month'})[range]
-  response={symbol:cold?p.split('/').at(-2):'NVDA',source:'alpaca',feed:'iex',range,bars,adjustment:'raw',timeframe:range==='1M'?undefined:timeframe||'1Day',sessionFilter:range==='1D'||range==='1W'?'regular':'provider_bar',
-    tradingDate:day,requestedStart:t(0),requestedEnd:day+'T21:00:00.000Z',fetchedThrough:day+'T21:00:00.000Z',asOf:day+'T21:24:00.000Z',
+  const wireBars=range==='1W'?bars.map((b,i)=>({...b,time:new Date(Date.parse(t(0))+i*600000).toISOString()})):
+    range==='ALL'||range==='5Y'?bars.slice(0,2).map((b,i)=>({...b,time:'2026-'+(i?'11':'10')+'-0'+(range==='5Y'?'5':'1')+(range==='5Y'&&i?'T05:00:00Z':'T04:00:00Z')})):bars
+  response={symbol:cold?p.split('/').at(-2):'NVDA',source:'alpaca',feed:'iex',range,bars:wireBars,adjustment:'raw',timeframe:range==='1M'?undefined:timeframe||'1Day',sessionFilter:range==='1D'||range==='1W'?'regular':'provider_bar',
+    tradingDate:day,requestedStart:range==='ALL'||range==='5Y'?'2016-01-01T05:00:00Z':t(0),requestedEnd:day+'T21:00:00.000Z',fetchedThrough:day+'T21:00:00.000Z',asOf:day+'T21:24:00.000Z',
     isPartial:false,coverageStatus:'provider',historyIntegrityPending:false,historyPendingTradingDates:[],historyAffectedTradingDates:[]}
  }
  res.setHeader('content-type','application/json');res.end(JSON.stringify(response))
@@ -144,7 +147,7 @@ async function themeProof(ctx,p,width){
   background:'.watch-private-detail',ticker:'.watch-market-identity h2',company:'.watch-market-name',
   phase:'.watch-market-phase i',tabOn:'.watch-market-tabs [aria-current="true"]',tabOff:'.watch-market-tabs button:not([aria-current])',
   price:'.watch-hero-price',observation:'.watch-market-observation',statLabel:'.watch-market-stats dt',statValue:'.watch-market-stats dd',
-  periods:'.watch-market-periods',periodOn:'.watch-market-periods [aria-pressed="true"]',axis:'[data-price-tick]',
+  periods:'.wp-primary',periodOn:'.wp-primary [aria-pressed="true"]',axis:'[data-price-tick]',
   grid:'.watch-market-grid',crosshair:'[data-crosshair] line',fast:'[data-average="5"]',slow:'[data-average="20"]',
   candle:'[data-market-candle] rect',volume:'[data-market-volume]',hint:'.watch-market-readout[data-picked="true"]',
   hintValue:'.watch-market-readout[data-picked="true"] dd',priceChip:'.watch-market-price-chip',timeChip:'.watch-market-picked-time'
@@ -264,6 +267,7 @@ async function coldTsla(){
    assert.equal(await plot.locator('[data-market-candle]').count(),0,'route cannot depend on any history response')
    cold.macro.release();cold.bars.release();cold.detailBars.release();cold.quotes.release()
    await p.locator('.watch-hero-price').getByText('USD').waitFor()
+   await plot.locator('svg').waitFor();await actualCandleMode(p,el=>el.tap())
    await plot.locator('[data-market-candle]').nth(35).waitFor()
    const g=await plot.boundingBox()
    await p.touchscreen.tap(g.x+g.width*.55,g.y+g.height*.32)
@@ -308,8 +312,9 @@ try{
   await p.goto(base+'#stock?symbol=NVDA');await p.getByText(/此公开页面不连接行情服务/).waitFor();assert.deepEqual(requests,[]);assert.equal(sockets,0)
   enabled=true;await p.reload();
   const plot=p.locator('.watch-market-plot'),svg=plot.getByRole('img')
-  const price=p.locator('.watch-hero-price'),stats=p.getByLabel('日度指标'),modes=p.getByRole('group',{name:'走势周期'})
-  await price.getByText('USD').waitFor();await svg.waitFor()
+  const price=p.locator('.watch-hero-price'),stats=p.getByLabel('日度指标'),modes=p.getByRole('group',{name:'采样粒度',exact:true})
+  const act=el=>mobile?el.tap():el.click()
+  await price.getByText('USD').waitFor();await svg.waitFor();await actualCandleMode(p,act)
   const startScroll=await p.evaluate(()=>scrollY)
   const [a,b,c,d,e]=await Promise.all([p.locator('.watch-market-title').boundingBox(),p.locator('.watch-market-tabs').boundingBox(),
     p.locator('.watch-market-hero').boundingBox(),modes.boundingBox(),plot.boundingBox()])
@@ -335,7 +340,7 @@ try{
   }
   await p.getByLabel('本图首末已核收盘').getByText(/%/).waitFor()
   const bucket=p.locator('.watch-market-bucket')
-  await bucket.getByText('1日范围 · 每根1分钟',{exact:true}).waitFor()
+  await bucket.getByText('单个交易日 · 每根1分钟',{exact:true}).waitFor()
   const pick=async()=>{
    if(mobile){const box=await svg.boundingBox();await p.touchscreen.tap(box.x+box.width*.88,box.y+box.height*.36)}
    else {await svg.focus();await p.keyboard.press('End');await p.keyboard.press('ArrowLeft')}
@@ -423,48 +428,49 @@ try{
   await smallTextContrast(p,width)
   let allPeriodGestures='visible on desktop'
   if(mobile){
-   const track=modes,all=track.getByRole('button',{name:'全部',exact:true}),prev=track.getByRole('button',{name:'5年',exact:true})
-   const b=await track.boundingBox()
-   assert(await track.evaluate(e=>e.scrollWidth>e.clientWidth))
-   const touch=await ctx.newCDPSession(p),pt=(x,y)=>({x,y,id:1,radiusX:2,radiusY:2,force:.7})
-   const y=b.y+b.height/2,x=b.x+b.width-28
-   await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[pt(x,y)]})
-   for(const dx of [16,34,65,94,128,168])await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[pt(x-dx,y)]})
-   await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await touch.detach()
-   await p.waitForFunction(()=>document.querySelector('.watch-market-periods').scrollLeft>20)
-   async function assertInline(el){
-    const a=await el.boundingBox(),t=await track.boundingBox()
-    assert(a.x>=t.x-1&&a.x+a.width<=t.x+t.width+1,JSON.stringify({a,t}))
-    const mode=await p.locator('.watch-market-mode').boundingBox()
-    assert(a.x+a.width<=mode.x+1,'period title must not be covered by the mode control')
-    return a
-   }
-   const a=await assertInline(all),request=p.waitForResponse(r=>r.url().includes('/bars?range=ALL'))
-   await p.touchscreen.tap(a.x+a.width/2,a.y+a.height/2);await request
-   await all.waitFor();assert.equal(await all.getAttribute('aria-pressed'),'true')
-   await bucket.getByText('来源可用范围 · 每根1月',{exact:true}).waitFor()
+   const track=modes,more=track.getByRole('button',{name:'更多▾',exact:true})
+   const menu=p.getByRole('group',{name:'更多采样粒度',exact:true})
+   const route=()=>p.getByRole('combobox',{name:'回看范围'})
+   const all=menu.getByRole('button',{name:'月K',exact:true}),prev=menu.getByRole('button',{name:'周K',exact:true})
+   const stable=await p.evaluate(()=>scrollY)
+   await more.tap();await all.waitFor();assert.equal(await more.getAttribute('aria-expanded'),'true')
+   const b=await all.boundingBox()
+   assert(b.x>=0&&b.x+b.width<=width&&b.width>=44&&b.height>=44,JSON.stringify(b))
+   assert(Math.abs(await p.evaluate(()=>scrollY)-stable)<=2)
    await prev.focus();await p.keyboard.press('Tab')
-   assert(await all.evaluate(e=>document.activeElement===e));await assertInline(all)
+   assert(await all.evaluate(e=>document.activeElement===e))
+   const request=p.waitForResponse(r=>r.url().includes('/bars?range=ALL'))
+   await p.touchscreen.tap(b.x+b.width/2,b.y+b.height/2);await request
+   assert.equal(await route().inputValue(),'ALL');assert.equal(await more.getAttribute('aria-expanded'),'false')
+   assert(await more.evaluate(e=>document.activeElement===e))
+   await bucket.getByText('2016 年起可用记录 · 每根1月',{exact:true}).waitFor()
    const back=p.waitForResponse(r=>r.url().includes('/bars?range=1D'))
-   await track.getByRole('button',{name:'1日',exact:true}).click();await back
-   await svg.waitFor();assert.equal(await datum.getAttribute('data-point-time'),picked)
-   allPeriodGestures='native horizontal touch swipe, tap and keyboard Tab exposed 全部'
+   await chooseStockPeriod(p,'1D',act);await back;await svg.waitFor();await actualCandleMode(p,act)
+   assert.equal(await datum.getAttribute('data-point-time'),picked)
+   allPeriodGestures='native More tap, Tab to month K and return to the original 1-minute point'
+
   }
   const requestsBefore=requests.length
   await p.getByRole('button',{name:'SMA 20',exact:true}).click();assert.equal(await svg.locator('[data-market-sma="20"]').count(),0)
   assert.equal(requests.length,requestsBefore)
   await p.getByRole('button',{name:'切换为折线'}).click();assert.equal(await svg.locator('[data-market-candle]').count(),0)
-  await bucket.getByText('1日范围 · 每点1分钟',{exact:true}).waitFor()
+  await bucket.getByText('单个交易日 · 每点1分钟',{exact:true}).waitFor()
   await p.getByRole('button',{name:'切换为K线'}).click();assert.equal(await svg.locator('[data-market-candle]').count(),36)
   assert.equal(await datum.getAttribute('data-point-time'),picked)
   if(width===390){
-   for(const [label,range,declared] of [
-    ['1周','1W','1周范围 · 每根5分钟'],['1月','1M','1月范围 · 采样粒度待核'],['1日','1D','1日范围 · 每根1分钟']
+   for(const [range,declared] of [
+    ['1W','近 7 天 · 每根5分钟'],['1M',null],['1D','单个交易日 · 每根1分钟']
    ]){
     const returned=p.waitForResponse(r=>r.url().includes('/bars?range='+range))
-    await modes.getByRole('button',{name:label,exact:true}).click();await returned
-    await bucket.getByText(declared,{exact:true}).waitFor()
-    assert.equal(await svg.locator('[data-watch-volume-mean] path').count(),range==='1D'?2:0)
+    await chooseStockPeriod(p,range,act);await returned
+    if(!declared){
+      await p.getByRole('region',{name:'美股图表周期'}).getByRole('status').filter({hasText:'来源或粒度不符'}).waitFor()
+      assert.equal(await svg.count(),0) // no original close fabricated as daily bars
+    }else{
+      await svg.waitFor();if(range==='1D')await actualCandleMode(p,act)
+      await bucket.getByText(declared,{exact:true}).waitFor()
+      assert.equal(await svg.locator('[data-watch-volume-mean] path').count(),range==='1D'?2:0)
+    }
    }
   }
   await p.getByRole('button',{name:'从自选移除'}).click();await p.getByRole('button',{name:'加入自选'}).waitFor()

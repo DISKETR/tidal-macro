@@ -4,6 +4,7 @@ import {createServer} from 'node:http'
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs'
 import {join} from 'node:path'
 import {chromium} from 'playwright'
+import {chooseStockPeriod,nativePeriodControl,actualCandleMode,actualWindowNames} from './watchPeriodDriver.mjs'
 
 const html=readFileSync(process.env.TIDAL_PAN_HTML||'public/index.html','utf8')
 const store=process.env.TIDAL_VISUAL_STORE||'public/store'
@@ -53,7 +54,7 @@ const root='http://127.0.0.1:'+srv.address().port, entry=root+'/tidal-macro/#sto
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
 const close=(a,b)=>Math.abs(a-b)<1e-6
 const pause=ms=>new Promise(r=>setTimeout(r,ms))
-const modes={'1D':'1日','1W':'1周','3M':'3月','5Y':'5年'}
+const modes=actualWindowNames
 try{
  for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'390,1440').split(',').map(Number)){
   privateMode=false;requests=[];correction=null
@@ -76,7 +77,7 @@ try{
   assert.deepEqual(requests,[]);assert.equal(socks,0)
   privateMode=true;await page.reload()
   const chart=page.locator('.watch-market-chart'),svg=chart.getByRole('img'), tip=chart.getByLabel('K线数据')
-  try{await svg.waitFor();await page.getByText('146.50 USD',{exact:true}).waitFor()}
+  try{await svg.waitFor();await actualCandleMode(page,mobile?el=>el.tap():el=>el.click());await page.getByText('146.50 USD',{exact:true}).waitFor()}
   catch(e){console.error(JSON.stringify({errors,body:(await page.locator('body').innerText()).slice(0,850)}));throw e}
   await page.evaluate(()=>{window.panNative=[];for(const k of ['pointerdown','pointermove','pointerup','pointercancel','click','gotpointercapture','lostpointercapture'])document.addEventListener(k,e=>{
    const svg=e.target.closest?.('.watch-market-plot svg')
@@ -90,19 +91,30 @@ try{
    // tap; compositor compatibility-click suppression is not app timing.
    await pause(Math.max(0,420-(performance.now()-lastTouchEnded)))
    await target.scrollIntoViewIfNeeded()
+   // A reader returning from the lower chart can scroll the toolbar below
+   // the sticky header. Only do setup scroll if that observed header owns the intended hit.
+   const cover=await target.evaluate(el=>{
+    const b=el.getBoundingClientRect(),hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)
+    return {blocked:!!hit?.closest('.watch-market-header')&&!el.contains(hit), top:b.top,scroll:scrollY}
+   })
+   if(cover.blocked){
+    console.log(JSON.stringify({width,periodCoveredAtOldScroll:cover}))
+    await target.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+   }
    // End of the preceding genuine native swipe can still move the viewport.
    // Wait for the real control to hold a hittable center, then tap once.
    const point=await target.evaluate(async el=>{
-    let last='',good=0
+    let last='',good=0,receipt=null
     for(let i=0;i<120;i++){
      await new Promise(r=>requestAnimationFrame(r))
      const b=el.getBoundingClientRect(),here=[b.x,b.y,b.width,b.height,scrollX,scrollY].join(',')
      const hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)
+     receipt={here,hit:hit?.outerHTML?.slice(0,160),target:el.textContent?.trim()}
      if(here===last&&(hit===el||el.contains(hit))){if(++good===6)return [b.x+b.width/2,b.y+b.height/2]}
      else good=0
      last=here
     }
-    throw Error('intended mobile control never reached a stable hittable center')
+    throw Error('intended mobile control never reached a stable hittable center: '+JSON.stringify(receipt))
    })
    // Use the same native contact pipeline/ID as the drag and a real held
    // contact, not Chromium's zero-duration automation tap between swipes.
@@ -111,7 +123,7 @@ try{
    await cd.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
    lastTouchEnded=performance.now()
   }
-  async function button(k){await act(page.getByRole('group',{name:'走势周期'}).getByRole('button',{name:modes[k],exact:true}));await svg.waitFor()}
+  async function button(k){await chooseStockPeriod(page,k,act);await svg.waitFor();await actualCandleMode(page,act)}
   const opts=(x,y,id=1)=>({x,y,id,radiusX:2,radiusY:2,force:.7})
   async function drag(from,to,{beforeRelease,cancel=false,otherFinger=false,midTouch}={}){
    if(mobile){
@@ -178,7 +190,7 @@ try{
   async function captureMatrix(){
    const answer=[],resume=chart.getByRole('button',{name:'回到最新'})
    await button('3M')
-   await page.waitForFunction(()=>document.querySelector('.watch-market-bucket')?.textContent?.startsWith('3月'))
+   await page.waitForFunction(label=>document.querySelector('.watch-market-bucket')?.textContent?.startsWith(label),modes['3M'])
    // The earlier full-window test intentionally left this scope on All.
    // Restore the actual window mode using its own control; it must not be lost upon re-entering the range.
    if((await geometry()).mode==='all'){
@@ -352,11 +364,11 @@ try{
   assert.equal((await geometry()).mode,'latest')
   const rangeReceipts={}
   for(const k of ['1W','3M']){
-   const periodControl=page.getByRole('group',{name:'走势周期'}).getByRole('button',{name:modes[k],exact:true})
+   const periodControl=await nativePeriodControl(page,k,act)
    await periodControl.evaluate(el=>{window.panPeriodNative=[];for(const k of ['pointerdown','pointerup','click'])el.addEventListener(k,e=>window.panPeriodNative.push([k,e.isTrusted,e.pointerType||'',e.timeStamp,scrollY]),true)})
    await button(k)
    try{await page.waitForFunction(label=>document.querySelector('.watch-market-bucket')?.textContent?.startsWith(label),modes[k])}
-   catch(e){console.error(JSON.stringify({k,trace:await page.evaluate(()=>window.panPeriodNative),active:await page.locator('.watch-market-periods [aria-pressed=true]').textContent()}));throw e}
+   catch(e){console.error(JSON.stringify({k,trace:await page.evaluate(()=>window.panPeriodNative),active:await page.locator('.wp-primary [aria-pressed=true],.wp-more-current').first().textContent()}));throw e}
    assert((await page.evaluate(()=>window.panPeriodNative)).some(r=>r[0]==='click'&&r[1]))
    const old=await geometry();assert.equal(old.mode,'latest')
    assert.equal(old.candles.length,k==='3M'?35:mobile?64:120);aligned(old)
@@ -383,11 +395,11 @@ try{
   await hdrag(.24,.69);assert.deepEqual((await geometry()).candles,full.candles);assert.equal((await geometry()).count,0)
   assert(await chart.getByText(/已显示全部已加载/).isVisible())
   assert.equal(await chart.getByRole('button',{name:'回到最新'}).count(),0)
-  const fitPeriod=page.getByRole('group',{name:'走势周期'}).getByRole('button',{name:'5年',exact:true})
+  const fitPeriod=await nativePeriodControl(page,'5Y',act)
   await fitPeriod.evaluate(el=>{window.panFitNative=[];for(const k of ['pointerdown','pointerup','click'])el.addEventListener(k,e=>window.panFitNative.push([k,e.isTrusted,e.pointerType||'',e.timeStamp,scrollY]),true)})
   await button('5Y')
-  try{await page.waitForFunction(()=>document.querySelector('.watch-market-bucket')?.textContent?.startsWith('5年'))}
-  catch(e){console.error(JSON.stringify({fitTrace:await page.evaluate(()=>window.panFitNative),active:await page.locator('.watch-market-periods [aria-pressed=true]').textContent()}));throw e}
+  try{await page.waitForFunction(()=>document.querySelector('.watch-market-bucket')?.textContent?.startsWith('近 1827 天'))}
+  catch(e){console.error(JSON.stringify({fitTrace:await page.evaluate(()=>window.panFitNative),active:await page.locator('.wp-primary [aria-pressed=true],.wp-more-current').first().textContent()}));throw e}
   assert((await page.evaluate(()=>window.panFitNative)).some(r=>r[0]==='click'&&r[1]))
   const one=await geometry();assert.equal(one.mode,'all');assert.equal(one.candles.length,1)
   assert(await chart.getByText(/暂无更多已加载观察点可拖动/).isVisible())

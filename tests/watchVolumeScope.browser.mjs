@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {readFileSync} from 'node:fs'
 import {chromium} from 'playwright'
+import {chooseStockPeriod} from './watchPeriodDriver.mjs'
 
 const html=readFileSync(process.env.TIDAL_VOLUME_SCOPE_HTML||'public/index.html','utf8')
 const day='2026-12-17',prior='2026-12-16',nextDay='2026-12-18'
@@ -136,21 +137,23 @@ try {
         assert.equal(await chart.locator('[data-volume-average="5"]').getAttribute('title'),five+' 股')
         assert.equal(await chart.locator('[data-volume-average="10"]').getAttribute('title'),ten+' 股')
       }
-      await summary.getByText('IEX 常规 1分钟 · 量（股） · 均5/10按根数',{exact:true}).waitFor()
+      await summary.getByText('IEX 常规 1 分钟 · 量（股） · 均5/10按根数',{exact:true}).waitFor()
       await volumeMeans('900','650')
-      const range=(n)=>activate(page.getByRole('group',{name:'走势周期'}).getByRole('button',{name:n,exact:true}))
-      await range('1周');await summary.getByText('IEX 常规 5分钟 · 量（股） · 均5/10按根数',{exact:true}).waitFor()
+      const range=n=>chooseStockPeriod(page,n,activate)
+      await range('1W');await summary.getByText('IEX 常规 5 分钟 · 量（股） · 均5/10按根数',{exact:true}).waitFor()
       await volumeMeans('1,800','1,300')
-      await range('1月');await summary.getByText('IEX 供方日K · 量（股） · 均5/10按根数',{exact:true}).waitFor()
+      await range('1M');await summary.getByText('IEX 供方日K · 量（股） · 均5/10按根数',{exact:true}).waitFor()
       await volumeMeans('2,700','1,950')
       const coverage=page.locator('.watch-market-coverage')
       await activate(coverage.locator(':scope > summary'))
       assert.match(await coverage.innerText(),/按供方规则聚合，未另筛常规时段/)
       assert.match(await coverage.innerText(),/不代表连续交易日/)
       await activate(coverage.locator(':scope > summary'))
-      misScoped=true;await range('1周');await summary.getByText('量（股）',{exact:true}).waitFor()
-      assert.equal(await summary.getByText(/IEX 常规 5分钟/).count(),0)
-      misScoped=false;await range('1日')
+      misScoped=true;await range('1W')
+      await page.getByRole('region',{name:'美股图表周期'}).getByRole('status').filter({hasText:'来源或粒度不符'}).waitFor()
+      assert.equal(await page.locator('.watch-market-chart').count(),0)
+      assert.equal(await summary.getByText(/IEX 常规 5 分钟/).count(),0)
+      misScoped=false;await range('1D')
 
       await push('regular','15:10')
       await phase.filter({hasText:'常规时段'}).waitFor()

@@ -37,6 +37,12 @@ function remember(key,t,withdrawn=false){
   cursorMemory.set(key,{at:t,withdrawn})
   if(cursorMemory.size>64)cursorMemory.delete(cursorMemory.keys().next().value)
 }
+function tailLength(row){
+  const minutes=(chartMoment(row.endTime)-chartMoment(row.time))/60000
+  if(!Number.isInteger(minutes)||minutes<1)return ''
+  const hours=Math.floor(minutes/60),rest=minutes%60
+  return (hours?hours+'小时':'')+(rest?rest+'分':'')
+}
 const candleTone=b=>!completeOHLC(b)?'flat':b.close>b.open?'up':b.close<b.open?'down':'flat'
 const compactVolume=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1})
 const preciseVolumeMean=n=>n.toLocaleString('en-US',{maximumFractionDigits:1})
@@ -48,16 +54,16 @@ const plotColor=(b,flat='currentColor')=>{
 }
 
 export function createMarketChart(React){
-  return function MarketChart({symbol,range,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,affectedDates=[],overlays=[],volumeOverlays=[],clearToken,onPicked}){
+  return function MarketChart({symbol,range,interval=null,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,affectedDates=[],exactBreaks=null,derived=false,suspend=false,overlays=[],volumeOverlays=[],clearToken,onPicked}){
     const {useMemo,useRef,useState}=React
     const dateBucket=['1日','1周','1月'].includes(bucketSpan)?bucketSpan:null,dayMode=dateBucket==='1日'
     const grainMark=bucketSpan?(view==='line'?'每点'+bucketSpan:dateBucket==='1日'?'日K':dateBucket==='1周'?'周K':dateBucket==='1月'?'月K':bucketSpan+'K'):'粒度待核'
     const bucketLabel=rangeLabel+' · '+(bucketSpan?(view==='line'?'每点':'每根')+bucketSpan:'采样粒度待核')
-    const key=symbol+'|'+range,[hover,preview]=useState(null),[,refresh]=useState(0),press=useRef(null),skipClick=useRef(false),clearSeen=useRef(clearToken)
+    const key=symbol+'|'+range+(interval?'|'+interval:''),[hover,preview]=useState(null),[,refresh]=useState(0),press=useRef(null),skipClick=useRef(false),clearSeen=useRef(clearToken)
     const paneKey=key+'|'+lastBars+'|'+bucketSpan
     const allRows=useMemo(()=>normalBars(bars),[bars])
     const allTimes=useMemo(()=>allRows.map(b=>chartMoment(b.time)),[allRows])
-    const slots=useMemo(()=>lastBars&&allTimes.length>lastBars?chartWindowSlots(allTimes,range,dayMode,affectedDates):null,[allTimes,lastBars,range,dayMode,affectedDates])
+    const slots=useMemo(()=>lastBars&&allTimes.length>lastBars?chartWindowSlots(allTimes,range,dayMode,affectedDates,exactBreaks):null,[allTimes,lastBars,range,dayMode,affectedDates,exactBreaks])
     const anchor=slots?paneMemory.get(paneKey):null
     const frame=slots?chartWindowFrame(allTimes,slots.coordinates,lastBars,anchor):null
     const leftEdge=frame?.left,rightEdge=frame?.right
@@ -67,7 +73,8 @@ export function createMarketChart(React){
     },[]):null,[slots,leftEdge,rightEdge])
     const rows=useMemo(()=>indices?indices.map(i=>allRows[i]):allRows,[indices,allRows])
     const ts=useMemo(()=>indices?indices.map(i=>allTimes[i]):allTimes,[indices,allTimes])
-    const draw=useMemo(()=>compactBars(rows,range,slots?Math.max(1,rows.length):720),[rows,range,slots])
+    const draw=useMemo(()=>exactBreaks?rows.map(b=>({...b,gapBefore:exactBreaks.has(chartMoment(b.time))})):
+      compactBars(rows,range,slots?Math.max(1,rows.length):720),[rows,range,slots,exactBreaks])
     React.useEffect(()=>{
       if(allExplicit)for(const id of paneMemory.keys())if(id.startsWith(key+'|'))paneMemory.delete(id)
     },[allExplicit,key])
@@ -76,10 +83,10 @@ export function createMarketChart(React){
     },[paneKey])
     const pinned=cursorMemory.get(key),saved=pinned?.at
     React.useEffect(()=>{
-      if(pinned&&!pinned.withdrawn&&!findChartMoment(allRows,saved)&&cursorMemory.get(key)===pinned){
+      if(!suspend&&pinned&&!pinned.withdrawn&&!findChartMoment(allRows,saved)&&cursorMemory.get(key)===pinned){
         remember(key,saved,true);refresh(x=>x+1)
       }
-    },[allRows,key,pinned,saved])
+    },[allRows,key,pinned,saved,suspend])
     React.useEffect(()=>{onPicked(saved!=null);return()=>onPicked(false)},[saved,key,onPicked])
     React.useEffect(()=>{
       if(clearSeen.current===clearToken)return
@@ -88,12 +95,19 @@ export function createMarketChart(React){
     const resolved=chartReadout(allRows,saved,hover?.key===key?hover.at:null,pinned?.withdrawn)
     const outside=Boolean(resolved.selected&&frame&&!ts.includes(chartMoment(resolved.selected.time)))
     const selected=outside?null:resolved.selected,missing=outside||resolved.missing
-    const shown=missing?null:chartDatum(selected||rows.at(-1)),at=chartMoment(selected?.time)
+    const shownRow=missing?null:selected||rows.at(-1)
+    const shown=chartDatum(shownRow),at=chartMoment(selected?.time)
+    const partial=shownRow&&(shownRow.inProgress||shownRow.coverageLag||shownRow.slotsMissing||shownRow.unusableCloseFraction)
+    const barStatus=shownRow&&[
+      shownRow.shortSessionTail?('短尾段 '+tailLength(shownRow)).trim():null,shownRow.inProgress?'尚未结束':null,shownRow.coverageLag?'来源覆盖未到桶尾':null,
+      shownRow.slotsMissing?'基础桶有缺口':null,shownRow.unusableCloseFraction?'跨收盘的基础桶未计入':null
+    ].filter(Boolean).join(' · ')
     const missingTime=resolved.wanted==null?'':dateBucket?nyIsoDay(resolved.wanted):marketStamp(new Date(resolved.wanted).toISOString())
     const withdrawn=missing&&<div className="watch-market-readout watch-market-withdrawn" aria-label="K线数据" data-picked={outside?'outside':'missing'}>
       <strong role="status">{outside?'所选时间在当前图窗外':'所选时间桶已暂不可用'} · {missingTime}</strong>
       <small>{outside?'拖回该时段或切到全图窗可查看原选点。':'旧数值已隐藏；请重新选择。'}</small>
     </div>
+    if(suspend)return null
     if(!rows.length)return <div className="watch-market-chart-empty">{withdrawn}<p className="watch-muted">此区间暂无可用走势</p></div>
     const first=ts[0],last=ts.at(-1)
     const x=t=>frame?L+(slots.positions.get(t)-frame.left)/(frame.right-frame.left)*(R-L):first===last?W/2:L+(t-first)/(last-first)*(R-L)
@@ -138,7 +152,7 @@ export function createMarketChart(React){
     const abbreviatedClock=dayMode&&!rangeYears&&!!selected
     const dateLabel=dateBucket==='1日'?(view==='line'?'日桶':'日K'):dateBucket==='1周'?'周桶':'月桶'
     const fullObserved=observed==null?'':dateBucket?nyIsoDay(observed)+' '+dateLabel+' · 美东日期':marketStamp(shown.time)
-    const inBarDelta=shown?.complete&&shown.open>0?shown.close-shown.open:null
+    const inBarDelta=shown?.complete&&shown.open>0&&!(derived&&partial)?shown.close-shown.open:null
     const inBarMove=num(inBarDelta)?inBarDelta/shown.open*100:null
     const perBarText=num(inBarMove)?(inBarMove>0?'+':'')+inBarMove.toFixed(2)+'%':'—'
     const deltaText=num(inBarDelta)?inBarDelta.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4,signDisplay:'exceptZero'}):'—'
@@ -229,7 +243,8 @@ export function createMarketChart(React){
       const target=e.key==='Home'?0:e.key==='End'?ts.length-1:Math.max(0,Math.min(ts.length-1,i+(e.key==='ArrowLeft'?-1:1)))
       pin(ts[target])
     }
-    const picker=shown&&<div className="watch-market-readout" aria-label="K线数据" data-picked={selected?'true':'false'} data-point-time={shown.time}>
+    const picker=shown&&<div className="watch-market-readout" aria-label="K线数据" data-picked={selected?'true':'false'} data-point-time={shown.time}
+      data-point-end={shownRow?.endTime} data-bucket-state={partial?'partial':shownRow?.shortSessionTail?'short-tail':undefined}>
       <div className="watch-market-readout-clock">
         <strong className="watch-market-sr-only">{selected?'选中':'最新图点'} · {fullObserved}</strong>
         <span aria-hidden="true">{dateBucket&&!abbreviatedClock?'日期':'时间'}</span>
@@ -243,12 +258,15 @@ export function createMarketChart(React){
         <div><span>涨跌</span><span className={deltaClass} aria-label="本桶收盘减开盘（USD）">{deltaText}</span></div>
         <div><span>涨跌幅</span><span className={deltaClass+' watch-per-bar-percent'} aria-label="本桶收盘相对开盘的百分比">{perBarText}</span></div>
       </div>
+      {barStatus&&<small className="watch-market-bucket-note">{barStatus}
+        {shownRow.endTime&&<> · 至 {marketStamp(shownRow.endTime)}</>}</small>}
       {shown.provisional&&<small>最近成交暂记；未形成正式分钟线，无开高低量。</small>}
       {!shown.provisional&&!shown.complete&&<small>缺少完整 OHLC，未绘制蜡烛。{shown.volume>0&&'股数仍可核对，这根量柱未判方向。'}</small>}
     </div>
     const dragging=press.current?.phase==='drag'
     return <div className="watch-chart watch-market-chart" aria-label="价格与成交量"
       data-watch-window={frame?(anchor?'history':'latest'):'all'} data-watch-first={rows[0].time} data-watch-last={rows.at(-1).time}
+      data-watch-interval={interval||undefined} data-watch-renderer={view}
       data-watch-dragging={dragging||undefined}>
       <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选点，Home 和 End 跳首尾，Escape 清除。时刻、开高低收与股数显示在图内。末图点不是上方最新成交，与选点重叠时优先显示选点。{volumeTicks.length>0&&'成交量以股计，刻度从零起。对开高低收完整的桶，收盘高于或等于开盘用上涨色，低于开盘用下跌色；这不表示买卖成交方向。股数有效但价格不完整的量柱为空心，未判方向。'}{frame&&'轻触或长按可选点。拖动或按 Shift 和左右方向键可查看已加载的较早或较新走势，不会加载更多数据。局部图窗按实际已观察桶排布，间距不表示连续时间。'}</span>
       <div className="watch-market-plot">
@@ -274,9 +292,9 @@ export function createMarketChart(React){
           <line className="watch-market-grid" x1="0" x2={W} y1={P} y2={P}/>
           <line className="watch-market-grid" x1="0" x2={W} y1={P+G} y2={P+G}/>
           {range==='1D'&&num(previousClose)&&<line className="watch-market-cross" x1={L} x2={R} y1={y(previousClose)} y2={y(previousClose)} opacity=".55"/>}
-          {view==='line'?<><path d={line} stroke={tint} strokeWidth="2" fill="none" vectorEffect="non-scaling-stroke"/><circle cx={x(last)} cy={y(end)} r="2.4" fill={tint}/></>:draw.map(b=>{
+          {view==='line'?<><path d={line} data-watch-price-line="" stroke={tint} strokeWidth="2" fill="none" vectorEffect="non-scaling-stroke"/><circle cx={x(last)} cy={y(end)} r="2.4" fill={tint}/></>:draw.map(b=>{
             const bx=x(chartMoment(b.time)),color=plotColor(b)
-            return !b.provisional&&completeOHLC(b)?<g key={b.time} data-market-candle="" data-bucket-time={b.time} stroke={color}><line x1={bx} x2={bx} y1={y(b.high)} y2={y(b.low)} vectorEffect="non-scaling-stroke"/>
+            return !b.provisional&&completeOHLC(b)?<g key={b.time} data-market-candle="" data-bucket-time={b.time} data-bucket-end={b.endTime} stroke={color}><line x1={bx} x2={bx} y1={y(b.high)} y2={y(b.low)} vectorEffect="non-scaling-stroke"/>
               <rect x={bx-bw/2} y={Math.min(y(b.open),y(b.close))} height={Math.max(1,Math.abs(y(b.open)-y(b.close)))} width={bw} fill={color} stroke="none"/></g>:b.provisional?<circle key={b.time} cx={bx} cy={y(b.close)} r="2.7" fill="#f0b90b"/>:null
           })}
           {maxVolume>0&&volumeTicks.map(v=><line key={v} className="watch-market-grid watch-market-volume-guide" x1="0" x2={W} y1={volY(v)} y2={volY(v)}/>)}

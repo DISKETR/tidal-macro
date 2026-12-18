@@ -4,6 +4,7 @@ import {readFileSync,writeFileSync} from 'node:fs'
 import {createServer} from 'node:http'
 import {join} from 'node:path'
 import {chromium} from 'playwright'
+import {chooseStockPeriod,actualCandleMode} from './watchPeriodDriver.mjs'
 
 const store=process.env.TIDAL_VISUAL_STORE||'public/store'
 const html=readFileSync('public/index.html','utf8')
@@ -35,7 +36,7 @@ function barsBody(range){
  const proof=Object.fromEntries(bars.map(b=>[b.time,new Date(Date.parse(b.time)+35*3_600_000).toISOString()]))
  return {symbol:'NVDA',source:'alpaca',feed:'iex',range,bars,adjustment:'raw',timeframe:minute?'1Min':'1Day',sessionFilter:minute?'regular':'provider_bar',
   tradingDate:quoteDay,requestedStart:bars[0].time,requestedEnd:minute?quoteDay+'T21:00:00.000Z':end,
-  fetchedThrough:minute?quoteTime:end,asOf:minute?quoteTime:localClose,
+  fetchedThrough:minute?quoteDay+'T19:58:20.000Z':end,asOf:minute?quoteDay+'T19:58:20.000Z':localClose,
   isPartial:false,coverageStatus:'provider',historyIntegrityPending:false,historyPendingTradingDates:[],historyAffectedTradingDates:[],
   dailyObservedAfterNyDay:minute?null:proof}
 }
@@ -85,19 +86,19 @@ try{
   assert.deepEqual(calls,[]);assert.equal(sockets,0)
   privateMode=true
   const plot=page.locator('.watch-market-plot'),svg=plot.getByRole('img')
-  const period=(name)=>page.getByRole('group',{name:'走势周期'}).getByRole('button',{name,exact:true})
+  const period=page.getByRole('group',{name:'采样粒度',exact:true}).getByRole('button',{name:'1天',exact:true})
   const barLocator=svg.locator('[data-market-volume]'),candleLocator=svg.locator('[data-market-candle] rect'),tick=plot.locator('[data-volume-tick]')
   const readout=page.getByLabel('K线数据'), key=plot.getByRole('group',{name:'成交量与已核实成交量均线（股）'})
   const activate=async b=>{if(mobile)await b.tap();else await b.click()}
   async function openVariant(name){
    variant=name;await page.reload()
    await page.locator('.watch-hero-price').getByText('USD').waitFor()
-   await activate(period('3月'))
-   await page.locator('.watch-market-bucket').getByText('3月范围 · 每根1日',{exact:true}).waitFor()
+   await chooseStockPeriod(page,'3M',activate)
+   await page.locator('.watch-market-bucket').getByText('近 93 天 · 每根1日',{exact:true}).waitFor()
    await bucket(svg,'candle',rows[0].time).waitFor()
    assert.equal(await candleLocator.count(),rows.length-1)
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width)
-   assert(await period('3月').evaluate(el=>el.getBoundingClientRect().height>=44))
+   assert(await period.evaluate(el=>el.getBoundingClientRect().height>=44))
   }
   const sample=()=>barLocator.evaluateAll(els=>els.map(el=>{
    const r=el.getBoundingClientRect(),cs=getComputedStyle(el)
@@ -214,8 +215,8 @@ try{
   await openVariant('huge')
   assert.equal(await barLocator.count(),1);await scale(7.1e18,['7e18','35e17','0']);await select(2,shareFmt(7.1e18))
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width)
-  await activate(period('1日'))
-  await page.locator('.watch-market-bucket').getByText('1日范围 · 每根1分钟',{exact:true}).waitFor()
+  await chooseStockPeriod(page,'1D',activate);await svg.waitFor();await actualCandleMode(page,activate)
+  await page.locator('.watch-market-bucket').getByText('单个交易日 · 每根1分钟',{exact:true}).waitFor()
   await svg.focus();await page.keyboard.press('End')
   await readout.and(page.locator('[data-point-time="'+provisionalTime+'"]')).waitFor()
   assert.equal(await bucket(svg,'volume',provisionalTime).count(),0)

@@ -1,0 +1,63 @@
+/* Private stock chart period controls only. */
+.watch-private-detail .watch-period{color:var(--watch-terminal-ink,#eaecef);background:var(--watch-terminal-panel,#181a20);width:100%;font-size:13px;line-height:1.45}
+.watch-private-detail .watch-period *{box-sizing:border-box}
+.watch-private-detail .watch-period .wp-primary{position:relative;display:grid;grid-template-columns:repeat(6,minmax(44px,max-content));justify-content:start;gap:2px;border-bottom:1px solid var(--watch-terminal-line,#444b55)}
+.watch-private-detail .watch-period button,.watch-private-detail .watch-period select{min-height:44px;min-width:44px;border:1px solid transparent;background:none;color:inherit;font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.watch-private-detail .watch-period .wp-primary>button,.watch-private-detail .watch-period .wp-more>button{padding:0 4px;white-space:nowrap;position:relative;font-size:.923076923em;line-height:1.5;font-weight:400}
+.watch-private-detail .watch-period button[aria-pressed=true],.watch-private-detail .watch-period .wp-more-current{color:#f0b90b}
+.watch-private-detail .watch-period :is(.wp-primary>button[aria-pressed=true],.wp-more-current)::after{content:'';height:2px;position:absolute;left:10%;right:10%;bottom:0;background:currentColor}
+.watch-private-detail .watch-period :is(button:active:not([aria-disabled=true]),button[aria-expanded=true]){background:#303640}
+.watch-private-detail .watch-period button[aria-disabled=true]{color:#9ca6b2;cursor:default}
+.watch-private-detail .watch-period :is(button,select):focus-visible{outline:2px solid #f0b90b;outline-offset:-3px;border-radius:4px}
+.watch-private-detail .watch-period .wp-more{position:relative}
+.watch-private-detail .watch-period .wp-more>button{width:100%}
+.watch-private-detail .watch-period .wp-extra{position:absolute;z-index:1;top:100%;inset-inline-start:0;width:170px;padding:4px;background:#272a32;border:1px solid #565e6b;border-radius:6px;box-shadow:0 4px 12px #0007}
+.watch-private-detail .watch-period .wp-extra[hidden]{display:none}
+.watch-private-detail .watch-period .wp-extra button{width:100%;padding:0 8px;display:flex;align-items:center;justify-content:space-between;gap:4px;white-space:nowrap;text-align:start}
+.watch-private-detail .watch-period .wp-extra button[aria-pressed=true]{background:#31363e}
+.watch-private-detail .watch-period .wp-extra small{font-size:11px}
+.watch-private-detail .watch-period .wp-context{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:4px}
+.watch-private-detail .watch-period .wp-window{display:flex;align-items:center;gap:6px;color:#aeb8c4}
+.watch-private-detail .watch-period .wp-window select{border-color:#565e6b;background:#252a32;color:#eaecef;border-radius:5px;padding:0 4px;max-width:100%}
+.watch-private-detail .watch-period .wp-actual,.watch-private-detail .watch-period .wp-caution{margin:0;overflow-wrap:anywhere}
+.watch-private-detail .watch-period .wp-actual{color:#eaecef}
+.watch-private-detail .watch-period .wp-caution{font-size:11px;color:#aeb8c4;margin-top:5px}
+@media(max-width:650px){
+  .watch-private-detail .watch-period .wp-primary{grid-template-columns:repeat(6,minmax(44px,1fr));justify-content:stretch}
+  .watch-private-detail .watch-period .wp-more{position:static}
+  .watch-private-detail .watch-period .wp-extra{inset-inline-start:auto;inset-inline-end:0;width:min(100%,170px)}
+}
+@media(max-width:299px){.watch-private-detail .watch-period .wp-primary{grid-template-columns:repeat(3,minmax(44px,1fr))}}
+@media(forced-colors:active){
+  .watch-private-detail .watch-period :is(button,select):focus-visible{outline-color:Highlight}
+  .watch-private-detail .watch-period button[aria-disabled=true]{color:GrayText}
+  .watch-private-detail .watch-period button[aria-pressed=true],.watch-private-detail .watch-period .wp-more-current{color:Highlight}
+}
+
+/* This region contains exact-duration controls and a separate true lookback. */
+.watch-private-detail .watch-market-toolbar.has-period-picker{display:block;border-block-width:0}
+.watch-private-detail .watch-period .wp-primary{border:0}
+.watch-private-detail .watch-period .wp-context{display:grid;min-height:44px;grid-template-columns:max-content minmax(0,1fr) max-content;gap:0 6px;padding:0 4px;margin:0}
+.watch-private-detail .watch-period .wp-window{grid-column:1;grid-row:1;gap:4px;font-size:.92em}
+.watch-private-detail .watch-period .wp-window select{font-size:inherit;width:max(76px,6.6em);max-width:31vw;min-width:44px;padding:0 3px}
+.watch-private-detail .watch-period .wp-actions{display:flex;grid-column:3;grid-row:1;align-items:center;justify-content:flex-end}
+.watch-private-detail .watch-period .wp-evidence{grid-column:2;grid-row:1;min-width:0}
+.app .watch-private-detail .watch-period .wp-actual{font:inherit;font-size:.85em;line-height:1.13;margin:0}
+.app .watch-private-detail .watch-period .wp-caution{font:inherit;font-size:.81em;line-height:1.12;margin:2px 0 0}
+@media(min-width:850px){
+ .watch-private-detail .watch-period{display:grid;grid-template-columns:max-content minmax(0,1fr)}
+ .watch-private-detail .watch-period .wp-context{margin-inline-start:16px;padding:0 5px}
+ .app .watch-private-detail .watch-period .wp-actual{font-size:.92em}
+ .watch-private-detail .watch-period .wp-window select{width:auto}
+}
+@media(max-width:650px){
+ /* Remove decorative space at the seam, not the quote/filter text or their hit areas. */
+ .app .watch-private-detail .watch-market-detail > .watch-market-hero{padding-bottom:3px}
+ .watch-private-detail .watch-period .wp-primary{grid-template-columns:repeat(auto-fit,minmax(max(44px,3.45em),1fr))}
+ .watch-private-detail .watch-period :is(button,select){scroll-margin-block-start:104px}
+}
+@media(max-width:360px){
+ .watch-private-detail .watch-period .wp-context{gap:0 4px}
+}
+
+.watch-private-detail .watch-period :is(.wp-primary>button[aria-pressed=true],.wp-more-current){font-weight:500}

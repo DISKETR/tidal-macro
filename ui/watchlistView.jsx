@@ -62,6 +62,7 @@ export function createWatchlist(React){
     useEffect(()=>{if(closeKey&&closeKey!==lastCheck.current&&syncDetail(id))lastCheck.current=closeKey},[closeKey,id,syncDetail])
     const points=useMemo(()=>mergeIntraday(data.data,live||empty,q),[data.data,live,q])
     const quote=marketDetail(id,q),fields=[['日高',quote.high],['日低',quote.low],['今开',quote.open],['前收',quote.baseline],['成交量（股）',quote.volume]]
+    const quoteStatusParts=quote.status?.match(/[^，]+，?/g)||empty
     const overlays=useMemo(()=>[5,20].filter(n=>indicators[n]).map(n=>({n,...stockSma({symbol:id,range,history:data.data,rows:points,period:n})})),[id,range,data.data,points,indicators])
     const perf=useMemo(()=>periodMove({symbol:id,range,history:data.data,rows:points}),[id,range,data.data,points])
     const history=data.data
@@ -94,7 +95,9 @@ export function createWatchlist(React){
       <div className="watch-market-hero"><div className="watch-market-quote"><small>最近成交 · {sessionName(q?.session)}</small>
         <p className="watch-hero-price">{money(quote.price)} {quote.price!==null&&<span>USD</span>}</p>
         <p className={'watch-change '+tone(quote.change)} aria-label="变动">{quote.change===null||quote.percent===null?'暂无已核对基准':sign(quote.change)+' USD / '+sign(quote.percent)+'%'}</p>
-        <small className="watch-market-observation">成交 {marketStamp(quote.observed)}{quote.status?' · '+quote.status:''}</small>
+        <small className="watch-market-observation">成交 {marketStamp(quote.observed)}{quoteStatusParts.length>0&&<>{' '}<span className="watch-market-observation-state">
+          {quoteStatusParts.map((part,i)=><React.Fragment key={i}>{i>0&&<wbr/>}<span className="watch-market-observation-phrase">{i===0?'·\u00a0':''}{part}</span></React.Fragment>)}
+        </span></>}</small>
       </div>
       <section aria-label="日度指标" className="watch-market-stats">
         <dl>{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{chartAmount(v)}</dd></div>)}</dl>

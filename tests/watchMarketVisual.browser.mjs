@@ -5,6 +5,7 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {chromium} from 'playwright'
 const fixtureStore=process.env.TIDAL_VISUAL_STORE||'public/store',healthy=process.env.TIDAL_VISUAL_HEALTHY==='true',fixtureCache=process.env.TIDAL_VISUAL_CACHE==='true'
+const fixtureFailure=process.env.TIDAL_VISUAL_FAILURE==='true',fixtureSuffix=(healthy?'healthy-':'')+(fixtureFailure?'failed-':fixtureCache?'cached-':'')
 const fixtureBuilt=Date.parse(JSON.parse(readFileSync(join(fixtureStore,'version.json'))).built)+1000
 const html=readFileSync('public/index.html','utf8'),day='2026-12-01',before='2026-11-30'
 const t=i=>new Date(Date.parse(day+'T14:30:00Z')+60_000*i).toISOString()
@@ -17,7 +18,7 @@ const bars=Array.from({length:36},(_,i)=>{
 const quote={symbol:'NVDA',source:'alpaca',feed:'iex',venue:'IEXG',currency:'USD',price:130.42,change:3.87,changePercent:3.06,
   previousClose:126.55,baselineDate:before,tradingDate:day,eventTime:day+'T21:28:35.000000Z',receivedAt:day+'T21:28:35.000000Z',
   name:'NVIDIA · 演示标的',exchange:'NASDAQ',high:147.83,low:120.72,open:141.7,volume:132400,session:'post',marketNow:'post',
-  isCached:fixtureCache,isStale:fixtureCache}
+  isCached:fixtureCache||fixtureFailure,isStale:fixtureCache||fixtureFailure,...(fixtureFailure?{error:'provider_unavailable'}:{})}
 const gate=()=>{let release;const promise=new Promise(r=>{release=r});return {promise,release}}
 let enabled=false,quoteAvailable=true,requests=[],symbols=['NVDA'],version=1,cold=null
 const srv=createServer(async(req,res)=>{
@@ -54,7 +55,7 @@ const base='http://127.0.0.1:'+srv.address().port+'/tidal-macro/'
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
 const mobile390={viewport:{width:390,height:844},hasTouch:true,isMobile:true,locale:'zh-CN'}
 const localOnly=(p)=>p.route('**/*',r=>r.request().url().startsWith('http://127.0.0.1:')?r.continue():r.abort())
-async function themeProof(ctx,p,width,hot){
+async function themeProof(ctx,p,width){
  const selectors={
   background:'.watch-private-detail',ticker:'.watch-market-identity h2',company:'.watch-market-name',
   phase:'.watch-market-phase i',tabOn:'.watch-market-tabs [aria-current="true"]',tabOff:'.watch-market-tabs button:not([aria-current])',
@@ -96,7 +97,7 @@ async function themeProof(ctx,p,width,hot){
    }
   }finally{await cdp.detach()}
   const dir=process.env.TIDAL_VISUAL_STYLE;mkdirSync(dir,{recursive:true})
-  writeFileSync(join(dir,'style-'+width+'-'+(hot?'healthy-':'')+'fixture.json'),JSON.stringify(render,null,2)+'\n')
+  writeFileSync(join(dir,'style-'+width+'-'+fixtureSuffix+'fixture.json'),JSON.stringify(render,null,2)+'\n')
  }
  return render
 }
@@ -248,7 +249,7 @@ try{
   assert(bar);assert.equal(await datum.locator('dd').nth(3).innerText(),bar.close.toLocaleString('en-US',{maximumFractionDigits:20}))
   const ff=await datum.boundingBox(),pl=await plot.boundingBox()
   assert(Math.abs(pl.y+(await p.evaluate(()=>scrollY))-e.y-startScroll)<1&&ff.y>=pl.y&&ff.y<pl.y+80&&ff.x>=pl.x&&ff.x<pl.x+20,JSON.stringify({width,pl,e,ff}))
-  const theme=await themeProof(ctx,p,width,healthy)
+  const theme=await themeProof(ctx,p,width)
   for(const [key,property,value] of [
    ['background','background','rgb(32, 38, 48)'],['ticker','color','rgb(234, 236, 239)'],
    ['price','color','rgb(234, 236, 239)'],['tabOn','underline','rgb(252, 213, 53)'],
@@ -279,13 +280,30 @@ try{
    console.log(JSON.stringify({width,kind:'separate-accessibility-state',contrastMoreReadable:true,forcedColorsNativeTab:focus}))
    await p.emulateMedia({forcedColors:'none'})
   }
-  if(fixtureCache)assert.match(await p.locator('.watch-market-observation').innerText(),/缓存成交/)
+  const observation=p.locator('.watch-market-observation')
+  assert.match(await observation.innerText(),/2026\/12\/01.+16:28:35 美东/)
+  const status=observation.locator('.watch-market-observation-state')
+  if(fixtureFailure||fixtureCache){
+   const wrap=await status.evaluate(e=>{
+    const r=e.closest('small').getBoundingClientRect()
+    return [...e.querySelectorAll('.watch-market-observation-phrase')].map(s=>{
+     const range=document.createRange();range.selectNodeContents(s)
+     const rects=[...range.getClientRects()]
+     return {text:s.textContent.replace(/\s/g,' '),rows:new Set(rects.map(b=>Math.round(b.y))).size,
+       fits:rects.every(b=>b.left>=r.left-1&&b.right<=r.right+1)}
+    })
+   })
+   assert.deepEqual(wrap,fixtureFailure?
+    [{text:'· 刷新失败，',rows:1,fits:true},{text:'显示最后已知成交',rows:1,fits:true}]:
+    [{text:'· 缓存成交',rows:1,fits:true}],JSON.stringify({width,wrap}))
+   console.log(JSON.stringify({width,quoteState:fixtureFailure?'failed-with-last-quote':'cached',fullEasternTime:true,displayPhrases:wrap}))
+  }else assert.equal(await status.count(),0,'normal quote must not acquire an invented delay/error badge')
   if(process.env.TIDAL_VISUAL_SCREEN&&width!==320){
    mkdirSync(process.env.TIDAL_VISUAL_SCREEN,{recursive:true})
    await p.evaluate(()=>{document.activeElement?.blur();window.scrollTo(0,0)})
    // Screenshot badge is not shipped or rendered on normal pages.
    await p.evaluate(()=>{const b=document.createElement('div');b.textContent='合成演示 · 非实时行情';Object.assign(b.style,{position:'fixed',right:'7px',bottom:'7px',zIndex:10000,font:'700 12px system-ui',background:'#fcd535',color:'#202630',padding:'5px 8px',borderRadius:'5px'});document.body.append(b)})
-   await p.screenshot({path:join(process.env.TIDAL_VISUAL_SCREEN,'stock-'+width+'-'+(healthy?'healthy-':'')+(fixtureCache?'cached-':'')+'fixture.png')})
+   await p.screenshot({path:join(process.env.TIDAL_VISUAL_SCREEN,'stock-'+width+'-'+fixtureSuffix+'fixture.png')})
   }
   let allPeriodGestures='visible on desktop'
   if(mobile){

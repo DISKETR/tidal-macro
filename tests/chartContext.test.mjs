@@ -8,6 +8,7 @@ import {comparisonInputs,comparisonNote} from '../ui/observation.js'
 import {calendarDependencyNote,chartRebaseNote,chartLock,dateIndexText,mainRecovery,lowFrequencySubset,plotValues,plotWindow} from '../ui/chartContext.js'
 import {comparisonState,metricMode,paired,patchComparison,rangeSuggestion,ranges,readRoute,routeHash,visibleAssets} from '../ui/state.js'
 import {clock,sample} from './observationFixtures.mjs'
+import {hookFixture,mediaFixture} from './reactHookFixture.mjs'
 
 const four=['btc','nasdaq','gold','usd']
 const query='days=7&assets='+encodeURIComponent(four.join())
@@ -313,14 +314,18 @@ const flat=n=>Array.isArray(n) ? n.flatMap(flat) : n?.props ? [n,...flat(n.props
 const tag=(nodes,type,label)=>nodes.find(n=>n.type===type &&
   (label instanceof RegExp ? label.test(text(n)) : text(n)===label || n.props['aria-label']===label))
 
-// Use actual JSX callbacks, links, state and filtered data, but an inert React
-// render and controlled DOM frame. The browser driver covers real Tab/touch.
+// Use actual JSX callbacks, links, state and filtered data in a controlled
+// DOM frame, including the comparison's mounted passive effects and cleanup.
+// The browser driver covers the actual keyboard, touch and layout.
 function scenario(hash,snapshot,run,{keyboardVisible=false,delegated=false,baseTop=300,buttonHeight=26}={}) {
   const frames=new Map(),calls=[],listeners=new Map(),hooks=new Map(),scrolls=[],measurements=[]
   let y=0,frameId=0,brokenFocus
+  const lifecycle=hookFixture(), media=mediaFixture()
+  const outer=lifecycle.instance(), comparison=lifecycle.instance()
+  let pair
   const hist={state:{tidalEntry:'this-visit'}}
   const loc={get hash(){return hash},get href(){return 'https://example.invalid/tidal-macro/'+hash}}
-  const view={location:loc,innerHeight:844,visualViewport:{offsetTop:12,height:820},
+  const view={location:loc,innerHeight:844,visualViewport:{offsetTop:12,height:820},matchMedia:media.matchMedia,
     requestAnimationFrame(cb) {frames.set(++frameId,cb);return frameId},
     cancelAnimationFrame(id) {frames.delete(id)},
   }
@@ -359,7 +364,7 @@ function scenario(hash,snapshot,run,{keyboardVisible=false,delegated=false,baseT
   const step=()=>{for(const [id,cb] of [...frames])if(frames.delete(id))cb()}
   const react={
     Fragment:Symbol('Fragment'),createElement:(type,props,...children)=>({type,props:{...props,children}}),
-    useMemo:f=>f(),useState:v=>[typeof v==='function'?v():v,()=>{}],useLayoutEffect:()=>{},
+    useMemo:f=>f(),useState:lifecycle.useState,useEffect:lifecycle.useEffect,useId:lifecycle.useId,useLayoutEffect:lifecycle.useLayoutEffect,
     useRef(initial) {
       const list=hooks.get(scope)??[]
       hooks.set(scope,list)
@@ -368,18 +373,27 @@ function scenario(hash,snapshot,run,{keyboardVisible=false,delegated=false,baseT
   }
   const Chart=Symbol('Chart'), Comparison=createComparison({React:react,Chart,ChartDialog:Chart,Source:Chart,CompareIcon:Chart,events:[]})
   const selection=()=>comparisonState(...readRoute(hash),snapshot)
-  const render=(n,label)=>{scope=label;slot=0;return flat(n.type(n.props))}
+  const render=(n,label,instance)=>{
+    scope=label;slot=0
+    return instance.render(()=>flat(n.type(n.props)))
+  }
   function refresh() {
     const [name,focus]=readRoute(hash)
-    const node=Comparison({m:snapshot,now:clock,full:name==='cross',selection:selection(),focus,
+    const node=outer.render(()=>Comparison({m:snapshot,now:clock,full:name==='cross',selection:selection(),focus,
       update(patch) {
         const next=patchComparison(selection(),patch)
         hash=routeHash(name,name==='cross' ? visibleAssets(next)[1]||'' : focus,next)
         refresh()
-      }})
-    model=render(node,'main')
+      }}))
+    model=render(node,'main',comparison)
     const sub=model.find(n=>n.type?.name==='Correlation')
-    if(sub) model.push(...render(sub,'pair'))
+    if(sub){
+      pair??=lifecycle.instance()
+      model.push(...render(sub,'pair',pair))
+    }else if(pair){
+      pair.dispose()
+      pair=undefined
+    }
     for(const n of model)if(n.props.ref) {
       const label=n.props['aria-label']||text(n)
       const ref=n.props.ref
@@ -390,6 +404,9 @@ function scenario(hash,snapshot,run,{keyboardVisible=false,delegated=false,baseT
       }
       ref.current ||= dom(label)
     }
+    pair?.commit()
+    comparison.commit()
+    outer.commit()
   }
   const globals={document:doc,window:view,location:loc,history:hist,requestAnimationFrame:view.requestAnimationFrame}
   const saved=Object.fromEntries(Object.keys(globals).map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]))
@@ -426,9 +443,17 @@ function scenario(hash,snapshot,run,{keyboardVisible=false,delegated=false,baseT
       get nodes(){return model},
     })
   } finally {
-    for(const [key,descriptor] of Object.entries(saved)) {
-      if(descriptor)Object.defineProperty(globalThis,key,descriptor)
-      else delete globalThis[key]
+    try{
+      pair?.dispose()
+      comparison.dispose()
+      outer.dispose()
+      assert.equal(media.count('(forced-colors: active)'),0,'unmount releases the forced-color listener')
+      assert.equal(media.count('(prefers-color-scheme: light)'),0,'unmount releases the scheme listener')
+    }finally{
+      for(const [key,descriptor] of Object.entries(saved)) {
+        if(descriptor)Object.defineProperty(globalThis,key,descriptor)
+        else delete globalThis[key]
+      }
     }
   }
 }

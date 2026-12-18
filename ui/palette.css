@@ -83,6 +83,7 @@
 .learning :is(.lr-no,.lr-red) { color:var(--red) }
 .learning .lr-quiz button.lr-ok { background:#18312b; border-color:#528674 }
 .learning .lr-quiz button.lr-no { background:#34272c; border-color:#aa6f7c }
+.learning button.lr-next { min-width:44px; min-height:44px }
 .app button.primary,.app button.primary:hover:not(:disabled),
 .learning button.lr-next,.learning button.lr-next:hover:not(:disabled) {
   background:var(--action); color:var(--action-ink); filter:none

@@ -184,6 +184,35 @@ test('S05 origin trigger is persisted only for an actual global search launcher'
 const landingQuery='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
 const landingAsset='#asset/mu'+landingQuery
 const landingStory='#story/'+encodeURIComponent('https://www.bls.gov/news.release/archives/cpi_11102026.htm')+landingQuery
+// Bind only the checked-in search caller and its exact forwarding to the
+// router. Older shells have five parameters; R10 adds the paired learning
+// receipt. Search itself must still supply global-search and no learning.
+const inlineSearchCallers=shell=>[...shell.matchAll(/^ {4}(I=\(page,focus,patch,key,reportArrival(,learning)?\)=>\{i\(false\);n\(false\);return navigate\(page,focus,patch,key,reportArrival\2\)\},pickSearch=\(page,focus\)=>landSearch\(\(\)=>I\(page,focus,undefined,e===page&&t===focus\?undefined:"global-search",true\)\);)$/gm)]
+const uniqueInlineSearch=shell=>{
+  const candidates=inlineSearchCallers(shell)
+  return candidates.length===1?candidates[0][1]:undefined
+}
+
+test('Q07 search harness binds the exact published caller and rejects drift or duplicates',()=>{
+  const shell=readFileSync('public/index.html','utf8').split('/* TIDAL_UI_START */')[0]
+  const actual=uniqueInlineSearch(shell)
+  assert(actual,'exact search handoff and router forwarding')
+  const reject=(from,to)=>{
+    assert(actual.includes(from),from)
+    const wrong=actual.replace(from,to)
+    assert.notEqual(wrong,actual)
+    assert.equal(inlineSearchCallers(shell.replace(actual,wrong)).length,0)
+  }
+  reject('"global-search",true','"global-search",false')
+  reject('i(false);n(false);','i(false);n(true);')
+  reject('i(false);n(false);return','i(false);n(false);s("");return')
+  const novel=actual.includes(',reportArrival,learning)')?',reportArrival,learning)':',reportArrival)'
+  reject('return navigate(page,focus,patch,key'+novel,'return navigate(page,focus,patch,key)')
+  const duplicate='    '+actual+'\n    '+actual+'\n'
+  assert.equal(inlineSearchCallers(duplicate).length,2)
+  assert.equal(uniqueInlineSearch(duplicate),undefined)
+})
+
 let landingCode, landingRun=0
 async function withSearchLanding({start='#news'+landingQuery,loading=false}={},run) {
   landingCode??=(async()=>{
@@ -195,7 +224,7 @@ async function withSearchLanding({start='#news'+landingQuery,loading=false}={},r
   })()
   const api=await import(await landingCode+'#'+(++landingRun))
   const shell=readFileSync('public/index.html','utf8').split('/* TIDAL_UI_START */')[0]
-  const line=shell.match(/^\s{4}(I=.*?,pickSearch=.*?;)\nasync function A/m)?.[1]
+  const line=uniqueInlineSearch(shell)
   const rawArgs=shell.match(/landSearch=views\.useSearchLanding\(([^)]+)\)/)?.[1].split(',')
   const shortcut=shell.match(/,j=(H=>\{H\.key==="Escape"[^\n]*?\});return window\.addEventListener\("keydown",j\)/)?.[1]
   assert(line&&rawArgs&&shortcut,'bind the actual inline search and keyboard callers')

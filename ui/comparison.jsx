@@ -3,6 +3,7 @@ import {comparisonInputs,comparisonNote} from './observation.js'
 import {createObservationView} from './observationView.jsx'
 import {detailAxes} from './chartWindow.js'
 import {createHomeChart} from './homeChart.jsx'
+import {createChartSeriesFocus} from './chartSeriesFocus.jsx'
 import {closelySpacedYears,historyYearMarks,numericTick} from './historyAxes.js'
 import {correlationText,isolatedRollingPoints,rollingCorrelationAxes,rollingExtent} from './rollingCorrelation.js'
 import {revealFocus,updateWithLocalFocus} from './focus.js'
@@ -20,6 +21,7 @@ const modeText=(mode,unit)=>{
 
 export function createComparison({React, Chart, ChartDialog, Source, CompareIcon, events}) {
   const HomeChart=createHomeChart({React,events})
+  const {useSeriesFocus,SeriesFocus}=createChartSeriesFocus(React)
   const {Provenance}=createObservationView(React)
   function Correlation({series, records, pair, name, state, update, mainDates}) {
     const {days, pairDays, window, lag}=state
@@ -130,7 +132,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     </details>
   }
 
-  function Regular({m:market, now, full, go, selection:state, update, backToBrief, query}) {
+  function Regular({m:market, now, full, go, selection:state, update, backToBrief, briefReturnLabel, query}) {
     const [marks, setMarks] = React.useState(!!full)
     const [detail,setDetail]=React.useState(null)
     const activePeriod=React.useRef(null)
@@ -155,7 +157,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     const note=comparisonNote(records,visible,dates)
     const calendarNote=calendarDependencyNote(records,hidden,dates,locked,name)
     const mixed = !hold && !lockMissing && visible.some(key => metricMode(key,series[key]) !== 'ret')
-    const chart=plotValues(values,mixed)
+    const chart=React.useMemo(()=>plotValues(values,mixed),[values,mixed])
     const shortage=dates.length<2 && !locked && !hold
     const suggestion=React.useMemo(()=>shortage && mainRecovery(series,visible,days,ranges),
       [series,visible.join(),days,shortage])
@@ -167,7 +169,10 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     },[detail,dates.length])
     const choose = keys => update({assets:keys, hidden:[], through:null})
     const pair = visible.slice(0,2)
-    const plotted={values:chart,dates,labels:visible.map(name),colors:visible.map(k=>palette[assets.indexOf(k)])}
+    const plotted={values:chart,dates,seriesKeys:visible,labels:visible.map(name),colors:visible.map(k=>palette[assets.indexOf(k)])}
+    const drawing=!hold && dates.length>=2
+    const trace=useSeriesFocus(visible,plotted.colors,drawing)
+    const painted=new Map(visible.map((key,i)=>[key,trace.paint[i]]))
     const PlotChart=full ? Chart : HomeChart
     function recoverMain(trigger,patch,moveFromRetained=false) {
       updateWithLocalFocus(trigger,()=>update(patch),()=>activePeriod.current,{moveFromRetained})
@@ -187,7 +192,9 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
       <section className="panel compare" tabIndex={-1} aria-label="多资产联动图表" onFocus={e=>revealFocus(e.target)}>
         <div className="row head">
           <h2><CompareIcon/>多资产联动</h2>
-          {backToBrief && query && <button className="textlink backToBrief" onClick={backToBrief}>回到研判 ↑</button>}
+          {backToBrief && (query || briefReturnLabel) && <button type="button" className="textlink backToBrief" onClick={backToBrief}>
+            {briefReturnLabel || '回到研判 ↑'}
+          </button>}
           {dates.length>=2 && <button className="expandChart" aria-haspopup="dialog" onClick={e=>{
             e.currentTarget.focus({preventScroll:true})
             setDetail({...plotted,mixed,marks,raw:values,note:[note,calendarNote].filter(Boolean).join(' · '),batch:records[visible[0]].snapshotAt})
@@ -231,10 +238,12 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
         <div className="wrap legend">
           {assets.map((key,index)=>{
             const active = !hidden.includes(key)
+            const swatch=trace.enabled&&drawing&&active&&(!trace.active||trace.active===key)
             return <span key={key} className="inline">
               <button aria-pressed={active} disabled={active && visible.length===1}
+                data-trace-emphasis={trace.active===key||undefined}
                 onClick={()=>update({hidden: active ? [...hidden,key] : hidden.filter(k=>k!==key)})}>
-                <i style={{background:palette[index]}}/>{name(key)}
+                <i data-trace-swatch={swatch||undefined} style={{background:swatch?painted.get(key):palette[index]}}/>{name(key)}
                 {!series[key]?.points?.length && <small>缺少有效读数</small>}
                 {!mixed && active && dates.length>1 && <em style={{color:palette[index]}}>
                   {signed(chart[visible.indexOf(key)].at(-1),1)}</em>}
@@ -251,7 +260,8 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
             </select>
           </label>}
         </div>
-        {!hold && dates.length>=2 ? <PlotChart {...plotted} kind={mixed?'sigma':'percent'} unit={mixed ? 'σ' : '%'} h={full ? 320 : 'clamp(208px,21vw,312px)'} marks={marks}
+        <SeriesFocus controller={trace} keys={visible} labels={plotted.labels}/>
+        {drawing ? <PlotChart {...plotted} colors={trace.paint} kind={mixed?'sigma':'percent'} unit={mixed ? 'σ' : '%'} h={full ? 320 : 'clamp(208px,21vw,312px)'} marks={marks}
           axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={v=>signed(v,mixed?3:4,mixed?'σ':'%')}/> :
           <div className="empty mainEmpty">
             {hold ? <span role="status">{hold}，暂停主图。{locked

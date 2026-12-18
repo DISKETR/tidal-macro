@@ -3,6 +3,7 @@ import {searchLimit} from './search.js'
 import {fmt,pct,signed} from '../lib/research.ts'
 import {createChartRange} from './chartRange.jsx'
 import {detailAxes} from './chartWindow.js'
+import {createChartSeriesFocus} from './chartSeriesFocus.jsx'
 import {bjTime} from './freshness.js'
 import {dateIndexText} from './chartContext.js'
 
@@ -396,10 +397,13 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
     </Modal>
   }
 
+  const {useSeriesFocus,SeriesFocus}=createChartSeriesFocus(React)
   function ChartDialog({data,close}) {
-    const {dates,values,raw,labels,colors,mixed,marks}=data
+    const {dates,values,raw,labels,colors,mixed,marks,seriesKeys=[]}=data
     const range=useRange(dates.length)
     const {start,end}=range
+    const trace=useSeriesFocus(seriesKeys,colors,dates.length>=2)
+    const swatch=id=>trace.enabled&&(!trace.active||trace.active===id)
     const reading=value=>Number.isFinite(value) ? fmt(value,mixed?3:4)+(mixed?'σ':'%') : '缺测'
     return <Modal kind="chartDialog" name="多资产联动大图" close={close}>
       <section className="chartSheet">
@@ -414,14 +418,16 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
         <p className="chartPeriod" role="status">{dates[start]} 至 {dates[end]} · {end-start+1} 个观测日</p>
         <div className="windowKey">
           <span>{mixed?'选区终点标准分':'所选区间涨跌'} · {dates[start]} 至 {dates[end]}</span>
-          {labels.map((label,i)=><span key={i}>
-            <i style={{background:colors[i]}}/>{label}
+          {labels.map((label,i)=><span key={seriesKeys[i]||i} data-trace-emphasis={trace.active===seriesKeys[i]||undefined}>
+            <i data-trace-swatch={swatch(seriesKeys[i])||undefined}
+              style={{background:swatch(seriesKeys[i])?trace.paint[i]:colors[i]}}/>{label}
             <b style={{color:colors[i]}}>{mixed ? reading(values[i][end])
               : signed(pct(raw[i][start],raw[i][end]),2)}</b>
           </span>)}
         </div>
+        <SeriesFocus controller={trace} keys={seriesKeys} labels={labels}/>
         <Chart values={values.map(row=>row.slice(start,end+1))} dates={dates.slice(start,end+1)}
-          colors={colors} labels={labels} axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={reading}
+          colors={trace.paint} labels={labels} axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={reading}
           h="clamp(220px,100dvh - 290px,740px)"/>
         <RangeInputs {...range} labels={dates} describe={dateIndexText}/>
         <table>

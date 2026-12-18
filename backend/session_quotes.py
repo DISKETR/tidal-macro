@@ -101,6 +101,20 @@ class SessionQuotes:
             return "trade_reverification_pending"
         return None
 
+    def conflicting_cached_correction(self, q, key):
+        # Covers only a provable torn legacy pair; neither a calendar lookup
+        # nor a network call is needed to compare the two persisted identities.
+        return key.exchange == "V" and bool(
+            self.s.db.execute(
+                """SELECT 1 FROM iex_session_quotes
+                WHERE symbol=? AND trade_exchange=? AND trading_day=? AND trade_id=?
+                AND source=? AND feed=? AND currency=? AND event_at=? AND price!=?
+                AND phase IN ('regular','pre','post')
+                LIMIT 1""",
+                (*key.values(), *SOURCE, q["eventTime"], q["price"]),
+            ).fetchone()
+        )
+
     def conflicting_legacy_clock(self, q, key):
         observed = instant(q.get("eventTime"))
         phase = phase_at(observed, self.p.cal) if observed else None

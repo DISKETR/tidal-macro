@@ -103,7 +103,7 @@ class TradeIntegrity:
             ).fetchone()
         )
 
-    def mark(self, s, key, reason, hide):
+    def mark(self, s, key, reason, hide, *, preserve_quote=False):
         with self.s.join_tx():
             if key:
                 self.db.execute(
@@ -119,7 +119,8 @@ class TradeIntegrity:
             self.db.execute(
                 "INSERT OR REPLACE INTO quote_integrity VALUES(?,?,?)", (s, rev, reason)
             )
-            self.db.execute("DELETE FROM quotes WHERE symbol=?", (s,))
+            if not preserve_quote:
+                self.db.execute("DELETE FROM quotes WHERE symbol=?", (s,))
             return rev
 
     def recover(self, s):

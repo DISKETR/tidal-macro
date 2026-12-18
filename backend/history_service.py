@@ -8,6 +8,7 @@ import calendar as month_calendar
 from .market import NY, RANGES, clock, instant, iso, number
 from .providers import Upstream
 from .history_store import HistoryStore
+from .history_read_evidence import RegularReadEvidence
 
 FETCH_TIMEOUT_SECONDS = 35
 EMPTY_CORRECTION = "empty_correction_retained"
@@ -73,6 +74,61 @@ def plan(s, r, now, cal, day=None):
     return Window(s, r, frame, iso(lo), iso(now), "provider_bar", r)
 
 
+def regular_calendar_window(w, cal, proof):
+    """Project the existing verified schedule, never derive a session from bars."""
+    expected = {"1D": "1Min", "1W": "5Min"}.get(w.range)
+    if expected is None or w.key[1:] != ("alpaca", "iex", expected, "raw", "regular"):
+        return None
+    start, end = instant(w.start), instant(w.end)
+    if start is None or end is None or start >= end or not isinstance(cal, dict):
+        return None
+    day_start, day_end = start.astimezone(NY).date(), end.astimezone(NY).date()
+    if str(day_end) != w.trading_day or proof is None:
+        return None
+    checked, blocked = proof
+    if any(day_start <= day <= day_end for day in blocked):
+        return None  # not a holiday/no-trade inference
+    accepted = []
+    for day, span in cal.items():
+        if type(day) is not dt.date or not isinstance(span, (tuple, list)) or len(span) != 2:
+            return None
+        op, cl = span
+        if any(not isinstance(t, dt.datetime) or t.utcoffset() is None for t in span):
+            return None
+        # Normalize to instants; do not compare two local fold times as if
+        # they were a single ambiguous clock value.
+        op, cl = (t.astimezone(dt.timezone.utc) for t in span)
+        if op.astimezone(NY).date() != day or cl.astimezone(NY).date() != day or op >= cl:
+            return None
+        if op >= end or cl <= start:
+            continue
+        if checked.get(day) != (op, cl):
+            return None
+        accepted.append((day, op, cl))
+    accepted.sort()
+    if not accepted or str(accepted[-1][0]) != w.trading_day:
+        return None
+    last, op, cl = accepted[-1]
+    window_start = op if w.range == "1D" else dt.datetime.combine(
+        last - dt.timedelta(days=6), dt.time(), NY
+    )
+    if (
+        window_start.astimezone(dt.timezone.utc) != start
+        or end > cl
+        or len(accepted) > (1 if w.range == "1D" else 7)
+    ):
+        return None
+    # Keep actual source endpoints even when request end is earlier (intraday).
+    # The half-open filter does not imply that any particular session traded.
+    return {
+        "timeZone": NY.key,
+        "sessions": [
+            {"tradingDate": str(day), "opensAt": iso(o), "closesAt": iso(c)}
+            for day, o, c in accepted
+        ],
+    }
+
+
 def _sparse(w, rows, cal):
     """Detect visible spacing, but not beyond verified regular slots and never promise missing trades."""
     if w.range not in ("1D", "1W") or not rows:
@@ -114,6 +170,7 @@ class History:
         self.tick = 0
         self.old_calendar_date, self.old_rows = self.db.calendar()
         self.originals = OrderedDict()
+        self.regular_evidence = RegularReadEvidence()
 
     async def calendar(self, now):
         from .market import sessions
@@ -268,11 +325,13 @@ class History:
         except (KeyError, ValueError, TypeError, OverflowError):
             return None
 
-    def build(self, w, cal, state, error=None):
+    def build(
+        self, w, cal, state, error=None, *, calendar_day=None, calendar_proof=None, regular_read=None
+    ):
         cov = self.db.coverage(w)
         daily = w.key[1:] == ("alpaca", "iex", "1Day", "raw", "provider_bar")
-        raw = (self.db.bars(w.key, w.start, w.end, include_observation=True)
-               if daily else self.db.bars(w.key, w.start, w.end))
+        regular = w.session_filter == "regular"
+        raw = self.db.bars(w.key, w.start, w.end, include_observation=daily or regular)
         holds = self.reviewed_windows(w)
         rows = self.checked_bars(w, raw, cov, holds)
         pending_days = {
@@ -307,6 +366,35 @@ class History:
                     )
                     if source_seen:
                         daily_observations[row["time"]] = source_seen
+        calendar = None
+        if (
+            calendar_day is not None
+            and w.session_filter == "regular"
+            and state in ("provider", "cached")
+            and not gap
+            and not error
+            # A request can wait for its range lock or an upstream page across
+            # NY midnight. Do not label that older calendar current on response.
+            and calendar_day == self.now().astimezone(NY).date()
+        ):
+            calendar = regular_calendar_window(w, cal, calendar_proof)
+        if regular and regular_read is not None:
+            stamp, observed_rows = regular_read
+            if cov is not None and cov["refreshed_at"] == stamp:
+                # Use the coverage already read above, not another SQLite
+                # query. An uncertified calendar cannot seed row attestations.
+                self.regular_evidence.remember(
+                    w.key, stamp, observed_rows if calendar is not None else None
+                )
+        regular_rows = None
+        if calendar is not None:
+            through = min(cov["end_at"], cov["refreshed_at"], w.end)
+            regular_rows = self.regular_evidence.project(
+                w.key, cov["refreshed_at"], through, rows
+            )
+        if regular:
+            for row in rows:
+                row.pop("_request_started_at", None)
         return {
             "symbol": w.symbol,
             "range": w.range,
@@ -319,6 +407,8 @@ class History:
             "requestedEnd": w.end,
             "tradingDate": w.trading_day,
             "bars": rows,
+            **({"regularCalendar": calendar} if calendar is not None else {}),
+            **({"regularBarEvidence": regular_rows} if regular_rows is not None else {}),
             **({"dailyObservedAfterNyDay": daily_observations} if daily_observations else {}),
             "coverageStatus": state,
             "refreshError": error,
@@ -339,9 +429,13 @@ class History:
     async def get(self, s, r, day=None, *, scheduled=False):
         now = self.now()
         cal = {}
+        calendar_day = calendar_proof = None
         try:
             if r in ("1D", "1W"):
                 cal = await self.calendar(now)
+                attestation = getattr(self.p, "calendar_projection", None)
+                if attestation is not None and attestation[0] is cal:
+                    calendar_day, calendar_proof = now.astimezone(NY).date(), attestation[1]
             w = plan(s, r, now, cal, day)
         except Upstream as e:
             if scheduled:
@@ -365,9 +459,17 @@ class History:
                 self.build(old_window, {}, "stale_calendar", e.kind), isPartial=True
             )
         async with self.locks[hash(w.key) % len(self.locks)]:
-            return await self._get(w, now, cal, scheduled)
+            return await self._get(
+                w, now, cal, scheduled, calendar_day=calendar_day, calendar_proof=calendar_proof
+            )
 
-    async def _get(self, w, now, cal, scheduled):
+    async def _get(self, w, now, cal, scheduled, *, calendar_day=None, calendar_proof=None):
+        def reply(state, error=None, *, regular_read=None):
+            return self.build(
+                w, cal, state, error, calendar_day=calendar_day, calendar_proof=calendar_proof,
+                regular_read=regular_read,
+            )
+
         cov = self.db.coverage(w)
         st = self.db.status(w)
         closed_due = False
@@ -379,7 +481,7 @@ class History:
             # Full re-downloads of unauthenticated minute position don't prove
             # which original trade should not contribute. Keep the private
             # cached evidence and do not spend more provider budget on guesswork.
-            return None if scheduled else self.build(w, cal, "withheld", UNKNOWN_MINUTE)
+            return None if scheduled else reply("withheld", UNKNOWN_MINUTE)
         newer_notice = bool(
             holds
             and (
@@ -404,7 +506,7 @@ class History:
             and not newer_notice
             and (now - instant(cov["refreshed_at"])).total_seconds() < 120
         ):
-            return self.build(w, cal, "cached", "history_trade_reverification_pending")
+            return reply("cached", "history_trade_reverification_pending")
         fully_reconciled = (
             closed_due
             and cov
@@ -413,7 +515,7 @@ class History:
             and not still_unsafe
         )
         if fully_reconciled:
-            return self.build(w, cal, "cached")
+            return reply("cached")
         full_correction = bool(closed_due)
         full_fetch = full_correction or newer_notice or still_unsafe
         if st and st["error"]:
@@ -426,7 +528,7 @@ class History:
                     or cov
                     or self.db.bars(w.key, w.start, w.end)
                 ):
-                    return self.build(w, cal, "cached_on_error", st["error"])
+                    return reply("cached_on_error", st["error"])
                 raise Upstream(
                     st["error"], 429 if st["error"] == "provider_rate_limit" else 503
                 )
@@ -434,7 +536,7 @@ class History:
             age = now - instant(cov["refreshed_at"])
             ttl = 30 if w.range == "1D" else 300
             if age.total_seconds() < ttl:
-                return self.build(w, cal, "cached")
+                return reply("cached")
         fetch_start = w.start
         if (
             not full_fetch
@@ -468,8 +570,8 @@ class History:
                 raise Upstream(
                     kind, 429 if kind == "provider_rate_limit" else 503
                 ) from None
-            return self.build(w, cal, "cached_on_error", kind)
-        return self.build(w, cal, "provider")
+            return reply("cached_on_error", kind)
+        return reply("provider", regular_read=(stamp, bars))
 
     def closed_observation(self, s, q, now):
         # Keep the recent event and the closed regular session reference distinct. An

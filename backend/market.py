@@ -79,6 +79,55 @@ def sessions(rows):
     return out
 
 
+# Independent attestation for the additive history DTO only. Do not replace
+# sessions(), whose forgiving interpretation is used by legacy responses.
+_CALENDAR_CLOCK = re.compile(r"[0-9]{2}:[0-9]{2}(?::00(?:\.0{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?")
+_CALENDAR_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def strict_regular_calendar(rows):
+    """Return exact NY spans and identifiable unusable dates, or no proof."""
+    if len(rows) > 128:
+        return None  # not a normal ~23-day calendar reply
+    checked, blocked = {}, set()
+
+    def exact_time(day, value):
+        if not isinstance(value, str) or len(value) > 22 or not _CALENDAR_CLOCK.fullmatch(value):
+            return None
+        try:
+            raw = dt.time.fromisoformat(value)
+            local = dt.datetime.combine(day, raw, tzinfo=None)
+            zone = local.replace(tzinfo=NY)
+            candidates = {zone.replace(fold=f).astimezone(UTC) for f in (0, 1)}
+            candidates = {
+                u for u in candidates
+                if u.astimezone(NY).replace(tzinfo=None) == local
+            }
+            if len(candidates) != 1:
+                return None  # nonexistent or ambiguous NY local time
+            u = candidates.pop()
+            if raw.tzinfo is not None and raw.utcoffset() != u.astimezone(NY).utcoffset():
+                return None
+            return u
+        except (ValueError, OverflowError):
+            return None
+
+    for row in rows:
+        d = row.get("date") if isinstance(row, dict) else None
+        if not isinstance(d, str) or len(d) != 10 or not _CALENDAR_DAY.fullmatch(d):
+            return None  # unlocatable invalid record could affect any requested day
+        try:
+            day = dt.date.fromisoformat(d)
+        except ValueError:
+            return None
+        op, cl = (exact_time(day, row.get(k)) for k in ("open", "close"))
+        if op is None or cl is None or op >= cl or day in checked and checked[day] != (op, cl):
+            blocked.add(day)
+        else:
+            checked[day] = (op, cl)
+    return checked, frozenset(blocked)
+
+
 def session(t, cal):
     et = t.astimezone(NY)
     day = et.date()

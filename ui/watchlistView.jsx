@@ -9,7 +9,7 @@ import {createMarketChart} from './watchMarketChart.jsx'
 import {stockSma,stockVolumeSma,periodMove} from './watchSmaModel.js'
 import {stockDailyMean,stockDailyMove} from './watchDailyAverages.js'
 import {createWeek52} from './watchWeek52.jsx'
-import {chartAmount,marketDetail,marketStamp} from './watchMarketDetailModel.js'
+import {chartAmount,isDay,marketDetail,marketStamp} from './watchMarketDetailModel.js'
 import {symbolOK,validList,mergeIntraday,privateMode,createClient,errorLabel,num,money,timeLabel,sessionName,ranges,rangeNames,move,safeNews} from './watchlist.js'
 
 const empty=Object.freeze([])
@@ -71,13 +71,20 @@ export function createWatchlist(React){
     const lastCheck=useRef(null),closeKey=closeSyncKey(id,data.data,q)
     useEffect(()=>{if(closeKey&&closeKey!==lastCheck.current&&syncDetail(id))lastCheck.current=closeKey},[closeKey,id,syncDetail])
     const points=useMemo(()=>mergeIntraday(data.data,live||empty,q),[data.data,live,q])
-    const quote=marketDetail(id,q),fields=[['日高',quote.high],['日低',quote.low],['今开',quote.open],['前收',quote.baseline],['成交量（股）',quote.volume]]
+    const quote=marketDetail(id,q)
+    const volumeDay=num(quote.volume)&&quote.volume>=0&&isDay(quote.day)?quote.day:null
+    const volumeHelp=volumeDay?'对应美东 '+volumeDay+'；股数快照时刻未提供，并非最近成交时刻。':'IEX 日累计快照暂无已核股数。'
+    const fields=[['日高',quote.high],['日低',quote.low],['日桶开',quote.open],['前收',quote.baseline],['IEX 日累计快照（股）',volumeDay?quote.volume:null,volumeHelp]]
     const quoteStatusParts=quote.status?.match(/[^，]+，?/g)||empty
     const observedStamp=marketStamp(quote.observed),hasEasternSuffix=observedStamp.endsWith(' 美东')
     const history=data.data
     const barSpan=history?.symbol===id&&history.range===range&&history.source==='alpaca'&&history.feed==='iex'&&
       ({'1Min':'1分钟','5Min':'5分钟','1Day':'1日','1Week':'1周','1Month':'1月'})[history.timeframe]
     const dayMode=barSpan==='1日'
+    const regularGrain=history?.sessionFilter==='regular'&&((range==='1D'&&barSpan==='1分钟')||(range==='1W'&&barSpan==='5分钟'))?barSpan:null
+    const providerDay=dayMode&&history?.sessionFilter==='provider_bar'
+    const volumeCaption=regularGrain?'IEX 常规 '+regularGrain+' · 量（股） · 均5/10按根数':
+      providerDay?'IEX 供方日K · 量（股） · 均5/10按根数':'量（股）'
     const canWindow=dayMode&&points.length>35
     const explicit=viewWindow?.symbol===id?viewWindow.recent:null
     const recent=canWindow&&(explicit??narrow)
@@ -129,7 +136,7 @@ export function createWatchlist(React){
         </span></>}</small>
       </div>
       <section aria-label="日度指标" className="watch-market-stats">
-        <dl>{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{chartAmount(v)}</dd></div>)}</dl>
+        <dl>{fields.map(([k,v,help])=><div key={k} data-watch-day-volume={help?'':undefined}><dt title={help}>{k}</dt><dd>{chartAmount(v)}</dd></div>)}</dl>
       </section>
       <div className="watch-market-price-meta" aria-label="报价时间与状态">
         <small>{q?.exchange?'上市地 '+q.exchange+' · ':''}Alpaca IEX</small><small title={sessionLabel}>{sessionLabel}</small>
@@ -149,7 +156,7 @@ export function createWatchlist(React){
           <div className="watch-market-indicators" role="group" aria-label="已核实收盘均线">
             {[5,20].map(n=><button key={n} aria-pressed={!!indicators[n]} onClick={()=>setIndicators(s=>({...s,[n]:!s[n]}))}
               title={dayMode?'最近 '+n+' 根经日界后再次取得的 IEX 原始日桶收盘价均值，不保证连续交易日':'最近 '+n+' 根连续已核实 IEX 桶的收盘均值'}>SMA {n}{dayMode?' 日K':''}</button>)}
-            <small>量（股）</small>
+            <small>{volumeCaption}</small>
             {picked&&<button className="watch-market-clear" onClick={()=>requestClear(n=>n+1)}>清除选点</button>}
           </div>
           {dayPerf?<section className="watch-market-observed-move" aria-label="已核日K首末原价比较">
@@ -167,8 +174,9 @@ export function createWatchlist(React){
             {!historyWarning&&<Coverage history={data.data}/>}
             <p>{[data.data.source,data.data.feed,data.data.adjustment].filter(Boolean).join(' / ')}。股数与价格共用时间轴，缺值不补零。</p>
             {overlays.map(({n,reason})=><p key={n}>SMA {n}{dayMode?' 日K':''} · {reason||(dayMode?'最近有核实来源的已结束日桶收盘价算术均值，不保证连续交易日。':'最近连续已核实收盘桶的简单平均。')}</p>)}
-            {dayMode?<p>日K是美东日期的 IEX 供方原始桶，未复权（拆股会影响原价对比）；不是官方收盘。日量按供方规则累计，不等于仅常规时段或全市场股数。日K均线、量均和首末原价变化只使用日界后已取得可核凭据的原始记录，未结束、待订正或缺股数不补。比较按观察桶数量，不代表连续交易日。</p>:
-              <p>量均 5 / 10 只用同一美东交易日内连续、已核实并结束的 IEX 分钟桶股数。缺量、待核或没有足够的桶时，不画该段。周桶与月桶暂不计算均线。</p>}
+            <p>1日用 IEX 美东常规时段的 1 分钟桶；1周用同口径的 5 分钟桶。量柱是该根的股数，不是右上日累计。「均5／均10」指 5／10 根，不是以分钟或天数另设的周期。</p>
+            {dayMode?<p>日K是美东日期的 IEX 供方原始桶，未复权（拆股会影响原价对比）；不是官方收盘。日量按供方规则聚合，未另筛常规时段，不代表全市场股数。日K均线、量均和首末原价变化只用日界后再次取得凭据的已结束日桶；均量按 5／10 根可核日桶，不代表连续交易日。待订正或缺股数不补。</p>:
+              <p>分时量均 5／10 只用同一美东交易日内连续、已核实并结束的对应 IEX 分钟桶股数；例如 1周的均5是 5 根 5 分钟桶。缺量、待核或不满根数时不画该段。周K与月K暂不计算均线。</p>}
             {canWindow&&<p>近35根只改图窗：实际已观察的日桶近距排布，长间隔与已知缺除另作标记，不画不存在的日K。全图窗按自然时间排布；均值及原价比较仍用所选范围内完整可核的样本。</p>}
             <p>周期按钮选择历史范围，采样粒度来自数据源返回。同一美东交易日内缺桶、尚未结束或待重核时不跨接。VWAP 缺少可核加权数据，暂不支持；不从 OHLC 代算。</p>
           </details>
@@ -183,7 +191,8 @@ export function createWatchlist(React){
       </section>
       <details className="watch-market-scope watch-market-anchor" ref={sourceRef} tabIndex={-1}><summary>行情口径与来源</summary>
         <p>美国股票。上市地与成交来源不同；Alpaca IEX 是单一交易所，非全市场。</p>
-        <p>{quote.day?'交易日 '+quote.day+' · ':''}右列是 IEX 供应商日度数据，未拆分盘前盘后；不是滚动 24 小时。{quote.baselineDay?' 前收交易日 '+quote.baselineDay+'，主价变动相比该同源前收。':''}</p>
+        <p>右列开、高、低与股数来自同一美东交易日的 IEX 供方日桶。股数是日累计快照，未提供单独快照时刻，不以最近成交时刻代替；未拆分盘前、常规、盘后，不是滚动 24 小时或全市场成交量。</p>
+        {(volumeDay||quote.baselineDay)&&<p>{volumeDay?'股数快照对应美东交易日 '+volumeDay+'。':''}{quote.baselineDay?' 前收交易日 '+quote.baselineDay+'，主价变动相比该同源前收。':''}</p>}
         {macroNotice}
       </details>
     </div>

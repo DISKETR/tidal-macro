@@ -1,10 +1,10 @@
 // Real Chromium on the generated UI, synthetic read-only IEX-shaped fixtures.
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {readFileSync,mkdirSync} from 'node:fs'
+import {readFileSync,mkdirSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {chromium} from 'playwright'
-const fixtureStore=process.env.TIDAL_VISUAL_STORE||'public/store',healthy=process.env.TIDAL_VISUAL_HEALTHY==='true'
+const fixtureStore=process.env.TIDAL_VISUAL_STORE||'public/store',healthy=process.env.TIDAL_VISUAL_HEALTHY==='true',fixtureCache=process.env.TIDAL_VISUAL_CACHE==='true'
 const fixtureBuilt=Date.parse(JSON.parse(readFileSync(join(fixtureStore,'version.json'))).built)+1000
 const html=readFileSync('public/index.html','utf8'),day='2026-12-01',before='2026-11-30'
 const t=i=>new Date(Date.parse(day+'T14:30:00Z')+60_000*i).toISOString()
@@ -17,7 +17,7 @@ const bars=Array.from({length:36},(_,i)=>{
 const quote={symbol:'NVDA',source:'alpaca',feed:'iex',venue:'IEXG',currency:'USD',price:130.42,change:3.87,changePercent:3.06,
   previousClose:126.55,baselineDate:before,tradingDate:day,eventTime:day+'T21:28:35.000000Z',receivedAt:day+'T21:28:35.000000Z',
   name:'NVIDIA · 演示标的',exchange:'NASDAQ',high:147.83,low:120.72,open:141.7,volume:132400,session:'post',marketNow:'post',
-  isCached:false,isStale:false}
+  isCached:fixtureCache,isStale:fixtureCache}
 const gate=()=>{let release;const promise=new Promise(r=>{release=r});return {promise,release}}
 let enabled=false,quoteAvailable=true,requests=[],symbols=['NVDA'],version=1,cold=null
 const srv=createServer(async(req,res)=>{
@@ -54,6 +54,52 @@ const base='http://127.0.0.1:'+srv.address().port+'/tidal-macro/'
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
 const mobile390={viewport:{width:390,height:844},hasTouch:true,isMobile:true,locale:'zh-CN'}
 const localOnly=(p)=>p.route('**/*',r=>r.request().url().startsWith('http://127.0.0.1:')?r.continue():r.abort())
+async function themeProof(ctx,p,width,hot){
+ const selectors={
+  background:'.watch-private-detail',ticker:'.watch-market-identity h2',company:'.watch-market-name',
+  phase:'.watch-market-phase i',tabOn:'.watch-market-tabs [aria-current="true"]',tabOff:'.watch-market-tabs button:not([aria-current])',
+  price:'.watch-hero-price',observation:'.watch-market-observation',statLabel:'.watch-market-stats dt',statValue:'.watch-market-stats dd',
+  periods:'.watch-market-periods',periodOn:'.watch-market-periods [aria-pressed="true"]',axis:'[data-price-tick]',
+  grid:'.watch-market-grid',crosshair:'[data-crosshair] line',fast:'[data-average="5"]',slow:'[data-average="20"]',
+  candle:'[data-market-candle] rect',volume:'[data-market-volume]',hint:'.watch-market-readout[data-picked="true"]',
+  hintValue:'.watch-market-readout[data-picked="true"] dd',priceChip:'.watch-market-price-chip',timeChip:'.watch-market-picked-time'
+ }
+ const render=await p.evaluate(async (selectors)=>{
+   await document.fonts.ready
+   const sample={}
+   for(const [k,s] of Object.entries(selectors)){
+    const e=document.querySelector(s);if(!e)continue
+    const cs=getComputedStyle(e),r=e.getBoundingClientRect()
+    sample[k]={color:cs.color,background:cs.backgroundColor,fill:cs.fill,stroke:cs.stroke,opacity:cs.opacity,
+     border:cs.borderBottomColor,font:cs.fontFamily,size:cs.fontSize,weight:cs.fontWeight,lineHeight:cs.lineHeight,
+     letters:cs.letterSpacing,width:r.width,height:r.height,x:r.x,y:r.y+scrollY}
+    if(k==='tabOn')sample[k].underline=getComputedStyle(e,'::after').backgroundColor
+    if(k==='price'){
+     const g=document.createElement('canvas').getContext('2d')
+     g.font=cs.fontWeight+' '+cs.fontSize+' '+cs.fontFamily;g.letterSpacing=cs.letterSpacing
+     const m=g.measureText('135.93')
+     sample[k].calibration135_93={advance:m.width,inkHeight:m.actualBoundingBoxAscent+m.actualBoundingBoxDescent,
+      inkWidth:m.actualBoundingBoxLeft+m.actualBoundingBoxRight}
+    }
+   }
+   sample.volumes=[...new Set([...document.querySelectorAll('[data-market-volume]')].map(e=>getComputedStyle(e).fill))]
+   return sample
+ },selectors)
+ if(process.env.TIDAL_VISUAL_STYLE){
+  const cdp=await ctx.newCDPSession(p)
+  try{
+   await cdp.send('DOM.enable');await cdp.send('CSS.enable')
+   const {root}=await cdp.send('DOM.getDocument')
+   for(const k of ['ticker','company','tabOn','price','observation','statLabel','statValue','axis','hintValue']){
+    const {nodeId}=await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector:selectors[k]})
+    if(nodeId)render[k].actualFonts=(await cdp.send('CSS.getPlatformFontsForNode',{nodeId})).fonts
+   }
+  }finally{await cdp.detach()}
+  const dir=process.env.TIDAL_VISUAL_STYLE;mkdirSync(dir,{recursive:true})
+  writeFileSync(join(dir,'style-'+width+'-'+(hot?'healthy-':'')+'fixture.json'),JSON.stringify(render,null,2)+'\n')
+ }
+ return render
+}
 const coldGates=()=>({macro:gate(),quotes:gate(),bars:gate(),detailBars:gate(),tslaReads:0})
 async function coldTsla(){
  // This list lives on the private service, not browser storage. All attempts
@@ -202,12 +248,44 @@ try{
   assert(bar);assert.equal(await datum.locator('dd').nth(3).innerText(),bar.close.toLocaleString('en-US',{maximumFractionDigits:20}))
   const ff=await datum.boundingBox(),pl=await plot.boundingBox()
   assert(Math.abs(pl.y+(await p.evaluate(()=>scrollY))-e.y-startScroll)<1&&ff.y>=pl.y&&ff.y<pl.y+80&&ff.x>=pl.x&&ff.x<pl.x+20,JSON.stringify({width,pl,e,ff}))
+  const theme=await themeProof(ctx,p,width,healthy)
+  for(const [key,property,value] of [
+   ['background','background','rgb(32, 38, 48)'],['ticker','color','rgb(234, 236, 239)'],
+   ['price','color','rgb(234, 236, 239)'],['tabOn','underline','rgb(252, 213, 53)'],
+   ['tabOff','color','rgb(146, 154, 165)'],['observation','color','rgb(146, 154, 165)'],
+   ['statLabel','color','rgb(146, 154, 165)'],['statValue','color','rgb(234, 236, 239)'],
+   ['axis','color','rgb(146, 154, 165)'],['grid','stroke','rgb(51, 59, 71)'],
+   ['fast','color','rgb(240, 185, 11)'],['slow','color','rgb(232, 64, 181)'],
+   ['priceChip','background','rgb(224, 226, 229)']
+  ])assert.equal(theme[key]?.[property],value,key+' '+property)
+  // Chromium serializes compositor alpha at 8-bit precision (e.g. 229/255).
+  const hint=theme.hint.background.match(/^rgba\(40, 48, 60, ([0-9.]+)\)$/)
+  assert(hint&&Math.abs(Number(hint[1])-.9)<.005,theme.hint.background)
+  assert.deepEqual(theme.volumes.sort(),['rgb(230, 65, 87)','rgb(45, 187, 131)'])
+  assert(theme.tabOn.height>=44&&theme.periodOn.height>=44)
+  if(width===390){
+   assert(Number.parseFloat(theme.price.size)>=25&&Number.parseFloat(theme.price.size)<=27)
+   assert.equal(theme.tabOn.weight,'500')
+   assert.equal(theme.hintValue.lineHeight,'14px')
+  }
+  if(width===390||width===1440){
+   await p.emulateMedia({contrast:'more'})
+   assert.equal(await p.locator('[data-average="20"]').evaluate(e=>getComputedStyle(e).color),'rgb(234, 236, 239)')
+   await p.emulateMedia({contrast:'no-preference',forcedColors:'active'})
+   await p.locator('.watch-market-mode').focus()
+   await p.keyboard.press('Tab')
+   const focus=await svg.evaluate(e=>({own:e===document.activeElement,ring:e.matches(':focus-visible'),outline:getComputedStyle(e).outlineStyle}))
+   assert.deepEqual(focus,{own:true,ring:true,outline:'solid'})
+   console.log(JSON.stringify({width,kind:'separate-accessibility-state',contrastMoreReadable:true,forcedColorsNativeTab:focus}))
+   await p.emulateMedia({forcedColors:'none'})
+  }
+  if(fixtureCache)assert.match(await p.locator('.watch-market-observation').innerText(),/缓存成交/)
   if(process.env.TIDAL_VISUAL_SCREEN&&width!==320){
    mkdirSync(process.env.TIDAL_VISUAL_SCREEN,{recursive:true})
    await p.evaluate(()=>{document.activeElement?.blur();window.scrollTo(0,0)})
    // Screenshot badge is not shipped or rendered on normal pages.
    await p.evaluate(()=>{const b=document.createElement('div');b.textContent='合成演示 · 非实时行情';Object.assign(b.style,{position:'fixed',right:'7px',bottom:'7px',zIndex:10000,font:'700 12px system-ui',background:'#fcd535',color:'#202630',padding:'5px 8px',borderRadius:'5px'});document.body.append(b)})
-   await p.screenshot({path:join(process.env.TIDAL_VISUAL_SCREEN,'stock-'+width+'-'+(healthy?'healthy-':'')+'fixture.png')})
+   await p.screenshot({path:join(process.env.TIDAL_VISUAL_SCREEN,'stock-'+width+'-'+(healthy?'healthy-':'')+(fixtureCache?'cached-':'')+'fixture.png')})
   }
   let allPeriodGestures='visible on desktop'
   if(mobile){

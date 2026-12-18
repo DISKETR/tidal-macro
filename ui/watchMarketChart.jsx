@@ -15,6 +15,7 @@ function remember(key,t,withdrawn=false){
 const candleTone=b=>!completeOHLC(b)?'flat':b.close>b.open?'up':b.close<b.open?'down':'flat'
 const axisAmount=n=>num(n)?n.toLocaleString('en-US',{maximumSignificantDigits:6}):'—'
 const plotColor=b=>candleTone(b)==='up'?'var(--watch-up)':candleTone(b)==='down'?'var(--watch-down)':'currentColor'
+const volumeColor=b=>candleTone(b)==='up'?'var(--watch-volume-up)':candleTone(b)==='down'?'var(--watch-volume-down)':'currentColor'
 
 export function createMarketChart(React){
   return function MarketChart({symbol,range,bars,previousClose,view,overlays=[],clearToken,onPicked}){
@@ -113,7 +114,7 @@ export function createMarketChart(React){
           })}
           {draw.filter(b=>!b.provisional&&num(b.volume)&&b.volume>0).map(b=>{
             const h=(V-9)*(b.volume/Math.max(1,maxVolume))
-            return <rect key={b.time} data-market-volume="" fill={plotColor(b)} opacity=".8" x={x(chartMoment(b.time))-bw/2} y={T-h} width={bw} height={h}/>
+            return <rect key={b.time} data-market-volume="" fill={volumeColor(b)} x={x(chartMoment(b.time))-bw/2} y={T-h} width={bw} height={h}/>
           })}
           {overlays.flatMap(({n,segments})=>segments.map((group,i)=><g key={n+':'+i} data-market-sma={n} className={'watch-market-sma-'+n}>
             {group.length===1?<circle cx={x(group[0].time)} cy={y(group[0].value)} r="2" fill="none"/>:

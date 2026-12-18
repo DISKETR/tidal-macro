@@ -21,9 +21,11 @@ from .market import (
     quote,
     session,
     sessions,
+    strict_regular_calendar,
 )
 
 from .week52 import FRESH_SECONDS, STALE_SECONDS, read_metric
+from .history_read_evidence import ReadBars, MAX_REGULAR_PROOF_ROWS
 from .trade_integrity import SnapshotBatch, Rejected, ref, update_fault
 
 
@@ -107,6 +109,7 @@ class Providers:
         self.fin_token_epoch = 0
         self.fin_kind_epoch = dict.fromkeys(self.FINNHUB, 0)
         self.cal = {}
+        self.calendar_projection = None
         self.cal_span = None
         self.cal_lock = asyncio.Lock()
 
@@ -220,6 +223,10 @@ class Providers:
                 found = sessions(rows)
                 if not found:
                     raise Upstream("invalid_calendar")
+                proof = strict_regular_calendar(rows)
+                # Bind the raw attestations to the very same normalized map;
+                # History's existing SQLite fallback cannot recreate them.
+                self.calendar_projection = (found, proof) if proof is not None else None
                 self.cal = found
                 self.cal_span = day
             except Upstream:
@@ -309,6 +316,9 @@ class Providers:
         }
         seen = set()
         clean = {}
+        check_regular = w.session_filter == "regular"
+        conflicts = set()
+        overflow = False
         for _ in range(50):
             data = await self.get("bars", params)
             if not isinstance(data, dict) or not isinstance(data.get("bars"), dict):
@@ -327,7 +337,15 @@ class Providers:
                     or (w.session_filter == "regular" and session(t, cal) != "regular")
                 ):
                     continue
-                clean[b["time"]] = b
+                key = b["time"]
+                if check_regular and not overflow and key in clean and clean[key] != b:
+                    if len(conflicts) >= MAX_REGULAR_PROOF_ROWS and key not in conflicts:
+                        overflow = True
+                    else:
+                        conflicts.add(key)
+                clean[key] = b  # unchanged legacy order/selection
+                if check_regular and len(clean) > MAX_REGULAR_PROOF_ROWS:
+                    overflow = True
             token = data.get("next_page_token")
             if not token:
                 break
@@ -337,7 +355,8 @@ class Providers:
             params["page_token"] = token
         else:
             raise Upstream("history_page_limit")
-        return [clean[k] for k in sorted(clean)]
+        rows = [clean[k] for k in sorted(clean)]
+        return ReadBars(rows, conflicts, overflow) if check_regular else rows
 
     async def history(self, s, r):
         # Backward-compatible standalone provider method; application requests use History.

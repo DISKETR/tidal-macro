@@ -1,6 +1,6 @@
 import {normalBars,num} from './watchlist.js'
 import {compactBars,completeOHLC,lineBasis} from './watchChartModel.js'
-import {observedWindowSlots} from './watchChartWindow.js'
+import {chartWindowSlots,chartWindowFrame,panChartWindow} from './watchChartWindow.js'
 import {chartAmount,chartDatum,chartIndexAt,chartMoment,chartReadout,findChartMoment,marketStamp} from './watchMarketDetailModel.js'
 
 const W=640,P=279,V=73,G=15,T=P+G+V,L=8,R=W-7
@@ -20,7 +20,13 @@ function staticPriceFormatter(step){
   const n=Math.min(8,Math.max(2,Math.ceil(-Math.log10(step))))
   return new Intl.NumberFormat('en-US',{minimumFractionDigits:n,maximumFractionDigits:n})
 }
-const cursorMemory=new Map()
+const cursorMemory=new Map(),paneMemory=new Map()
+function savePane(key,anchor){
+  paneMemory.delete(key)
+  if(!anchor)return
+  paneMemory.set(key,anchor)
+  if(paneMemory.size>48)paneMemory.delete(paneMemory.keys().next().value)
+}
 function remember(key,t,withdrawn=false){
   cursorMemory.delete(key)
   if(t==null)return
@@ -38,16 +44,32 @@ const plotColor=(b,flat='currentColor')=>{
 }
 
 export function createMarketChart(React){
-  return function MarketChart({symbol,range,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,affectedDates=[],overlays=[],volumeOverlays=[],clearToken,onPicked}){
+  return function MarketChart({symbol,range,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,affectedDates=[],overlays=[],volumeOverlays=[],clearToken,onPicked}){
     const {useMemo,useRef,useState}=React
     const dateBucket=['1日','1周','1月'].includes(bucketSpan)?bucketSpan:null,dayMode=dateBucket==='1日'
     const grainMark=bucketSpan?(view==='line'?'每点'+bucketSpan:dateBucket==='1日'?'日K':dateBucket==='1周'?'周K':dateBucket==='1月'?'月K':bucketSpan+'K'):'粒度待核'
     const bucketLabel=rangeLabel+' · '+(bucketSpan?(view==='line'?'每点':'每根')+bucketSpan:'采样粒度待核')
-    const key=symbol+'|'+range,[hover,preview]=useState(null),[,refresh]=useState(0),touch=useRef(null),clearSeen=useRef(clearToken)
+    const key=symbol+'|'+range,[hover,preview]=useState(null),[,refresh]=useState(0),press=useRef(null),skipClick=useRef(false),clearSeen=useRef(clearToken)
+    const paneKey=key+'|'+lastBars+'|'+bucketSpan
     const allRows=useMemo(()=>normalBars(bars),[bars])
-    const rows=useMemo(()=>lastBars?allRows.slice(-lastBars):allRows,[allRows,lastBars])
-    const ts=useMemo(()=>rows.map(b=>chartMoment(b.time)),[rows])
-    const draw=useMemo(()=>compactBars(rows,range,720),[rows,range])
+    const allTimes=useMemo(()=>allRows.map(b=>chartMoment(b.time)),[allRows])
+    const slots=useMemo(()=>lastBars&&allTimes.length>lastBars?chartWindowSlots(allTimes,range,dayMode,affectedDates):null,[allTimes,lastBars,range,dayMode,affectedDates])
+    const anchor=slots?paneMemory.get(paneKey):null
+    const frame=slots?chartWindowFrame(allTimes,slots.coordinates,lastBars,anchor):null
+    const leftEdge=frame?.left,rightEdge=frame?.right
+    const indices=useMemo(()=>slots?slots.coordinates.reduce((a,u,i)=>{
+      if(u>=leftEdge-1e-7&&u<=rightEdge+1e-7)a.push(i)
+      return a
+    },[]):null,[slots,leftEdge,rightEdge])
+    const rows=useMemo(()=>indices?indices.map(i=>allRows[i]):allRows,[indices,allRows])
+    const ts=useMemo(()=>indices?indices.map(i=>allTimes[i]):allTimes,[indices,allTimes])
+    const draw=useMemo(()=>compactBars(rows,range,slots?Math.max(1,rows.length):720),[rows,range,slots])
+    React.useEffect(()=>{
+      if(allExplicit)for(const id of paneMemory.keys())if(id.startsWith(key+'|'))paneMemory.delete(id)
+    },[allExplicit,key])
+    React.useEffect(()=>()=>{
+      if(press.current){clearTimeout(press.current.timer);press.current=null}
+    },[paneKey])
     const pinned=cursorMemory.get(key),saved=pinned?.at
     React.useEffect(()=>{
       if(pinned&&!pinned.withdrawn&&!findChartMoment(allRows,saved)&&cursorMemory.get(key)===pinned){
@@ -60,21 +82,25 @@ export function createMarketChart(React){
       clearSeen.current=clearToken;remember(key,null);preview(null);refresh(x=>x+1)
     },[clearToken,key])
     const resolved=chartReadout(allRows,saved,hover?.key===key?hover.at:null,pinned?.withdrawn)
-    const outside=Boolean(resolved.selected&&lastBars&&chartMoment(resolved.selected.time)<ts[0])
+    const outside=Boolean(resolved.selected&&frame&&!ts.includes(chartMoment(resolved.selected.time)))
     const selected=outside?null:resolved.selected,missing=outside||resolved.missing
     const shown=missing?null:chartDatum(selected||rows.at(-1)),at=chartMoment(selected?.time)
     const missingTime=resolved.wanted==null?'':dateBucket?nyIsoDay(resolved.wanted):marketStamp(new Date(resolved.wanted).toISOString())
     const withdrawn=missing&&<div className="watch-market-readout watch-market-withdrawn" aria-label="K线数据" data-picked={outside?'outside':'missing'}>
       <strong role="status">{outside?'所选时间在当前图窗外':'所选时间桶已暂不可用'} · {missingTime}</strong>
-      <small>{outside?'切到全图窗可查看原选点。':'旧数值已隐藏；请重新选择。'}</small>
+      <small>{outside?'拖回该时段或切到全图窗可查看原选点。':'旧数值已隐藏；请重新选择。'}</small>
     </div>
     if(!rows.length)return <div className="watch-market-chart-empty">{withdrawn}<p className="watch-muted">此区间暂无可用走势</p></div>
     const first=ts[0],last=ts.at(-1)
-    const slots=lastBars&&ts.length>1?observedWindowSlots(ts,affectedDates):null
-    const x=t=>first===last?W/2:L+(slots?slots.positions.get(t)/slots.end:(t-first)/(last-first))*(R-L)
-    // In the compact chart only existing observations have coordinates.
-    // Gaps and long weekends get whitespace/cues, not fabricated bars.
-    const inWindow=layers=>slots?layers.map(layer=>({...layer,segments:layer.segments.map(g=>g.filter(p=>slots.positions.has(p.time))).filter(g=>g.length)})):layers
+    const x=t=>frame?L+(slots.positions.get(t)-frame.left)/(frame.right-frame.left)*(R-L):first===last?W/2:L+(t-first)/(last-first)*(R-L)
+    // Clip precomputed overlays to the same raw buckets as K, volume and the
+    // cursor. The indicator model (and its left-hand warm-up) never pans.
+    const visibleCoordinates=slots?ts.map(t=>slots.positions.get(t)):null
+    const inWindow=layers=>{
+      if(!frame)return layers
+      const visible=new Set(ts)
+      return layers.map(layer=>({...layer,segments:layer.segments.map(g=>g.filter(p=>visible.has(p.time))).filter(g=>g.length)}))
+    }
     const drawMeans=inWindow(overlays),drawVolumeMeans=inWindow(volumeOverlays)
     const values=draw.flatMap(b=>view==='line'||!completeOHLC(b)?[b.close]:[b.low,b.high])
     if(range==='1D'&&num(previousClose)&&previousClose>0)values.push(previousClose)
@@ -94,7 +120,7 @@ export function createMarketChart(React){
     const temporalGap=draw.reduce((acc,b,i)=>!i?acc:Math.min(acc,Math.abs(x(chartMoment(b.time))-x(chartMoment(draw[i-1].time)))),Infinity)
     const bw=Math.max(1,Math.min(18,temporalGap*.85))
     const line=draw.map((b,i)=>(!i||b.gapBefore||slots?.discontinuity.has(chartMoment(b.time))?'M':'L')+x(chartMoment(b.time))+' '+y(b.close)).join(' ')
-    const firstClose=rows[0]?.close,baseline=lineBasis(range,previousClose,firstClose),end=rows.at(-1)?.close
+    const firstClose=allRows[0]?.close,baseline=lineBasis(range,previousClose,firstClose),end=rows.at(-1)?.close
     const lastRow=rows.at(-1),lastY=y(end),selectedY=selected?y(selected.close):null
     // Keep the selected price intelligible when the two readings meet; the
     // current header trade is a different quantity from either plotted bucket.
@@ -115,27 +141,83 @@ export function createMarketChart(React){
     function point(e){
       const box=e.currentTarget.getBoundingClientRect(),v=(e.clientX-box.left)/box.width*W
       const u=Math.max(0,Math.min(1,(v-L)/(R-L)))
-      return ts[slots?chartIndexAt(slots.coordinates,u*slots.end):chartIndexAt(ts,first+(last-first)*u)]
+      return ts[frame?chartIndexAt(visibleCoordinates,frame.left+u*(frame.right-frame.left)):chartIndexAt(ts,first+(last-first)*u)]
     }
     function pin(t){remember(key,t);preview(null);refresh(x=>x+1)}
+    function pan(from,coords,times,delta){
+      savePane(paneKey,panChartWindow(times,coords,from,delta))
+      refresh(x=>x+1)
+    }
+    function latest(){
+      savePane(paneKey,null);preview(null);refresh(x=>x+1)
+    }
+    function cancel(e){
+      if(press.current?.id!==e.pointerId)return
+      clearTimeout(press.current.timer);press.current=null;skipClick.current=true
+      preview(null);refresh(x=>x+1)
+    }
+    function lostCapture(e){
+      // Transfer of a touch leaf's implicit capture deliberately bubbles its
+      // loss here. Only losing the chart's own capture ends the active drag.
+      if(e.target===e.currentTarget)cancel(e)
+    }
     function down(e){
-      if(e.pointerType==='mouse')return
-      touch.current={x:e.clientX,y:e.clientY,key}
-      e.currentTarget.setPointerCapture?.(e.pointerId);preview({key,at:point(e)})
+      if(!e.isPrimary){
+        if(press.current?.touch)cancel({pointerId:press.current.id})
+        return
+      }
+      const touch=e.pointerType!=='mouse'
+      if(e.button!==0||press.current)return
+      skipClick.current=false
+      const g={id:e.pointerId,touch,x:e.clientX,y:e.clientY,frame,slots,times:allTimes,
+        width:e.currentTarget.getBoundingClientRect().width*(R-L)/W,phase:'waiting'}
+      press.current=g
+      if(touch){
+        const pick=point(e)
+        preview({key,at:pick})
+        g.timer=setTimeout(()=>{
+          if(press.current===g&&g.phase==='waiting'){g.phase='picked';skipClick.current=true;pin(pick)}
+        },500)
+      }
     }
     function move(e){
-      if(e.pointerType==='mouse'||touch.current?.key===key)preview({key,at:point(e)})
+      const g=press.current
+      if(!g){if(e.pointerType==='mouse'&&!e.buttons)preview({key,at:point(e)});return}
+      if(g.id!==e.pointerId)return
+      if(!g.touch&&!(e.buttons&1)){cancel(e);return}
+      const dx=e.clientX-g.x,dy=e.clientY-g.y,a=Math.abs(dx),b=Math.abs(dy)
+      if(g.phase==='waiting'){
+        if(Math.hypot(dx,dy)>6)clearTimeout(g.timer)
+        if(a>=8&&a>=1.3*b){
+          g.phase=g.frame?'drag':'blocked'
+          skipClick.current=true;preview(null)
+          if(g.phase==='drag'){
+            try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}
+          }
+        }else if(b>=8&&b>a){g.phase='blocked';skipClick.current=true;preview(null)}
+      }
+      if(g.phase==='drag'&&g.width>0)pan(g.frame,g.slots.coordinates,g.times,-dx/g.width*(g.frame.right-g.frame.left))
     }
     function finish(e){
-      if(e.pointerType==='mouse')return
-      const t=touch.current;touch.current=null
-      if(t?.key===key&&(Math.hypot(t.x-e.clientX,t.y-e.clientY)<9||Math.abs(t.x-e.clientX)>1.3*Math.abs(t.y-e.clientY)))pin(point(e))
-      else preview(null)
+      const g=press.current
+      if(g?.id!==e.pointerId)return
+      clearTimeout(g.timer);press.current=null
+      if(g.touch)skipClick.current=true // even when the compatibility click has no pointerType
+      if(g.phase==='waiting'&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<9){
+        if(g.touch)pin(point(e))
+      }else{
+        skipClick.current=true;preview(null)
+      }
+      refresh(x=>x+1)
     }
-    function cancel(){touch.current=null;preview(null)}
     function keyboard(e){
       if(!['ArrowLeft','ArrowRight','Home','End','Escape'].includes(e.key))return
       e.preventDefault()
+      if(e.shiftKey&&frame&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){
+        preview(null)
+        pan(frame,slots.coordinates,allTimes,(e.key==='ArrowLeft'?-1:1)*(frame.right-frame.left)/4)
+        return
+      }
       if(e.key==='Escape'){pin(null);return}
       const i=selected?chartIndexAt(ts,at):ts.length-1
       const target=e.key==='Home'?0:e.key==='End'?ts.length-1:Math.max(0,Math.min(ts.length-1,i+(e.key==='ArrowLeft'?-1:1)))
@@ -158,21 +240,29 @@ export function createMarketChart(React){
       {shown.provisional&&<small>最近成交暂记；未形成正式分钟线，无开高低量。</small>}
       {!shown.provisional&&!shown.complete&&<small>缺少完整 OHLC，未绘制蜡烛。</small>}
     </div>
-    return <div className="watch-chart watch-market-chart" aria-label="价格与成交量">
-      <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选点，Home 和 End 跳首尾，Escape 清除。时刻、开高低收与股数显示在图内。末图点不是上方最新成交，与选点重叠时优先显示选点。{volumeTicks.length>0&&'成交量以股计，刻度从零起。'}{slots&&'紧凑图窗按已观察日K排布，间距不表示自然日，日期未改变。'}</span>
+    const dragging=press.current?.phase==='drag'
+    return <div className="watch-chart watch-market-chart" aria-label="价格与成交量"
+      data-watch-window={frame?(anchor?'history':'latest'):'all'} data-watch-first={rows[0].time} data-watch-last={rows.at(-1).time}
+      data-watch-dragging={dragging||undefined}>
+      <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选点，Home 和 End 跳首尾，Escape 清除。时刻、开高低收与股数显示在图内。末图点不是上方最新成交，与选点重叠时优先显示选点。{volumeTicks.length>0&&'成交量以股计，刻度从零起。'}{frame&&'轻触或长按可选点。拖动或按 Shift 和左右方向键可查看已加载的较早或较新走势，不会加载更多数据。局部图窗按实际已观察桶排布，间距不表示连续时间。'}</span>
       <div className="watch-market-plot">
         <div className="watch-market-float">
           {samples.length>0&&<div className="watch-market-legends" aria-label="所示桶的收盘均线">{samples.map(({n,point:p})=><span key={n} data-average={n}>SMA({n}{dayMode?'日K':''}): {axisAmount(p?.value)}</span>)}</div>}
           {withdrawn||picker}
         </div>
         <svg viewBox={'0 0 '+W+' '+T} preserveAspectRatio="none" role="img" aria-label="价格或成交量历史走势" aria-describedby="watch-market-chart-help" tabIndex={0}
-          onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={cancel} onLostPointerCapture={cancel} onPointerLeave={()=>{if(!touch.current)preview(null)}}
-          onClick={e=>{if(e.detail!==0&&(!e.nativeEvent.pointerType||e.nativeEvent.pointerType==='mouse'))pin(point(e))}} onBlur={()=>preview(null)} onKeyDown={keyboard}>
+          onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={cancel}
+          onLostPointerCapture={lostCapture}
+          onPointerLeave={e=>{if(press.current?.phase==='waiting'&&!press.current.touch)cancel(e);if(!press.current)preview(null)}}
+          onContextMenu={e=>{if(press.current?.touch)e.preventDefault()}}
+          onClick={e=>{if(!skipClick.current&&e.detail!==0&&(!e.nativeEvent.pointerType||e.nativeEvent.pointerType==='mouse'))pin(point(e))}}
+          onBlur={()=>preview(null)} onKeyDown={keyboard}>
           {labels.map(i=><line key={i} className="watch-market-grid" x1={x(ts[i])} x2={x(ts[i])} y1="0" y2={T}/>)}
-          {slots?.cues.map(c=>{
-            const xx=L+(c.at/slots.end)*(R-L)
+          {slots?.cues.filter(c=>c.at>=frame.left&&c.at<=frame.right).map(c=>{
+            const xx=L+(c.at-frame.left)/(frame.right-frame.left)*(R-L)
+            const gapDate=t=>dayMode?t:marketStamp(new Date(t).toISOString())
             return <line key={c.right} className={'watch-market-gap'+(c.separated?' severe':'')} data-gap-day={c.right}
-              x1={xx} x2={xx} y1="0" y2={T}><title>{c.left} 至 {c.right} · {c.revision?'已知存在受影响日期':'观察日期间隔'}</title></line>
+              x1={xx} x2={xx} y1="0" y2={T}><title>{gapDate(c.left)} 至 {gapDate(c.right)} · {c.revision?'已知存在受影响日期':'观察间隔'}</title></line>
           })}
           {grid.map((v,i)=><line key={i} className="watch-market-grid" x1="0" x2={W} y1={y(v)} y2={y(v)}/>)}
           <line className="watch-market-grid" x1="0" x2={W} y1={P} y2={P}/>
@@ -180,13 +270,13 @@ export function createMarketChart(React){
           {range==='1D'&&num(previousClose)&&<line className="watch-market-cross" x1={L} x2={R} y1={y(previousClose)} y2={y(previousClose)} opacity=".55"/>}
           {view==='line'?<><path d={line} stroke={tint} strokeWidth="2" fill="none" vectorEffect="non-scaling-stroke"/><circle cx={x(last)} cy={y(end)} r="2.4" fill={tint}/></>:draw.map(b=>{
             const bx=x(chartMoment(b.time)),color=plotColor(b)
-            return !b.provisional&&completeOHLC(b)?<g key={b.time} data-market-candle="" stroke={color}><line x1={bx} x2={bx} y1={y(b.high)} y2={y(b.low)} vectorEffect="non-scaling-stroke"/>
+            return !b.provisional&&completeOHLC(b)?<g key={b.time} data-market-candle="" data-bucket-time={b.time} stroke={color}><line x1={bx} x2={bx} y1={y(b.high)} y2={y(b.low)} vectorEffect="non-scaling-stroke"/>
               <rect x={bx-bw/2} y={Math.min(y(b.open),y(b.close))} height={Math.max(1,Math.abs(y(b.open)-y(b.close)))} width={bw} fill={color} stroke="none"/></g>:b.provisional?<circle key={b.time} cx={bx} cy={y(b.close)} r="2.7" fill="#f0b90b"/>:null
           })}
           {maxVolume>0&&<line className="watch-market-grid watch-market-volume-guide" x1="0" x2={W} y1={volY(maxVolume/2)} y2={volY(maxVolume/2)}/>}
           {volumes.filter(b=>b.volume>0).map(b=>{
             const pos=volY(b.volume)
-            return <rect key={b.time} data-market-volume="" fill={plotColor(b,'var(--watch-terminal-muted)')} x={x(chartMoment(b.time))-bw/2} y={pos} width={bw} height={T-pos}/>
+            return <rect key={b.time} data-market-volume="" data-bucket-time={b.time} fill={plotColor(b,'var(--watch-terminal-muted)')} x={x(chartMoment(b.time))-bw/2} y={pos} width={bw} height={T-pos}/>
           })}
           {drawMeans.flatMap(({n,segments})=>segments.map((group,i)=><g key={n+':'+i} data-market-sma={n} className={'watch-market-sma-'+n}>
             {group.length===1?<circle cx={x(group[0].time)} cy={y(group[0].value)} r="2" fill="none"/>:
@@ -223,7 +313,10 @@ export function createMarketChart(React){
           {selected&&<span className="watch-market-picked-time" style={{'--picked-x':(100*x(at)/W)+'%','--picked-span':dateBucket?'83px':'64px'}}>{dateBucket?nyIsoDay(at):labelTime(at)+' 美东'}</span>}
         </div>
       </div>
-      {draw.length<rows.length&&<div className="watch-market-chart-foot"><small>长区间按段绘制；选点仍用原始桶。</small></div>}
+      {frame?<div className="watch-market-pan-tools">
+        <small aria-live={dragging?'off':'polite'}>{anchor?'历史图窗':'最新图窗'} · {labelTime(first)} 至 {labelTime(last)} · 仅已加载数据</small>
+        <button type="button" aria-disabled={!anchor} onClick={()=>{if(anchor)latest()}}>回到最新</button>
+      </div>:<div className="watch-market-chart-foot"><small>{rows.length<2?'此区间暂无更多已加载观察点可拖动。':'已显示全部已加载走势。'}{draw.length<rows.length&&' 长区间按段绘制；选点仍用原始桶。'}</small></div>}
     </div>
   }
 }

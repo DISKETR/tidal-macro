@@ -3,6 +3,7 @@ const minute=60000,day=minute*1440
 // A break only means no line is drawn over a span without observations;
 // it does not imply the exchange was trading or the connection failed.
 const limits={'1D':minute*2,'1W':minute*10,'1M':day*5,'3M':day*5,'6M':day*5,YTD:day*5,'1Y':day*5,'5Y':day*14,ALL:day*65}
+export const chartGap=(a,b,range)=>b-a>(limits[range]||2*minute)
 export function completeOHLC(b){
   return [b.open,b.high,b.low,b.close].every(n=>num(n)&&n>0)&&b.high>=Math.max(b.open,b.close)&&b.low<=Math.min(b.open,b.close)
 }
@@ -16,7 +17,7 @@ export function compactBars(xs,range,limit=350){
       volume:batch.every(b=>num(b.volume)&&b.volume>=0)?batch.reduce((v,b)=>v+b.volume,0):null,gapBefore:start,timeStart:first.time});batch=[];start=false
   }
   xs.forEach((b,i)=>{
-    const gap=i>0&&Date.parse(b.time)-Date.parse(xs[i-1].time)>(limits[range]||2*minute)
+    const gap=i>0&&chartGap(Date.parse(xs[i-1].time),Date.parse(b.time),range)
     if(gap||batch.length>=size){send();start=gap}
     // Preserve the actual first close: the range line and coloring share the same anchor.
     batch.push(b);if(i===0)send()

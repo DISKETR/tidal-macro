@@ -85,9 +85,10 @@ export function createWatchlist(React){
     const providerDay=dayMode&&history?.sessionFilter==='provider_bar'
     const volumeCaption=regularGrain?'IEX 常规 '+regularGrain+' · 量（股） · 均5/10按根数':
       providerDay?'IEX 供方日K · 量（股） · 均5/10按根数':'量（股）'
-    const canWindow=dayMode&&points.length>35
-    const explicit=viewWindow?.symbol===id?viewWindow.recent:null
-    const recent=canWindow&&(explicit??narrow)
+    const count=dayMode?35:narrow?64:120
+    const canWindow=points.length>count
+    const scope=id+'|'+range
+    const recent=canWindow&&!(viewWindow?.scope===scope&&viewWindow.all)
     const overlays=useMemo(()=>[5,20].filter(n=>indicators[n]).map(n=>{
       const opts={symbol:id,range,history,rows:points,period:n}
       return {n,...(dayMode?stockDailyMean({...opts,measure:'close'}):stockSma(opts))}
@@ -144,15 +145,15 @@ export function createWatchlist(React){
       <section className="watch-section watch-market-history" aria-label="价格与成交量">
         <div className={'watch-market-toolbar'+(canWindow?' has-daily-window':'')}>
           <div className="watch-market-periods" role="group" aria-label="走势周期">{ranges.map((r,i)=><button aria-pressed={range===r} aria-label={rangeNames[i]} aria-describedby={range===r?'watch-market-selected-grain':undefined} key={r} onClick={()=>choose(r)}>{rangeNames[i]}{range===r&&<span className="watch-market-active-grain" id="watch-market-selected-grain" title={barSpan?(view==='line'?'每点':'每根')+barSpan:'数据源未提供可识别的粒度'}>·{shortGrain}</span>}</button>)}</div>
-          {canWindow&&<button className="watch-market-window" aria-label="仅显示近35根日K"
-            title={recent?'显示范围内全部日K':'仅看最近35根日K'} aria-pressed={recent} onClick={()=>setViewWindow({symbol:id,recent:!recent})}>{recent?'近35根':'全图窗'}</button>}
+          {canWindow&&<button className="watch-market-window" aria-label={dayMode?'仅显示近35根日K':'仅显示局部图窗'}
+            title={recent?'显示全部已加载数据':'切回可拖动图窗'} aria-pressed={recent} onClick={()=>setViewWindow({scope,all:recent})}>{recent?(dayMode?'近35根':'局部图窗'):'全图窗'}</button>}
           <button className="watch-market-mode" aria-pressed={view==='line'} aria-label={view==='line'?'切换为K线':'切换为折线'} title={view==='line'?'切换为K线':'切换为折线'} onClick={()=>setView(v=>v==='line'?'candles':'line')}>
             <svg aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">{view==='line'?<path d="M3 3v12m6-10v11m6-13v12M1.5 6h3v5h-3zm6 2h3v4h-3zm6-1h3v4h-3" />:<path d="M2 3v12h14M3.5 12l4-4 3 2 5-6" />}</svg>
           </button>
         </div>
         {historyWarning&&<p className="watch-market-native-warning" role="status">{historyAlert}</p>}
         {data.error?<p className="watch-market-inline" role="status">{data.error}</p>:!data.data?<p className="watch-market-inline">读取走势中…</p>:<>
-          <MarketChart symbol={id} bars={points} range={range} view={view} bucketSpan={barSpan||null} rangeLabel={rangeLabel} lastBars={recent?35:null} affectedDates={history?.historyAffectedTradingDates} overlays={overlays} volumeOverlays={volumeOverlays} clearToken={clearToken} onPicked={setPicked} previousClose={quoteChartBaseline(data.data,q)}/>
+          <MarketChart symbol={id} bars={points} range={range} view={view} bucketSpan={barSpan||null} rangeLabel={rangeLabel} lastBars={recent?count:null} allExplicit={viewWindow?.scope===scope&&viewWindow.all} affectedDates={history?.historyAffectedTradingDates} overlays={overlays} volumeOverlays={volumeOverlays} clearToken={clearToken} onPicked={setPicked} previousClose={quoteChartBaseline(data.data,q)}/>
           <div className="watch-market-indicators" role="group" aria-label="已核实收盘均线">
             {[5,20].map(n=><button key={n} aria-pressed={!!indicators[n]} onClick={()=>setIndicators(s=>({...s,[n]:!s[n]}))}
               title={dayMode?'最近 '+n+' 根经日界后再次取得的 IEX 原始日桶收盘价均值，不保证连续交易日':'最近 '+n+' 根连续已核实 IEX 桶的收盘均值'}>SMA {n}{dayMode?' 日K':''}</button>)}
@@ -177,7 +178,7 @@ export function createWatchlist(React){
             <p>1日用 IEX 美东常规时段的 1 分钟桶；1周用同口径的 5 分钟桶。量柱是该根的股数，不是右上日累计。「均5／均10」指 5／10 根，不是以分钟或天数另设的周期。</p>
             {dayMode?<p>日K是美东日期的 IEX 供方原始桶，未复权（拆股会影响原价对比）；不是官方收盘。日量按供方规则聚合，未另筛常规时段，不代表全市场股数。日K均线、量均和首末原价变化只用日界后再次取得凭据的已结束日桶；均量按 5／10 根可核日桶，不代表连续交易日。待订正或缺股数不补。</p>:
               <p>分时量均 5／10 只用同一美东交易日内连续、已核实并结束的对应 IEX 分钟桶股数；例如 1周的均5是 5 根 5 分钟桶。缺量、待核或不满根数时不画该段。周K与月K暂不计算均线。</p>}
-            {canWindow&&<p>近35根只改图窗：实际已观察的日桶近距排布，长间隔与已知缺除另作标记，不画不存在的日K。全图窗按自然时间排布；均值及原价比较仍用所选范围内完整可核的样本。</p>}
+            {canWindow&&<p>拖动只查看此范围内已加载的实际观察桶，不读取更早数据。局部图窗按观察桶排布，间距不表示连续时间；缺口会标记或断开。全图窗按自然时间排布，均值及原价比较仍用所选范围内完整可核的样本。</p>}
             <p>周期按钮选择历史范围，采样粒度来自数据源返回。同一美东交易日内缺桶、尚未结束或待重核时不跨接。VWAP 缺少可核加权数据，暂不支持；不从 OHLC 代算。</p>
           </details>
         </>}

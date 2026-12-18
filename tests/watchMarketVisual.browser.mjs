@@ -85,7 +85,9 @@ async function smallTextContrast(p,width){
   return {policy:document.querySelector('.watch-private-detail').dataset.watchColors,
    quote:measure('.watch-market-quote .watch-change'),range:measure('.watch-market-performance .watch-change'),
    fast:measure('.watch-market-legends [data-average="5"]'),slow:measure('.watch-market-legends [data-average="20"]'),
-   volumeAxis:measure('.watch-market-volaxis'),volumeLabel:measure('.watch-market-volume-key>span:first-child'),
+   volumeAxis:measure('.watch-market-volaxis'),
+   volumeLabel:measure(document.querySelector('.watch-volume-label')?'.watch-market-volume-key>span:first-child .watch-volume-label':'.watch-market-volume-key>span:first-child'),
+   volumeValue:measure(document.querySelector('.watch-volume-value')?'.watch-market-volume-key>span:first-child .watch-volume-value':'.watch-market-volume-key>span:first-child'),
    candles:fills('[data-market-candle] rect'),volumes:fills('[data-market-volume]'),
    lines:[line('[data-market-sma="5"] path'),line('[data-market-sma="20"] path')]}
  })
@@ -109,7 +111,7 @@ async function smallTextContrast(p,width){
  assert.deepEqual(reversed.lines,regular.lines)
  assert.deepEqual(reversed.candles,regular.candles.map(c=>c===chartGreen?chartRed:chartGreen))
  assert.deepEqual(reversed.volumes,regular.volumes.map(c=>c===volumeGreen?volumeRed:volumeGreen))
- const summary=({policy,quote,range,fast,slow,volumeAxis,volumeLabel})=>({policy,quote,range,fast,slow,volumeAxis,volumeLabel})
+ const summary=({policy,quote,range,fast,slow,volumeAxis,volumeLabel,volumeValue})=>({policy,quote,range,fast,slow,volumeAxis,volumeLabel,volumeValue})
  for(const sample of [regular,reversed]){
    assert(sample.quote.text.startsWith('+')&&sample.range.text.startsWith('-'))
    for(const text of [sample.quote,sample.range,sample.fast,sample.slow])assert(text.size<18)
@@ -118,7 +120,7 @@ async function smallTextContrast(p,width){
  if(contrastBaseline){
    assert(regular.range.ratio<4.5&&reversed.quote.ratio<4.5&&regular.slow.ratio<4.5)
  }else{
-   for(const sample of [regular,reversed])for(const text of [sample.quote,sample.range,sample.fast,sample.slow,sample.volumeAxis,sample.volumeLabel])assert(text.ratio>=4.5,JSON.stringify({width,policy:sample.policy,text}))
+   for(const sample of [regular,reversed])for(const text of [sample.quote,sample.range,sample.fast,sample.slow,sample.volumeAxis,sample.volumeLabel,sample.volumeValue])assert(text.ratio>=4.5,JSON.stringify({width,policy:sample.policy,text}))
    assert(regular.slow.hasSolidOwnBackground&&reversed.slow.hasSolidOwnBackground)
    assert.deepEqual(regular.range.color,desktop?[246,70,93]:[252,76,97]);assert.deepEqual(reversed.quote.color,regular.range.color)
    assert.deepEqual(regular.slow.color,desktop?[232,64,181]:[239,73,188]);assert.deepEqual(regular.quote.color,[46,189,133]);assert.deepEqual(reversed.range.color,regular.quote.color)
@@ -329,7 +331,7 @@ try{
   for(const n of [5,10]){
     assert.equal(await svg.locator('[data-watch-volume-mean="'+n+'"] path').count(),1)
     const avg=bars.slice(-n).reduce((a,b)=>a+b.volume/n,0).toLocaleString('en-US',{maximumFractionDigits:1})
-    assert.equal(await plot.locator('[data-volume-average="'+n+'"]').textContent(),'均'+n+': '+avg)
+    assert.equal(await plot.locator('[data-volume-average="'+n+'"]').textContent(),contrastBaseline?'均'+n+': '+avg:'MA('+n+') '+avg)
   }
   await p.getByLabel('本图首末已核收盘').getByText(/%/).waitFor()
   const bucket=p.locator('.watch-market-bucket')
@@ -480,13 +482,13 @@ try{
   assert.equal(await p.getByRole('navigation',{name:'个股详情章节'}).getByRole('button',{name:'来源',exact:true}).getAttribute('aria-current'),'true')
   // Quote and both moving averages are for the same explicitly selected raw bucket.
   await svg.focus();await p.keyboard.press('Home')
-  assert.equal(await plot.locator('[data-volume-average="5"]').textContent(),'均5: —')
+  assert.equal(await plot.locator('[data-volume-average="5"]').textContent(),contrastBaseline?'均5: —':'MA(5) —')
   assert.equal(await plot.locator('[data-average="5"]').textContent(),'SMA(5): —')
   for(let i=1;i<8;i++)await p.keyboard.press('ArrowRight')
   const historicMean=bars.slice(3,8).reduce((a,b)=>a+b.volume/5,0).toLocaleString('en-US',{maximumFractionDigits:1})
   assert.equal(await datum.getAttribute('data-point-time'),bars[7].time)
-  assert.equal(await plot.locator('[data-volume-average="5"]').textContent(),'均5: '+historicMean)
-  assert.equal(await plot.locator('[data-volume-average="10"]').textContent(),'均10: —')
+  assert.equal(await plot.locator('[data-volume-average="5"]').textContent(),contrastBaseline?'均5: '+historicMean:'MA(5) '+historicMean)
+  assert.equal(await plot.locator('[data-volume-average="10"]').textContent(),contrastBaseline?'均10: —':'MA(10) —')
   // Sweep every priced candle, positive or negative, including both edges.
   // Price-chip overlap is a measured DOM issue, not just a text snapshot.
   await svg.focus();await p.keyboard.press('Home')

@@ -236,9 +236,43 @@ class History:
             return None
         return close if self.checked_bars(w, [close], cov, holds) else None
 
+    @staticmethod
+    def daily_source_observed(bar, request_started_at, cov, holds, *, requested_end=None, known_now=None):
+        """The exact row was returned after its NY day, not an official final close."""
+        if not request_started_at or not cov:
+            return None
+        try:
+            bucket = instant(bar["time"]).astimezone(NY)
+            row_observed = instant(request_started_at)
+            window_end = instant(cov["end_at"])
+            if requested_end is not None:
+                window_end = min(window_end, instant(requested_end))
+            through = window_end.astimezone(NY).date()
+            as_of = instant(cov["refreshed_at"])
+            day = bucket.date()
+            if (
+                bucket.time() != dt.time()
+                or row_observed.astimezone(NY).date() <= day
+                or through <= day
+                or row_observed > as_of
+                or (known_now is not None and row_observed > known_now)
+                # A current/replayed notice is not a provider-specific proof
+                # that an affected daily volume no longer counts the old print.
+                or any(h["trading_day"] == str(day) for h in holds)
+            ):
+                return None
+            o, h, l, c = (number(bar.get(k), positive=True) for k in ("open", "high", "low", "close"))
+            if None in (o, h, l, c) or h < max(o, c) or l > min(o, c):
+                return None
+            return iso(row_observed)
+        except (KeyError, ValueError, TypeError, OverflowError):
+            return None
+
     def build(self, w, cal, state, error=None):
         cov = self.db.coverage(w)
-        raw = self.db.bars(w.key, w.start, w.end)
+        daily = w.key[1:] == ("alpaca", "iex", "1Day", "raw", "provider_bar")
+        raw = (self.db.bars(w.key, w.start, w.end, include_observation=True)
+               if daily else self.db.bars(w.key, w.start, w.end))
         holds = self.reviewed_windows(w)
         rows = self.checked_bars(w, raw, cov, holds)
         pending_days = {
@@ -261,6 +295,18 @@ class History:
             or cov["start_at"] > w.start
             or (cov["end_at"] < w.end and error is not None)
         )
+        daily_observations = {}
+        if daily:
+            eligible = state in ("provider", "cached") and not gap and not error
+            known_now = self.now()
+            for row in rows:
+                stamp = row.pop("_request_started_at", None)
+                if eligible:
+                    source_seen = self.daily_source_observed(
+                        row, stamp, cov, holds, requested_end=w.end, known_now=known_now
+                    )
+                    if source_seen:
+                        daily_observations[row["time"]] = source_seen
         return {
             "symbol": w.symbol,
             "range": w.range,
@@ -273,6 +319,7 @@ class History:
             "requestedEnd": w.end,
             "tradingDate": w.trading_day,
             "bars": rows,
+            **({"dailyObservedAfterNyDay": daily_observations} if daily_observations else {}),
             "coverageStatus": state,
             "refreshError": error,
             "fetchedThrough": min(cov["end_at"], w.end) if cov else None,

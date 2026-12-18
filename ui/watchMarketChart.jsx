@@ -35,8 +35,11 @@ const plotColor=b=>candleTone(b)==='up'?'var(--watch-up)':candleTone(b)==='down'
 const volumeColor=b=>candleTone(b)==='up'?'var(--watch-volume-up)':candleTone(b)==='down'?'var(--watch-volume-down)':'currentColor'
 
 export function createMarketChart(React){
-  return function MarketChart({symbol,range,bars,previousClose,view,dateBucket=null,overlays=[],volumeOverlays=[],clearToken,onPicked}){
+  return function MarketChart({symbol,range,bars,previousClose,view,bucketSpan=null,rangeLabel,overlays=[],volumeOverlays=[],clearToken,onPicked}){
     const {useMemo,useRef,useState}=React
+    const dateBucket=['1日','1周','1月'].includes(bucketSpan)?bucketSpan:null,dayMode=dateBucket==='1日'
+    const grainMark=bucketSpan?(view==='line'?'每点'+bucketSpan:dateBucket==='1日'?'日K':dateBucket==='1周'?'周K':dateBucket==='1月'?'月K':bucketSpan+'K'):'粒度待核'
+    const bucketLabel=rangeLabel+' · '+(bucketSpan?(view==='line'?'每点':'每根')+bucketSpan:'采样粒度待核')
     const key=symbol+'|'+range,[hover,preview]=useState(null),[,refresh]=useState(0),touch=useRef(null),clearSeen=useRef(clearToken)
     const rows=useMemo(()=>normalBars(bars),[bars]),ts=useMemo(()=>rows.map(b=>chartMoment(b.time)),[rows])
     const draw=useMemo(()=>compactBars(rows,range,720),[rows,range])
@@ -64,7 +67,7 @@ export function createMarketChart(React){
     if(range==='1D'&&num(previousClose)&&previousClose>0)values.push(previousClose)
     for(const o of overlays)for(const group of o.segments)for(const point of group)values.push(point.value)
     const min=Math.min(...values),max=Math.max(...values),width=max-min||Math.max(Math.abs(max)*.004,.01)
-    const hi=max+width*.06,lo=Math.max(0,min-width*.06),y=p=>P-9-(p-lo)/(hi-lo)*(P-31)
+    const hi=max+width*.06,lo=Math.max(0,min-width*.06),y=p=>P-9-(p-lo)/(hi-lo)*(P-36)
     const step=(hi-lo)/4,grid=[0,1,2,3,4].map(n=>hi-step*n),tickPrice=staticPriceFormatter(step)
     const volumeShown=shown&&!shown.provisional&&num(shown.volume)?shown.volume:null
     const maxVolume=Math.max(0,...draw.map(b=>num(b.volume)?b.volume:0),
@@ -131,7 +134,7 @@ export function createMarketChart(React){
       <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选点，Home 和 End 跳首尾，Escape 清除。时刻、开高低收与股数显示在图内。</span>
       <div className="watch-market-plot">
         <div className="watch-market-float">
-          {samples.length>0&&<div className="watch-market-legends" aria-label="所示桶的收盘均线">{samples.map(({n,point:p})=><span key={n} data-average={n}>SMA({n}): {axisAmount(p?.value)}</span>)}</div>}
+          {samples.length>0&&<div className="watch-market-legends" aria-label="所示桶的收盘均线">{samples.map(({n,point:p})=><span key={n} data-average={n}>SMA({n}{dayMode?'日K':''}): {axisAmount(p?.value)}</span>)}</div>}
           {withdrawn||picker}
         </div>
         <svg viewBox={'0 0 '+W+' '+T} preserveAspectRatio="none" role="img" aria-label="价格或成交量历史走势" aria-describedby="watch-market-chart-help" tabIndex={0}
@@ -161,6 +164,7 @@ export function createMarketChart(React){
           </g>))}
           {selected&&<g className="watch-market-cross" data-crosshair=""><line x1={x(at)} x2={x(at)} y1="0" y2={T}/><line x1={L} x2={R} y1={y(selected.close)} y2={y(selected.close)}/></g>}
         </svg>
+        <span className="watch-market-grain-mark" title={bucketLabel} aria-label={bucketLabel}>{grainMark}</span>
         <div className="watch-market-axis" aria-hidden="true">
           {grid.map((v,i)=><span key={'guide:'+i} className="watch-market-axis-rule" style={{top:(100*y(v)/T)+'%'}}/>)}
           <small style={{top:(100*(P+G/2)/T)+'%'}}>USD</small>{grid.map((v,i)=>{
@@ -176,7 +180,7 @@ export function createMarketChart(React){
         {selected&&<span className="watch-market-cross-dot" aria-hidden="true" style={{'--watch-selected-x':x(at)/W,top:(100*y(selected.close)/T)+'%'}}/>}
         <div role="group" className="watch-market-volume-key" style={{top:(100*(P+G)/T)+'%'}} aria-label="成交量与已核实成交量均线（股）">
           <span title={volumeShown==null?'当前桶没有已核股数':chartAmount(volumeShown)+' 股'}>VOL（股）: {volumeShown==null?'—':legendVolume(volumeShown,chartAmount)}</span>
-          {volumeSamples.map(({n,point:p})=><span key={n} data-volume-average={n} title={p?preciseVolumeMean(p.value)+' 股':'该桶没有足够、连续的已核实股数'}>均{n}: {p?legendVolume(p.value,preciseVolumeMean):'—'}</span>)}
+          {volumeSamples.map(({n,point:p})=><span key={n} data-volume-average={n} title={p?preciseVolumeMean(p.value)+' 股':'该桶没有足够、连续的已核实股数'}>均{n}{dayMode?'日K':''}: {p?legendVolume(p.value,preciseVolumeMean):'—'}</span>)}
         </div>
         <div className="watch-market-time-band" aria-hidden="true" style={{top:(100*P/T)+'%',height:(100*G/T)+'%'}}>
           {labels.map((i,k)=>(!selected||Math.abs(x(ts[i])-x(at))>=W*.18)&&<span key={i} className={'watch-market-axis-date pos-'+k} style={{left:(100*x(ts[i])/W)+'%'}}>{labelTime(ts[i])}</span>)}

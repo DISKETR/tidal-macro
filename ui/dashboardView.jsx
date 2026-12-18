@@ -204,7 +204,8 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
             <span>较上次日线观测 · 各市场时段不同 · 展开查看来源与基准</span>
             {first.length>1 && (missing.length
               ? <span>快捷联动待补齐 · {missing.map(cardName).join('、')}</span>
-              : <button className="textlink" onClick={()=>go('cross','',{days,assets:first,hidden:[],through:null,window:20,lag:0})}>
+              : <button className="textlink" data-return="board-shortcut"
+                onClick={()=>go('cross','',{days,assets:first,hidden:[],through:null,window:20,lag:0},'board-shortcut')}>
                 前 {first.length} 项 · {ranges.get(days)}历史联动 ↗</button>)}
           </div>
           <div className={'marketCards'+(standard ? '' : ' customGrid')}>

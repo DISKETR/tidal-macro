@@ -1,5 +1,5 @@
 import {symbolOK} from './watchlist.js'
-import {cancelStudyVisit,completeStudyVisit,focusRouteHeading,mayRestore,prepareStudyVisit,pushVisit,rememberVisit,restoreVisit,saveVisit,studyReturn,syncVisit,useRestoreGuard,visitIdentity,writingNativeFragment} from './visit.js'
+import {atlasEntryAnchor,cancelStudyVisit,completeStudyVisit,focusRouteHeading,mayRestore,prepareStudyVisit,pushVisit,rememberVisit,restoreVisit,saveVisit,studyReturn,syncVisit,useRestoreGuard,visitIdentity,writingNativeFragment} from './visit.js'
 import {hypothesis} from './replayTraining.js'
 import {sectorOptions} from './sectors.js'
 import {isKnownMarketSeries,rememberMarketSeries} from './market.js'
@@ -274,7 +274,8 @@ export function createRouter(React, pages) {
       const {atlasGroup,atlasQuery}=history.state?.tidalView || {}
       const hash=routeHash('atlas',id,query ? selection : null)
       const entry=visitIdentity()
-      pushVisit({atlasChoice:id,tidalFrom:{page:'atlas',entry},tidalView:{atlasGroup,atlasQuery}},hash)
+      const origin=rememberVisit('atlas',atlasEntryAnchor(id))
+      pushVisit({atlasChoice:id,tidalFrom:origin ?? {page:'atlas',entry},tidalView:{atlasGroup,atlasQuery}},hash)
       setRoute(syncVisit('push'))
     }
     return {page, focus, hash, entry, selection, query, update, navigate, selectIndicator}

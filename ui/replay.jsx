@@ -1,6 +1,6 @@
 import {analogyScope,createTrainingChains,fixedWindow,hypotheses,hypothesis,openTraining,selectedSignals,trainingReadiness} from './replayTraining.js'
 import {cpiIdentity,cpiLabel,releaseDescription,storyAssets,storySelection} from './eventContext.js'
-import {backTo,reportReturnOrigin,saveVisit,useEntryField,useEntryState,visitIdentity} from './visit.js'
+import {backTo,backToCalendarRow,reportReturnOrigin,saveVisit,useEntryField,useEntryState,visitIdentity} from './visit.js'
 import {openAtTop} from './evidenceView.jsx'
 import {revealFocus,updateWithLocalFocus} from './focus.js'
 import {readRoute} from './state.js'
@@ -359,7 +359,7 @@ export function createReplay(api) {
           <b>{eventTime(event)} 北京时间</b>
           {report ? <a className="textlink contextReturn" href={report} onClick={event=>{
             if (openAtTop(event) && backTo('report')) event.preventDefault()
-          }}>← 返回原日报引用</a> : <button className="textlink" onClick={()=>go('calendar',event.id)}>返回日历 ↗</button>}
+          }}>← 返回原日报引用</a> : <button className="textlink" onClick={()=>backToCalendarRow() || go('calendar',event.id)}>返回日历 ↗</button>}
         </div>
         <Prior event={event} now={now}/>
         {cpi && <div className="conditional">

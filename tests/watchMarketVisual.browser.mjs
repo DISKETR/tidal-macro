@@ -44,7 +44,10 @@ const srv=createServer(async(req,res)=>{
  if(p.endsWith('/bars')){
   if(cold)await (p.includes('/TSLA/')&&++cold.tslaReads>1?cold.detailBars:cold.bars).promise
   const range=u.searchParams.get('range')
-  response={symbol:cold?p.split('/').at(-2):'NVDA',source:'alpaca',feed:'iex',range,bars,adjustment:'raw',timeframe:range==='1D'?'1Min':'1Day',sessionFilter:range==='1D'?'regular':'provider_bar',
+  // 1M deliberately lacks timeframe: the frontend must not derive it
+  // from the requested range. The remaining fixtures use declared buckets.
+  const timeframe=({'1D':'1Min','1W':'5Min','1M':undefined,'5Y':'1Week','ALL':'1Month'})[range]
+  response={symbol:cold?p.split('/').at(-2):'NVDA',source:'alpaca',feed:'iex',range,bars,adjustment:'raw',timeframe:range==='1M'?undefined:timeframe||'1Day',sessionFilter:range==='1D'||range==='1W'?'regular':'provider_bar',
     tradingDate:day,requestedStart:t(0),requestedEnd:day+'T21:00:00.000Z',fetchedThrough:day+'T21:00:00.000Z',asOf:day+'T21:24:00.000Z',
     isPartial:false,coverageStatus:'provider',historyIntegrityPending:false,historyPendingTradingDates:[],historyAffectedTradingDates:[]}
  }
@@ -55,6 +58,83 @@ const base='http://127.0.0.1:'+srv.address().port+'/tidal-macro/'
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
 const mobile390={viewport:{width:390,height:844},hasTouch:true,isMobile:true,locale:'zh-CN'}
 const localOnly=(p)=>p.route('**/*',r=>r.request().url().startsWith('http://127.0.0.1:')?r.continue():r.abort())
+const contrastBaseline=process.env.TIDAL_VISUAL_CONTRAST_BASELINE==='true'
+async function smallTextContrast(p,width){
+ const desktop=width>=1000
+ const peek=()=>p.evaluate(()=>{
+  const rgb=value=>value.match(/\d+(?:\.\d+)?/g).map(Number)
+  const luminance=rgb=>[.2126,.7152,.0722].reduce((sum,k,i)=>{
+   const f=rgb[i]/255
+   return sum+k*(f<=.04045?f/12.92:((f+.055)/1.055)**2.4)
+  },0)
+  function measure(selector){
+   const e=document.querySelector(selector),cs=getComputedStyle(e)
+   const layers=[]
+   for(let n=e;n;n=n.parentElement){
+    const bg=rgb(getComputedStyle(n).backgroundColor)
+    if((bg[3]??1)>0)layers.push(bg)
+    if((bg[3]??1)===1)break
+   }
+   const background=layers.reverse().reduce((b,a)=>a.slice(0,3).map((v,i)=>v*(a[3]??1)+b[i]*(1-(a[3]??1))),[255,255,255])
+   const color=rgb(cs.color),f=luminance(color),b=luminance(background)
+   return {text:e.textContent.trim(),color,background,hasSolidOwnBackground:(rgb(cs.backgroundColor)[3]??1)===1,size:Number.parseFloat(cs.fontSize),
+      ratio:(Math.max(f,b)+.05)/(Math.min(f,b)+.05)}
+  }
+  const fills=s=>[...document.querySelectorAll(s)].map(e=>getComputedStyle(e).fill)
+  const line=s=>getComputedStyle(document.querySelector(s)).stroke
+  return {policy:document.querySelector('.watch-private-detail').dataset.watchColors,
+   quote:measure('.watch-market-quote .watch-change'),range:measure('.watch-market-performance .watch-change'),
+   fast:measure('.watch-market-legends [data-average="5"]'),slow:measure('.watch-market-legends [data-average="20"]'),
+   candles:fills('[data-market-candle] rect'),volumes:fills('[data-market-volume]'),
+   lines:[line('[data-market-sma="5"] path'),line('[data-market-sma="20"] path')]}
+ })
+ const select=p.getByRole('combobox',{name:'涨跌配色'})
+ const root=p.locator('.watch-private-detail')
+ await select.evaluate(e=>{window.visualToneActions=[];e.addEventListener('change',ev=>window.visualToneActions.push([ev.target.value,ev.isTrusted]))})
+ async function choose(key,keyboard){
+   await select.focus();await p.keyboard.press(keyboard)
+   await p.waitForFunction(k=>document.querySelector('.watch-private-detail')?.dataset.watchColors===k,key)
+ }
+ const regular=await peek()
+ await choose('red-up','End')
+ const reversed=await peek()
+ assert.deepEqual(await p.evaluate(()=>window.visualToneActions),[['red-up',true]])
+ const chartGreen='rgb(46, 189, 133)',chartRed='rgb(246, 70, 93)',volumeGreen='rgb(45, 187, 131)',volumeRed='rgb(230, 65, 87)'
+ assert.equal(await root.getAttribute('data-watch-colors'),'red-up')
+ assert.deepEqual([...new Set(regular.candles)].sort(),[chartRed,chartGreen])
+ assert.deepEqual([...new Set(regular.volumes)].sort(),[volumeRed,volumeGreen])
+ assert.deepEqual(regular.lines,['rgb(240, 185, 11)','rgb(232, 64, 181)'])
+ assert.deepEqual(reversed.lines,regular.lines)
+ assert.deepEqual(reversed.candles,regular.candles.map(c=>c===chartGreen?chartRed:chartGreen))
+ assert.deepEqual(reversed.volumes,regular.volumes.map(c=>c===volumeGreen?volumeRed:volumeGreen))
+ const summary=({policy,quote,range,fast,slow})=>({policy,quote,range,fast,slow})
+ for(const sample of [regular,reversed]){
+   assert(sample.quote.text.startsWith('+')&&sample.range.text.startsWith('-'))
+   for(const text of [sample.quote,sample.range,sample.fast,sample.slow])assert(text.size<18)
+   for(const text of [sample.quote,sample.range,sample.fast,sample.slow])assert.deepEqual(text.background,desktop?[24,26,32]:[32,38,48])
+ }
+ if(contrastBaseline){
+   assert(regular.range.ratio<4.5&&reversed.quote.ratio<4.5&&regular.slow.ratio<4.5)
+ }else{
+   for(const sample of [regular,reversed])for(const text of [sample.quote,sample.range,sample.fast,sample.slow])assert(text.ratio>=4.5,JSON.stringify({width,policy:sample.policy,text}))
+   assert(regular.slow.hasSolidOwnBackground&&reversed.slow.hasSolidOwnBackground)
+   assert.deepEqual(regular.range.color,desktop?[246,70,93]:[252,76,97]);assert.deepEqual(reversed.quote.color,regular.range.color)
+   assert.deepEqual(regular.slow.color,desktop?[232,64,181]:[239,73,188]);assert.deepEqual(regular.quote.color,[46,189,133]);assert.deepEqual(reversed.range.color,regular.quote.color)
+ }
+ await p.emulateMedia({contrast:'more'})
+ const accessible=await peek()
+ if(!contrastBaseline){
+  assert.deepEqual(accessible.lines,reversed.lines);assert.deepEqual(accessible.candles,reversed.candles);assert.deepEqual(accessible.volumes,reversed.volumes)
+  for(const text of [accessible.quote,accessible.range,accessible.fast,accessible.slow]){
+   assert.deepEqual(text.color,[234,236,239]);assert(text.ratio>=4.5)
+  }
+ }
+ await p.emulateMedia({contrast:'no-preference'})
+ await choose('green-up','Home')
+ await p.evaluate(()=>{document.activeElement?.blur();window.scrollTo(0,0)})
+ console.log(JSON.stringify({width,kind:contrastBaseline?'reference-text-before-fix-not-accepted':'actual-small-text-contrast',
+    normal:summary(regular),reversed:summary(reversed),enhanced:summary(accessible),exactChartColorsPreserved:true}))
+}
 async function themeProof(ctx,p,width){
  const selectors={
   background:'.watch-private-detail',ticker:'.watch-market-identity h2',company:'.watch-market-name',
@@ -229,7 +309,12 @@ try{
   const startScroll=await p.evaluate(()=>scrollY)
   const [a,b,c,d,e]=await Promise.all([p.locator('.watch-market-title').boundingBox(),p.locator('.watch-market-tabs').boundingBox(),
     p.locator('.watch-market-hero').boundingBox(),modes.boundingBox(),plot.boundingBox()])
-  assert(a.y<b.y&&b.y<c.y&&c.y<d.y&&d.y<e.y)
+  if(width>=1000){
+   assert(c.x>=a.x+a.width-1&&Math.abs(a.y-c.y)<3,JSON.stringify({width,a,b,c}))
+   assert(c.y+c.height<=b.y+2&&b.y<d.y&&d.y<e.y&&e.y<=300,JSON.stringify({width,a,b,c,d,e}))
+   assert(await p.getByRole('button',{name:'返回自选列表'}).evaluate(e=>e.getBoundingClientRect().height)>=44)
+   assert(await p.getByLabel('报价时间与状态').getByText(/Alpaca IEX/).isVisible())
+  }else assert(a.y<b.y&&b.y<c.y&&c.y<d.y&&d.y<e.y)
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true)
   assert.equal(await stats.getByText('132,400',{exact:true}).count(),1)
   assert(e.y+e.height*.77<height,JSON.stringify({width,e,height}));if(mobile)assert(a.y<=20&&e.x<=1&&e.width>=width-1&&e.y<(width===390?318:325),JSON.stringify({width,a,b,c,d,e}))
@@ -238,6 +323,8 @@ try{
   assert.equal(await svg.locator('[data-market-candle]').count(),36)
   assert.equal(await svg.locator('[data-market-volume]').count(),36)
   await p.getByLabel('本图首末已核收盘').getByText(/%/).waitFor()
+  const bucket=p.locator('.watch-market-bucket')
+  await bucket.getByText('1日范围 · 每根1分钟',{exact:true}).waitFor()
   const pick=async()=>{
    if(mobile){const box=await svg.boundingBox();await p.touchscreen.tap(box.x+box.width*.88,box.y+box.height*.36)}
    else {await svg.focus();await p.keyboard.press('End');await p.keyboard.press('ArrowLeft')}
@@ -251,12 +338,12 @@ try{
   assert(Math.abs(pl.y+(await p.evaluate(()=>scrollY))-e.y-startScroll)<1&&ff.y>=pl.y&&ff.y<pl.y+80&&ff.x>=pl.x&&ff.x<pl.x+20,JSON.stringify({width,pl,e,ff}))
   const theme=await themeProof(ctx,p,width)
   for(const [key,property,value] of [
-   ['background','background','rgb(32, 38, 48)'],['ticker','color','rgb(234, 236, 239)'],
+   ['background','background',width>=1000?'rgb(24, 26, 32)':'rgb(32, 38, 48)'],['ticker','color','rgb(234, 236, 239)'],
    ['price','color','rgb(234, 236, 239)'],['tabOn','underline','rgb(252, 213, 53)'],
    ['tabOff','color','rgb(146, 154, 165)'],['observation','color','rgb(146, 154, 165)'],
    ['statLabel','color','rgb(146, 154, 165)'],['statValue','color','rgb(234, 236, 239)'],
    ['axis','color','rgb(146, 154, 165)'],['grid','stroke','rgb(51, 59, 71)'],
-   ['fast','color','rgb(240, 185, 11)'],['slow','color','rgb(232, 64, 181)'],
+   ['fast','color','rgb(240, 185, 11)'],['slow','color',contrastBaseline||width>=1000?'rgb(232, 64, 181)':'rgb(239, 73, 188)'],
    ['priceChip','background','rgb(224, 226, 229)']
   ])assert.equal(theme[key]?.[property],value,key+' '+property)
   // Chromium serializes compositor alpha at 8-bit precision (e.g. 229/255).
@@ -268,6 +355,12 @@ try{
    assert(Number.parseFloat(theme.price.size)>=25&&Number.parseFloat(theme.price.size)<=27)
    assert.equal(theme.tabOn.weight,'500')
    assert.equal(theme.hintValue.lineHeight,'14px')
+  }
+  if(width>=1000){
+    assert.deepEqual([theme.ticker.size,theme.ticker.weight,theme.price.size,theme.price.weight,theme.statLabel.size],
+      ['20px','500','22px','500','12px'])
+    console.log(JSON.stringify({width,desktopCompact:true,alignedRow:[a.y,c.y],quoteBeforeTabs:b.y,
+      toolbar:d.y,plotY:e.y,priceSize:theme.price.size,tickerSize:theme.ticker.size,sortedBySource:true}))
   }
   if(width===390||width===1440){
    await p.emulateMedia({contrast:'more'})
@@ -305,6 +398,7 @@ try{
    await p.evaluate(()=>{const b=document.createElement('div');b.textContent='合成演示 · 非实时行情';Object.assign(b.style,{position:'fixed',right:'7px',bottom:'7px',zIndex:10000,font:'700 12px system-ui',background:'#fcd535',color:'#202630',padding:'5px 8px',borderRadius:'5px'});document.body.append(b)})
    await p.screenshot({path:join(process.env.TIDAL_VISUAL_SCREEN,'stock-'+width+'-'+fixtureSuffix+'fixture.png')})
   }
+  await smallTextContrast(p,width)
   let allPeriodGestures='visible on desktop'
   if(mobile){
    const track=modes,all=track.getByRole('button',{name:'全部',exact:true}),prev=track.getByRole('button',{name:'5年',exact:true})
@@ -326,6 +420,7 @@ try{
    const a=await assertInline(all),request=p.waitForResponse(r=>r.url().includes('/bars?range=ALL'))
    await p.touchscreen.tap(a.x+a.width/2,a.y+a.height/2);await request
    await all.waitFor();assert.equal(await all.getAttribute('aria-pressed'),'true')
+   await bucket.getByText('来源可用范围 · 每根1月',{exact:true}).waitFor()
    await prev.focus();await p.keyboard.press('Tab')
    assert(await all.evaluate(e=>document.activeElement===e));await assertInline(all)
    const back=p.waitForResponse(r=>r.url().includes('/bars?range=1D'))
@@ -337,8 +432,18 @@ try{
   await p.getByRole('button',{name:'SMA 20',exact:true}).click();assert.equal(await svg.locator('[data-market-sma="20"]').count(),0)
   assert.equal(requests.length,requestsBefore)
   await p.getByRole('button',{name:'切换为折线'}).click();assert.equal(await svg.locator('[data-market-candle]').count(),0)
+  await bucket.getByText('1日范围 · 每点1分钟',{exact:true}).waitFor()
   await p.getByRole('button',{name:'切换为K线'}).click();assert.equal(await svg.locator('[data-market-candle]').count(),36)
   assert.equal(await datum.getAttribute('data-point-time'),picked)
+  if(width===390){
+   for(const [label,range,declared] of [
+    ['1周','1W','1周范围 · 每根5分钟'],['1月','1M','1月范围 · 采样粒度待核'],['1日','1D','1日范围 · 每根1分钟']
+   ]){
+    const returned=p.waitForResponse(r=>r.url().includes('/bars?range='+range))
+    await modes.getByRole('button',{name:label,exact:true}).click();await returned
+    await bucket.getByText(declared,{exact:true}).waitFor()
+   }
+  }
   await p.getByRole('button',{name:'从自选移除'}).click();await p.getByRole('button',{name:'加入自选'}).waitFor()
   assert.equal(await p.getByRole('button',{name:'加入自选'}).getAttribute('aria-pressed'),'false')
   await p.getByRole('navigation',{name:'个股详情章节'}).getByRole('button',{name:'来源',exact:true}).click()

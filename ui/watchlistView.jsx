@@ -66,6 +66,9 @@ export function createWatchlist(React){
     const overlays=useMemo(()=>[5,20].filter(n=>indicators[n]).map(n=>({n,...stockSma({symbol:id,range,history:data.data,rows:points,period:n})})),[id,range,data.data,points,indicators])
     const perf=useMemo(()=>periodMove({symbol:id,range,history:data.data,rows:points}),[id,range,data.data,points])
     const history=data.data
+    const barSpan=history?.symbol===id&&history.range===range&&history.source==='alpaca'&&history.feed==='iex'&&
+      ({'1Min':'1分钟','5Min':'5分钟','1Day':'1日','1Week':'1周','1Month':'1月'})[history.timeframe]
+    const rangeLabel=range==='ALL'?'来源可用范围':rangeNames[ranges.indexOf(range)]+'范围'
     const historyWarning=!!(history?.historyIntegrityPending||history?.displayUnverifiedCalendarWindow||history?.refreshError||history?.isPartial||
       ['cached_on_error','stale_calendar','withheld'].includes(history?.coverageStatus))
     const historyAlert=history?.historyIntegrityPending?'历史成交待核验，受影响数据已隐藏':
@@ -121,7 +124,7 @@ export function createWatchlist(React){
             {picked&&<button className="watch-market-clear" onClick={()=>requestClear(n=>n+1)}>清除选点</button>}
           </div>
           <div className="watch-market-performance" aria-label="本图首末已核收盘">
-            <small>{rangeNames[ranges.indexOf(range)]} · 本图首末已核收盘</small>
+            <small><span className="watch-market-bucket">{rangeLabel} · {barSpan?(view==='line'?'每点':'每根')+barSpan:'采样粒度待核'}</span> · 本图首末已核收盘</small>
             {perf?<><strong className={'watch-change '+tone(perf.value)}>{sign(perf.value)}%</strong><small>{marketStamp(perf.first)} → {marketStamp(perf.last)}</small></>:<small>暂不可比</small>}
           </div>
           {historyWarning&&<div className="watch-market-inline"><Coverage history={data.data}/></div>}
@@ -129,7 +132,7 @@ export function createWatchlist(React){
             {!historyWarning&&<Coverage history={data.data}/>}
             <p>{[data.data.source,data.data.feed,data.data.adjustment].filter(Boolean).join(' / ')}。股数与价格共用时间轴，缺值不补零。</p>
             {overlays.map(({n,reason,segments})=><p key={n}>SMA {n} · {reason||'最近连续已核实收盘桶的简单平均。'}</p>)}
-            <p>1日按1分钟，1周按5分钟。同一美东交易日内缺桶、尚未结束或待重核时不跨接。VWAP 缺少可核加权数据，暂不支持；不从 OHLC 代算。</p>
+            <p>周期按钮选择历史范围，采样粒度来自数据源返回。同一美东交易日内缺桶、尚未结束或待重核时不跨接。VWAP 缺少可核加权数据，暂不支持；不从 OHLC 代算。</p>
           </details>
         </>}
       </section>

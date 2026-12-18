@@ -29,6 +29,7 @@ const server=createServer((req,res)=>{
   let value={}
   if(p.endsWith('/watchlist'))value={version:1,symbols:['NVDA','TSLA']}
   if(p.endsWith('/quotes'))value={items:u.searchParams.get('symbols').split(',').map(quote)}
+  if(p.endsWith('/profile'))value={symbol:p.split('/').at(-2),source:'finnhub',profile:{name:'Fixture Tesla Test Equity Incorporated'}}
   if(p.endsWith('/bars')){
     const symbol=p.split('/').at(-2),range=u.searchParams.get('range'),nv=symbol==='NVDA'
     const mode=range==='1D'&&nv?stage:0
@@ -63,7 +64,7 @@ try{for(const width of [390,1440]){
   await plot.waitFor()
   const lead=await page.locator('.watch-market-title').boundingBox(),hero=await page.locator('.watch-market-hero').boundingBox(),period=await page.locator('.watch-market-periods').boundingBox(),plotBox=await plot.boundingBox()
   const viewport=await page.evaluate(()=>innerHeight)
-  assert(lead.y<hero.y&&hero.y<period.y&&period.y<viewport,JSON.stringify({lead,hero,period,viewport}))
+  assert((width>=1000?Math.abs(lead.y-hero.y)<3&&hero.x>=lead.x+lead.width-1:lead.y<hero.y)&&hero.y<period.y&&period.y<viewport,JSON.stringify({lead,hero,period,viewport}))
   assert(plotBox.y+plotBox.height/2<=viewport,JSON.stringify({plotBox,viewport}))
   const visibleCandles=await plot.locator('[data-market-candle]').evaluateAll(xs=>xs.filter(el=>{
     const r=el.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth
@@ -113,7 +114,14 @@ try{for(const width of [390,1440]){
   await page.getByRole('button',{name:/返回自选列表/}).click();await page.getByRole('button',{name:'查看 TSLA 详情'}).click()
   await page.locator('.watch-hero-price').filter({hasText:'211.00 USD'}).waitFor()
   await page.getByText(/缓存成交/).waitFor();await plot.waitFor();assert.equal(await d.getAttribute('data-picked'),'false')
+  const info=page.getByRole('navigation',{name:'个股详情章节'}).getByRole('button',{name:'信息',exact:true})
+  await info.focus();await page.keyboard.press('Enter')
+  const company=page.getByRole('region',{name:'公司信息'})
+  await company.getByRole('heading',{name:'公司资料',exact:true}).waitFor()
+  await company.getByText('Fixture Tesla Test Equity Incorporated',{exact:true}).waitFor()
+  assert.equal(await info.getAttribute('aria-current'),'true')
+  assert(await company.getByText('Fixture Tesla Test Equity Incorporated',{exact:true}).evaluate(e=>e.scrollWidth<=e.clientWidth+1))
   assert.deepEqual(errors,[])
-  console.log(width+'px: private NVDA/TSLA; period routing, OHLCV, aligned volume, touch/cursor, append/return retention, scoped withdrawal/restoration, visible cache, zero public probes')
+  console.log(width+'px: private NVDA/TSLA; period routing, OHLCV, aligned volume, touch/cursor, append/return retention, scoped withdrawal/restoration, visible cache, full company name reached by keyboard, zero public probes')
   await page.close()
 }}finally{await browser.close();await new Promise(r=>server.close(r))}

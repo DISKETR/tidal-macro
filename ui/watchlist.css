@@ -31,14 +31,17 @@
 /* Private full-width quote terminal. The list and public shell do not use it. */
 .watch-private-detail{
   --watch-terminal:#202630;--watch-terminal-ink:#eaecef;--watch-terminal-muted:#929aa5;
+  --watch-terminal-surface:var(--watch-terminal);
   --watch-terminal-line:#333b47;--watch-terminal-hairline:#282f39;--watch-terminal-focus:#fcd535;
   --watch-terminal-selected:#e0e2e5;--watch-terminal-cross:#7e8389;--watch-terminal-live:#00c864;
   --watch-sma-fast:#f0b90b;--watch-sma-slow:#e840b5;--watch-volume-up:#2dbb83;--watch-volume-down:#e64157;
+  /* Graphic colors keep the reference. Small text gets separate AA ink. */
+  --watch-text-up:#2ebd85;--watch-text-down:#fc4c61;--watch-sma-slow-ink:#ef49bc;
   --text:var(--watch-terminal-ink);--mt:var(--watch-terminal-muted);--muted:var(--watch-terminal-muted);--line:var(--watch-terminal-line);
   color:var(--watch-terminal-ink);font-family:-apple-system,BlinkMacSystemFont,Inter,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif
 }
-.watch-private-detail[data-watch-colors="red-up"]{--watch-volume-up:#e64157;--watch-volume-down:#2dbb83}
-.app .watch-private-detail.panel{background:var(--watch-terminal);border:0;box-shadow:none;padding:0;}
+.watch-private-detail[data-watch-colors="red-up"]{--watch-volume-up:#e64157;--watch-volume-down:#2dbb83;--watch-text-up:#fc4c61;--watch-text-down:#2ebd85}
+.app .watch-private-detail.panel{background:var(--watch-terminal-surface);border:0;box-shadow:none;padding:0;}
 .watch-private-detail :is(button,select,input){font-family:inherit}
 .watch-market-detail{min-width:0;max-width:1370px;margin-inline:auto}
 .watch-market-title{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:8px;min-height:58px;padding:3px 12px 2px 4px}
@@ -72,6 +75,8 @@
 .app .watch-private-detail .watch-hero-price{color:var(--watch-terminal-ink);font-size:clamp(26px,7.7vw,3.05rem);font-weight:700;margin:.12em 0 .16em;line-height:1.06;overflow-wrap:normal;letter-spacing:-.012em}
 .watch-market-hero .watch-hero-price span{color:var(--watch-terminal-muted);font-size:10px;letter-spacing:0;white-space:nowrap}
 .watch-market-quote .watch-change{font-size:.82rem}
+.watch-private-detail .watch-change.up{color:var(--watch-text-up)}
+.watch-private-detail .watch-change.down{color:var(--watch-text-down)}
 .watch-market-hero small,.watch-market-stats dt,.watch-market-stats dd{font-size:.73rem}
 .watch-market-observation{display:block;line-height:1.3;margin-top:3px;overflow-wrap:anywhere}
 .watch-market-observation-phrase{display:inline-block;max-inline-size:100%;overflow-wrap:anywhere}
@@ -107,7 +112,8 @@
 .watch-market-picked-time{position:absolute;top:50%;transform:translateY(-50%);inset-inline-start:clamp(0px,calc(var(--picked-x) - 28px),calc(100% - 64px));white-space:nowrap}
 .watch-market-float{position:absolute;inset:7px auto auto 8px;z-index:2;max-width:calc(100% - 75px);pointer-events:none}
 .watch-market-legends{display:flex;gap:7px;line-height:1.15;font-size:11px;font-weight:400}
-.watch-market-legends [data-average="5"]{color:var(--watch-sma-fast)}.watch-market-legends [data-average="20"]{color:var(--watch-sma-slow)}
+.watch-market-legends [data-average]{background:var(--watch-terminal-surface)}
+.watch-market-legends [data-average="5"]{color:var(--watch-sma-fast)}.watch-market-legends [data-average="20"]{color:var(--watch-sma-slow-ink)}
 .watch-market-sma-5{stroke:var(--watch-sma-fast)}.watch-market-sma-20{stroke:var(--watch-sma-slow)}
 .watch-market-readout{border:1px solid var(--watch-terminal-line);background:rgb(40 48 60 / 90%);border-radius:4px;margin-block:6px 0;padding:5px 7px;width:max-content;max-width:100%;font-size:.72rem}
 .watch-market-withdrawn{border-color:#bd933a}
@@ -126,7 +132,7 @@
 .watch-market-indicators small{margin-inline-start:auto}
 .watch-market-performance{padding-block:5px;line-height:1.3;font-size:.78rem}
 .watch-market-performance small{font-size:.7rem}
-.watch-market-header{position:sticky;top:60px;z-index:10;background:var(--watch-terminal)}
+.watch-market-header{position:sticky;top:60px;z-index:10;background:var(--watch-terminal-surface)}
 .watch-market-anchor{scroll-margin-top:174px}
 .watch-market-anchor:not(.watch-market-title),:is(.watch-market-scope,.watch-market-coverage){margin-inline:12px}
 :is(.watch-market-scope,.watch-market-coverage){margin-block:8px;padding-inline:6px;border-block:1px solid var(--watch-terminal-line)}
@@ -144,6 +150,35 @@
 .watch-market-detail .watch-session-day p{margin:.2em 0}.watch-market-detail .watch-session-day small{font-size:.75rem}
 .watch-market-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 @media(min-width:651px){.watch-market-hero{grid-template-columns:minmax(0,1fr) minmax(180px,264px)}}
+@media(min-width:1000px){
+ .watch-private-detail[data-watch-colors]{
+  --watch-terminal-surface:#181a20;--watch-text-up:var(--watch-up);--watch-text-down:var(--watch-down);--watch-sma-slow-ink:var(--watch-sma-slow)
+ }
+ .app .watch-private-detail .watch-market-identity h2{font-size:20px;line-height:24px;font-weight:500}
+ .watch-market-identity p{align-items:flex-start}
+ .watch-market-name{white-space:normal;overflow:visible;overflow-wrap:anywhere}
+ .app .watch-private-detail .watch-hero-price{font-size:22px;line-height:24px;font-weight:500;margin:0}
+ .watch-market-hero{grid-template-columns:minmax(0,1.13fr) minmax(0,1.3fr) minmax(95px,.65fr);align-items:center;gap:6px 14px;padding:7px 12px}
+ .watch-market-quote{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:2px 8px}
+ .watch-market-quote>small{grid-column:1/-1}
+ .watch-market-quote .watch-change{margin:0;line-height:16px;font-size:12px}
+ .watch-market-observation{margin-top:0}
+ .watch-market-stats{padding-top:0}
+ .watch-market-stats dl{grid-template-columns:repeat(2,minmax(0,1fr));gap:1px 16px}
+ .watch-market-stats dl>div{line-height:16px}
+ .watch-market-stats :is(dt,dd){font-size:12px;min-width:0}
+ .watch-market-stats dt{white-space:normal}
+ .watch-market-price-meta{grid-column:auto;margin:0;display:grid;justify-items:end;text-align:right}
+ .watch-market-anchor{scroll-margin-top:106px}
+ @supports (grid-template-rows:subgrid){
+  .watch-market-detail{display:grid;grid-template-columns:minmax(202px,.8fr) minmax(0,3.3fr);grid-template-rows:auto auto}
+  .watch-market-header{display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;grid-area:1/1/3/3;position:static}
+  .watch-market-title{grid-area:1/1/2/2;min-height:58px}
+  .watch-market-tabs{grid-area:2/1/3/3}
+  .watch-market-hero{grid-area:1/2/2/3;z-index:11}
+  .watch-market-detail>:not(.watch-market-header,.watch-market-hero){grid-column:1/-1;min-width:0}
+ }
+}
 @media(max-width:650px){
  .app main.work:has(> .viewport > .watch-private-detail) > header.top{display:none}
  .app main.work:has(> .viewport > .watch-private-detail) > .viewport{padding:0}
@@ -160,5 +195,5 @@
  .watch-market-chart .watch-market-plot svg:focus-visible{outline:2px solid Highlight!important}
 }
 @media(prefers-contrast:more){
- .watch-private-detail :is(.watch-change.down,.watch-market-legends [data-average]){color:var(--watch-terminal-ink)}
+ .watch-private-detail :is(.watch-change.up,.watch-change.down,.watch-market-legends [data-average]){color:var(--watch-terminal-ink)}
 }

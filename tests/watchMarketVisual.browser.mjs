@@ -347,7 +347,7 @@ try{
   assert.match(await datum.locator('time').getAttribute('title'),/美东$/)
   const dot=await plot.locator('.watch-market-cross-dot').boundingBox(), wx=await svg.locator('[data-crosshair] line').first().evaluate(e=>e.getBoundingClientRect().x)
   assert(dot&&Math.abs(dot.x+dot.width/2-wx)<1)
-  assert.equal(await datum.getByLabel('本桶收盘价相对本桶开盘价').locator('.watch-change').textContent(),
+  assert.equal(await datum.getByLabel('本桶收盘价相对本桶开盘价').locator('.watch-per-bar-percent').textContent(),
     ((bar.close/bar.open-1)*100>0?'+':'')+((bar.close/bar.open-1)*100).toFixed(2)+'%')
   if(width===390){
     const x=await svg.boundingBox()

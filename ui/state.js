@@ -89,6 +89,7 @@ export function comparisonState(page, focus, query, series, observed) {
 export function routeHash(page, focus, state) {
   if (page==='stock') return '#stock'+(symbolOK(focus)?'?symbol='+encodeURIComponent(focus):'')
   if (page==='watchlist') return '#watchlist'
+  if (page==='stocks') return '#stocks'
   const q = new URLSearchParams()
   if (state) {
     q.set('days', state.days)

@@ -1,7 +1,7 @@
 // The narrow menu uses the same native modal as search and the chart, so
 // closed links cannot steal focus and Escape returns to the menu button.
 export function createNavigation({React,links,Clock,ClockIcon,Modal,CloseIcon}) {
-  const groups={0:'市场',3:'分析',7:'研究与学习',11:'系统'}
+  const groups=new Map([['home','市场'],['btc','分析'],['atlas','研究与学习'],['sources','系统']])
   return function Navigation({page,go,open,close}) {
     const selected=page==='stock' ? 'watchlist' : page==='story' ? 'news' : page==='asset' ? 'home' : page
     React.useEffect(()=>{
@@ -17,8 +17,8 @@ export function createNavigation({React,links,Clock,ClockIcon,Modal,CloseIcon}) 
         <button className="icon" aria-label="关闭菜单" onClick={close}><CloseIcon size={18}/></button>
       </div>}
       <nav aria-label="主要导航">
-        {links.map(([id,title,Icon],i)=><div key={id}>
-          {groups[i] && <small>{groups[i]}</small>}
+        {links.map(([id,title,Icon])=><div key={id}>
+          {groups.has(id) && <small>{groups.get(id)}</small>}
           <button aria-current={selected===id?'page':undefined} className={selected===id?'active':''}
               onClick={()=>go(id)}>
             <Icon/>{title}

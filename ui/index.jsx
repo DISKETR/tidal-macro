@@ -1,4 +1,5 @@
 import {createWatchlist} from './watchlistView.jsx'
+import {createStockDirectory} from './stockDirectoryView.jsx'
 import {privateMode,symbolOK} from './watchlist.js'
 import {hasStudyDeparture,createVisitControls,backTo,factorReturnReceipt} from './visit.js'
 import {createAtlas} from './atlas.jsx'
@@ -126,6 +127,14 @@ export function createViews(api) {
   pages.watchlist='自选股'; pages.stock='个股详情'
   if (privateMode() && Array.isArray(api.links) && !api.links.some(([page])=>page==='watchlist')) api.links.push(['watchlist','自选股',api.CompareIcon])
   const Watchlist=createWatchlist(React)
+  if (!privateMode()) {
+    pages.stocks='股市'
+    if (Array.isArray(api.links) && !api.links.some(([page])=>page==='stocks')) {
+      const start=api.links.findIndex(([page])=>page==='btc')
+      api.links.splice(start<0?api.links.length:start,0,['stocks','股市',api.CompareIcon])
+    }
+  }
+  const StockDirectory=createStockDirectory(React)
   const useRoute = createRouter(React, pages)
   const {Search,ChartDialog,Modal,useSearchLanding,useSearchSession,isSearchShortcut} = createDialogs(api)
   const visits=createVisitControls(React)
@@ -201,7 +210,7 @@ export function createViews(api) {
   const findSearch=(series,stories,query)=>searchGroups({
     links:api.links,series,indicators:api.indicators,stories,headlineTerms,
   },query)
-  return {Watchlist,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
+  return {Watchlist,StockDirectory,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),
     ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}

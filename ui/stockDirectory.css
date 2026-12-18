@@ -1,0 +1,18 @@
+.stock-directory { width:100%; max-width:1120px; margin-inline:auto; min-width:0 }
+.stock-dir-head h2 { margin:6px 0 }
+.stock-dir-head p,.stock-dir-tools p,.stock-dir-meta,.stock-dir-identity span,.stock-dir-list small { color:var(--muted,#b7c0cd) }
+.stock-dir-tools { display:grid; gap:5px; margin:14px 0 8px; max-width:490px }
+.stock-dir-tools>div { display:flex; gap:5px; align-items:center; min-width:0 }
+.stock-dir-tools input { min-width:0; flex:1; min-height:44px; font-size:16px; padding-inline:10px }
+.stock-dir-tools button,.stock-dir-source:is(a) { min-height:44px; min-width:44px; scroll-margin-top:84px }
+.stock-dir-tools p { min-height:1.25em; margin:0 }
+.stock-dir-list { list-style:none; padding:0; margin:0 }
+.stock-dir-list li { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1.6fr) auto; gap:8px 16px; align-items:center; padding:6px 0; border-bottom:1px solid var(--line) }
+.stock-dir-identity,.stock-dir-meta { display:flex; flex-direction:column; min-width:0; overflow-wrap:anywhere }
+.stock-dir-identity b { font-variant-numeric:tabular-nums }
+.stock-dir-source:is(a) { display:inline-flex; align-items:center; justify-self:start; gap:5px; text-decoration:underline }
+@media(max-width:520px){
+  .stock-dir-list li { grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) auto; gap:4px 8px }
+  .stock-dir-source { font-size:.78rem; white-space:nowrap }
+  .stock-dir-meta,.stock-dir-identity span { font-size:.82rem }
+}

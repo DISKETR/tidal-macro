@@ -85,6 +85,7 @@ async function smallTextContrast(p,width){
   return {policy:document.querySelector('.watch-private-detail').dataset.watchColors,
    quote:measure('.watch-market-quote .watch-change'),range:measure('.watch-market-performance .watch-change'),
    fast:measure('.watch-market-legends [data-average="5"]'),slow:measure('.watch-market-legends [data-average="20"]'),
+   volumeAxis:measure('.watch-market-volaxis'),volumeLabel:measure('.watch-market-volume-key>span:first-child'),
    candles:fills('[data-market-candle] rect'),volumes:fills('[data-market-volume]'),
    lines:[line('[data-market-sma="5"] path'),line('[data-market-sma="20"] path')]}
  })
@@ -99,7 +100,8 @@ async function smallTextContrast(p,width){
  await choose('red-up','End')
  const reversed=await peek()
  assert.deepEqual(await p.evaluate(()=>window.visualToneActions),[['red-up',true]])
- const chartGreen='rgb(46, 189, 133)',chartRed='rgb(246, 70, 93)',volumeGreen='rgb(45, 187, 131)',volumeRed='rgb(230, 65, 87)'
+ const chartGreen='rgb(46, 189, 133)',chartRed='rgb(246, 70, 93)'
+ const volumeGreen=contrastBaseline?'rgb(45, 187, 131)':chartGreen,volumeRed=contrastBaseline?'rgb(230, 65, 87)':chartRed
  assert.equal(await root.getAttribute('data-watch-colors'),'red-up')
  assert.deepEqual([...new Set(regular.candles)].sort(),[chartRed,chartGreen])
  assert.deepEqual([...new Set(regular.volumes)].sort(),[volumeRed,volumeGreen])
@@ -107,7 +109,7 @@ async function smallTextContrast(p,width){
  assert.deepEqual(reversed.lines,regular.lines)
  assert.deepEqual(reversed.candles,regular.candles.map(c=>c===chartGreen?chartRed:chartGreen))
  assert.deepEqual(reversed.volumes,regular.volumes.map(c=>c===volumeGreen?volumeRed:volumeGreen))
- const summary=({policy,quote,range,fast,slow})=>({policy,quote,range,fast,slow})
+ const summary=({policy,quote,range,fast,slow,volumeAxis,volumeLabel})=>({policy,quote,range,fast,slow,volumeAxis,volumeLabel})
  for(const sample of [regular,reversed]){
    assert(sample.quote.text.startsWith('+')&&sample.range.text.startsWith('-'))
    for(const text of [sample.quote,sample.range,sample.fast,sample.slow])assert(text.size<18)
@@ -116,7 +118,7 @@ async function smallTextContrast(p,width){
  if(contrastBaseline){
    assert(regular.range.ratio<4.5&&reversed.quote.ratio<4.5&&regular.slow.ratio<4.5)
  }else{
-   for(const sample of [regular,reversed])for(const text of [sample.quote,sample.range,sample.fast,sample.slow])assert(text.ratio>=4.5,JSON.stringify({width,policy:sample.policy,text}))
+   for(const sample of [regular,reversed])for(const text of [sample.quote,sample.range,sample.fast,sample.slow,sample.volumeAxis,sample.volumeLabel])assert(text.ratio>=4.5,JSON.stringify({width,policy:sample.policy,text}))
    assert(regular.slow.hasSolidOwnBackground&&reversed.slow.hasSolidOwnBackground)
    assert.deepEqual(regular.range.color,desktop?[246,70,93]:[252,76,97]);assert.deepEqual(reversed.quote.color,regular.range.color)
    assert.deepEqual(regular.slow.color,desktop?[232,64,181]:[239,73,188]);assert.deepEqual(regular.quote.color,[46,189,133]);assert.deepEqual(reversed.range.color,regular.quote.color)
@@ -366,7 +368,8 @@ try{
   // Chromium serializes compositor alpha at 8-bit precision (e.g. 229/255).
   const hint=theme.hint.background.match(/^rgba\(40, 48, 60, ([0-9.]+)\)$/)
   assert(hint&&Math.abs(Number(hint[1])-.9)<.005,theme.hint.background)
-  assert.deepEqual(theme.volumes.sort(),['rgb(230, 65, 87)','rgb(45, 187, 131)'])
+  assert.deepEqual(theme.volumes.sort(),contrastBaseline?['rgb(230, 65, 87)','rgb(45, 187, 131)']:['rgb(246, 70, 93)','rgb(46, 189, 133)'])
+ if(!contrastBaseline)assert.deepEqual([theme.periodOn.size,theme.periodOn.weight,theme.periodOn.lineHeight],['12px','500','18px'])
   assert(theme.tabOn.height>=44&&theme.periodOn.height>=44)
   if(width===390){
    assert(Number.parseFloat(theme.price.size)>=25&&Number.parseFloat(theme.price.size)<=27)

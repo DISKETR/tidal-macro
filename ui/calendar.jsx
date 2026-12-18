@@ -6,7 +6,7 @@ import {rememberLink} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {calendarValues,readRoute} from './state.js'
 import {createPractice} from './practice.jsx'
-import {mayRestore,saveVisit,useEntryField,visitIdentity,watchRestore} from './visit.js'
+import {calendarRowAnchor,mayRestore,saveVisit,useEntryField,visitIdentity,watchRestore} from './visit.js'
 
 
 export function createCalendar(api) {
@@ -104,12 +104,13 @@ export function createCalendar(api) {
           const hasReplay=Object.hasOwn(replay,event.id) && replay[event.id].iso===event.iso && !future
           const selected=target===event
           const expanded=selected && !hasReplay && !closed
-          function open(trigger) {
+          function open(trigger,slot) {
             if (entry!==visitIdentity()) return
-            if (hasReplay) return go('replay',event.id)
+            const anchor=compact ? undefined : calendarRowAnchor(event.id,slot)
+            if (hasReplay) return go('replay',event.id,undefined,anchor)
             if (selected) return update({closed:!closed})
             if (compact) rememberLink(trigger,undefined,{preserveScroll:true})
-            go('calendar',event.id)
+            go('calendar',event.id,undefined,anchor)
             // Carry the list filter only after this event's new entry exists;
             // never overwrite the old or an interrupted destination visit.
             if (!compact) {
@@ -131,11 +132,13 @@ export function createCalendar(api) {
                 <time className="agendaDate" dateTime={event.iso}>{date.slice(0,10)}<small>{date.slice(11)}</small></time>
                 <button className="wide" ref={selected ? current : null}
                   id={compact?'important-'+event.id:undefined} data-evidence={compact?'':undefined}
-                  aria-expanded={!compact && !hasReplay ? expanded : undefined} onClick={open}>
+                  data-return={compact ? undefined : calendarRowAnchor(event.id,'wide')}
+                  aria-expanded={!compact && !hasReplay ? expanded : undefined} onClick={e=>open(e,'wide')}>
                   <b>{event.title}</b>
                   <small className="stars">{'★'.repeat(event.score)}<span>{event.source}</span></small>
                 </button>
-                <button className="num" onClick={open}
+                <button className="num" onClick={e=>open(e,'num')}
+                  data-return={compact ? undefined : calendarRowAnchor(event.id,'num')}
                   id={compact?'timing-'+event.id:undefined} data-evidence={compact?'':undefined}
                   aria-label={future ? event.title+' · '+(expanded?'收起日程详情':'查看日程详情') : undefined}
                   aria-expanded={!compact && !hasReplay ? expanded : undefined}>

@@ -128,6 +128,49 @@ function atlasRecordedDeparture(from,hash) {
     id && atlasPath(source.hash) && hash.split('?')[0]==='#atlas/'+id ? source : null
 }
 
+// A full calendar row offers distinct title and detail/replay controls.
+// Neither compact entry nor another visit can claim one of these controls.
+export const calendarRowAnchor=(id,slot)=>'calendar-row:'+id+':'+slot
+const calendarRowId=key=>typeof key==='string' && /^calendar-row:([a-z0-9_-]{1,128}):(wide|num)$/.exec(key)?.[1]
+const calendarPath=hash=>typeof hash==='string' && /^#calendar(?:\/[a-z0-9_-]+)?(?:\?|$)/.test(hash)
+const sameCalendarOrigin=(a,b)=>!!a && !!b && a.entry===b.entry && a.hash===b.hash &&
+  a.key===b.key && sameNative(a.native,b.native)
+function calendarRecordedSource(spot,active) {
+  const source=spot?.calendar
+  return calendarRowId(spot?.key) && calendarPath(active.hash) && active.entry &&
+    sameCalendarOrigin(source,{...active,key:spot.key}) ? source : null
+}
+function calendarRecordedDeparture(from,active) {
+  const source=from?.calendar
+  const id=calendarRowId(source?.key)
+  if (!id || from.page!=='calendar' || !source.entry || source.entry!==from.entry ||
+      !active.entry || active.entry===source.entry || !calendarPath(source.hash) ||
+      !nextNative(source.native,active.native)) return null
+  const path=active.hash.split('?')[0]
+  return path==='#calendar/'+id || path==='#replay/'+id ? source : null
+}
+
+function calendarCanReturn() {
+  const active={hash:location.hash,entry:storedEntry(),native:studyNative()}
+  const source=calendarRecordedDeparture(history.state?.tidalFrom,active)
+  if (!source || history.length<2) return false
+  const navigation=globalThis.window?.navigation
+  if (!navigation) return true
+  try {
+    if (!active.native.key || !(active.native.index>0)) return false
+    const previous=navigation.entries().find(item=>item.index===active.native.index-1)
+    if (!previous || previous.key!==source.native.key || typeof previous.url!=='string') return false
+    const origin=new URL(previous.url), here=new URL(location.href)
+    // The prior entry must still be the exact source, not just any Calendar.
+    return origin.protocol===here.protocol && origin.origin===here.origin && origin.pathname===here.pathname &&
+      origin.hash===source.hash
+  } catch { return false }
+}
+
+export function backToCalendarRow() {
+  return calendarCanReturn() && backTo('calendar')
+}
+
 export function observeVisitChanges(listener) {
   dialogs.add(listener)
   return ()=>dialogs.delete(listener)
@@ -165,10 +208,16 @@ export function syncVisit(cause) {
   // Forward, or a jump that skips the departure is not that row's Back.
   const atlasReturn=atlasSource && ((moved && cause==='popstate' && sameAtlasOrigin(previous?.atlasFrom,atlasSource)) ||
     (!moved && previous?.hash===hash && sameAtlasOrigin(previous.atlasReturn,atlasSource))) ? atlasSource : null
+  const calendarSource=calendarRecordedSource(rawSpot,active)
+  const calendarReturn=calendarSource && ((moved && cause==='popstate' &&
+    sameCalendarOrigin(previous?.calendarFrom,calendarSource)) || (!moved &&
+    previous?.hash===hash && sameCalendarOrigin(previous.calendarReturn,calendarSource))) ? calendarSource : null
   observed={hash,entry,native,studyFrom:from,recovery,assetFrom:readAssetDeparture(departure,active),assetReturn,
-    atlasFrom:atlasRecordedDeparture(departure,hash),atlasReturn}
+    atlasFrom:atlasRecordedDeparture(departure,hash),atlasReturn,
+    calendarFrom:calendarRecordedDeparture(departure,active),calendarReturn}
   const spot=studyReturn()?.spot ?? (assetOrigin(rawSpot?.key) ? assetReturn?.spot ?? null
-    : atlasRowId(rawSpot?.key) ? atlasReturn ? rawSpot : null : isStudyAnchor(rawSpot?.key) ? null : rawSpot)
+    : atlasRowId(rawSpot?.key) ? atlasReturn ? rawSpot : null
+    : calendarRowId(rawSpot?.key) ? calendarReturn ? rawSpot : null : isStudyAnchor(rawSpot?.key) ? null : rawSpot)
   const sameAddress=!!previous && moved && previous.hash===hash && cause==='popstate'
   if (moved) {
     if (returning) {
@@ -458,13 +507,16 @@ export function rememberVisit(page,key,url) {
   const prior=oldSource ? copyAssetSpot(old,oldSource.kind) : null
   const list=page==='atlas' && atlasRowId(key) && target.closest('.atlas .ilist')
   const atlas=list && visitIdentity() ? {entry:visitIdentity(),hash:location.hash,key,native:studyNative()} : null
+  const calendar=page==='calendar' && calendarRowId(key) && target.closest('.agenda') &&
+    visitIdentity() && calendarPath(location.hash) ? {entry:visitIdentity(),hash:location.hash,key,native:studyNative()} : null
+  if (calendarRowId(key) && !calendar) return
   const tidalSpot={key,top,open,collection,...(mark ? {[kind.field]:mark} : {}),
-    ...(atlas ? {atlas,atlasTop:list.scrollTop,atlasLeft:list.scrollLeft} : {})}
+    ...(atlas ? {atlas,atlasTop:list.scrollTop,atlasLeft:list.scrollLeft} : {}), ...(calendar ? {calendar} : {})}
   if (!saveVisit({tidalSpot,evidenceLink:null,evidenceTop:null},url)) return
   const source=mark && readAssetSource(history.state?.tidalSpot,assetVisit())
   return {page,entry:visitIdentity(),...(key==='global-search' ? {trigger:key} : {}),
     caseId:key.startsWith('replay:') ? key.slice(7) : undefined,...(source ? {assetIntent:{source,prior}} : {}),
-    ...(atlas ? {atlas} : {})}
+    ...(atlas ? {atlas} : {}), ...(calendar ? {calendar} : {})}
 }
 
 // An asynchronous restore belongs to the current visit only. A real
@@ -579,6 +631,11 @@ export function restoreVisit(spot,guard) {
   }
   const target=trigger(spot.key)
   if (!target || !mayRestore(guard,target)) return
+  if (calendarRowId(spot.key)) {
+    const active={hash:location.hash,entry:storedEntry(),native:studyNative()}
+    if (!target.closest('.agenda') || !sameCalendarOrigin(observed?.calendarReturn,calendarRecordedSource(spot,active)))
+      return false
+  }
   if (atlasRowId(spot.key)) {
     const active={hash:location.hash,entry:storedEntry(),native:studyNative()}
     const source=atlasRecordedSource(spot,active), list=target.closest('.atlas .ilist')

@@ -1,4 +1,5 @@
 import {completeOHLC} from './watchChartModel.js'
+import {num} from './watchlist.js'
 import {utcKey} from './watchHistoryControl.js'
 
 const modes={'1D':['1Min',60_000],'1W':['5Min',300_000]}
@@ -28,32 +29,38 @@ function verifiedMinutes({symbol,range,history,rows}){
   }
   return {step,timeframe,points:rows.map(b=>{
     const t=slot(b?.time),v=evidence.get(t)
-    return t!==null&&!b.provisional&&!dupes.has(t)&&v&&fields.every(k=>b[k]===v[k])?{t,bar:v}:null
+    return t!==null&&!b.provisional&&!dupes.has(t)&&v&&fields.every(k=>b[k]===v[k])?{t,bar:v,shown:b}:null
   })}
 }
 
-// Arithmetic mean of N complete consecutive source closes, not elapsed minutes,
-// provisional trades or viewport aggregates.
-export function stockSma(opts){
+function meanSeries(opts,periods,select,unit){
   const {period}=opts,{points,step,timeframe,reason}=verifiedMinutes(opts)
   const unavailable=reason=>({segments:[],reason,label:timeframe||null})
-  if(!points||![5,20].includes(period))return unavailable(reason||'不可核实指定均线。')
-  const segments=[];let group=[],closes=[],last=null,lastDay=null
-  const reset=()=>{if(group.length)segments.push(group);group=[];closes=[];last=null;lastDay=null}
+  if(!points||!periods.includes(period))return unavailable(reason||'不可核实指定均线。')
+  const segments=[];let group=[],window=[],last=null,lastDay=null
+  const reset=()=>{if(group.length)segments.push(group);group=[];window=[];last=null;lastDay=null}
   for(const item of points){
-    if(!item){reset();continue}
-    const {t,bar}=item,day=ny.format(t)
+    const value=item&&select(item)
+    if(!num(value)){reset();continue}
+    const {t}=item,day=ny.format(t)
     if(last!==null&&(t-last!==step||day!==lastDay))reset()
-    last=t;lastDay=day;closes.push(bar.close)
-    if(closes.length>period)closes.shift()
-    if(closes.length===period){
-      const value=closes.reduce((sum,c)=>sum+c/period,0)
-      if(Number.isFinite(value))group.push({time:t,value})
+    last=t;lastDay=day;window.push(value)
+    if(window.length>period)window.shift()
+    if(window.length===period){
+      const avg=window.reduce((sum,v)=>sum+v/period,0)
+      if(Number.isFinite(avg))group.push({time:t,value:avg})
     }
   }
   reset()
-  return segments.length?{segments,reason:null,label:timeframe}:unavailable('缺少 '+period+' 根连续、已核实并结束的收盘桶。')
+  return segments.length?{segments,reason:null,label:timeframe}:unavailable('缺少 '+period+' 根连续、已核实并结束的'+unit+'桶。')
 }
+
+// Source arithmetic means, not elapsed minutes, provisional trades or viewport aggregates.
+export const stockSma=opts=>meanSeries(opts,[5,20],({bar})=>bar.close,'收盘')
+// A zero-share source bucket is still an observation. Missing/resynthesized volume
+// breaks continuity independently from OHLC and is never replaced with zero.
+export const stockVolumeSma=opts=>meanSeries(opts,[5,10],({bar,shown})=>
+  num(bar.volume)&&bar.volume>=0&&bar.volume===shown.volume?bar.volume:null,'成交量')
 
 // Observable first/last change; not a continuous or dividend-adjusted return.
 export function periodMove(opts){

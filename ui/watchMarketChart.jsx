@@ -2,9 +2,23 @@ import {normalBars,num} from './watchlist.js'
 import {compactBars,completeOHLC,lineBasis} from './watchChartModel.js'
 import {chartAmount,chartDatum,chartIndexAt,chartMoment,chartReadout,findChartMoment,marketStamp} from './watchMarketDetailModel.js'
 
-const W=640,P=268,V=82,G=17,T=P+G+V,L=6,R=W-6
+const W=640,P=279,V=73,G=15,T=P+G+V,L=8,R=W-7
 const timeTick=new Intl.DateTimeFormat('en-GB',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const dateTick=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',month:'2-digit',day:'2-digit'})
+const datePart=t=>dateTick.format(t)
+const longDate=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'America/New_York'})
+function nyIsoDay(t){
+  const p=Object.fromEntries(longDate.formatToParts(t).map(({type,value})=>[type,value]))
+  return [p.year,p.month,p.day].join('-')
+}
+function atBucket(layers,t){
+  return layers.filter(o=>o.segments.length).map(o=>({n:o.n,point:t==null?null:
+    o.segments.find(g=>g[0]?.time<=t&&t<=g.at(-1)?.time)?.find(p=>p.time===t)||null}))
+}
+function staticPriceFormatter(step){
+  const n=Math.min(8,Math.max(2,Math.ceil(-Math.log10(step))))
+  return new Intl.NumberFormat('en-US',{minimumFractionDigits:n,maximumFractionDigits:n})
+}
 const cursorMemory=new Map()
 function remember(key,t,withdrawn=false){
   cursorMemory.delete(key)
@@ -13,12 +27,15 @@ function remember(key,t,withdrawn=false){
   if(cursorMemory.size>64)cursorMemory.delete(cursorMemory.keys().next().value)
 }
 const candleTone=b=>!completeOHLC(b)?'flat':b.close>b.open?'up':b.close<b.open?'down':'flat'
+const compactVolume=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1})
+const preciseVolumeMean=n=>n.toLocaleString('en-US',{maximumFractionDigits:1})
+const legendVolume=(n,precise)=>n>=100_000?compactVolume.format(n):precise(n)
 const axisAmount=n=>num(n)?n.toLocaleString('en-US',{maximumSignificantDigits:6}):'—'
 const plotColor=b=>candleTone(b)==='up'?'var(--watch-up)':candleTone(b)==='down'?'var(--watch-down)':'currentColor'
 const volumeColor=b=>candleTone(b)==='up'?'var(--watch-volume-up)':candleTone(b)==='down'?'var(--watch-volume-down)':'currentColor'
 
 export function createMarketChart(React){
-  return function MarketChart({symbol,range,bars,previousClose,view,overlays=[],clearToken,onPicked}){
+  return function MarketChart({symbol,range,bars,previousClose,view,dateBucket=null,overlays=[],volumeOverlays=[],clearToken,onPicked}){
     const {useMemo,useRef,useState}=React
     const key=symbol+'|'+range,[hover,preview]=useState(null),[,refresh]=useState(0),touch=useRef(null),clearSeen=useRef(clearToken)
     const rows=useMemo(()=>normalBars(bars),[bars]),ts=useMemo(()=>rows.map(b=>chartMoment(b.time)),[rows])
@@ -47,17 +64,26 @@ export function createMarketChart(React){
     if(range==='1D'&&num(previousClose)&&previousClose>0)values.push(previousClose)
     for(const o of overlays)for(const group of o.segments)for(const point of group)values.push(point.value)
     const min=Math.min(...values),max=Math.max(...values),width=max-min||Math.max(Math.abs(max)*.004,.01)
-    const hi=max+width*.08,lo=min-width*.08,y=p=>P-9-(p-lo)/(hi-lo)*(P-22)
-    const grid=[0,1,2,3,4].map(n=>hi-(hi-lo)*(n/4))
-    const maxVolume=Math.max(0,...draw.map(b=>num(b.volume)?b.volume:0))
+    const hi=max+width*.06,lo=Math.max(0,min-width*.06),y=p=>P-9-(p-lo)/(hi-lo)*(P-31)
+    const step=(hi-lo)/4,grid=[0,1,2,3,4].map(n=>hi-step*n),tickPrice=staticPriceFormatter(step)
+    const volumeShown=shown&&!shown.provisional&&num(shown.volume)?shown.volume:null
+    const maxVolume=Math.max(0,...draw.map(b=>num(b.volume)?b.volume:0),
+      ...volumeOverlays.flatMap(o=>o.segments.flatMap(g=>g.map(p=>p.value))))
+    const volY=v=>T-(V-18)*(v/Math.max(1,maxVolume))
     const labels=[...new Set([0,Math.floor((ts.length-1)/2),ts.length-1])]
     const temporalGap=draw.reduce((acc,b,i)=>!i?acc:Math.min(acc,Math.abs(x(chartMoment(b.time))-x(chartMoment(draw[i-1].time)))),Infinity)
-    const bw=Math.max(1,Math.min(12,temporalGap*.64))
+    const bw=Math.max(1,Math.min(18,temporalGap*.85))
     const line=draw.map((b,i)=>(!i||b.gapBefore?'M':'L')+x(chartMoment(b.time))+' '+y(b.close)).join(' ')
     const firstClose=rows[0]?.close,baseline=lineBasis(range,previousClose,firstClose),end=rows.at(-1)?.close
     const tint=end>baseline?'var(--watch-up)':end<baseline?'var(--watch-down)':'currentColor'
-    const endPoints=overlays.map(o=>({n:o.n,point:o.segments.at(-1)?.at(-1)})).filter(o=>o.point)
-    const labelTime=t=>range==='1D'?timeTick.format(t):dateTick.format(t)
+    const observed=chartMoment(shown?.time)
+    const samples=atBucket(overlays,observed),volumeSamples=atBucket(volumeOverlays,observed)
+    const rangeYears=range==='5Y'||range==='ALL'||nyIsoDay(first).slice(0,4)!==nyIsoDay(last).slice(0,4)
+    const dateLabel=dateBucket==='1日'?(view==='line'?'日桶':'日K'):dateBucket==='1周'?'周桶':'月桶'
+    const fullObserved=observed==null?'':dateBucket?nyIsoDay(observed)+' '+dateLabel+' · 美东日期':marketStamp(shown.time)
+    const inBarMove=shown?.complete&&shown.open>0?(shown.close/shown.open-1)*100:null
+    const perBarText=num(inBarMove)?(inBarMove>0?'+':'')+inBarMove.toFixed(2)+'%':null
+    const labelTime=t=>range==='1D'?timeTick.format(t):datePart(t)
     function point(e){
       const box=e.currentTarget.getBoundingClientRect(),v=(e.clientX-box.left)/box.width*W
       return ts[chartIndexAt(ts,first+(last-first)*Math.max(0,Math.min(1,(v-L)/(R-L))))]
@@ -87,8 +113,17 @@ export function createMarketChart(React){
       pin(ts[target])
     }
     const picker=shown&&<div className="watch-market-readout" aria-label="K线数据" data-picked={selected?'true':'false'} data-point-time={shown.time}>
-      <strong>{selected?'选中':'最新图点'} · {marketStamp(shown.time)}</strong>
+      <div className="watch-market-readout-clock">
+        <strong className="watch-market-sr-only">{selected?'选中':'最新图点'} · {fullObserved}</strong>
+        <span aria-hidden="true">{dateBucket?'日期':'时间'}</span>
+        <time dateTime={dateBucket?nyIsoDay(observed):shown.time} aria-hidden="true" title={fullObserved}>
+          {dateBucket?<>{nyIsoDay(observed)} <span>{dateLabel}</span></>:<>{rangeYears?nyIsoDay(observed):datePart(observed)} {timeTick.format(observed)} <span>美东</span></>}
+        </time>
+      </div>
       <dl>{[['开',shown.open],['高',shown.high],['低',shown.low],['收',shown.close],['量（股）',shown.volume]].map(([key,value])=><div key={key}><dt>{key}</dt><dd>{chartAmount(value)}</dd></div>)}</dl>
+      {perBarText&&<div className="watch-market-readout-move" aria-label="本桶收盘价相对本桶开盘价">
+        <span>较本桶开盘</span><span className={'watch-change '+(inBarMove>0?'up':inBarMove<0?'down':'flat')}>{perBarText}</span>
+      </div>}
       {shown.provisional&&<small>最近成交暂记；未形成正式分钟线，无开高低量。</small>}
       {!shown.provisional&&!shown.complete&&<small>缺少完整 OHLC，未绘制蜡烛。</small>}
     </div>
@@ -96,41 +131,52 @@ export function createMarketChart(React){
       <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选点，Home 和 End 跳首尾，Escape 清除。时刻、开高低收与股数显示在图内。</span>
       <div className="watch-market-plot">
         <div className="watch-market-float">
-          {endPoints.length>0&&<div className="watch-market-legends" aria-label="均线数值">{endPoints.map(({n,point:p})=><span key={n} data-average={n}>SMA({n}): {axisAmount(p.value)}</span>)}</div>}
+          {samples.length>0&&<div className="watch-market-legends" aria-label="所示桶的收盘均线">{samples.map(({n,point:p})=><span key={n} data-average={n}>SMA({n}): {axisAmount(p?.value)}</span>)}</div>}
           {withdrawn||picker}
         </div>
         <svg viewBox={'0 0 '+W+' '+T} preserveAspectRatio="none" role="img" aria-label="价格或成交量历史走势" aria-describedby="watch-market-chart-help" tabIndex={0}
           onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={cancel} onLostPointerCapture={cancel} onPointerLeave={()=>{if(!touch.current)preview(null)}}
           onClick={e=>{if(e.detail!==0&&(!e.nativeEvent.pointerType||e.nativeEvent.pointerType==='mouse'))pin(point(e))}} onBlur={()=>preview(null)} onKeyDown={keyboard}>
           {labels.map(i=><line key={i} className="watch-market-grid" x1={x(ts[i])} x2={x(ts[i])} y1="0" y2={T}/>)}
-          {grid.map((v,i)=><line key={i} className="watch-market-grid" x1={L} x2={R} y1={y(v)} y2={y(v)}/>)}
-          <line className="watch-market-grid" x1={L} x2={R} y1={P} y2={P}/>
-          <line className="watch-market-grid" x1={L} x2={R} y1={P+G} y2={P+G}/>
+          {grid.map((v,i)=><line key={i} className="watch-market-grid" x1="0" x2={W} y1={y(v)} y2={y(v)}/>)}
+          <line className="watch-market-grid" x1="0" x2={W} y1={P} y2={P}/>
+          <line className="watch-market-grid" x1="0" x2={W} y1={P+G} y2={P+G}/>
           {range==='1D'&&num(previousClose)&&<line className="watch-market-cross" x1={L} x2={R} y1={y(previousClose)} y2={y(previousClose)} opacity=".55"/>}
           {view==='line'?<><path d={line} stroke={tint} strokeWidth="2" fill="none" vectorEffect="non-scaling-stroke"/><circle cx={x(last)} cy={y(end)} r="2.4" fill={tint}/></>:draw.map(b=>{
             const bx=x(chartMoment(b.time)),color=plotColor(b)
             return !b.provisional&&completeOHLC(b)?<g key={b.time} data-market-candle="" stroke={color}><line x1={bx} x2={bx} y1={y(b.high)} y2={y(b.low)} vectorEffect="non-scaling-stroke"/>
-              <rect x={bx-bw/2} y={Math.min(y(b.open),y(b.close))} height={Math.max(1,Math.abs(y(b.open)-y(b.close)))} width={bw} fill={color}/></g>:b.provisional?<circle key={b.time} cx={bx} cy={y(b.close)} r="2.7" fill="#f0b90b"/>:null
+              <rect x={bx-bw/2} y={Math.min(y(b.open),y(b.close))} height={Math.max(1,Math.abs(y(b.open)-y(b.close)))} width={bw} fill={color} stroke="none"/></g>:b.provisional?<circle key={b.time} cx={bx} cy={y(b.close)} r="2.7" fill="#f0b90b"/>:null
           })}
           {draw.filter(b=>!b.provisional&&num(b.volume)&&b.volume>0).map(b=>{
-            const h=(V-9)*(b.volume/Math.max(1,maxVolume))
-            return <rect key={b.time} data-market-volume="" fill={volumeColor(b)} x={x(chartMoment(b.time))-bw/2} y={T-h} width={bw} height={h}/>
+            const pos=volY(b.volume)
+            return <rect key={b.time} data-market-volume="" fill={volumeColor(b)} x={x(chartMoment(b.time))-bw/2} y={pos} width={bw} height={T-pos}/>
           })}
           {overlays.flatMap(({n,segments})=>segments.map((group,i)=><g key={n+':'+i} data-market-sma={n} className={'watch-market-sma-'+n}>
             {group.length===1?<circle cx={x(group[0].time)} cy={y(group[0].value)} r="2" fill="none"/>:
               <path d={group.map((p,j)=>(j?'L':'M')+x(p.time)+' '+y(p.value)).join(' ')} fill="none" strokeWidth="1.3" vectorEffect="non-scaling-stroke"/>}
           </g>))}
+          {volumeOverlays.flatMap(({n,segments})=>segments.map((group,i)=><g key={'vol:'+n+':'+i} data-watch-volume-mean={n} className={'watch-market-volume-mean-'+n}>
+            {group.length===1?<circle cx={x(group[0].time)} cy={volY(group[0].value)} r="2" fill="none"/>:
+              <path d={group.map((p,j)=>(j?'L':'M')+x(p.time)+' '+volY(p.value)).join(' ')} fill="none" strokeWidth="1.2" vectorEffect="non-scaling-stroke"/>}
+          </g>))}
           {selected&&<g className="watch-market-cross" data-crosshair=""><line x1={x(at)} x2={x(at)} y1="0" y2={T}/><line x1={L} x2={R} y1={y(selected.close)} y2={y(selected.close)}/></g>}
         </svg>
-        <div className="watch-market-axis" aria-hidden="true"><small style={{top:(100*(P+G/2)/T)+'%'}}>USD</small>{grid.map((v,i)=>{
+        <div className="watch-market-axis" aria-hidden="true">
+          {grid.map((v,i)=><span key={'guide:'+i} className="watch-market-axis-rule" style={{top:(100*y(v)/T)+'%'}}/>)}
+          <small style={{top:(100*(P+G/2)/T)+'%'}}>USD</small>{grid.map((v,i)=>{
             // The smallest drawing is 346 CSS px: 28 plot units yield at least
             // 26 px between centers, enough for the chip and stationary label.
             if(selected&&Math.abs(y(v)-y(selected.close))<28)return null
-            return <span key={i} data-price-tick="" style={{top:(100*y(v)/T)+'%'}}>{axisAmount(v)}</span>
+            return <span key={i} data-price-tick="" style={{top:(100*y(v)/T)+'%'}}>{tickPrice.format(v)}</span>
           })}
-          {maxVolume>0&&<span style={{top:(100*(P+G+13)/T)+'%'}}>{axisAmount(maxVolume)}</span>}
+          {maxVolume>0&&<span style={{top:(100*(P+G+22)/T)+'%'}}>{axisAmount(maxVolume)}</span>}
           <span className="watch-market-volaxis">股</span>
           {selected&&<span className="watch-market-price-chip" style={{top:(100*y(selected.close)/T)+'%'}}>{axisAmount(selected.close)}</span>}
+        </div>
+        {selected&&<span className="watch-market-cross-dot" aria-hidden="true" style={{'--watch-selected-x':x(at)/W,top:(100*y(selected.close)/T)+'%'}}/>}
+        <div role="group" className="watch-market-volume-key" style={{top:(100*(P+G)/T)+'%'}} aria-label="成交量与已核实成交量均线（股）">
+          <span title={volumeShown==null?'当前桶没有已核股数':chartAmount(volumeShown)+' 股'}>VOL（股）: {volumeShown==null?'—':legendVolume(volumeShown,chartAmount)}</span>
+          {volumeSamples.map(({n,point:p})=><span key={n} data-volume-average={n} title={p?preciseVolumeMean(p.value)+' 股':'该桶没有足够、连续的已核实股数'}>均{n}: {p?legendVolume(p.value,preciseVolumeMean):'—'}</span>)}
         </div>
         <div className="watch-market-time-band" aria-hidden="true" style={{top:(100*P/T)+'%',height:(100*G/T)+'%'}}>
           {labels.map((i,k)=>(!selected||Math.abs(x(ts[i])-x(at))>=W*.18)&&<span key={i} className={'watch-market-axis-date pos-'+k} style={{left:(100*x(ts[i])/W)+'%'}}>{labelTime(ts[i])}</span>)}

@@ -32,8 +32,10 @@ const compactVolume=new Intl.NumberFormat('en-US',{notation:'compact',maximumFra
 const preciseVolumeMean=n=>n.toLocaleString('en-US',{maximumFractionDigits:1})
 const legendVolume=(n,precise)=>n>=100_000?compactVolume.format(n):precise(n)
 const axisAmount=n=>num(n)?n.toLocaleString('en-US',{maximumSignificantDigits:6}):'—'
-const plotColor=b=>candleTone(b)==='up'?'var(--watch-up)':candleTone(b)==='down'?'var(--watch-down)':'currentColor'
-const volumeColor=b=>candleTone(b)==='up'?'var(--watch-volume-up)':candleTone(b)==='down'?'var(--watch-volume-down)':'currentColor'
+const plotColor=(b,flat='currentColor')=>{
+  const tone=candleTone(b)
+  return tone==='up'?'var(--watch-up)':tone==='down'?'var(--watch-down)':flat
+}
 
 export function createMarketChart(React){
   return function MarketChart({symbol,range,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,affectedDates=[],overlays=[],volumeOverlays=[],clearToken,onPicked}){
@@ -81,9 +83,13 @@ export function createMarketChart(React){
     const hi=max+width*.06,lo=Math.max(0,min-width*.06),y=p=>P-9-(p-lo)/(hi-lo)*(P-36)
     const step=(hi-lo)/4,grid=[0,1,2,3,4].map(n=>hi-step*n),tickPrice=staticPriceFormatter(step)
     const volumeShown=shown&&!shown.provisional&&num(shown.volume)?shown.volume:null
-    const maxVolume=Math.max(0,...draw.map(b=>num(b.volume)?b.volume:0),
-      ...drawVolumeMeans.flatMap(o=>o.segments.flatMap(g=>g.map(p=>p.value))))
-    const volY=v=>T-(V-18)*(v/Math.max(1,maxVolume))
+    // Same linear, zero-based scale for observed volume and its means. An
+    // explicitly zero bucket is not a missing/provisional bucket.
+    const volumes=draw.filter(b=>!b.provisional&&num(b.volume)&&b.volume>=0)
+    const meanValues=drawVolumeMeans.flatMap(o=>o.segments.flatMap(g=>g.map(p=>p.value)))
+    const maxVolume=Math.max(0,...volumes.map(b=>b.volume),...meanValues)
+    const volY=v=>T-(V-18)*(maxVolume>0?v/maxVolume:0)
+    const volumeTicks=maxVolume>0?[maxVolume,maxVolume/2,0]:volumes.length?[0]:[]
     const labels=[...new Set([0,Math.floor((ts.length-1)/2),ts.length-1])]
     const temporalGap=draw.reduce((acc,b,i)=>!i?acc:Math.min(acc,Math.abs(x(chartMoment(b.time))-x(chartMoment(draw[i-1].time)))),Infinity)
     const bw=Math.max(1,Math.min(18,temporalGap*.85))
@@ -153,7 +159,7 @@ export function createMarketChart(React){
       {!shown.provisional&&!shown.complete&&<small>缺少完整 OHLC，未绘制蜡烛。</small>}
     </div>
     return <div className="watch-chart watch-market-chart" aria-label="价格与成交量">
-      <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选点，Home 和 End 跳首尾，Escape 清除。时刻、开高低收与股数显示在图内。末图点不是上方最新成交，与选点重叠时优先显示选点。{slots&&'紧凑图窗按已观察日K排布，间距不表示自然日，日期未改变。'}</span>
+      <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选点，Home 和 End 跳首尾，Escape 清除。时刻、开高低收与股数显示在图内。末图点不是上方最新成交，与选点重叠时优先显示选点。{volumeTicks.length>0&&'成交量以股计，刻度从零起。'}{slots&&'紧凑图窗按已观察日K排布，间距不表示自然日，日期未改变。'}</span>
       <div className="watch-market-plot">
         <div className="watch-market-float">
           {samples.length>0&&<div className="watch-market-legends" aria-label="所示桶的收盘均线">{samples.map(({n,point:p})=><span key={n} data-average={n}>SMA({n}{dayMode?'日K':''}): {axisAmount(p?.value)}</span>)}</div>}
@@ -177,9 +183,10 @@ export function createMarketChart(React){
             return !b.provisional&&completeOHLC(b)?<g key={b.time} data-market-candle="" stroke={color}><line x1={bx} x2={bx} y1={y(b.high)} y2={y(b.low)} vectorEffect="non-scaling-stroke"/>
               <rect x={bx-bw/2} y={Math.min(y(b.open),y(b.close))} height={Math.max(1,Math.abs(y(b.open)-y(b.close)))} width={bw} fill={color} stroke="none"/></g>:b.provisional?<circle key={b.time} cx={bx} cy={y(b.close)} r="2.7" fill="#f0b90b"/>:null
           })}
-          {draw.filter(b=>!b.provisional&&num(b.volume)&&b.volume>0).map(b=>{
+          {maxVolume>0&&<line className="watch-market-grid watch-market-volume-guide" x1="0" x2={W} y1={volY(maxVolume/2)} y2={volY(maxVolume/2)}/>}
+          {volumes.filter(b=>b.volume>0).map(b=>{
             const pos=volY(b.volume)
-            return <rect key={b.time} data-market-volume="" fill={volumeColor(b)} x={x(chartMoment(b.time))-bw/2} y={pos} width={bw} height={T-pos}/>
+            return <rect key={b.time} data-market-volume="" fill={plotColor(b,'var(--watch-terminal-muted)')} x={x(chartMoment(b.time))-bw/2} y={pos} width={bw} height={T-pos}/>
           })}
           {drawMeans.flatMap(({n,segments})=>segments.map((group,i)=><g key={n+':'+i} data-market-sma={n} className={'watch-market-sma-'+n}>
             {group.length===1?<circle cx={x(group[0].time)} cy={y(group[0].value)} r="2" fill="none"/>:
@@ -201,14 +208,14 @@ export function createMarketChart(React){
             if(selected&&(Math.abs(y(v)-selectedY)<28||(labelLast&&Math.abs(y(v)-lastY)<28)))return null
             return <span key={i} data-price-tick="" style={{top:(100*y(v)/T)+'%'}}>{tickPrice.format(v)}</span>
           })}
-          {maxVolume>0&&<span style={{top:(100*(P+G+22)/T)+'%'}}>{axisAmount(maxVolume)}</span>}
-          <span className="watch-market-volaxis">股</span>
+          {volumeTicks.map(v=><span key={v} className={'watch-market-volaxis'+(v===0?' at-zero':'')}
+            data-volume-tick={v} style={{top:(100*volY(v)/T)+'%'}} title={chartAmount(v)+' 股'}>{v===0?'0 股':v>=1000?compactVolume.format(v):axisAmount(v)}</span>)}
           {labelLast&&<span className="watch-market-last-chip" style={{top:(100*lastY/T)+'%'}} title="末图点的桶价不是上方最新成交"><small>末图点</small>{axisAmount(end)}</span>}
           {selected&&<span className="watch-market-price-chip" style={{top:(100*selectedY/T)+'%'}}>{axisAmount(selected.close)}</span>}
         </div>
         {selected&&<span className="watch-market-cross-dot" aria-hidden="true" style={{'--watch-selected-x':x(at)/W,top:(100*y(selected.close)/T)+'%'}}/>}
         <div role="group" className="watch-market-volume-key" style={{top:(100*(P+G)/T)+'%'}} aria-label="成交量与已核实成交量均线（股）">
-          <span title={volumeShown==null?'当前桶没有已核股数':chartAmount(volumeShown)+' 股'}>VOL（股）: {volumeShown==null?'—':legendVolume(volumeShown,chartAmount)}</span>
+          <span title={volumeShown==null?'当前桶没有已核股数':chartAmount(volumeShown)+' 股'}>VOL（股）: {volumeShown==null?(volumeTicks.length?'—':'暂无已核股数'):legendVolume(volumeShown,chartAmount)}</span>
           {volumeSamples.map(({n,point:p})=><span key={n} data-volume-average={n} title={p?preciseVolumeMean(p.value)+' 股':'该桶没有足够、连续的已核实股数'}>均{n}{dayMode?'日K':''}: {p?legendVolume(p.value,preciseVolumeMean):'—'}</span>)}
         </div>
         <div className="watch-market-time-band" aria-hidden="true" style={{top:(100*P/T)+'%',height:(100*G/T)+'%'}}>

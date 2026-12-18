@@ -35,13 +35,13 @@
   --watch-terminal-surface:var(--watch-terminal);
   --watch-terminal-line:#333b47;--watch-terminal-hairline:#282f39;--watch-terminal-focus:#fcd535;
   --watch-terminal-selected:#e0e2e5;--watch-terminal-cross:#7e8389;--watch-terminal-live:#00c864;
-  --watch-sma-fast:#f0b90b;--watch-sma-slow:#e840b5;--watch-volume-up:#2dbb83;--watch-volume-down:#e64157;
+  --watch-sma-fast:#f0b90b;--watch-sma-slow:#e840b5;
   /* Graphic colors keep the reference. Small text gets separate AA ink. */
   --watch-text-up:#2ebd85;--watch-text-down:#fc4c61;--watch-sma-slow-ink:#ef49bc;
   --text:var(--watch-terminal-ink);--mt:var(--watch-terminal-muted);--muted:var(--watch-terminal-muted);--line:var(--watch-terminal-line);
   color:var(--watch-terminal-ink);font-family:-apple-system,BlinkMacSystemFont,Inter,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif
 }
-.watch-private-detail[data-watch-colors="red-up"]{--watch-volume-up:#e64157;--watch-volume-down:#2dbb83;--watch-text-up:#fc4c61;--watch-text-down:#2ebd85}
+.watch-private-detail[data-watch-colors="red-up"]{--watch-text-up:#fc4c61;--watch-text-down:#2ebd85}
 .app .watch-private-detail.panel{background:var(--watch-terminal-surface);border:0;box-shadow:none;padding:0;}
 .watch-private-detail :is(button,select,input){font-family:inherit}
 .watch-market-detail{min-width:0;max-width:1370px;margin-inline:auto}
@@ -97,8 +97,8 @@
 
 .watch-market-periods{display:flex;overflow:auto;scrollbar-width:none;overscroll-behavior-inline:contain;align-items:center;min-width:0;padding-inline:3px}
 .watch-market-periods::-webkit-scrollbar{display:none}
-.watch-private-detail .watch-market-periods button{flex:0 0 auto;min-width:44px;font-size:.76rem}
-.watch-private-detail .watch-market-periods button[aria-pressed=true]{min-width:67px}
+.watch-private-detail .watch-market-periods button{flex:0 0 auto;min-width:44px;font-size:12px;line-height:18px}
+.watch-private-detail .watch-market-periods button[aria-pressed=true]{min-width:67px;font-weight:500}
 .watch-market-active-grain{font-size:.68rem;color:var(--watch-terminal-ink);padding-inline-start:3px;font-weight:500}
 
 .watch-private-detail .watch-market-mode{display:grid;place-items:center;border-inline-start:1px solid var(--watch-terminal-line)}
@@ -117,7 +117,9 @@
 .watch-market-axis{position:relative;min-width:0;border-inline-start:1px solid var(--watch-terminal-line);color:var(--watch-terminal-muted);font-size:10px;text-align:right;padding-inline-end:5px;pointer-events:none}
 .watch-private-detail .watch-market-axis>small{position:absolute;inset-inline-end:5px;transform:translateY(-50%);font-size:10px}
 .watch-market-axis>span{position:absolute;inset-inline-end:5px;transform:translateY(-50%);white-space:nowrap}
-.watch-market-axis .watch-market-volaxis{top:89%}
+.watch-market-volume-guide{opacity:.6}
+.watch-market-axis .watch-market-volaxis{font-size:10px;line-height:13px;font-variant-numeric:tabular-nums}
+.watch-market-axis .watch-market-volaxis.at-zero{transform:translateY(-100%)}
 .watch-market-last-guide{stroke:var(--watch-terminal-muted);stroke-dasharray:2 4;opacity:.65;vector-effect:non-scaling-stroke}
 .watch-market-axis .watch-market-last-chip{
   display:grid;justify-items:end;line-height:10px;padding:2px 3px;border-radius:3px;border:1px solid var(--watch-terminal-muted);
@@ -238,6 +240,7 @@
   position:absolute;inset-inline-start:8px;margin-top:3px;pointer-events:none;
   font-size:10px;line-height:13px;color:var(--watch-terminal-muted);background:var(--watch-terminal-surface);
 }
+.watch-market-volume-key>span:first-child{color:var(--watch-terminal-ink)}
 .watch-market-volume-key [data-volume-average="5"]{color:var(--watch-sma-fast)}
 .watch-market-volume-key [data-volume-average="10"]{color:#b19bdb}
 .watch-market-volume-mean-5{stroke:var(--watch-sma-fast)}

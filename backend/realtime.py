@@ -64,6 +64,7 @@ class Hub:
         self.last_sync = None
         self.rest_lock = asyncio.Lock()
         self.checked = {}
+        self.legacy_checked = OrderedDict()
         self.last_flush = 0
         self.history = None
         self.session_quotes = None
@@ -166,6 +167,37 @@ class Hub:
             isStale=age < 0 or (current != "closed" and age > 120),
             **self.db.identity(s),
         )
+
+    def quarantine_legacy_pair(self, s):
+        if not self.session_quotes or s in self.legacy_checked:
+            return
+        # Only consider a loaded legacy row, never a newer buffered trade.
+        if s in self.quotes:
+            return
+        q = self.get(s)
+        if q is None:
+            # A moved wall clock or a temporary hold can make a persisted
+            # record unreadable now. Recheck it before it can later be shown.
+            return
+        key = quote_ref(q)
+        if (
+            key
+            and q.get("tradeUpdate") == "corrected"
+            and q.get("currency") == "USD"
+            and q.get("isMock") is False
+            and self.session_quotes.conflicting_cached_correction(q, key)
+        ):
+            # The correction and its cached phase contradict each other.
+            # With no durable original source clock, never choose either price.
+            # Keep both original rows in storage until a verified replacement
+            # arrives. This only blocks their display and replay, and does not
+            # infer any problem with a separately sourced historical candle.
+            self.integrity.mark(
+                s, key, "trade_corrected_pending", True, preserve_quote=True
+            )
+        self.legacy_checked[s] = None
+        if len(self.legacy_checked) > 512:
+            self.legacy_checked.popitem(last=False)
 
     def session_control(self, s):
         revision, _ = self.integrity.state(s)
@@ -493,6 +525,8 @@ class Hub:
 
     async def snapshots(self, syms):
         async with self.rest_lock:
+            for s in syms:
+                self.quarantine_legacy_pair(s)
             # Catch repeated missing/failed symbols for the same TTL as usable snapshots.
             check = time.monotonic()
             todo = [s for s in syms if self.checked.get(s, (0, None))[0] <= check]

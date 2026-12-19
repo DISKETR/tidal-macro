@@ -127,6 +127,7 @@
   padding:1px 0;
 }
 .iex-public-detail [data-terminal] .watch-market-last-guide {opacity:.85;stroke-dasharray:3 3}
+.iex-public-detail [data-terminal] .watch-market-last-chip {background-color:var(--last-color)}
 .iex-public-detail [data-terminal] .watch-market-extremes {
   position:absolute;
   inset:0 var(--watch-axis-width) 0 0;
@@ -219,6 +220,7 @@
   vector-effect:non-scaling-stroke;
 }
 .iex-public-detail [data-terminal-sessions] .watch-market-session {
+  color:var(--session-color);
   margin-inline-start:3px;
   font-weight:600;
 }
@@ -231,4 +233,92 @@
   .iex-public-detail [data-terminal-sessions] .watch-market-readout-move {grid-area:3/1/4/-1;justify-self:start}
   .iex-public-detail [data-terminal-sessions] .watch-market-readout-move>div:first-child {display:flex}
   .iex-public-detail [data-terminal-sessions] .watch-market-pan-tools small>span {display:block}
+}
+
+/* The light palette belongs to the public paper workbench only. Separate
+   the stroke colours from the darker inks used for small text on white. */
+.stock-workbench.stock-paper .iex-public-detail .watch-market-chart[data-terminal] {
+  --watch-terminal:#fff;
+  --watch-terminal-surface:#fff;
+  --watch-terminal-ink:#1e2329;
+  --watch-terminal-muted:#687384;
+  --watch-terminal-line:#edf0f3;
+  --watch-terminal-cross:#596474;
+  --watch-terminal-selected:#343c48;
+  --watch-terminal-focus:#926400;
+  --watch-up:#0ecb81;
+  --watch-down:#f6465d;
+  --watch-text-up:#008258;
+  --watch-text-down:#cd3049;
+  --sma5:#f0b90b;
+  --sma10:#eb569f;
+  --sma20:#9465ed;
+  --ma5-ink:#976700;
+  --ma10-ink:#c4337d;
+  --ma20-ink:#7351bd;
+  --watch-sma-fast:var(--sma5);
+  color-scheme:light;
+}
+.stock-workbench.stock-paper .iex-public-detail [data-terminal] {
+  & .watch-market-plot {--watch-axis-width:clamp(64px,17cqi,82px)}
+  & .watch-market-volume-guide {stroke:var(--watch-terminal-line);opacity:1}
+  & .watch-market-axis, & .watch-market-volaxis, & .watch-market-axis>small,
+  & .watch-market-pan-tools small, & .watch-market-chart-foot small,
+  & .watch-volume-unclassified {color:var(--watch-terminal-muted)}
+  &[data-browse-history] .watch-market-chart-foot small {color:var(--watch-terminal-ink)}
+  & .watch-market-axis :is(.watch-market-last-chip,.watch-market-price-chip) {
+    box-sizing:border-box;
+    inset-inline:auto 3px;
+    min-width:calc(100% - 4px);
+    padding:0 3px;
+    background:#fff;
+    color:var(--watch-terminal-ink);
+    border:1px solid var(--watch-terminal-selected);
+    border-radius:4px;
+    line-height:19px;
+    font-weight:600;
+  }
+  & .watch-market-axis .watch-market-last-chip {border-color:var(--last-color)}
+  & .watch-market-last-guide {stroke-dasharray:4 3;opacity:1}
+  & .watch-market-session {color:color-mix(in srgb,var(--session-color) 62%,#141920)}
+  & .watch-market-legends {font-weight:500}
+  & [data-average="5"], & [data-volume-average="5"] .watch-volume-value {color:var(--ma5-ink)}
+  & [data-average="10"] {color:var(--ma10-ink)}
+  & [data-average="20"], & [data-volume-average="10"] .watch-volume-value {color:var(--ma20-ink)}
+  & .watch-market-volume-mean-10 {stroke:var(--sma20)}
+  & .watch-market-volume-key {flex-wrap:nowrap}
+  & [data-market-volume]:not([data-volume-direction=unclassified]) {opacity:.84}
+}
+
+@container (max-width:650px) {
+  .stock-workbench.stock-paper .iex-public-detail [data-terminal] {
+    & .watch-market-float {padding:5px 8px 2px;gap:1px;line-height:17px}
+    & .watch-market-legends {
+      flex-wrap:nowrap;
+      font-size:clamp(10px,3.25cqi,12px);
+      gap:clamp(4px,1.7cqi,12px);
+      line-height:17px;
+    }
+    /* Keep the unpicked strip to two rows. A selection restores the full
+       time, price, change, volume and data-quality readout above the plot. */
+    & [data-picked=false][data-point-session] .watch-market-readout-move {display:none}
+    & .watch-market-legends + [data-picked=false], & [data-picked=false]:has(small) {
+      display:flex;
+      justify-content:space-between;
+      gap:0 4px;
+    }
+    & .watch-market-legends + [data-picked=false]:not([data-point-session]) :is(.watch-market-readout-clock,.watch-market-readout-move,dl div:last-child),
+    & .watch-market-legends + [data-picked=false][data-point-session]:not(:has(small)) dl div:not(:last-child) {display:none}
+    /* A short session tail or a gap takes priority over a mean. */
+    & .watch-market-legends:has(+ [data-picked=false] small),
+    & [data-picked=false]:has(small) :is(.watch-market-readout-clock,.watch-market-readout-move,dl div:last-child) {display:none}
+    & [data-picked=false] small {flex-basis:100%;font-size:11px;line-height:17px}
+    & [data-picked=false]:has(small+small) dl {display:none}
+  }
+}
+@container (max-width:355px) {
+  .stock-workbench.stock-paper .iex-public-detail [data-terminal] .watch-market-volume-key {
+    column-gap:3px;
+    letter-spacing:-.12px;
+  }
 }

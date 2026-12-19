@@ -87,6 +87,18 @@ test('zoom in history keeps the fractional pointer location and survives append 
  assert.deepEqual(chartWindowFrame(corrected,slots,z.capacity,null),{left:24,right:29})
 })
 
+test('first zoom from elapsed time into compact slots keeps the candle under the pointer',()=>{
+ const t=Array.from({length:390},(_,i)=>ms('2026-12-14T14:30:00Z')+Math.floor(i/78)*86400000+(i%78)*300000)
+ const c=chartWindowSlots(t,'1W',false).coordinates
+ const view={left:0,right:c.at(-1),elapsed:true}
+ for(const i of [0,66,77,78,156,305,389]){
+  const pivot=(t[i]-t[0])/(t.at(-1)-t[0])
+  const z=zoomChartWindow(t,c,view,t.length,1.5,pivot,false)
+  const f=chartWindowFrame(t,c,z.capacity,z.anchor)
+  assert.ok(Math.abs(f.left+pivot*(f.right-f.left)-c[i])<1e-6)
+ }
+})
+
 test('historical zoom respects gaps, extremes and noisy input without snapping to the tail',()=>{
  const t=Array.from({length:25},(_,i)=>(i<6?i:i+5)*60_000)
  const c=chartWindowSlots(t,'1D',false).coordinates

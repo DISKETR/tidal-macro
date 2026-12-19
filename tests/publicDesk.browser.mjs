@@ -68,6 +68,10 @@ try{
       else {await loc.click();await p.mouse.move(0,0)}
       await settle()
     }
+    async function fiveMinutes(){
+      if(mobile)await press(panel.locator('[data-more-periods]'))
+      await press(panel.locator('[data-grain="5Min"]'))
+    }
     const windowState=()=>chart.evaluate(el=>({
       mode:el.dataset.watchWindow,interval:el.dataset.watchInterval,first:el.dataset.watchFirst,
       last:el.dataset.watchLast,bars:el.querySelectorAll('[data-market-volume]').length
@@ -124,7 +128,7 @@ try{
       await p.goto(site+'#market-stock?symbol=NVDA')
       await ready('NVDA')
       assert.equal((await windowState()).bars,size)
-      await press(action('5分'))
+      await fiveMinutes()
       assert.equal(await panel.getAttribute('data-iex-bars'),'78')
       assert.equal((await windowState()).interval,'5Min')
       assert.equal((await windowState()).bars,Math.min(size,78))
@@ -135,6 +139,8 @@ try{
       assert.equal(await chart.locator('[data-market-candle]').count(),78)
       assert.equal(Date.parse(all.first),Date.parse(seed.NVDA.history.requestedStart))
       assert.equal(Date.parse(all.last)+300000,Date.parse(seed.NVDA.history.requestedEnd))
+      assert.equal(await action('MA').getAttribute('aria-pressed'),'true')
+      await press(action('SMA'))
       for(const n of [5,10,20]){
         const ma=action('SMA '+n),line=chart.locator('[data-market-sma="'+n+'"]')
         assert.equal(await ma.getAttribute('aria-pressed'),'true')
@@ -188,7 +194,7 @@ try{
       assert.equal((await windowState()).bars,390)
       await press(action('局部'))
       assert.equal((await windowState()).bars,size)
-      await press(action('5分'))
+      await fiveMinutes()
       await press(action('SMA 10'))
       await press(action('切换为折线'))
       await pick()
@@ -196,7 +202,7 @@ try{
         await press(navigation(name))
         await ready(symbol)
         await cleared()
-        assert.equal(await action('5分').getAttribute('aria-pressed'),'true')
+        assert.equal(await panel.locator('[data-grain="5Min"]').getAttribute('aria-pressed'),'true')
         assert.equal(await action('SMA 10').getAttribute('aria-pressed'),'false')
         assert.equal(await chart.getAttribute('data-watch-renderer'),'line')
         assert.notEqual((await windowState()).mode,'history')
@@ -208,7 +214,8 @@ try{
       // or substitute the last candle's price and moving average.
       await p.goto(site+'#market-stock?symbol=AAPL')
       await ready('AAPL')
-      await press(action('5分'))
+      await press(action('SMA'))
+      await fiveMinutes()
       await press(action('全图'))
       await svg.press('Home')
       for(let i=0;i<4;i++)await svg.press('ArrowRight')

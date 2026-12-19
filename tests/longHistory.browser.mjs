@@ -95,6 +95,7 @@ try{
     await ctx.routeWebSocket('**/*',ws=>{blocked.push('WebSocket');ws.close()})
     const p=await ctx.newPage()
     p.setDefaultTimeout(6000)
+    p.setDefaultNavigationTimeout(25000)
     p.on('pageerror',e=>errors.push(e.message))
     const panel=p.locator('.iex-public-detail'),chart=panel.locator('.watch-market-chart')
     const svg=chart.getByRole('img'),action=name=>panel.getByRole('button',{name,exact:true})
@@ -102,6 +103,11 @@ try{
     const span=range=>panel.locator('button[data-lookback="'+range+'"]')
     const settle=()=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
     async function press(el){
+      if(!await el.isVisible()&&await el.count()===1){
+        const menu=await el.evaluate(b=>b.hasAttribute('data-session')?'[data-chart-menu]':
+          b.hasAttribute('data-grain')?'[data-more-periods]':null)
+        if(menu)await press(p.locator(menu))
+      }
       await el.evaluate(e=>e.scrollIntoView({block:'center',inline:'center',behavior:'instant'}))
       if(mobile)await el.tap()
       else{await el.click();await p.mouse.move(0,0)}
@@ -160,18 +166,19 @@ try{
       const times=fixtures.NVDA.windows['1W'].regularCalendar.sessions.flatMap(day=>
         Array.from({length:count},(_,i)=>Date.parse(day.opensAt)+i*stride))
       const view=async state=>{
-        await panel.locator('[data-watch-window="'+state+'"]').waitFor()
-        const frame=await chart.evaluate(el=>({
-          first:Date.parse(el.dataset.watchFirst),last:Date.parse(el.dataset.watchLast),
-          candles:[...el.querySelectorAll('[data-market-candle]')].map(e=>Date.parse(e.dataset.bucketTime))
-        }))
-        assert.deepEqual(frame.candles,times.filter(t=>t>=frame.first&&t<=frame.last))
-        assert.equal(frame.first,frame.candles[0])
-        assert.equal(frame.last,frame.candles.at(-1))
+        const frame=await viewport(state)
+        assert.deepEqual(frame.times,times.filter(t=>t>=frame.first&&t<=frame.last))
         assert.equal(await chart.locator('[data-picked="true"]').count(),0)
         return frame
       }
-      await drag(direction)
+      if(direction<0){
+        const day=await view('all')
+        await drag(-1)
+        await shown(mode,'1D',count)
+        assert.deepEqual(await view('all'),day)
+        assert.equal(long.length,before,'Dragging left at the latest edge must not fetch history')
+      }
+      await drag(1)
       await shown(mode,'1W',times.length)
       assert.equal(await span('1W').getAttribute('aria-pressed'),'true')
       const first=await view('history')
@@ -183,15 +190,88 @@ try{
       assert.equal(latest.last,times.at(-1))
       assert(first.first<latest.first&&first.last<latest.last,JSON.stringify({width,mode,first,latest}))
       await press(action('全图'))
-      assert.deepEqual((await view('all')).candles,times)
-      await drag(direction)
+      const entire=await view('all')
+      assert.deepEqual(entire.times,times)
+      if(direction<0){
+        await drag(-1)
+        assert.deepEqual(await view('all'),entire)
+        assert.deepEqual(long.slice(before),['NVDA'])
+      }
+      await drag(1)
       const afterFull=await view('history')
       assert(afterFull.last<latest.last)
       await press(action('回到最新'))
       assert.equal((await view('latest')).last,latest.last)
       assert.deepEqual(long.slice(before),['NVDA'])
       await fits()
-      return {mode,day:count,week:times.length,input:touch?'touch':'mouse',first:direction>0?'right':'left'}
+      return {mode,day:count,week:times.length,input:touch?'touch':'mouse',first:direction>0?'right':'left-then-right'}
+    }
+    async function viewport(state){
+      await panel.locator('[data-watch-window="'+state+'"]').waitFor()
+      const frame=await chart.evaluate(el=>{
+        const marks=[...el.querySelectorAll('[data-market-candle]')]
+        return {first:Date.parse(el.dataset.watchFirst),last:Date.parse(el.dataset.watchLast),
+          times:marks.map(e=>Date.parse(e.dataset.bucketTime)),
+          body:marks[0].querySelector('rect').getBoundingClientRect().width}
+      })
+      assert.equal(frame.first,frame.times[0])
+      assert.equal(frame.last,frame.times.at(-1))
+      return frame
+    }
+    async function repeatPeriod(mode,held){
+      await press(svg)
+      const point=chart.locator('[data-picked="true"]')
+      const time=await point.getAttribute('data-point-time')
+      assert(held.times.includes(Date.parse(time)))
+      await press(grain(mode))
+      assert.deepEqual(await viewport('history'),held)
+      assert.equal(await point.getAttribute('data-point-time'),time)
+      assert.equal(await chart.locator('[data-crosshair]').count(),1)
+      await press(action('清除选点'))
+      await press(action('回到最新'))
+      return viewport('latest')
+    }
+    async function datePan(mode){
+      const range=windows[mode],times=fixtures.NVDA.windows[range].bars.map(b=>Date.parse(b.time))
+      await press(grain(mode))
+      await shown(mode,range,times.length)
+      const initial=await viewport('latest')
+      assert(initial.times.length>1&&initial.times.length<=(mobile?42:110))
+      assert.deepEqual(initial.times,times.slice(-initial.times.length))
+      await drag(1)
+      const moved=await viewport('history')
+      assert(moved.first<initial.first&&moved.last<initial.last)
+      assert.deepEqual(moved.times,times.filter(t=>t>=moved.first&&t<=moved.last))
+      assert.deepEqual(await repeatPeriod(mode,moved),initial)
+      return initial.times.length
+    }
+    async function minutePan(mode,minutes){
+      const count=390/minutes,before=long.length
+      await p.goto('about:blank')
+      await p.goto(entry('NVDA'))
+      await ready('NVDA')
+      await shown('intraday','1D',390)
+      await press(grain(mode))
+      await shown(mode,'1D',count)
+      await press(action('全图'))
+      const initial=await viewport('all')
+      const times=fixtures.NVDA.windows['1W'].regularCalendar.sessions.flatMap(day=>
+        Array.from({length:count},(_,i)=>Date.parse(day.opensAt)+i*minutes*minute))
+      assert.deepEqual(initial.times,times.slice(-count))
+      assert.equal(long.length,before)
+      await drag(1)
+      await shown(mode,'1W',times.length)
+      const moved=await viewport('history')
+      assert(moved.first<initial.first&&moved.last<initial.last)
+      assert.deepEqual(moved.times,times.filter(t=>t>=moved.first&&t<=moved.last))
+      assert.equal(moved.times.length,count)
+      // A session separator may occupy extra space between two real bars.
+      const ratio=moved.body/initial.body
+      assert(ratio>.95&&ratio<=1.001,JSON.stringify({width,mode,ratio}))
+      const latest=await repeatPeriod(mode,moved)
+      assert.deepEqual(latest.times,initial.times)
+      assert.deepEqual(long.slice(before),['NVDA'])
+      return {mode,count,pixels:[initial.body,moved.body].map(x=>+x.toFixed(3))}
     }
     async function series(symbol,mode,range){
       const cutoff=mode==='1Month'?from[range].slice(0,7):from[range]
@@ -234,7 +314,7 @@ try{
       await shown('4Hour','1D',2)
       assert.deepEqual(long,[],'Short intervals should not need the long-history branch')
 
-      await press(grain('1Day'))
+      const dateWindows=[await datePan('1Day')]
       const daily=await series('NVDA','1Day','1Y')
       await press(action('放大图表'))
       const zoomed=await candleCount()
@@ -248,13 +328,13 @@ try{
         await press(span(range))
         await series('NVDA','1Day',range)
       }
-      await press(grain('1Week'))
+      dateWindows.push(await datePan('1Week'))
       const weekly=await series('NVDA','1Week','5Y')
       for(const range of ['1Y','3Y']){
         await press(span(range))
         await series('NVDA','1Week',range)
       }
-      await press(grain('1Month'))
+      dateWindows.push(await datePan('1Month'))
       const monthly=await series('NVDA','1Month','ALL')
       for(const range of ['1Y','3Y','5Y','ALL']){
         await press(span(range))
@@ -302,13 +382,15 @@ try{
       }
       assert.deepEqual(quotes,['NVDA','SKHY','MU','AAPL'])
       assert.deepEqual(long,['NVDA','SKHY','MU','MU','AAPL'])
+      const minuteDrags=[await minutePan('5Min',5),await minutePan('15Min',15)]
       const hourDrags=[]
       for(const direction of [1,-1]){
         hourDrags.push(await hourPan('1Hour',7,direction),await hourPan('4Hour',2,direction))
       }
       assert.deepEqual(errors,[])
       assert.deepEqual(blocked,[])
-      console.log(JSON.stringify({width,daily,weekly,monthly,zoomed,quotes,long,hourDrags,offline:true,crossSymbolRejected:true}))
+      console.log(JSON.stringify({width,daily,weekly,monthly,zoomed,quotes,long,dateWindows,minuteDrags,hourDrags,
+        offline:true,crossSymbolRejected:true}))
     }catch(error){
       console.error({width,quotes,long,blocked,errors,panel:await panel.evaluate(el=>({...el.dataset})).catch(()=>null),
         chart:await chart.evaluate(el=>({...el.dataset}),undefined,{timeout:500}).catch(()=>null),

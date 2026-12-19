@@ -4,6 +4,7 @@
 import {classifyPeriods,regularBreaks} from '../watchPeriodPresentation.js'
 import {utcKey} from '../watchHistoryControl.js'
 import {completeOHLC} from '../watchChartModel.js'
+import {nextListedDay} from './usTradingDates.js'
 import {listedUS} from './publicIexModel.js'
 
 const frames={'1W':'5Min','1Y':'1Day','5Y':'1Week',ALL:'1Month'}
@@ -166,8 +167,8 @@ function cutoff(mode,range,day){
 function contiguous(a,b){
   if(a.timeframe!==b.timeframe)return false
   if(Object.hasOwn(minutes,b.timeframe))return a.tradingDate===b.tradingDate&&a.endTime===b.time
-  // Without a complete holiday calendar skip weekends only. An unexplained
-  // missing trading day or native week/month restarts a rolling average.
+  // Only bridge a holiday when the exchange calendar confirms the closure.
+  if(b.timeframe==='1Day'&&nextListedDay(a.tradingDate,b.tradingDate))return true
   if(b.timeframe==='1Day'&&weekday(a.tradingDate)===5)return moveDay(a.tradingDate,3)===b.tradingDate
   return nextDate(a.tradingDate,b.timeframe)===b.tradingDate
 }

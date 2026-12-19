@@ -29,7 +29,7 @@ export function createPublicStockWorkbench(React,PublicStockDisplay,Official,Des
     }
     const verifiedResearch=deriveStockResearch(row,research)
     const fullName=row.symbol+' · '+(row.name||'身份待核实')
-    return <section className="panel stock-directory stock-dir-detail stock-workbench" aria-labelledby={detailsId}>
+    return <section className={'panel stock-directory stock-dir-detail stock-workbench'+(desk?' stock-paper':'')} aria-labelledby={detailsId}>
       {desk?<DeskNavigation {...{row,heading,onBack,order,onSymbol}}/>:<header className="stock-workbench-symbol">
         <button type="button" aria-label="返回股市目录" onClick={onBack}>←</button>
         <div>
@@ -62,8 +62,10 @@ export function createPublicStockWorkbench(React,PublicStockDisplay,Official,Des
       <div className="stock-workbench-pane stock-workbench-payload" id="work-panel-data" role="tabpanel" aria-labelledby="work-tab-data" hidden={tab!=='data'} tabIndex={0}>
         <h3>图表口径</h3>
         {listedUS(row.symbol)&&<>
+          <h4>当前交易状态</h4>
+          <p>代码下方按设备时钟和美东交易日历显示当前市场时段，涵盖 2025 至 2028 年的休市与提前收市。状态与图表选择、上一笔成交时间分开，不代表个股一定可交易，也不反映临时停牌。</p>
           <h4>全部时段和夜盘</h4>
-          <p>按美东交易日展示。「夜盘」从前一自然日 20:00 到当天 04:00，使用 BOATS。「全部时段」从夜盘接到盘前、常规和盘后，后三段使用 SIP。交易所提前收市时按当日日历调整。点击「盘中」可回到原有 IEX 图。</p>
+          <p>按美东交易日展示。「夜盘」从前一自然日 20:00 到当天 04:00，使用 BOATS。「全部时段」从夜盘接到盘前、常规和盘后，后三段使用 SIP。交易所提前收市时按当日日历调整。从价格上方的下拉菜单选择行情时段，选「盘中」回到 IEX 图。</p>
           <p>多时段图使用未复权分钟数据，成交至少延迟 15 分钟。Mac 和可见的网页约每 5 分钟检查一次。夜盘参考买卖价是文件生成时的指示报价，不计入成交、涨跌或成交量。涨跌以 SIP 上一个交易日收盘价为基准。</p>
           <p>没有成交记录的分钟留空。各时段单独分桶，末根可能不足一个完整周期。日内 5 分至 4 小时可回看 5 个交易日，摘要只统计最新交易日所选时段。1 小时和 4 小时图可直接横拖查看历史。</p>
           <h4>盘中 IEX 互动图</h4>

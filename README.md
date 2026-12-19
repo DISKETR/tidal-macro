@@ -2,7 +2,7 @@
 
 宏观新闻与 BTC 研究工具。页面从当前项目子目录读取公开快照，浏览器另从 OKX 读取 BTC/USDT 和 ETH/USDT 现货报价。行情来源、日期、延迟及分析条件可在应用内查看。
 
-**[股市工作台](docs/market-workbench.md)**　从[股市目录](https://disketr.github.io/tidal-macro/#stocks)筛选、排序和关注股票。进入[英伟达详情](https://disketr.github.io/tidal-macro/#market-stock?symbol=NVDA)，可以连续切股，查看分时、分钟、小时、日、周和月 K 线、成交量和均线。在 1 小时或 4 小时图上直接横拖即可回看历史，点「回到最新」返回最右侧。5 分至 4 小时的盘中图可回看近 7 天，全部时段、夜盘、盘前和盘后可回看近 5 个交易日，分时段成交延迟至少 15 分钟。周 K 最长 5 年，月 K 可查看全部已核实月份。公开版由本地 Mac 定时同步报价与历史数据，保留延迟 SIP 快照。见[公开版部署与数据说明](docs/public-iex.md)和[本机逐笔回放](docs/rolling-chart.md)。
+**[股市工作台](docs/market-workbench.md)**　从[股市目录](https://disketr.github.io/tidal-macro/#stocks)筛选、排序和关注股票。进入[英伟达详情](https://disketr.github.io/tidal-macro/#market-stock?symbol=NVDA)，可以连续切股，查看分时、分钟、小时、日、周和月 K 线、成交量和均线。标的下方只显示当前交易时段，点「最新价格」从底部选择价格类型。图表时段和来源在周期栏的调节按钮内。长按滑动逐根查价，双指或滚轮缩放。在 5 分、15 分、1 小时或 4 小时图上向右拖到左端即可回看历史，点「回到最新」返回最右侧。5 分至 4 小时的盘中图可回看近 7 天，全部时段、夜盘、盘前和盘后可回看近 5 个交易日，分时段成交延迟至少 15 分钟。周 K 最长 5 年，月 K 可查看全部已核实月份。公开版由本地 Mac 定时同步报价与历史数据，保留延迟 SIP 快照。见[公开版部署与数据说明](docs/public-iex.md)和[本机逐笔回放](docs/rolling-chart.md)。
 
 GitHub Pages 的构建来源选择 GitHub Actions。首次启用后在 Actions 运行 Refresh and publish Macro，之后每小时第 7、22、37、52 分钟计划刷新。任务可能排队或错过，公开仓库连续 60 天没有活动后可能停用定时任务，请核对时间戳。缓存可能被平台回收，不能保证永久留存。公开环境默认只使用规则生成研报，不需要模型密钥。
 

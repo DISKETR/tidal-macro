@@ -1,0 +1,199 @@
+/* Only the public stock detail uses the light trading surface. */
+.work:has(.stock-paper) { background:#fff; color:#171a1f; min-height:100dvh }
+.work .viewport:has(>.stock-paper) { padding:0; display:flex; flex-direction:column }
+.viewport:has(>.stock-paper)>:is(footer,.store-notice) {order:1;margin:12px 16px;color:#6b737e;font-size:12px}
+.app .work .stock-workbench.stock-paper {
+  --wb-ink:#16191f;--wb-muted:#686f7a;--wb-rule:#eceef1;--wb-bg:#fff;--wb-accent:#725700;
+  --board-text:var(--wb-ink);--board-muted:var(--wb-muted);--muted:var(--wb-muted);
+  --up:#099e73;--down:#ee4161;--green:var(--up);--red:var(--down);
+  font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,"PingFang SC","Microsoft Yahei",sans-serif;
+  color-scheme:light; background:white; color:var(--wb-ink); border:0; border-radius:0;
+  margin:0; width:100%;max-width:none; padding:0;overflow:visible
+}
+.stock-paper .iex-public-detail.watch {
+  --watch-terminal-muted:#69717c;--muted:#69717c;--watch-up:#0aad80;--watch-down:#f6465d;
+  --watch-text-up:#059c72;--watch-text-down:#e33952;--watch-terminal:#fff;
+  --watch-terminal-ink:#181a20;--watch-terminal-line:#eceef1;
+  color:var(--wb-ink);background:white;border-radius:0;border:none
+}
+.app .stock-paper .stock-workbench-tabs{padding:0 18px;gap:28px}
+.app .stock-paper .stock-workbench-tabs button{
+  font-size:16px;font-weight:500;min-width:0;min-height:45px;padding:3px 0 0;
+  color:#747983;line-height:1.2
+}
+.app .stock-paper .stock-workbench-tabs button[aria-selected=true]{border-color:#fcd535;color:#111419;font-weight:650}
+.stock-paper .desk-id h1[tabindex="-1"]:focus{outline:none}
+.app .stock-paper button{cursor:pointer}
+.app .stock-paper button:disabled{cursor:default}
+.app .stock-paper :is(button,input):focus-visible{outline:2px solid #966c00;outline-offset:-2px}
+.stock-paper .stock-workbench-payload {color:#272c34;padding:15px 18px;line-height:1.65}
+.stock-paper :is(.stock-workbench-payload,.stock-workbench-details) :is(h2,h3,h4,p,dt,dd,small,summary,strong,li,a,button){color:inherit}
+.stock-paper .stock-workbench-payload :is(a,.textlink){color:#806000}
+.stock-paper .stock-workbench-foot{color:var(--wb-ink);gap:10px;padding:6px 12px;border-top:1px solid var(--wb-rule);font-size:14px}
+.stock-paper .stock-workbench-foot button:nth-child(2){background:#fcd535;border-radius:9px;font-weight:600;flex:1;max-width:245px}
+.stock-paper .iex-switch .stock-quote{
+  padding:12px 20px 10px;display:grid;grid-template-columns:minmax(210px,.85fr) minmax(0,2fr);
+  gap:20px;align-items:center
+}
+.stock-paper .iex-price{min-width:0}
+.stock-paper .iex-price>div{color:var(--wb-ink);font-size:14px;gap:6px}
+.stock-paper .stock-quote .quote-last{display:block;color:var(--wb-ink);font-weight:620;line-height:1.2;letter-spacing:-.02em;font-size:36px}
+.stock-paper .stock-quote .up{color:#08ab7c}
+.stock-paper .stock-quote .down{color:#ef3f5c}
+.stock-paper .stock-quote .quote-change{font-size:13px;line-height:1.55}
+.stock-paper .stock-quote .quote-change b{margin:0;font-size:15px;white-space:nowrap;font-weight:550}
+.stock-paper .stock-quote .quote-close{font-size:14px;line-height:1.5;font-weight:500}
+.stock-paper .stock-quote .quote-top{height:24px;align-items:center;flex-wrap:nowrap}
+.stock-paper .stock-quote .desk-wide-id{font-size:17px;color:var(--wb-ink)}
+.stock-paper .stock-quote .quote-close span,.stock-paper .stock-quote .quote-change>span{color:var(--wb-muted)}
+.stock-paper .stock-quote dl{
+  min-width:0;width:100%;max-width:none;display:grid;grid-template-columns:repeat(4,auto);gap:12px;justify-content:space-around
+}
+.stock-paper .stock-quote dt,.stock-paper .stock-quote dd{font-size:15px;line-height:1.55;color:var(--wb-muted);margin:0}
+.stock-paper .stock-quote dd{font-size:18px;color:var(--wb-ink);font-weight:550;overflow-wrap:anywhere}
+.stock-paper .iex-public-detail .iex-meta{color:var(--wb-muted);font-size:12px;line-height:1.45;padding:0 18px 7px;gap:1px 6px}
+.stock-paper .iex-public-detail :is(.stock-stamp,.venue-meta){font-variant-numeric:tabular-nums;border-bottom:5px solid #f5f6f8}
+.stock-paper .iex-meta.iex-note{padding-block:8px}
+.stock-paper .stock-quote :is(.venue-empty,.desk-retry),.stock-paper :is(.venue-warning,.venue-empty,.desk-retry,.desk-gap){color:#8a5a07}
+.stock-paper :is(.venue-empty,.venue-reference){font-size:13px;margin:0 14px 6px}
+.stock-paper .venue-reference :is(span,b,small),.stock-paper .venue-reference>span:first-child{color:#615080}
+.stock-paper .venue-summary .venue-meta b{color:#8b5700;font-weight:500}
+.stock-paper .quote-disclosure{position:relative}
+.stock-paper .iex-public-detail .quote-trigger{
+  border:0;background:transparent;display:flex;align-items:center;gap:5px;
+  min-width:0;min-height:40px;padding:0;color:#717680;font-weight:450;font-size:14px;white-space:nowrap
+}
+.stock-paper .quote-options{
+  position:absolute;z-index:25;background:#fff;border-radius:10px;
+  box-shadow:0 6px 30px #171d2824;border:1px solid #edf0f4;
+  left:-5px;top:calc(100% - 5px);padding:5px;width:200px
+}
+.stock-paper .iex-public-detail .quote-options button{
+  display:flex;align-items:center;justify-content:space-between;border:0;padding:0 10px;
+  min-width:0;color:var(--wb-ink);background:transparent;width:100%;font-size:14px;
+  text-align:left;white-space:nowrap;border-radius:6px;min-height:42px
+}
+.stock-paper .iex-public-detail .quote-options button span{color:#6b737f;font-size:12px}
+.stock-paper .iex-public-detail .quote-options button:hover{background:#f5f6f8}
+.stock-paper .iex-public-detail .quote-options button[aria-pressed=true]{background:#fff7d6;font-weight:600}
+.stock-paper .iex-public-detail .quote-options>div{border-bottom:1px solid var(--wb-rule)}
+.stock-paper .iex-public-detail .extra-periods .quote-options{left:auto;right:-5px;width:102px}
+.stock-paper .iex-public-detail .extra-periods .quote-options button{justify-content:center}
+.stock-paper .desk-strip{padding:0 15px;border-top:0;flex-wrap:nowrap;gap:8px}
+.stock-paper .desk-strip .desk-grain{display:flex;justify-content:space-between;gap:10px;width:auto}
+.stock-paper .desk-strip .iex-tools button{
+  font-size:15px;min-width:0;padding:0 6px;color:var(--wb-muted);background:none;line-height:1.1;font-weight:450
+}
+.stock-paper .desk-strip .desk-controls button{min-width:40px;color:#171a20}
+.stock-paper .desk-strip .desk-grain button[data-grain="1Day"]{margin-left:0}
+.stock-paper .desk-strip .desk-grain button[data-grain="1Day"]::before{display:none}
+.stock-paper .desk-strip .desk-grain button[aria-pressed=true],.stock-paper .desk-strip .desk-grain .is-active .quote-trigger{font-weight:650;background:none;color:#111418}
+.stock-paper .desk-strip .desk-grain .quote-trigger{gap:3px}
+.stock-paper .desk-strip .desk-controls{padding:0;border:0}
+.stock-paper :is(.iex-tools,.desk-history) small,.stock-paper .desk-history{color:var(--wb-muted)}
+.stock-paper .iex-public-detail .desk-history button,.stock-paper .iex-tools button{color:var(--wb-muted);font-weight:500;background:transparent}
+.stock-paper .iex-public-detail .desk-history button[aria-pressed=true],.stock-paper .iex-tools:not(.desk-grain) button[aria-pressed=true]{color:var(--wb-ink);font-weight:600}
+.stock-paper .iex-tools:not(.desk-grain) button[aria-pressed=true]::after,.stock-paper .iex-public-detail .desk-history button[aria-pressed=true]::after{background:#fcd535}
+.stock-paper .iex-tools.desk-window button:disabled{color:#a6abb4}
+.stock-paper .iex-public-detail .iex-ma [data-ma="5"][aria-pressed=true]{color:#946500}
+.stock-paper .iex-public-detail .iex-ma [data-ma="10"][aria-pressed=true]{color:#c12670}
+.stock-paper .iex-public-detail .iex-ma [data-ma="20"][aria-pressed=true]{color:#7652c9}
+.stock-paper .sip-detail{--wb-ink:#eceff4;--wb-muted:#c5c9d0;--wb-accent:#fcd535;--wb-rule:#353e4b;background:#1c222b;color:var(--wb-ink)}
+.stock-paper .stock-return{border-top:0}
+@media(max-width:1080px){
+  .stock-paper .desk-strip .desk-grain{gap:6px}
+  .stock-paper .desk-strip .iex-tools button{font-size:14px;padding:0 3px}
+  .stock-paper .stock-quote dl{grid-template-columns:1fr 1fr;gap:12px}
+}
+@media(max-width:800px){
+  .work:has(.stock-paper)>.top{display:none}
+  .stock-paper .desk-strip{gap:3px;padding:0 9px}
+  .stock-paper .desk-strip .desk-grain{flex:1;gap:3px}
+  .stock-paper .desk-strip .iex-tools button{padding:0 1px}
+  .stock-paper .desk-strip .desk-controls button{min-width:34px}
+}
+@media(max-width:650px){
+  .app .stock-paper .stock-workbench-tabs{gap:26px;padding-inline:15px}
+  .app .stock-paper .stock-workbench-tabs button{min-height:42px;font-size:15px}
+  .stock-paper .iex-switch .stock-quote{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:10px 15px 8px}
+  .stock-paper .stock-quote .quote-top{height:21px}
+  .stock-paper .stock-quote .quote-last{font-size:clamp(27px,8.35vw,34px)}
+  .stock-paper .stock-quote .long-price{font-size:clamp(21px,6.8vw,28px)}
+  .stock-paper .iex-public-detail .quote-trigger{font-size:13px}
+  .stock-paper .stock-quote .quote-change,.stock-paper .stock-quote .quote-close{font-size:13px;gap:4px}
+  .stock-paper .stock-quote .quote-change b{font-size:13px}
+  .stock-paper .stock-quote dl{display:flex;flex-direction:column;justify-content:center;gap:0;flex-wrap:nowrap;align-items:stretch}
+  .stock-paper .stock-quote dl>div{display:flex;width:100%;justify-content:space-between;align-items:baseline;gap:3px}
+  .stock-paper .stock-quote dt,.stock-paper .stock-quote dd{font-size:13px;line-height:1.64;text-align:right}
+  .stock-paper .stock-quote dt{white-space:nowrap;text-align:left}
+  .stock-paper .iex-public-detail .iex-meta{font-size:11px;padding-inline:14px}
+  .stock-paper .desk-strip .desk-grain{gap:0}
+  .stock-paper .desk-strip .iex-tools button{font-size:clamp(12px,3.5vw,14px);min-height:40px}
+  .stock-paper .desk-strip .desk-controls button{min-width:32px}
+  .stock-paper .desk-strip .desk-controls{gap:0}
+  .stock-paper .desk-strip .desk-controls svg{width:17px}
+  .stock-paper .desk-window small{font-size:11px}
+}
+@media(max-width:360px){
+  .stock-paper .iex-switch .stock-quote{padding-inline:10px;gap:4px}
+  .stock-paper .stock-quote :is(dt,dd),.stock-paper .stock-quote .quote-change b{font-size:12px}
+  .stock-paper .stock-quote dl>div:last-child :is(dt,dd){font-size:11px}
+  .stock-paper .stock-quote .quote-top{gap:2px}
+  .stock-paper .stock-quote .desk-wide-id{font-size:14px}
+  .stock-paper .desk-strip{padding:0 5px}
+  .stock-paper .desk-strip .desk-controls button{min-width:27px}
+  .stock-paper .iex-public-detail .iex-meta{padding-inline:9px;font-size:10.5px}
+}
+.stock-paper .desk-strip .chart-source .quote-options{right:-22px;left:auto}
+.stock-paper .chart-source .quote-options>strong{display:block;font-size:13px;color:#626b75;padding:7px 10px;font-weight:500}
+.stock-paper .desk-strip .chart-source .quote-trigger{color:var(--wb-ink)}
+.stock-paper .desk-strip .chart-source.is-active .quote-trigger{color:#936300}
+body:has(.stock-paper dialog[open]){overflow:hidden}
+.stock-paper .iex-public-detail [data-price-sheet] {
+  position:fixed;inset:auto 0 0;width:min(100%,520px);max-width:none;max-height:85dvh;
+  box-sizing:border-box;margin:0 auto;padding:0 0 calc(34px + env(safe-area-inset-bottom,0px));
+  border-radius:17px 17px 0 0;background:white;color:#111217;border:0;
+  touch-action:none;user-select:none;overscroll-behavior:contain
+}
+.stock-paper [data-price-sheet]::backdrop{background:rgb(0 0 0 / 50%)}
+.stock-paper [data-price-sheet] .price-grip{height:25px;display:flex;justify-content:center;padding-top:6px;box-sizing:border-box}
+.stock-paper .price-grip span{width:39px;height:4px;border-radius:3px;background:#dcdde0}
+.stock-paper .iex-public-detail [data-price-sheet] button {
+  background:none;padding:0 16px;border-radius:0;min-height:48px;border:0;
+  display:flex;align-items:center;justify-content:space-between;opacity:1;
+  color:#0e1014;font-size:16px;font-weight:550;width:100%
+}
+.stock-paper .iex-public-detail [data-price-sheet] button small{font-size:12px;font-weight:400;color:#747b84}
+.stock-paper .iex-public-detail [data-price-sheet] button:focus:not(:focus-visible){outline:none}
+.stock-paper .iex-public-detail [data-price-sheet] button:enabled:active{background:#f6f7f8}
+@media(prefers-reduced-motion:no-preference){
+  .stock-paper [data-price-sheet][open]{animation:quote-rise .18s ease-out}
+  @keyframes quote-rise{from{transform:translateY(100%)}to{transform:none}}
+}
+.app .stock-paper .iex-public-detail .quote-trigger:is(:hover,:active,.active){background:#f6f7fa;color:#252a31}
+.stock-paper .desk-history .desk-dates{color:#636e7a}
+.stock-paper .study-types{padding-inline:12px;gap:4px}
+.stock-paper .study-types button{font-size:14px;font-weight:500;min-height:42px}
+.stock-paper .study-types [data-study-settings]{margin-left:auto;display:grid;place-items:center;color:var(--wb-ink)}
+.stock-paper .study-dialog{padding:20px;border:none;max-width:min(374px,94vw);background:#fff;color:var(--wb-ink);border-radius:16px}
+.stock-paper .study-dialog::backdrop{background:#0007}
+.stock-paper .study-dialog h3{font-size:18px;color:#16191f;margin:0}
+.stock-paper .study-dialog p{font-size:14px;color:var(--wb-muted);margin:10px 0 16px}
+.stock-paper .study-dialog form>div,.stock-paper .study-dialog footer{display:flex;gap:10px;padding:0;border:0}
+.stock-paper .study-dialog label{min-width:0;color:var(--wb-muted);font-size:13px}
+.stock-paper .study-dialog input{width:100%;max-width:130px;border-radius:6px;background:#f4f5f6;font-size:16px;color:#16191f;
+  border:1px solid var(--wb-rule);height:44px;padding:0 8px;box-sizing:border-box;display:block;margin-top:4px}
+.stock-paper .study-dialog button{border:none;background:none;color:#745600;padding:0;font-size:14px}
+.stock-paper .study-dialog footer button{color:#171a20;background:#f5f6f8;border-radius:8px;flex:1;font-weight:600}
+.stock-paper .study-dialog footer button[type=submit]{background:#fcd535}
+.stock-paper .study-dialog button:disabled{opacity:.55}
+.stock-paper .watch-market-chart [data-study-line] path{stroke:inherit}
+.stock-paper .watch-market-chart [data-study-line] circle{fill:currentColor}
+@media(max-width:440px){
+ .stock-paper .study-types{justify-content:space-between;gap:0;padding-inline:8px}
+ .stock-paper .study-types button{padding-inline:5px;min-width:35px;font-size:13px}
+ .stock-paper .study-types [data-study-settings]{margin-left:0}
+}
+
+.stock-paper .study-gap{font-size:12px;line-height:1.5;margin:4px 12px;color:#68707c}
+.stock-paper .desk-strip .desk-grain button:hover,.stock-paper .desk-strip .desk-controls>button:hover{background:#f5f6f8;color:#191d25}

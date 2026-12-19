@@ -153,7 +153,7 @@ export function createStockViews(React) {
     const [range,setRange]=React.useState(()=>view?.range??'1D')
     const [kind,setKind]=React.useState(()=>view?.kind??'candles')
     const [interactive,selectSource]=React.useState(()=>view?.interactive??source?.source??onPublicSite())
-    const [indicators,setIndicators]=React.useState(()=>view?.indicators??{5:true,10:true,20:true})
+    const [indicators,setIndicators]=React.useState(()=>view?.indicators??{kind:'MA',5:true,10:true,20:true})
     React.useLayoutEffect(()=>{
       boardState.rememberView(entry,{period,range,session,kind,indicators,interactive})
       if(source?.source&&row)source.returnKey=stockDirectoryAnchor(row.symbol)

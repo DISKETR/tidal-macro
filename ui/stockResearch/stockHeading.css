@@ -1,0 +1,122 @@
+.stock-workbench.stock-paper .desk-nav.stock-heading{
+  --heading-ink:#15181e;
+  --heading-muted:#656e7a;
+  --heading-rule:#e7e9ec;
+  display:flex;
+  align-items:center;
+  min-height:64px;
+  padding:7px 12px;
+  gap:5px;
+  background:#fff;
+  color:var(--heading-ink);
+  border-bottom:1px solid var(--heading-rule);
+  color-scheme:light;
+}
+.stock-paper .desk-nav.stock-heading button:not(:disabled):hover{
+  background:#f5f6f8;
+  color:var(--heading-ink);
+}
+.stock-paper .desk-nav.stock-heading :is(button,input):focus-visible{
+  outline:2px solid #8b6500;
+  outline-offset:-2px;
+}
+.stock-paper .stock-heading .desk-id{
+  flex:1;
+  min-width:0;
+  padding:0;
+  margin:0;
+  text-align:left;
+}
+.app .stock-paper .stock-heading .desk-id h1{
+  position:relative;
+  display:flex;
+  align-items:center;
+  gap:7px;
+  width:fit-content;
+  max-width:100%;
+  color:var(--heading-ink);
+  font-size:22px;
+  line-height:27px;
+  font-weight:700;
+  letter-spacing:-.025em;
+}
+.stock-paper .stock-heading .desk-id h1 button{
+  position:static;
+  font:inherit;
+  letter-spacing:inherit;
+  min-width:0;
+  min-height:27px;
+  padding:0;
+}
+/* The visible category and arrow share the stock selector's touch target. */
+.stock-paper .stock-heading .desk-id h1 button::after{
+  content:"";
+  position:absolute;
+  inset:-7px -3px;
+  z-index:1;
+}
+.stock-paper .stock-heading .desk-id svg{color:inherit;flex:none}
+.stock-paper .stock-heading .stock-kind{
+  padding:2px 5px;
+  border-radius:4px;
+  background:#f0f1f3;
+  color:#4e5661;
+  font-size:12px;
+  line-height:15px;
+  letter-spacing:0;
+  font-weight:550;
+  white-space:nowrap;
+}
+.stock-paper .stock-heading .desk-id small{
+  display:flex;
+  align-items:center;
+  gap:7px;
+  color:var(--heading-muted);
+  margin:2px 0 0;
+  font-size:13px;
+  line-height:19px;
+}
+.stock-paper .stock-heading [data-market-phase]{
+  display:inline-flex;
+  align-items:center;
+  flex:none;
+  gap:3px;
+  border:1px solid #d9dde3;
+  border-radius:4px;
+  padding:1px 5px;
+  font-size:12px;
+  line-height:15px;
+  font-weight:500;
+}
+.stock-paper .stock-heading .stock-issuer{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.stock-paper .stock-heading .desk-step{gap:0;margin-left:0;flex:none}
+.stock-paper .stock-heading .desk-step small{color:var(--heading-muted);font-size:12px}
+.stock-paper .stock-heading .desk-step button{min-width:36px}
+.stock-paper .stock-heading>.mb-star{color:var(--heading-ink)}
+.stock-paper .stock-heading>.mb-star svg{width:22px;height:22px;stroke-width:1.65}
+.stock-paper .desk-nav.stock-heading>.mb-star[aria-pressed=true]:not(:disabled){color:#e8ab00}
+.stock-paper .stock-heading .desk-choose{
+  color:var(--heading-ink);
+  background:white;
+  border:1px solid var(--heading-rule);
+  box-shadow:0 12px 52px #13172222;
+}
+.stock-paper .stock-heading .desk-choose::backdrop{background:#161b2566}
+.stock-paper .stock-heading .desk-find{border-color:var(--heading-rule)}
+.stock-paper .stock-heading .desk-find input::placeholder,
+.stock-paper .stock-heading .desk-choices button span:not(.mb-badge){color:var(--heading-muted)}
+.stock-paper .stock-heading .desk-choices button[aria-current=true]{color:var(--heading-ink);background:#fff6db}
+.stock-paper .stock-heading .desk-choices .mb-badge{filter:brightness(.68)}
+.stock-paper .stock-heading .desk-choices svg{color:#d5a007}
+@media(max-width:600px){
+  .stock-workbench.stock-paper .desk-nav.stock-heading{padding:6px 5px;min-height:60px;gap:2px}
+  .stock-paper .stock-heading .desk-step small{display:none}
+  .stock-paper .stock-heading .desk-id small{gap:6px;font-size:12px}
+  .stock-paper .stock-heading>button{min-width:38px;width:38px}
+}
+@media(max-width:365px){
+  .stock-workbench.stock-paper .desk-nav.stock-heading{padding-inline:2px;gap:0}
+  .stock-paper .stock-heading .desk-step button{min-width:30px}
+  .stock-paper .stock-heading>button{min-width:34px;width:34px}
+  .app .stock-paper .stock-heading .desk-id h1{gap:5px}
+}

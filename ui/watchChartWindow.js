@@ -88,7 +88,11 @@ export function zoomChartWindow(times,coordinates,frame,capacity,ratio,pivot,fol
  if(following||!frame||next===total)return {capacity:next,anchor:null}
  if(next===current)return {capacity:current,anchor:panChartWindow(times,coordinates,frame,0)}
  const fraction=Number.isFinite(pivot)?clamp(pivot,0,1):.5
- const width=frame.right-frame.left,focus=frame.left+fraction*width
+ // The full view uses elapsed time, while a zoomed view compresses closures.
+ // Resolve the same candle as hit testing before changing coordinate systems.
+ const focus=frame.elapsed
+  ?coordinates[chartIndexAt(times,times[0]+fraction*(times.at(-1)-times[0]))]
+  :frame.left+fraction*(frame.right-frame.left)
  // Respect gaps when choosing the span. Use the nearest real observation
  // as a reference, then anchor the viewport to the exact fractional focus.
  const nearest=chartIndexAt(coordinates,focus)

@@ -84,6 +84,24 @@ test('terminal scopes isolate pan, zoom and pin while the legacy key stays uncha
 const axisLabels=chart=>chart.nodes.filter(n=>n.props.className?.startsWith('watch-market-axis-date ')).map(n=>n.children[0])
 const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node?.children?textOf(node.children):typeof node==='string'?node:''
 
+test('terminal price labels keep fractional cents and use the price line colour independently of the surface',()=>{
+  for(const [close,tone] of [[100.125,'var(--watch-up)'],[99.875,'var(--watch-down)'],[100,'var(--watch-terminal-muted)']]){
+    const view=()=>render({terminal:true,bars:[bars[0],{...bars[1],close}]})
+    try{
+      const chart=view(),chip=chart.find('watch-market-last-chip')
+      assert.equal(chip.props.style['--last-color'],tone)
+      assert.equal(chart.find('watch-market-last-guide').props.style.stroke,tone)
+      assert.equal(textOf(chip),close===100?'100.00':String(close))
+      chart.key('End')
+      const picked=view()
+      assert.equal(textOf(picked.find('watch-market-price-chip')),textOf(chip))
+      assert(!picked.find('watch-market-last-chip'))
+      assert.equal(picked.nodes.filter(n=>n.type==='dd').length,5)
+      assert(picked.nodes.some(n=>'data-crosshair' in n.props))
+    }finally{clearPrivateChartMemory()}
+  }
+})
+
 const svgEvents=chart=>chart.nodes.find(n=>n.type==='svg').props
 function pointer(pointerType,clientX,clientY=100){
   return {pointerType,pointerId:1,isPrimary:true,button:0,buttons:1,clientX,clientY,
@@ -114,6 +132,9 @@ test('a two-candle full chart measures the completed swipe once and suppresses t
     svg.onClick(pointer('mouse',200))
     drag(view(),'touch',300,288)
     drag(view(),'mouse',380,10)
+    assert.deepEqual(calls,[.4],'dragging toward the future must not open earlier history')
+    drag(view(),'touch',288,300)
+    drag(view(),'mouse',10,380)
     assert.deepEqual(calls,[.4,.12,.8])
     assert.equal(view().readout.props['data-picked'],'false')
     for(const type of ['touch','mouse']){
@@ -317,6 +338,7 @@ test('session selections use real New York dates and the appropriate prior close
       const chart=sessionView(series)
       assert.equal(chart.readout.props['data-point-session'],series[i].session)
       assert.equal(chart.readout.props['data-point-time'],series[i].time)
+      assert.equal(chart.find('watch-market-session').props.style['--session-color'],sessionBands(chart)[i].fill)
       const clock=textOf(chart.nodes.find(n=>n.type==='time'))
       assert(clock.includes(i?'2026-12-18':'2026-12-17')&&clock.includes(label)&&clock.includes('美东'))
       assert.equal(percent(chart),'+25.00%')

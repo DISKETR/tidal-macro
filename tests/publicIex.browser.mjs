@@ -115,6 +115,7 @@ try{
       await chart.locator('[data-watch-price-line]').waitFor()
       assert.equal(await count(),0)
       for(const [label,size] of [['5分',78],['15分',26],['1小时',7],['4小时',2]]){
+        if(label==='5分'&&mobile)await press(panel.locator('[data-more-periods]'))
         await press(action(label))
         assert.equal(await panel.getAttribute('data-iex-bars'),String(size))
         if(mobile&&size>64){
@@ -125,6 +126,8 @@ try{
         assert.equal(await chart.locator('[data-market-volume]').count(),size)
       }
       await press(action('1分'))
+      assert.equal(await action('MA').getAttribute('aria-pressed'),'true')
+      await press(action('SMA'))
       for(const n of [5,10,20]){
         const b=action('SMA '+n),line=chart.locator('[data-market-sma="'+n+'"]')
         if(await b.getAttribute('aria-pressed')==='true')await press(b)
@@ -195,6 +198,7 @@ try{
       await poll(sample(251),'synced')
       assert.equal(await last(),open+250*minute)
       await overflow()
+      await press(panel.locator('[data-chart-menu]'))
       await press(action('SIP 快照'))
       await p.locator('img.sip-chart').waitFor()
       await noPoll()

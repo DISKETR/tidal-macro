@@ -99,6 +99,11 @@ try{
     const state=phase=>p.locator('.iex-public-detail[data-session-state="'+phase+'"]').waitFor()
     const paint=()=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
     async function press(el){
+      if(!await el.isVisible()&&await el.count()===1){
+        const menu=await el.evaluate(b=>b.hasAttribute('data-session')?'[data-chart-menu]':
+          b.hasAttribute('data-grain')?'[data-more-periods]':null)
+        if(menu)await press(p.locator(menu))
+      }
       await el.evaluate(e=>e.scrollIntoView({block:'center',inline:'center',behavior:'instant'}))
       if(mobile)await el.tap()
       else{await el.click();await p.mouse.move(0,0)}

@@ -1,6 +1,6 @@
 import {money} from '../watchlist.js'
-import {marketStamp,chartAmount} from '../watchMarketDetailModel.js'
-import {signed} from './boardModel.js'
+import {quoteControls} from './stockQuote.jsx'
+import {marketStamp} from '../watchMarketDetailModel.js'
 
 const venues=[
   ['all','全部时段','BOATS + SIP'],['overnight','夜盘','BOATS'],['pre','盘前','SIP'],
@@ -19,12 +19,19 @@ function hours(id,data){
 }
 
 export function sessionViews(React){
-  function Picker({session,change,data}){
-    return <div className="venue-picker" role="group" aria-label="交易时段">
-      {venues.map(([id,name])=><button key={id} type="button" data-session={id} aria-pressed={id===session}
-        onClick={()=>change(id)}>{name}</button>)}
-      <span>美东时间</span>
-    </div>
+  const {Choices,Quote}=quoteControls(React)
+  function Picker({session,change,snapshot}){
+    return <Choices name="chart-source" active={session!=='regular'} title={
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M2 5h20M2 12h9M2 19h7m6-9 5 3v6l-5 3-5-3v-6Z"/><circle cx="15" cy="16" r="1.5"/>
+      </svg>}>
+      <strong>图表时段</strong>
+      <div role="group" aria-label="图表时段">
+        {venues.map(([id,name,source])=><button key={id} type="button" data-session={id} aria-pressed={id===session}
+          onClick={()=>change(id)}>{name}<span>{source}</span></button>)}
+      </div>
+      <button type="button" onClick={snapshot}>SIP 快照</button>
+    </Choices>
   }
 
   function Summary({symbol,session,data,summary:s,wide,week}){
@@ -35,24 +42,14 @@ export function sessionViews(React){
     const empty=!data?'等待行情':missing?.length?'该时段数据暂不可用':waiting?'尚无可发布的成交':'该时段暂无成交记录'
     const source=venues.find(([id])=>session===id)[2]
     return <div data-session-summary="" className="venue-summary">
-      <div className="iex-summary">
-        <div className="iex-price">
-          <div>{wide&&<b className="desk-wide-id">{symbol}</b>}
-            <strong data-session-price="">{s?money(s.price):'—'}</strong> USD
-            {s?.percent!=null&&<b className={'watch-change '+(s.percent>0?'up':s.percent<0?'down':'flat')}>
-              {signed(s.change)} ({signed(s.percent,'%')})</b>}</div>
-          <small>{s?label(session)+' · '+marketStamp(s.time).replace(':00 美东',' 美东')+' 分钟收盘':empty}</small>
-        </div>
-        <dl>{[['开盘',s?.open],['最高',s?.high],['最低',s?.low],['前收',data?.previousClose]].map(([name,value])=>
-          <div key={name}><dt title={name==='前收'?'上一交易日 SIP 收盘价':undefined}>{name}</dt><dd>{value==null?'—':money(value)}</dd></div>)}
-          <div><dt>成交量（股）</dt><dd data-session-volume="">{s?chartAmount(s.volume):'—'}</dd></div></dl>
-      </div>
+      <Quote {...{symbol,wide}} values={s} baseline={data?.previousClose} delayed/>
+      {!s&&<div className="venue-empty">{empty}</div>}
       {night&&q&&<div className="venue-reference" data-session-reference="">
         <span>夜盘参考</span><span>买 <b>{money(q.bid)}</b></span><span>卖 <b>{money(q.ask)}</b></span>
         <small>{marketStamp(q.time)} · 指示报价，非成交</small>
       </div>}
-      <div className="iex-meta venue-meta"><span>{data?(week?'最新交易日 ':'交易日 ')+data.tradeDate+' · '+hours(session,data):label(session)}</span>
-        <span>{source} · <b>成交延迟至少 15 分钟</b></span></div>
+      <div className="iex-meta venue-meta"><span title={data?(week?'最新交易日 ':'交易日 ')+data.tradeDate+' · '+hours(session,data):undefined}>{s?marketStamp(s.time).replace(':00 美东',' 美东')+' 分钟收盘':data?.tradeDate||label(session)}</span>
+        <span>{label(session)} · {source} · <b>成交延迟至少 15 分钟</b></span></div>
       {!!missing?.length&&<div className="venue-warning" role="status">{missing.join('、')}数据暂不可用{session==='all'?'，汇总仅含可用时段':''}</div>}
     </div>
   }
@@ -69,5 +66,5 @@ export function sessionViews(React){
       {state==='local'&&<a href={'https://disketr.github.io/tidal-macro/#market-stock?symbol='+symbol}>打开公开站</a>}
       <button type="button" onClick={back}>切回盘中</button></div>
   }
-  return {Picker,Summary,Empty}
+  return {Picker,Summary,Empty,Quote,Choices}
 }

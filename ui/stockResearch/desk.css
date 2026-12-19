@@ -149,8 +149,6 @@
  .stock-workbench .iex-summary dd{font-size:clamp(11px,3.45vw,14px)}
  .stock-workbench .iex-summary dl{min-width:100%;gap:6px 4px;flex-wrap:wrap}
  .stock-workbench .iex-meta{padding-inline:10px;font-size:11px}
- .desk-strip{padding:1px 5px;gap:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) repeat(3,minmax(0,1.22fr))}
- .desk-strip .desk-grain{display:contents}
  .desk-strip .desk-grain button{min-width:0;padding:0 2px;font-size:14px}
  .desk-strip .desk-grain button[data-grain="1Day"]{margin-left:0}
  .desk-strip .desk-grain button[data-grain="1Day"]::before{display:none}
@@ -172,18 +170,7 @@
  .stock-workbench .iex-meta{padding-inline:7px}
 }
 
-/* The coloured markers also key the corresponding bands behind the candles. */
-.venue-picker{display:flex;align-items:center;gap:5px;padding:5px 15px;border-bottom:1px solid var(--wb-rule);color:#aebacb}
-.venue-picker button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:38px;font:inherit;font-size:14px;font-weight:550;color:#bec9d8;background:transparent;padding:0 13px;border:1px solid transparent;border-radius:6px;cursor:pointer;white-space:nowrap}
-.venue-picker [data-session=overnight]{--phase:#9982f7}
-.venue-picker [data-session=pre]{--phase:#e6ae50}
-.venue-picker [data-session=regular]{--phase:#639cf7}
-.venue-picker [data-session=post]{--phase:#45b8b1}
-.venue-picker [data-session]:not([data-session=all])::before{content:"";width:7px;height:7px;background:var(--phase);border-radius:50%}
-.venue-picker [aria-pressed=true]{color:var(--wb-accent,#fbd451);font-weight:650;background:#373124;border-color:#5a4e2d}
-.venue-picker button:hover:not([aria-pressed=true]){color:#fff;background:#222933}
-.venue-picker button:focus-visible{outline:2px solid #ffe294;outline-offset:-1px}
-.venue-picker>span{margin-left:auto;font-size:12px}
+/* Extended-hours quote details. */
 .venue-summary{font-variant-numeric:tabular-nums}
 .venue-summary .venue-meta b{font-weight:550;color:#ebc577}
 .venue-reference,.venue-warning{display:flex;align-items:center;flex-wrap:wrap;gap:6px 20px;color:#c7cfdc;margin:0 17px 9px;font-size:13px}
@@ -193,13 +180,5 @@
 .venue-warning{color:#f6c676}
 .venue-summary .iex-price small{white-space:normal}
 @media(max-width:720px){
- .venue-picker{display:grid;grid-template-columns:1.42fr repeat(4,1fr);gap:1px;padding:3px 6px}
- .venue-picker button{min-height:42px;font-size:14px;padding:0;gap:5px}
- .venue-picker>span{display:none}
  .venue-reference,.venue-warning{margin-inline:10px;gap:3px 12px}
-}
-@media(max-width:380px){
- .venue-picker{padding-inline:3px}
- .venue-picker button{gap:4px;font-size:13px}
- .venue-picker [data-session]:not([data-session=all])::before{width:6px;height:6px}
 }

@@ -7,7 +7,8 @@ import {regularBreaks,findPeriod} from '../watchPeriodPresentation.js'
 import {deskMeans,deskPeriods} from './deskPeriods.js'
 import {longSeries,longMeans} from './longPeriods.js'
 import {useHistoryFeed} from './historyFeed.js'
-import {useEarlierWeeks,pageSeries} from './historyPages.js'
+import {maxPages,useEarlierWeeks,pageSeries} from './historyPages.js'
+import {useArchiveWindow,quarterText} from './archiveWindow.js'
 import {dismissesQuoteMenu} from './stockQuote.jsx'
 import {useSessionFeed} from './sessionFeed.js'
 import {sessionSeries,sessionWeek,sessionMeans} from './sessionModel.js'
@@ -23,7 +24,10 @@ const rangeNames={'1D':'单日','1W':'近7天','1M':'1个月','3M':'3个月','6M
 const allowed={'1Day':['1M','3M','6M','YTD','1Y'],'1Week':['1Y','3Y','5Y'],'1Month':['1Y','3Y','5Y','ALL']}
 const ranges=id=>allowed[id]??(id==='line'||id==='intraday'?['1D']:['1D','1W'])
 const hourly=id=>id==='1Hour'||id==='4Hour'
-const defaultRange=(id,regular)=>allowed[id]?.at(-1)??(regular&&hourly(id)&&onPublicSite()?'1W':'1D')
+// The IEX archive has a daily bar here but no one- or five-minute bars.
+const outageDay='2025-03-10'
+const regularViewport=(id,range)=>range==='1W'&&(hourly(id)||id==='15Min')
+const defaultRange=(id,regular)=>allowed[id]?.at(-1)??(regular&&(hourly(id)||id==='15Min')&&onPublicSite()?'1W':'1D')
 const nyDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'})
 function domain(rows,mode){
   if(!rows.length)return ''
@@ -96,7 +100,8 @@ export function createIexDisplay(React,Session){
     const selected=useMemo(()=>!multi?null:week?sessionWeek(delayed.days,session,mode):
       sessionSeries(delayed.data,session,mode),[multi,week,delayed.days,delayed.data,session,mode])
     const archive=useHistoryFeed(React,symbol,active&&extended)
-    const [all,showAll]=useState(multi||extended&&!allowed[mode])
+    const [all,showAll]=useState(multi||extended&&!allowed[mode]&&!regularViewport(mode,range))
+    const [autoFill,fill]=useState(true)
     const [picked,pick]=useState(false)
     const [clear,requestClear]=useState(0)
     const [wide,expand]=useState(false)
@@ -110,13 +115,28 @@ export function createIexDisplay(React,Session){
     const [scope,reset]=React.useReducer(n=>n+1,0)
     const [viewport,resetViewport]=React.useReducer(n=>n+1,0)
     const [localSize,limit]=useState(null)
+    const [manualSize,rememberSize]=useState(null)
     const [startPan,setStartPan]=useState(0)
-    const paging=active&&extended&&range==='1W'&&onPublicSite()
+    const [archived,setArchived]=useState(false)
+    const online=active&&extended&&onPublicSite()
+    const pageView=online&&range==='1W'
+    const historic=online&&(pageView||mode==='1Day'&&range==='1Y')
+    const paging=pageView&&!archived
     const older=useEarlierWeeks(React,archive.data,mode,paging,pan=>{
       setStartPan(pan);showAll(false);limit(null);resetViewport()
     },archive.retry)
-    const source=useMemo(()=>!extended?null:range==='1W'?pageSeries(archive.data,older.pages,mode):
+    const currentSeries=useMemo(()=>!extended?null:range==='1W'?pageSeries(archive.data,older.pages,mode):
       longSeries(archive.data,mode,range),[extended,archive.data,mode,range,older.pages])
+    const past=useArchiveWindow(React,archive.data,mode,historic,currentSeries,choice=>{
+      // An explicit five-year jump starts at the oldest verified bar. A drag
+      // across the rolling boundary keeps the previous edge in view.
+      const pan=choice==='back'?earlierPan():choice==='first'?{time:0,capacity:size,fraction:.25}:0
+      setArchived(true);fill(false);setStartPan(pan);showAll(false);limit(null)
+      requestClear(x=>x+1);reset();resetViewport()
+    })
+    const historical=!!past.data
+    React.useLayoutEffect(()=>{if(!historical)setArchived(false)},[historical])
+    const source=past.data??currentSeries
     const instance=React.useId()
     useEffect(()=>{
       const measure=()=>setNarrow(window.innerWidth<650)
@@ -148,7 +168,7 @@ export function createIexDisplay(React,Session){
           return
         }
         if(e.key!=='Tab')return
-        const targets=Array.from(root.current.querySelectorAll('button:not(:disabled),[tabindex="0"]')).filter(el=>el.getClientRects().length)
+        const targets=Array.from(root.current.querySelectorAll('button:not(:disabled),select:not(:disabled),[tabindex="0"]')).filter(el=>el.getClientRects().length)
         const first=targets[0],last=targets[targets.length-1]
         if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}
         else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
@@ -159,9 +179,11 @@ export function createIexDisplay(React,Session){
     const interval=mode==='line'?'intraday':mode
     const periods=useMemo(()=>!multi&&history?deskPeriods(data):null,[data,history,multi])
     const result=multi?selected:extended?source:periods?.[interval],rows=result?.rows||empty
+    const missingDay=past.current?.quarter==='2025-01'&&rows[0]?.tradingDate<outageDay&&
+      rows.at(-1)?.tradingDate>outageDay&&!rows.some(row=>row.tradingDate===outageDay)
     const emptyRange=!rows.length
     React.useLayoutEffect(()=>{
-      if(emptyRange&&!startPan){reset();limit(null);showAll(multi||extended&&!allowed[mode])}
+      if(emptyRange&&!startPan){reset();limit(null);showAll(multi||extended&&!allowed[mode]&&!regularViewport(mode,range))}
     },[emptyRange,extended,multi,startPan,mode])
     const breaks=useMemo(()=>multi||extended?result.breaks:regularBreaks(rows,result?.withheldBuckets),[multi,extended,rows,result])
     const mean=multi?sessionMeans:extended?longMeans:deskMeans
@@ -175,47 +197,73 @@ export function createIexDisplay(React,Session){
     const status={initial:'内置快照',offline:'同步失败，保留上次快照',older:'已拦截旧数据',synced:'分钟同步'}[state]
     // Preserve the initial bar count while rotating or entering expanded mode.
     const compactView=React.useRef(narrow).current
-    const size=allowed[mode]?(compactView?42:110):(compactView?64:120)
+    // The time span should change with the interval, not the candle width.
+    const target=manualSize??(compactView?40:96)
+    const size=!multi&&regularViewport(mode,range)?target:mode==='1Month'?(compactView?35:60):allowed[mode]?(compactView?42:110):(compactView?64:120)
+    useEffect(()=>{
+      if(paging&&hours&&autoFill&&rows.length>0&&rows.length<target&&older.state==='idle'&&archive.state==='ready')
+        older.load(null)
+    },[paging,mode,hours,autoFill,rows.length,target,older.state,archive.state])
+    function viewportIntent(){fill(false);older.intent();past.intent()}
     const appendMinutes=onPublicSite()&&range==='1D'&&(mode==='5Min'||mode==='15Min')
-    const dayHour=weekHours&&periods?.[interval]?.rows?.at(-1)
+    const singleDay=extended&&regularViewport(mode,range)&&periods?.[interval]?.rows?.at(-1)
     // Compare a real minute's start with the end of the last complete
     // historical candle. Retrieval times alone do not prove a newer trade.
-    const newerDay=dayHour&&Date.parse(dayHour.lastSourceTime)>=Date.parse(rows.at(-1)?.endTime)
-    const browse=hours&&onPublicSite()&&(range==='1D'||rows.length>2)
+    const newerDay=!historical&&singleDay&&Date.parse(singleDay.lastSourceTime)>=Date.parse(rows.at(-1)?.endTime)
+    const browse=!historical&&hours&&onPublicSite()&&(range==='1D'||!older.pages.length&&rows.length>2)
     const panSize=Math.max(2,Math.min(mode==='4Hour'?5:12,Math.floor(rows.length*.6)))
     function browseHistory(fraction){
+      fill(false)
       setRange('1W');showAll(false);limit(null);setStartPan(fraction)
       requestClear(n=>n+1);reset()
     }
     function changeSession(id){
       if(id===session)return
+      past.reset();setArchived(false);rememberSize(null)
+      fill(true)
       setStartPan(0)
       setSession(id)
       // IEX history and extended-session history are independent feeds.
       // The regular hourly default must not request five days of BOATS/SIP.
-      const next=allowed[mode]?'1D':hours&&(!multi||id==='regular')?defaultRange(mode,id==='regular'):range
+      const next=allowed[mode]?'1D':(hours||mode==='15Min')&&(!multi||id==='regular')?defaultRange(mode,id==='regular'):range
       if(allowed[mode]){choose('5Min');setKind('candles')}
       setRange(next)
-      showAll(id!=='regular'||next==='1W');limit(null);reset()
+      showAll(id!=='regular'||next==='1W'&&!regularViewport(mode,next));limit(null);reset()
       requestClear(n=>n+1)
     }
-    const select=(id,windowId)=>{
-      const recent=paging&&windowId==='1W'&&older.pages.length>0
-      if(!recent&&id===mode&&(!windowId||windowId===range))return
+    const select=(id,windowId,returnRecent=false)=>{
+      if(windowId)past.intent()
+      const recent=paging&&windowId==='1W'&&(older.pages.length>0||!all||autoFill)
+      if(!recent&&id===mode&&(!windowId||windowId===range&&!historical))return
+      if(windowId||!ranges(id).includes('1W')){past.reset();setArchived(false);rememberSize(null)}
       if(windowId)older.reset()
+      fill(!windowId||returnRecent)
       setStartPan(0)
       if(multi&&allowed[id])setSession('regular')
       const next=windowId??(range==='1W'&&ranges(id).includes('1W')?'1W':defaultRange(id,!multi))
       choose(id);setRange(next)
       if(!windowId)setKind(id==='line'?'line':'candles')
-      showAll(!allowed[id]&&(multi||next!=='1D'));limit(null)
+      showAll(!allowed[id]&&(multi||next!=='1D'&&(!!windowId&&!returnRecent||!regularViewport(id,next))));limit(null)
       requestClear(n=>n+1);reset()
     }
-    const lookback=range!=='1W'?rangeNames[range]:multi?'近5个交易日':older.pages.length?'多周':'近7天'
+    const lookback=historical?(past.current.daily?'5年':quarterText(past.current.quarter)):
+      range!=='1W'?rangeNames[range]:multi?'近5个交易日':older.pages.length?'多周':'近7天'
     const canLoad=paging&&rows.length>0&&older.state!=='end'
-    function loadEarlier(){
+    const previousQuarter=historical&&!past.current.daily&&past.options[past.index+1]
+    const endOfWeeks=paging&&older.pages.length===maxPages
+    const extendDay=historic&&mode==='1Day'&&!historical
+    function goBack(){
+      if(past.state==='loading')return
+      past.load(previousQuarter||'back')
+    }
+    function earlierPan(){
       const visible=Number(root.current?.querySelector('[data-watch-capacity]')?.dataset.watchCapacity)
-      older.load({time:Date.parse(rows[0].time),capacity:visible||size,fraction:.75})
+      return {time:Date.parse(rows[0].time),capacity:visible||size,fraction:.75}
+    }
+    function loadEarlier(){
+      past.intent()
+      fill(false)
+      older.load(earlierPan())
     }
     const stale=delayed.state==='offline'||delayed.state==='older'
     const name=modes.find(([id])=>id===mode)[1]
@@ -234,6 +282,7 @@ export function createIexDisplay(React,Session){
       role={wide?'dialog':undefined} aria-modal={wide||undefined}
       data-active-session={session} data-session-state={delayed.state}
       data-hour-studies={weekHours||undefined}
+      data-archive-window={past.current?.quarter??(historical?'daily':undefined)} data-archive-state={historic?past.state:undefined}
       data-history-pages={paging?older.pages.length:undefined} data-page-state={paging?older.state:undefined}
       data-iex-state={state} data-iex-symbol={symbol} data-iex-bars={rows.length} data-iex-generated={multi?delayed.data?.generatedAt:data.generatedAt}
       data-iex-mode={mode} data-iex-range={range} data-history-state={extended?archive.state:undefined}>
@@ -267,10 +316,19 @@ export function createIexDisplay(React,Session){
       {extended&&failed&&rows.length>0&&<div className="desk-retry" role="status">
         {archive.state==='older'?'已拦截旧文件':'历史同步失败'}，保留上次核实的数据
         <button type="button" onClick={archive.retry}>重试</button></div>}
+      {paging&&older.state==='error'&&<div className="desk-retry" role="status">
+        更早行情加载失败，已保留当前图表
+        <button type="button" onClick={loadEarlier}>重试</button></div>}
+      {historical&&<div className="past-window" role="status">
+        <strong>历史回看</strong><span>{past.current.daily?domain(rows,mode):lookback}</span>
+        <button type="button" onClick={()=>select(mode,range,true)}>退出回看</button>
+        {missingDay&&<span data-archive-gap={outageDay}>{outageDay} 盘中数据缺失</span>}</div>}
       {rows.length?<Chart terminal sessions={multi} symbol={symbol} bars={rows} range={range} interval={interval} memoryScope={instance+'-'+session+'-'+scope}
         view={kind} rangeLabel={extended||week?lookback:'单交易日'} bucketSpan={findPeriod(interval).span}
-        onBrowseHistory={browse?browseHistory:undefined} onReachStart={appendMinutes?browseHistory:canLoad?older.load:undefined}
-        onViewportIntent={paging?older.intent:undefined} ignorePress={dismissesQuoteMenu}
+        moreHistory={!!(canLoad||appendMinutes||browse&&range==='1D'||previousQuarter||endOfWeeks||extendDay)}
+        onBarCountChange={!multi&&regularViewport(mode,range)?rememberSize:undefined}
+        onBrowseHistory={browse?browseHistory:undefined} onReachStart={appendMinutes||browse&&range==='1D'?browseHistory:canLoad?older.load:previousQuarter||endOfWeeks||extendDay?goBack:undefined}
+        onViewportIntent={historic?viewportIntent:undefined} ignorePress={dismissesQuoteMenu}
         startPan={startPan}
         exactBreaks={breaks} derived={['15Min','1Hour','4Hour'].includes(interval)||!extended&&interval==='5Min'} lastBars={all?null:startPan?startPan.capacity??panSize:localSize??size} viewportScope={viewport}
         allExplicit={all} onWindowZoom={showAll} affectedDates={multi?empty:extended?result.affectedDates:history.historyAffectedTradingDates}
@@ -280,7 +338,7 @@ export function createIexDisplay(React,Session){
         extended?<div className="iex-gap desk-gap" role="status"><span>{missing}</span>
           {failed&&<button type="button" onClick={archive.retry}>重试</button>}
           {archive.state==='local'&&<a href={'https://disketr.github.io/tidal-macro/#market-stock?symbol='+symbol}>打开公开站</a>}
-          {dayHour?<button type="button" onClick={()=>select(mode,'1D')}>查看单日{name}</button>:
+          {singleDay?<button type="button" onClick={()=>select(mode,'1D')}>查看单日{name}</button>:
             <button type="button" onClick={()=>select('intraday')}>切回 1 分</button>}</div>:
         <p className="iex-gap">{symbol} 暂无可核实的{modes.find(([id])=>id===mode)?.[1]}数据，可切换周期或查看 SIP 快照。</p>}
       {rows.length>0&&means.price.length>0&&!means.price.some(line=>line.segments.length)&&
@@ -288,23 +346,38 @@ export function createIexDisplay(React,Session){
       <Studies {...{indicators,setIndicators,picked}} clear={()=>requestClear(x=>x+1)}/>
       {ranges(mode).length>1&&<div className="desk-history">
         <div role="group" aria-label="历史回看范围"><span>回看</span>
-          {ranges(mode).map(id=><button key={id} type="button" data-lookback={id} aria-pressed={range===id&&!(paging&&older.pages.length)}
+          {ranges(mode).map(id=><button key={id} type="button" data-lookback={id} aria-pressed={!historical&&range===id&&!(paging&&older.pages.length)}
             onClick={()=>select(mode,id)}>{multi&&id==='1W'?'近5个交易日':rangeNames[id]}</button>)}
           {newerDay&&<span role="status">单日有更新，可切换到单日查看</span>}
           {paging&&rows.length>0&&<span className="earlier-weeks" role="status">
             {canLoad?<button type="button" data-load-older="" disabled={older.state==='loading'} onClick={loadEarlier}>
               {older.state==='loading'?'加载中…':older.state==='changed'?'版本已更新，刷新历史':
                 older.state==='error'?'加载失败，重试':'加载更早'}</button>:
-              <span>{older.pages.length===3?'已到本次可用起点':'暂无更早数据'}</span>}
+              <span>{older.pages.length===maxPages?'更早数据可按季度查看':'暂无更早数据'}</span>}
           </span>}
+          {historic&&rows.length>0&&<button type="button" data-load-archive="" aria-pressed={historical}
+            disabled={past.state==='loading'} onClick={()=>{
+              if(historical)return select(mode,range,true)
+              older.intent();past.load()
+            }}>
+            {past.state==='loading'?'载入中…':historical?'返回近期':'5年历史'}</button>}
         </div>
+        {past.state==='error'&&<span role="status">历史读取失败，保留原图，请重试</span>}
+        {historical&&!past.current.daily&&<div className="quarter-picker" role="group" aria-label="历史季度">
+          <button type="button" disabled={!previousQuarter||past.state==='loading'} onClick={goBack}>上一季</button>
+          <select aria-label="跳转季度" value={past.current.quarter} disabled={past.state==='loading'}
+            onChange={e=>past.load(e.target.value)}>
+            {past.options.map(id=><option key={id} value={id}>{quarterText(id)}</option>)}
+          </select>
+          <button type="button" disabled={!past.index||past.state==='loading'} onClick={()=>past.load(past.options[past.index-1])}>下一季</button>
+        </div>}
         {(extended||week)&&rows.length>0&&<span className="desk-dates">{domain(rows,mode)} · {rows.length} 根</span>}
       </div>}
       <div className="iex-tools desk-window" role="group" aria-label="图表范围">
-          <button type="button" disabled={!rows.length} aria-pressed={all} onClick={()=>{older.intent();setStartPan(0);showAll(true);limit(null);resetViewport()}}>全图</button>
+          <button type="button" disabled={!rows.length} aria-pressed={all} onClick={()=>{viewportIntent();setStartPan(0);showAll(true);limit(null);resetViewport()}}>全图</button>
           <button type="button" title={browse?'查看更早的小时线':'最近 '+size+' 根，已全显时放大一级'} disabled={!rows.length||(!browse&&rows.length<=5)}
             onClick={()=>{
-              older.intent()
+              viewportIntent()
               if(browse){browseHistory(.25);return}
               setStartPan(0);showAll(false);limit(rows.length<=size?Math.max(5,Math.round(rows.length*.8)):null);resetViewport()
             }}>局部</button>
@@ -312,6 +385,8 @@ export function createIexDisplay(React,Session){
       </div>
       <div className="iex-meta iex-note"><span>{multi?(delayed.data?'成交数据截至 '+marketStamp(delayed.data.through)+' · 未复权':'分时段行情') :extended?'历史核验至 ' +marketStamp(result.asOf):'行情文件生成于 '+marketStamp(data.generatedAt)}</span>
         {weekHours&&rows.length>0&&<span>指标按交易柱连续计算，含收盘短尾，缺数据时重新起算</span>}
+        {mode==='1Week'&&<span>仅显示已结束的周，日期为周一</span>}
+        {mode==='1Month'&&<span>仅显示已结束的月份</span>}
         <span>滚轮或双指缩放 · 方向键选点 · Esc 退出</span></div>
     </section>
   }

@@ -176,7 +176,8 @@ export function acceptHistory(symbol,input,previous){
       if(!earlier||record.asOf>earlier.asOf)state.intraday[day]=record
     }
   }
-  for(const day of Object.keys(state.intraday).sort().slice(0,-40))delete state.intraday[day]
+  // Thirteen trading weeks plus room for a rolling change of the base date.
+  for(const day of Object.keys(state.intraday).sort().slice(0,-96))delete state.intraday[day]
   clocks.set(symbol,state)
   try{sessionStorage.setItem(clockKey(symbol),JSON.stringify(state))}catch{}
   // Keep accepted pages and their viewport across identical polling responses.
@@ -186,9 +187,17 @@ export function acceptHistory(symbol,input,previous){
 }
 
 function dayRecords(h,generation){
-  const groups=new Map(h.regularCalendar.sessions.map(s=>[s.tradingDate,[]]))
+  const sessions=h.regularCalendar.sessions
+  const groups=new Map(sessions.map(s=>[s.tradingDate,[]]))
   for(const bar of h.bars)groups.get(bar.time.slice(0,10)).push([bar.time,...values(bar)])
-  return Array.from(groups,([day,rows])=>[day,{asOf:utcKey(h.asOf),generation,hash:checksum(rows)}])
+  return sessions.map(({tradingDate:day,opensAt})=>{
+    const rows=groups.get(day),open=Date.parse(opensAt)
+    // Compare a detached quarter against the last accepted correction even
+    // after clearing the weekly view. Only digests survive a tab reload.
+    const archiveHash=checksum(rows.map(([time,...ohlcv])=>[(Date.parse(time)-open)/60000,...ohlcv]))
+    return [day,{asOf:utcKey(h.asOf),generation,hash:checksum(rows),archiveHash,
+      affected:h.historyAffectedTradingDates.includes(day)}]
+  })
 }
 
 // Both the page number and its ending date move. Compare observations per
@@ -218,6 +227,28 @@ export function verifyOlderWeek(root,h,lastDay){
   }
   state.intraday=intraday
   try{sessionStorage.setItem(clockKey(root.symbol),JSON.stringify(state))}catch{}
+}
+
+// A snapshot of an older quarter must not revive a later withdrawal, even
+// after it has fallen outside the current week's calendar.
+export function archiveExclusions(root,asOf,daily,file,before){
+  const state=lastClock(root.symbol)
+  const withdrawn=new Set([...Object.keys(root.affectedAt??{}),...Object.keys(state.dates??{})])
+  for(const w of Object.values(root.windows)){
+    for(const day of w?.historyAffectedTradingDates??[])withdrawn.add(day)
+  }
+  if(!daily){
+    const seen=utcKey(asOf)
+    for(const [day,clock] of Object.entries(state.intraday??{})){
+      if(clock.affected||clock.withdrawnAt>=seen)withdrawn.add(day)
+    }
+    for(const [day,bars] of file?.days??[]){
+      if(before&&day>=before)break
+      const clock=state.intraday?.[day]
+      if(clock?.asOf>=seen&&clock.archiveHash!==checksum(bars))withdrawn.add(day)
+    }
+  }
+  return withdrawn
 }
 
 function checkWeekDays(root,h,state,asOf){

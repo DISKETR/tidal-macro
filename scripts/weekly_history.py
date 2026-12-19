@@ -2,15 +2,31 @@
 import datetime as dt
 import json
 import re
+import time
 
-PAGES = (1, 2, 3)
+LEGACY_PAGES = (1, 2, 3)
+PAGES = tuple(range(1, 13))
+# One shared budget for all base dates, symbols and pagination tokens. The
+# transport makes at most two HTTP attempts per logical request.
+# A provider cursor can close before the requested 8,000 rows. Current
+# 29-symbol responses use up to six pages for a single trading week.
+MAX_REQUESTS = 90
+MAX_SECONDS = 14 * 60
 DAY = dt.timedelta(days=1)
 INVALID = (KeyError, TypeError, ValueError, OverflowError, RecursionError)
 
 # Public exchange exceptions from ui/stockResearch/usTradingDates.js. The
 # staged Mac job has no UI files. A parity test checks the complete calendar.
-FIRST, LAST = "2025-01-01", "2028-12-31"
+FIRST, LAST = "2021-01-01", "2028-12-31"
 CLOSED = frozenset("""
+2021-01-01 2021-01-18 2021-02-15 2021-04-02 2021-05-31
+2021-07-05 2021-09-06 2021-11-25 2021-12-24
+2022-01-17 2022-02-21 2022-04-15 2022-05-30 2022-06-20
+2022-07-04 2022-09-05 2022-11-24 2022-12-26
+2023-01-02 2023-01-16 2023-02-20 2023-04-07 2023-05-29 2023-06-19
+2023-07-04 2023-09-04 2023-11-23 2023-12-25
+2024-01-01 2024-01-15 2024-02-19 2024-03-29 2024-05-27 2024-06-19
+2024-07-04 2024-09-02 2024-11-28 2024-12-25
 2025-01-01 2025-01-09 2025-01-20 2025-02-17 2025-04-18 2025-05-26
 2025-06-19 2025-07-04 2025-09-01 2025-11-27 2025-12-25
 2026-01-01 2026-01-19 2026-02-16 2026-04-03 2026-05-25 2026-06-19
@@ -21,6 +37,7 @@ CLOSED = frozenset("""
 2028-07-04 2028-09-04 2028-11-23 2028-12-25
 """.split())
 SHORT = frozenset("""
+2021-11-26 2022-11-25 2023-07-03 2023-11-24 2024-07-03 2024-11-29 2024-12-24
 2025-07-03 2025-11-28 2025-12-24 2026-11-27 2026-12-24 2027-11-26 2028-07-03 2028-11-24
 """.split())
 
@@ -43,10 +60,13 @@ def utc(instant):
 
 def dates(history, get, base):
     """Use the provider's trading days, including actual early closures and holidays."""
-    start = base - 45 * DAY
-    rows = get("calendar", start=str(start), end=str(base))
+    # Each page spans seven dates, with up to three additional closed dates
+    # between its last trade and the following page's first calendar date.
+    start = max(dt.date.fromisoformat(FIRST), base - (6 + 10 * len(PAGES)) * DAY)
     check = history.check
-    check(isinstance(rows, list) and 1 <= len(rows) <= 46)
+    check(FIRST <= str(base) <= LAST)
+    rows = get("calendar", start=str(start), end=str(base))
+    check(isinstance(rows, list) and 1 <= len(rows) <= (base - start).days + 1)
     calendar = {}
     for row in rows:
         check(isinstance(row, dict) and row["open"] in ("09:30", "09:30:00")
@@ -61,10 +81,12 @@ def dates(history, get, base):
     result = []
     for _ in PAGES:
         before = boundary
-        last = max(day for day in calendar if day < boundary)
+        last = max((day for day in calendar if day < boundary), default=None)
+        if last is None or last - 6 * DAY < start:
+            break
         boundary = last - 6 * DAY
         sessions = {day: calendar[day] for day in sorted(calendar) if boundary <= day <= last}
-        check(boundary >= start and {d: c.time() for d, (_, c) in sessions.items()} == listed(boundary, before))
+        check({d: c.time() for d, (_, c) in sessions.items()} == listed(boundary, before))
         result.append((dt.datetime.combine(boundary, dt.time(), history.NY), sessions))
     return result
 
@@ -115,7 +137,7 @@ def fetch(history, get, symbols, start, end):
         for symbol, batch in data.items():
             check(isinstance(batch, list) and len(batch) + len(rows[symbol]) <= 2016)
             # Process cross-page withdrawals before any symbol-local error
-            # can discard a row, including on the last cursor of week three.
+            # can discard a row, including on the oldest week's last cursor.
             for row in batch:
                 unblocked(history, row)
             rows[symbol].extend(batch)
@@ -180,6 +202,21 @@ def project(history, main, start, sessions, rows, seen):
     return history.project(raw, symbol, "1W")
 
 
+def bounded(get):
+    """Keep an exhausted history job from blocking the primary publication."""
+    deadline = time.monotonic() + MAX_SECONDS
+    remaining = MAX_REQUESTS
+
+    def request(kind, **params):
+        nonlocal remaining
+        if not remaining or time.monotonic() >= deadline:
+            raise OSError("weekly history request budget exhausted")
+        remaining -= 1
+        return get(kind, **params)
+
+    return request
+
+
 def sample(history, source, mains, get, now):
     """Failures cannot prevent a primary update or revive an earlier page."""
     groups = {}
@@ -191,8 +228,7 @@ def sample(history, source, mains, get, now):
     if not groups:
         return windows
     try:
-        if get is None:
-            get = source.client()
+        get = bounded(source.client() if get is None else get)
         for base, symbols in groups.items():
             weeks = dates(history, get, dt.date.fromisoformat(base))
             for number, (start, sessions) in zip(PAGES, weeks):

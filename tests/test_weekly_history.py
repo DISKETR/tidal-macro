@@ -1,6 +1,7 @@
 """In-memory public IEX page collection and strict Git blob validation."""
 import copy
 import datetime as dt
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -35,8 +36,8 @@ def calendar(start, end):
     out = []
     day = dt.date.fromisoformat(start)
     while str(day) <= end:
-        if day.weekday() < 5 and str(day) not in ("2025-02-17", "2025-06-19", "2025-07-04"):
-            close = "13:00" if str(day) == "2025-07-03" else "16:00"
+        if day.weekday() < 5 and str(day) not in week.CLOSED:
+            close = "13:00" if str(day) in week.SHORT else "16:00"
             out.append(dict(date=str(day), open="09:30", close=close))
         day += DAY
     return out
@@ -54,6 +55,7 @@ def source(kind, **params):
 
 class VerifiedPages(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(week, "PAGES", week.LEGACY_PAGES))
         self.enterContext(patch.object(pub, "FILES", ONE))
         self.enterContext(patch.object(pub.extended, "client", side_effect=AssertionError("offline test")))
         self.main = pub.assemble("AAPL", {}, fx.reads(0), fx.at(1))
@@ -67,6 +69,15 @@ class VerifiedPages(unittest.TestCase):
         for name, dates in (("closed", week.CLOSED), ("short", week.SHORT)):
             entries = code.split(f"const {name}=")[1].split("[", 1)[1].split("]", 1)[0]
             self.assertEqual(set(re.findall(r"'([0-9-]+)'", entries)), dates)
+
+    def test_alpaca_calendar_snapshot_including_earlier_history(self):
+        # Fingerprint the 1,498 date/open/close triples from /v2/calendar.
+        # This detects an edit copied into both runtime calendar definitions.
+        rows = calendar("2021-01-01", "2026-12-18")
+        self.assertEqual(len(rows), 1498)
+        values = "".join(r["date"] + r["open"] + r["close"] for r in rows)
+        self.assertEqual(hashlib.sha256(values.encode("ascii")).hexdigest(),
+                         "c6da735c00755c62f83631a93960395f6a12d563aabb38dfb5d45cb734051f6a")
 
     def test_calendar_chaining_holiday_and_real_clocks(self):
         get = Mock(side_effect=source)
@@ -357,6 +368,142 @@ class VerifiedPages(unittest.TestCase):
             self.assertEqual(set(get.call_args.kwargs["symbols"].split(",")), set(files.values()))
             self.assertEqual(set(data), set(pub.all_files()))
             self.assertEqual(len({p["generatedAt"] for p in data.values()}), 1)
+
+
+class QuarterHistory(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(pub.extended, "client", side_effect=AssertionError("offline test")))
+        self.enterContext(patch.object(pub, "now", return_value=dt.datetime.fromisoformat("2025-12-20T02:00:00Z")))
+        self.assertEqual(week.PAGES, tuple(range(1, 13)))
+        self.files = pub.FILES
+        self.enterContext(patch.object(pub, "FILES", ONE))
+        main = pub.assemble("AAPL", {}, fx.reads(0), fx.at(1))
+        main["generatedAt"] = "2025-12-19T22:00:00.000000Z"
+        start = dt.datetime(2025, 12, 13, tzinfo=NY)
+        sessions = {d: (dt.datetime.combine(d, dt.time(9, 30), NY), dt.datetime.combine(d, dt.time(16), NY))
+                    for d in (dt.date(2025, 12, n) for n in range(15, 20))}
+        main["windows"]["1W"] = week.project(pub.history, main, start, sessions, [tick(d) for d in sessions],
+                                              main["generatedAt"])
+        self.main = main
+
+    def mains(self):
+        out = {}
+        for name, symbol in pub.FILES.items():
+            main = copy.deepcopy(self.main)
+            main["symbol"] = symbol
+            for h in main["windows"].values():
+                h["symbol"] = symbol
+            out[name] = main
+        return out
+
+    def test_twelve_complete_weeks_across_dst_and_thanksgiving(self):
+        def full(kind, **params):
+            result = source(kind, **params)
+            if kind == "bars":
+                bars = result["bars"]["AAPL"]
+                days = [dt.date.fromisoformat(row["t"][:10]) for row in bars]
+                bars[:] = [tick(day, m // 60, m % 60) for day in days
+                           for m in range(570, 780 if str(day) == "2025-11-28" else 960, 5)]
+            return result
+
+        data = pub.add_pages(self.mains(), {}, full)
+        windows = [data[f"AAPL.w{n}.json"]["window"] for n in week.PAGES]
+        self.assertEqual([len(w["bars"]) for w in windows], [390, 390, 276] + [390] * 9)
+        self.assertEqual(windows[2]["bars"][-1]["time"], "2025-11-28T17:55:00.000000Z")
+        self.assertEqual(windows[5]["bars"][0]["time"], "2025-11-03T14:30:00.000000Z")
+        self.assertEqual(windows[6]["bars"][-1]["time"], "2025-10-31T19:55:00.000000Z")
+        self.assertEqual(windows[-1]["bars"][0]["time"], "2025-09-22T13:30:00.000000Z")
+        self.assertTrue(all(not window["sparse"] for window in windows))
+        ordered = [bar["time"] for window in reversed(windows) for bar in window["bars"]]
+        self.assertEqual(ordered, sorted(set(ordered)))
+        self.assertEqual(len(ordered), 4566)
+
+    def test_real_tree_shapes_migrate_only_complete_legacy_batches(self):
+        with patch.object(pub, "FILES", self.files):
+            mains = self.mains()
+            with patch.object(week, "PAGES", week.LEGACY_PAGES), \
+                    patch.object(pub, "now", return_value=dt.datetime.fromisoformat("2025-12-20T01:00:00Z")):
+                old = pub.add_pages(mains, {}, source)
+            self.assertEqual((len(mains), len(old)), (29, 116))
+            for tree in (mains, old):
+                raw = [json.dumps(row).encode() for row in tree.values()]
+                listing = b"".join(f"100644 blob fake{i} {len(raw[i])}\t{name}\x00".encode()
+                                   for i, name in enumerate(tree))
+                with patch.object(pub, "git", side_effect=[listing, *raw]):
+                    prior = pub.read_tree("old")
+                self.assertEqual(prior, tree)
+                with self.assertRaises(ValueError):
+                    pub.checked_batch(prior)
+                get = Mock(side_effect=source)
+                fresh = pub.add_pages({name: prior[name] for name in mains}, prior, get)
+                self.assertEqual(get.call_count, 13)
+                self.assertEqual(set(fresh), set(pub.all_files()))
+                self.assertEqual(len(fresh), 377)
+                self.assertEqual(len({row["generatedAt"] for row in fresh.values()}), 1)
+                for name, symbol in self.files.items():
+                    self.assertEqual(fresh[name]["windows"], prior[name]["windows"])
+                    self.assertTrue(fresh[f"{symbol}.w12.json"]["window"]["bars"])
+            for malformed in ({**old, "AAPL.w4.json": fresh["AAPL.w4.json"]},
+                              {**fresh, "AAPL.w13.json": {}}, {**fresh, "AAPL.w01.json": {}},
+                              {k: v for k, v in fresh.items() if k != "AAPL.w10.json"}):
+                with self.assertRaises(ValueError):
+                    pub.checked_batch(malformed, legacy=True)
+            mixed = {**fresh, **{k: v for k, v in old.items() if k.startswith("AAPL.")}}
+            with self.assertRaises(ValueError):
+                pub.checked_batch(mixed, legacy=True)
+            for key in ("AAPL.w3.json", "AAPL.w12.json"):
+                tree = old if key in old else fresh
+                with self.assertRaises(ValueError):
+                    pub.checked_batch({**tree, key: {**tree[key], "window": {"unauthorized": True}}}, legacy=True)
+
+    def test_no_data_stops_one_symbol_and_budget_exhaustion_stops_only_older_pages(self):
+        def missing(kind, **params):
+            result = source(kind, **params)
+            if kind == "bars" and params["end"].startswith("2025-11-21"):
+                result["bars"].pop("AAPL")
+            return result
+
+        get = Mock(side_effect=missing)
+        with patch.object(pub, "FILES", {**ONE, "TSLA.json": "TSLA"}):
+            data = pub.add_pages(self.mains(), {}, get)
+        self.assertTrue(data["AAPL.w3.json"]["window"])
+        self.assertTrue(all(data[f"AAPL.w{n}.json"]["window"] is None for n in week.PAGES if n > 3))
+        self.assertTrue(data["TSLA.w12.json"]["window"])
+        self.assertTrue(all(call.kwargs["symbols"] == "TSLA" for call in get.call_args_list[5:]))
+        for guard in (patch.object(week, "MAX_REQUESTS", 4),
+                      patch.object(week.time, "monotonic", side_effect=[0, 1, 2, 3, 4, week.MAX_SECONDS])):
+            with guard:
+                get = Mock(side_effect=source)
+                stopped = pub.add_pages(self.mains(), {}, get)
+                self.assertEqual(get.call_count, 4)
+                self.assertTrue(stopped["AAPL.w3.json"]["window"])
+                self.assertIsNone(stopped["AAPL.w4.json"]["window"])
+                self.assertIsNone(stopped["AAPL.w12.json"]["window"])
+
+    def test_last_page_withdrawal_and_reviewed_calendar_floor(self):
+        main = self.mains()
+        main["AAPL.json"]["affectedAt"] = {"2025-09-22": self.main["generatedAt"]}
+        batch = pub.add_pages(main, {}, source)
+        last = batch["AAPL.w12.json"]["window"]
+        self.assertEqual(last["historyAffectedTradingDates"], ["2025-09-22"])
+        self.assertEqual(len(last["bars"]), 4)
+        self.assertEqual(last["regularBarEvidence"]["verifiedTimes"], [r["time"] for r in last["bars"]])
+
+        def denied(kind, **params):
+            if kind == "bars" and params["end"].startswith("2025-09-26"):
+                raise pub.extended.Denied()
+            return source(kind, **params)
+
+        blocked = pub.add_pages(main, {}, denied)
+        self.assertTrue(blocked["AAPL.json"]["windows"]["1W"])
+        self.assertTrue(all(blocked[f"AAPL.w{n}.json"]["window"] is None for n in week.PAGES))
+        early = pub.assemble("AAPL", {}, fx.reads(0), fx.at(1))
+        start, sessions = week.dates(pub.history, source, dt.date(2021, 3, 15))[0]
+        early["windows"]["1W"] = week.project(pub.history, early, start, sessions, [tick(d) for d in sessions],
+                                                 fx.at(0))
+        limited = pub.add_pages({"AAPL.json": early}, {}, source)
+        self.assertEqual(limited["AAPL.w8.json"]["window"]["tradingDate"], "2021-01-08")
+        self.assertTrue(all(limited[f"AAPL.w{n}.json"]["window"] is None for n in (9, 10, 11, 12)))
 
 
 if __name__ == "__main__":

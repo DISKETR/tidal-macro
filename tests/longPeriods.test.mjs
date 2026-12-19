@@ -40,6 +40,15 @@ function sample(keys=Object.keys(frame),symbol='AAPL'){
     windows:Object.fromEntries(Object.keys(frame).map(k=>[k,keys.includes(k)?windowFor(k,symbol):null]))}
 }
 
+test('a reused ticker begins with the current security, including its first partial week and month',()=>{
+  for(const [symbol,first,week] of [['SPCX','2026-06-12','2026-06-08'],['RAM','2026-06-24','2026-06-22']]){
+    const data=sample(undefined,symbol)
+    assert.equal(longSeries(data,'1Day','1Y').rows[0].tradingDate,first)
+    assert.equal(longSeries(data,'1Week','5Y').rows[0].tradingDate,week)
+    assert.equal(longSeries(data,'1Month','ALL').rows[0].tradingDate,'2026-06-01')
+  }
+})
+
 test('1W uses only proven 5-minute slots and restarts the SMA at each opening',()=>{
   for(const symbol of ['AAPL','NVDA']){
     const data=sample(['1W'],symbol)

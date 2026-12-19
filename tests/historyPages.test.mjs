@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {acceptHistory} from '../ui/stockResearch/historyFeed.js'
 import {pageUrl,readEarlierWeek,pageSeries} from '../ui/stockResearch/historyPages.js'
+import {readArchive,readQuarter} from '../ui/stockResearch/archiveSeries.js'
+import {projectWindow,useArchiveWindow} from '../ui/stockResearch/archiveWindow.js'
 
 // Independent NY calendar fixture. Thanksgiving is closed, Nov 27 closes at 13:00.
 const days=[
@@ -12,21 +14,25 @@ const days=[
 ]
 const clock=n=>'2026-12-19T10:00:00.'+String(100000+n)+'Z'
 const date=md=>'2026-'+md
+// The nine older weeks cross the November 1 switch back to standard time.
+for(let page=4;page<=13;page++){
+  days.push(Array.from({length:5},(_,i)=>new Date(Date.UTC(2026,11,14-7*page+i)).toISOString().slice(5,10)))
+}
 function week(symbol,index,{seen=9,sessions=days[index],short='11-27',exclude=[]}={}){
-  const calendar=sessions.map(md=>({tradingDate:date(md),opensAt:date(md)+'T14:30:00Z',
-    closesAt:date(md)+(md===short?'T18:00:00Z':'T21:00:00Z')}))
+  const calendar=sessions.map(md=>({tradingDate:date(md),opensAt:date(md)+(md<'11-01'?'T13:30:00Z':'T14:30:00Z'),
+    closesAt:date(md)+(md===short?'T18:00:00Z':md<'11-01'?'T20:00:00Z':'T21:00:00Z')}))
   const {tradingDate,closesAt}=calendar.at(-1)
   const start=new Date(Date.parse(tradingDate)-6*86400000).toISOString().slice(0,10)
   const bars=calendar.filter(s=>!exclude.includes(s.tradingDate)).flatMap(({opensAt,closesAt},d)=>{
     const open=Date.parse(opensAt),count=(Date.parse(closesAt)-open)/300000
     return Array.from({length:count},(_,i)=>{
-      const price=100+(3-index)*500+d*100+i
+      const price=100+(index<=3?3-index:index)*500+d*100+i
       return {time:new Date(open+i*300000).toISOString(),open:price,high:price+2,low:price-1,
         close:price+1,volume:i+1}
     })
   })
   return {symbol,range:'1W',timeframe:'5Min',source:'alpaca',feed:'iex',adjustment:'raw',
-    sessionFilter:'regular',requestedStart:start+'T05:00:00Z',requestedEnd:closesAt,tradingDate,
+    sessionFilter:'regular',requestedStart:start+(start<='2026-11-01'?'T04:00:00Z':'T05:00:00Z'),requestedEnd:closesAt,tradingDate,
     asOf:clock(seen),fetchedThrough:closesAt,coverageStatus:'provider',isCached:false,refreshError:null,
     isPartial:false,sparse:exclude.length>0,postCloseReconciled:false,historyIntegrityAt:null,
     historyIntegrityPending:false,historyAffectedTradingDates:exclude,historyPendingTradingDates:[],
@@ -52,19 +58,19 @@ function load(root,count=3){
   return pages
 }
 
-test('page URLs are restricted to listed US symbols and the three 15-minute cache keys',()=>{
-  for(let i=1;i<=3;i++){
+test('page URLs accept only listed US symbols and w1 through w12 with 15-minute cache keys',()=>{
+  for(let i=1;i<=12;i++){
     const url='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-history-v1/NVDA.w'+i+'.json?v='
     assert.equal(pageUrl('NVDA',i,1799999),url+'1')
     assert.equal(pageUrl('NVDA',i,1800000),url+'2')
   }
-  for(const id of [0,-1,4,1.5,'1',NaN])assert.throws(()=>pageUrl('NVDA',id,0))
+  for(const id of [0,-1,13,1.5,'1','10',NaN])assert.throws(()=>pageUrl('NVDA',id,0))
   for(const symbol of ['../NVDA','000660.KS','nvda',''])assert.throws(()=>pageUrl(symbol,1,0))
 })
 
 test('three weeks prepend in date order without merging sessions, losing volume, or advancing root clocks',()=>{
   const root=rootFor('NVDA'),pages=load(root)
-  const dates=days.slice().reverse().flat().map(date)
+  const dates=days.slice(0,4).reverse().flat().map(date)
   const arrivals=pages.map(p=>p.windows['1W'].tradingDate)
   assert.deepEqual(arrivals,['2026-12-11','2026-12-04','2026-11-27'])
   assert.equal(pageSeries(root,[],'5Min').rows.length,390)
@@ -89,7 +95,45 @@ test('three weeks prepend in date order without merging sessions, losing volume,
   assert.deepEqual([first.open,first.high,first.low,first.close,first.volume],[100,104,99,103,6])
   assert.deepEqual(pages.map(p=>p.windows['1W'].tradingDate),arrivals)
   assert.equal(acceptHistory('NVDA',main('NVDA'),root),root)
-  assert.throws(()=>readEarlierWeek(root,pages,{...packet(root,3),page:4,window:null}))
+  assert.equal(readEarlierWeek(root,pages,{...packet(root,4),window:null}),null)
+})
+
+test('the fourth through twelfth weeks cover every session across DST, w13 is outside the archive',()=>{
+  const root=rootFor('SPCX'),pages=load(root,12)
+  assert.deepEqual(pages.map(p=>p.windows['1W'].tradingDate.slice(5)),
+    ['12-11','12-04','11-27','11-20','11-13','11-06','10-30','10-23','10-16','10-09','10-02','09-25'])
+  const dates=days.slice(0,13).reverse().flat().map(date)
+  assert.equal(dates.length,64)
+  for(const [mode,count] of [['5Min',4956],['15Min',1652],['1Hour',445],['4Hour',127]]){
+    const {rows,breaks}=pageSeries(root,pages,mode)
+    assert.equal(rows.length,count)
+    assert.equal(Date.parse(rows[0].time),Date.parse('2026-09-21T13:30Z'))
+    assert.equal(Date.parse(rows.at(-1).endTime),Date.parse('2026-12-18T21:00Z'))
+    assert.ok(rows.every((b,i)=>!i||Date.parse(b.time)>Date.parse(rows[i-1].time)))
+    assert.deepEqual([...new Set(rows.map(b=>b.tradingDate))],dates)
+    assert.deepEqual([...breaks],dates.slice(1).map(d=>Date.parse(d+(d<'2026-11-01'?'T13:30Z':'T14:30Z'))))
+    assert.equal(rows.reduce((sum,r)=>sum+r.volume,0),63*78*79/2+42*43/2)
+  }
+  const next=packet(root,13)
+  for(const window of [null,next.window])assert.throws(()=>readEarlierWeek(root,pages,{...next,window}))
+  assert.throws(()=>readEarlierWeek(root,pages.slice(0,9),packet(root,12)))
+  assert.throws(()=>readEarlierWeek(root,pages.slice(0,9),{...packet(root,10),window:packet(root,1).window}))
+})
+
+test('a primary refresh cannot erase the oldest page correction or withdrawal',()=>{
+  for(const [symbol,withdraw] of [['COHR',false],['SNDK',true]]){
+    const first=rootFor(symbol),earlier=load(first,11)
+    const raw=packet(first,12)
+    if(withdraw)raw.window=null
+    readEarlierWeek(first,earlier,raw)
+    const newer=rootFor(symbol,12,{},first),pages=load(newer,11)
+    const stale=packet(newer,12,{seen:withdraw?10:8})
+    assert.throws(()=>readEarlierWeek(newer,pages,stale))
+    const changed=packet(newer,12)
+    changed.window.bars[0].close++
+    assert.throws(()=>readEarlierWeek(newer,pages,changed))
+    assert.ok(readEarlierWeek(newer,pages,packet(newer,12,{seen:11})))
+  }
 })
 
 test('identity, generation, base date and index are required even for the end marker',()=>{
@@ -239,4 +283,118 @@ test('overlapping days retain corrections and withdrawal cutoffs when the week r
     if(withdraw)assert.throws(()=>readEarlierWeek(next,[],packet(next,1,{seen:10})))
     assert.ok(readEarlierWeek(next,[],packet(next,1,{seen:11})))
   }
+})
+
+function quarterFor(root,days,seen=8){
+  const header={version:1,symbol:root.symbol,feed:'iex',adjustment:'raw',asOf:clock(seen)}
+  const quarter='2026-10'
+  const manifest=readArchive(root.symbol,{...header,first:'2021-12-01',last:'2026-12-18',daily:[],quarters:[quarter]})
+  const file=readQuarter(manifest,{...header,quarter,days})
+  return {root,manifest,file,quarter,daily:false}
+}
+
+test('the oldest validated page owns its full window, including missing leading bars and affected days',()=>{
+  const root=rootFor('TSM'),first=readEarlierWeek(root,[],packet(root,1))
+  const affected='2026-12-01',raw=packet(root,2,{exclude:[affected]})
+  // The first day has no rows. This does not give the archive permission to fill it in.
+  raw.window.bars.splice(0,78)
+  raw.window.regularBarEvidence.verifiedTimes.splice(0,78)
+  const pages=[first,readEarlierWeek(root,[first],raw)]
+  const quarter=quarterFor(root,['11-27','11-30','12-01','12-02','12-07','12-14'].map(md=>
+    [date(md),[[0,50,50,50,50,50]]]))
+  for(const mode of ['5Min','15Min','1Hour','4Hour']){
+    const live=pageSeries(root,pages,mode),view=projectWindow(quarter,mode,live)
+    assert.equal(live.requestedStart,raw.window.requestedStart)
+    assert.equal(view.rows[0].tradingDate,'2026-11-27')
+    assert.equal(view.rows[1].tradingDate,'2026-12-02')
+    assert.deepEqual(view.rows.slice(1),live.rows)
+    assert.deepEqual(view.affectedDates,[affected])
+  }
+})
+
+test('a detached quarter cannot revive a revoked day or displace a corrected day after reset or reload',async ctx=>{
+  const old=globalThis.sessionStorage,memory=new Map()
+  globalThis.sessionStorage={getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,v)}
+  ctx.after(()=>old===undefined?delete globalThis.sessionStorage:globalThis.sessionStorage=old)
+  const root=rootFor('PLTR'),raw=packet(root,1,{exclude:['2026-12-08']})
+  const page=readEarlierWeek(root,[],raw)
+  const same=raw.window.bars.slice(0,78).map((b,i)=>[5*i,b.open,b.high,b.low,b.close,b.volume])
+  const days=[['2026-12-07',same],['2026-12-08',[[0,50,50,50,50,50]]],['2026-12-09',[[0,40,40,40,40,40]]]]
+  for(const seen of [8,9]){
+    const quarter=quarterFor(root,days,seen)
+    const merged=projectWindow(quarter,'5Min',pageSeries(root,[page],'5Min'))
+    assert.equal(merged.rows.find(r=>r.tradingDate==='2026-12-09').close,raw.window.bars[78].close)
+    assert.deepEqual(merged.affectedDates,['2026-12-08'])
+    const detached=projectWindow(quarter,'5Min',pageSeries(root,[],'5Min'))
+    assert.equal(detached.rows.filter(r=>r.tradingDate==='2026-12-07').length,78)
+    assert.ok(detached.rows.every(r=>!['2026-12-08','2026-12-09'].includes(r.tradingDate)))
+    const {archiveExclusions}=await import('../ui/stockResearch/historyFeed.js?quarter-reload-'+seen)
+    const blocked=archiveExclusions(root,clock(seen),false,quarter.file)
+    assert.ok(blocked.has('2026-12-08')&&blocked.has('2026-12-09')&&!blocked.has('2026-12-07'))
+  }
+  const next=rootFor('PLTR',12,{},root)
+  const fixed=readEarlierWeek(next,[],packet(next,1,{seen:11}))
+  const recovered=projectWindow(quarterFor(next,days),'5Min',pageSeries(next,[fixed],'5Min'))
+  assert.equal(recovered.rows.filter(r=>r.tradingDate==='2026-12-08').length,78)
+  assert.deepEqual(recovered.affectedDates,[])
+})
+
+test('a new viewport gesture or hidden tab cancels a pending quarter even if its reply still arrives',async ctx=>{
+  const old=globalThis.document
+  const doc=globalThis.document=new EventTarget()
+  const root=rootFor('MRVL'),live=pageSeries(root,[],'15Min')
+  const {manifest,file}=quarterFor(root,[['2026-11-27',[[0,50,50,50,50,50]]]])
+  const changes=[],updates=[]
+  let clean,reply
+  const React={useMemo:f=>f(),useState:v=>[v,x=>updates.push(x)],useRef:current=>({current}),
+    useLayoutEffect:fn=>{clean=fn()}}
+  const api=useArchiveWindow(React,root,'15Min',true,live,x=>changes.push(x))
+  ctx.after(()=>{
+    clean()
+    if(old===undefined)delete globalThis.document
+    else globalThis.document=old
+  })
+  const response=data=>({ok:true,text:async()=>JSON.stringify(data)})
+  ctx.mock.method(globalThis,'fetch',async(url,{signal})=>{
+    if(url.endsWith('/MRVL.json'))return response(manifest)
+    reply.started.resolve(signal)
+    return reply.end.promise
+  })
+  for(const reason of ['gesture','hide','finish']){
+    reply={started:Promise.withResolvers(),end:Promise.withResolvers()}
+    const pending=api.load(),signal=await reply.started.promise
+    if(reason==='gesture')api.intent()
+    if(reason==='hide'){doc.hidden=true;doc.dispatchEvent(new Event('visibilitychange'));doc.hidden=false}
+    assert.equal(signal.aborted,reason!=='finish')
+    reply.end.resolve(response(file))
+    await pending
+    assert.equal(updates.at(-1),'idle')
+    assert.deepEqual(changes,reason==='finish'?['first']:[])
+  }
+})
+
+test('a refreshed root keeps the same quarter, reapplies corrections and hides it on withdrawal',()=>{
+  const first=rootFor('SMCI')
+  const quarter=quarterFor(first,['11-27','12-07'].map(md=>[date(md),[[0,50,50,50,50,50]]]))
+  const render=root=>{
+    const React={useState:v=>[v??quarter,()=>{}],useMemo:f=>f(),useRef:current=>({current}),useLayoutEffect(){}}
+    return useArchiveWindow(React,root,'5Min',true,pageSeries(root,[],'5Min'),()=>{})
+  }
+  const prior=render(first)
+  assert.equal(prior.data.rows.length,392)
+  const packet=main(first.symbol,12,{affectedAt:{'2026-12-07':clock(11)}})
+  packet.windows['1W'].bars[0].close++
+  const next=acceptHistory(first.symbol,packet,first)
+  const changed=render(next)
+  assert.equal(changed.current.root,next)
+  assert.equal(changed.current.file,quarter.file)
+  assert.equal(changed.data.rows.length,391)
+  assert.equal(changed.data.rows[0].tradingDate,'2026-11-27')
+  assert.equal(changed.data.rows[1].close,packet.windows['1W'].bars[0].close)
+  const stop=main(first.symbol,14)
+  stop.windows['1W']=null
+  const hidden=render(acceptHistory(first.symbol,stop,next))
+  assert.equal(hidden.current,null)
+  assert.equal(hidden.data,null)
+  assert.equal(render(rootFor('TEM')).current,null)
 })

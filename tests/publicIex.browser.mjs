@@ -121,15 +121,15 @@ try{
       await press(action('分时'))
       await chart.locator('[data-watch-price-line]').waitFor()
       assert.equal(await count(),0)
-      for(const [label,size,hourly] of [['5分',78],['15分',26],['1小时',7,'1Hour'],['4小时',2,'4Hour']]){
+      for(const [label,size,weekly] of [['5分',78],['15分',26,'15Min'],['1小时',7,'1Hour'],['4小时',2,'4Hour']]){
         if(label==='5分'&&mobile)await press(panel.locator('[data-more-periods]'))
-        if(hourly){
+        if(weekly){
           // Neither feed is available. Only the verified embedded day can be shown.
           await Promise.all([
             p.waitForRequest(req=>req.url().startsWith(historyURL+'?')),
             press(action(label))
           ])
-          await p.locator('[data-iex-mode="'+hourly+'"][data-iex-range="1W"][data-history-state="offline"] .iex-gap').waitFor()
+          await p.locator('[data-iex-mode="'+weekly+'"][data-iex-range="1W"][data-history-state="offline"] .iex-gap').waitFor()
           assert.equal(await action('近7天').getAttribute('aria-pressed'),'true')
           assert.equal(await chart.count(),0,'The embedded day must not be presented as a week')
           await press(action('查看单日'+label))
@@ -266,7 +266,7 @@ try{
       assert.equal(await last(),open+252*minute)
       await poll({...sample(254),quote:null,history:sample(251).history},'synced')
       assert.equal(await last(),open+252*minute)
-      assert.deepEqual(historyRequests,['NVDA','NVDA'])
+      assert.deepEqual(historyRequests,['NVDA','NVDA','NVDA'])
       assert.deepEqual(errors,[])
       assert.deepEqual(blocked,[])
       console.log(JSON.stringify({width,seed:390,periods:[78,26,7,2],zoom:mobile?'pinch':'wheel',poll:[246,247,248,249,null,251],historyStable:true,

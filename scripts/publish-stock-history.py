@@ -32,25 +32,35 @@ REF = "refs/heads/" + BRANCH
 FILES = {s + ".json": s for s in history.SYMBOLS}
 
 
-def all_files():
-    return {**FILES, **{f"{s}.w{n}.json": s for s in FILES.values() for n in weekly.PAGES}}
+def all_files(pages=None):
+    pages = weekly.PAGES if pages is None else pages
+    return {**FILES, **{f"{s}.w{n}.json": s for s in FILES.values() for n in pages}}
+
+
+def layout(names, legacy):
+    """Only complete earlier releases can be read as a migration source."""
+    if names == all_files().keys():
+        return weekly.PAGES
+    if legacy and names == all_files(weekly.LEGACY_PAGES).keys():
+        return weekly.LEGACY_PAGES
+    if legacy and names == FILES.keys():
+        return ()
+    raise ValueError("invalid history file set")
 
 
 def checked_batch(rows, legacy=False):
-    """Accept a complete old tree on migration only, never a mixture of both formats."""
-    paged = rows.keys() == all_files().keys()
-    feed.check(paged or legacy and rows.keys() == FILES.keys())
+    pages = layout(rows.keys(), legacy)
     clean = {}
     for name, symbol in FILES.items():
         main = clean[name] = history.checked(rows[name], symbol)
-        if paged:
+        if pages:
             previous = main["windows"]["1W"]
-            for n in weekly.PAGES:
+            for n in pages:
                 filename = f"{symbol}.w{n}.json"
                 page = weekly.checked(history, main, n, rows[filename], previous)
                 clean[filename] = page
                 previous = page["window"]
-    if paged:
+    if pages:
         feed.check(len({row["generatedAt"] for row in clean.values()}) == 1)
     return clean
 
@@ -79,7 +89,7 @@ def read_tree(oid):
         feed.check(mode == "100644" and kind == "blob" and name in allowed and name not in names)
         feed.check(0 < int(size) <= history.MAX_BYTES)
         names[name] = blob
-    feed.check(names.keys() in (FILES.keys(), allowed.keys()))
+    layout(names.keys(), legacy=True)
     rows = {}
     for name, blob in names.items():
         raw = git("cat-file", "blob", blob)

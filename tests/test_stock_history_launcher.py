@@ -47,7 +47,7 @@ class HistoryLauncherTests(unittest.TestCase):
                 (self.folder / name).write_bytes((SCRIPT.parent / name).read_bytes())
         launcher.check_staging(self.folder)
         package = runpy.run_path(str(self.folder / launcher.PUBLISHER))
-        self.assertEqual(len(package["all_files"]()), 116)
+        self.assertEqual(len(package["all_files"]()), 377)
         self.assertFalse((self.folder / "snapshot").exists())
 
     def test_history_only_plist_and_no_overwrite(self):

@@ -137,7 +137,7 @@ test('a missing archive window offers the day without presenting its two bars as
   assert.equal(render().bars,2)
 })
 
-test('a complete 1W displays 35 or 10 hours without requesting previous pages or implying fresher minutes',async t=>{
+test('a rejected older page leaves the actual 35 or 10 hourly bars, without implying fresher minutes',async t=>{
   const {render,commit,requests}=mount(t,{reply:history('TSLA')})
   render().grain('1Hour')
   const week=await commit()
@@ -146,8 +146,9 @@ test('a complete 1W displays 35 or 10 hours without requesting previous pages or
   assert.ok(!week.newer)
   render().grain('4Hour')
   assert.equal((await commit()).bars,10)
-  assert.equal(requests.length,1)
+  assert.equal(requests.length,2)
   assert.match(requests[0],/public-history-v1\/TSLA\.json\?v=/)
+  assert.match(requests[1],/public-history-v1\/TSLA\.w1\.json\?v=/)
 })
 
 test('a newer observed day minute offers a single-day switch without mixing it into the history',async t=>{
@@ -165,7 +166,8 @@ test('minute and hour switches retain earlier loaded weeks until an explicit loo
   const symbol='AMD',root=history(symbol)
   const earlier={version:1,symbol,page:1,baseDate:root.windows['1W'].tradingDate,generatedAt:root.generatedAt,
     window:history(symbol,'2026-12-11T21:00:00Z',7).windows['1W']}
-  const {prefs,requests,render,commit}=mount(t,{symbol,reply:url=>url.includes('.w1.')?earlier:root})
+  const end={...earlier,page:2,window:null}
+  const {prefs,requests,render,commit}=mount(t,{symbol,reply:url=>url.includes('.w1.')?earlier:url.includes('.w2.')?end:root})
   render().grain('1Hour')
   const first=await commit()
   assert.equal(first.bars,35)
@@ -177,10 +179,12 @@ test('minute and hour switches retain earlier loaded weeks until an explicit loo
     assert.equal(prefs.range,'1W')
     assert.equal((await commit()).bars,count)
   }
-  assert.equal(requests.length,2)
+  assert.deepEqual(requests.map(u=>u.split('/').at(-1).split('?')[0]),['AMD.json','AMD.w1.json','AMD.w2.json'])
   render().range('1W')
   assert.equal(render().bars,35)
   render().range('1D')
   render().grain('15Min')
+  assert.equal(prefs.range,'1W')
+  render().range('1D')
   assert.equal(prefs.range,'1D')
 })

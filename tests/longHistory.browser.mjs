@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {chromium} from 'playwright'
+import {tradingCalendar} from '../ui/stockResearch/usTradingDates.js'
 
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
 const html=read('public/index.html'),seed=JSON.parse(read('content/stock-iex-start.json'))
@@ -56,6 +57,10 @@ function history(symbol){
   return result
 }
 const fixtures={NVDA:history('NVDA'),SKHY:history('SKHY'),MU:history('MU')}
+const olderDays=tradingCalendar.dates.filter(d=>d>='2021-12-01'&&d<start['1Y'])
+const dailyArchive={version:1,symbol:'NVDA',feed:'iex',adjustment:'raw',asOf,
+  first:'2021-12-01',last:'2026-12-18',quarters:[],
+  daily:[...olderDays,start['1Y']].map((d,i)=>[d,90,92,89,91,500+i])}
 // Aggregate the intercepted source independently of the UI. Never join
 // adjacent sessions into one candle. The last 30m / 150m are fully observed.
 function hourSamples(mode){
@@ -79,7 +84,7 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||p
   args:['--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND']})
 try{
   for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'320,390,1440').split(',').map(Number)){
-    const mobile=width<650,errors=[],blocked=[],quotes=[],long=[]
+    const mobile=width<650,errors=[],blocked=[],quotes=[],long=[],older=[],archives=[]
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,
       hasTouch:mobile,serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN'})
     let release
@@ -91,6 +96,21 @@ try{
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
         if(url===site+'store/'+name&&/^(market|news|calendar|report|version)\.json$/.test(name))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+name)})
+        if(url===repo+'public-chart-archive-v1/NVDA.json'&&!u.search){
+          const headers=await req.allHeaders()
+          if(headers.cookie||headers.authorization||headers.referer)blocked.push('Unexpected archive headers')
+          archives.push(name)
+          return route.fulfill({contentType:'text/plain',headers:{'access-control-allow-origin':'*'},
+            body:JSON.stringify(dailyArchive)})
+        }
+        // The first automatic extension fails independently of the main file.
+        // The verified 7-day chart and its indicators must remain usable.
+        if(url===historyFeed+'NVDA.w1.json'&&/^\?v=\d+$/.test(u.search)){
+          const headers=await req.allHeaders()
+          if(headers.cookie||headers.authorization||headers.referer)blocked.push('Unexpected extension headers')
+          older.push(name)
+          return route.fulfill({status:503,headers:{'access-control-allow-origin':'*'},body:''})
+        }
         if(Object.hasOwn(seed,code)&&/^\?v=\d+$/.test(u.search)&&[feed,historyFeed].some(base=>url===base+code+'.json')){
           const headers=await req.allHeaders()
           if(headers.cookie||headers.authorization||headers.referer)blocked.push('Unexpected data headers')
@@ -242,8 +262,18 @@ try{
       const stride=(mode==='1Hour'?60:240)*minute
       const times=fixtures.NVDA.windows['1W'].regularCalendar.sessions.flatMap(day=>
         Array.from({length:count},(_,i)=>Date.parse(day.opensAt)+i*stride))
+      const before=older.length
       await press(grain(mode))
       await shown(mode,'1W',times.length)
+      await p.locator('[data-iex-mode="'+mode+'"][data-page-state="error"]').waitFor()
+      assert.equal(older.length,before+1)
+      assert.equal(await candleCount(),times.length)
+      assert.equal(await panel.getAttribute('data-history-state'),'ready')
+      // Choosing the week explicitly should clear the failed extension and
+      // keep exactly this week's verified candles without repeating the fetch.
+      await press(span('1W'))
+      await p.locator('[data-iex-mode="'+mode+'"][data-page-state="idle"]').waitFor()
+      assert.equal(older.length,before+1)
       assert.equal(await span('1W').getAttribute('aria-pressed'),'true')
       assert.equal(await span('1D').getAttribute('aria-pressed'),'false')
       assert.deepEqual((await viewport('all')).times,times)
@@ -350,11 +380,56 @@ try{
       const initial=await viewport('latest')
       assert(initial.times.length>1&&initial.times.length<=(mobile?42:110))
       assert.deepEqual(initial.times,times.slice(-initial.times.length))
+      // Jump to the first loaded candle without altering the zoom, loading a
+      // different range, or changing a selected timestamp outside the frame.
+      const oldest=chart.locator('[data-watch-oldest]'),visible=chart.locator('[data-watch-visible]')
+      const before=long.length,priorArchives=archives.length
+      await svg.press('End')
+      await settle()
+      await press(oldest)
+      const start=await viewport('history')
+      assert.deepEqual(start.times,times.slice(0,initial.times.length))
+      assert.equal(await oldest.getAttribute('aria-disabled'),'true')
+      assert.equal(await visible.getAttribute('data-visible-first'),'1')
+      assert.equal(Number(await visible.getAttribute('data-visible-last')),start.times.length)
+      const description=await visible.innerText()
+      assert(description.includes(stamp(start.first).slice(0,10))&&description.includes(stamp(start.last).slice(0,10)))
+      assert.match(await chart.locator('[data-watch-hint]').innerText(),mode==='1Day'?/右拖可加载更早/:/所选范围起点/)
+      assert.equal(await chart.locator('[data-picked="outside"]').count(),1)
+      assert.equal(await chart.locator('[data-candle-info]').count(),0)
+      await fits()
+      await press(action('回到最新'))
+      assert.deepEqual(await viewport('latest'),initial)
+      assert.equal(Date.parse(await chart.locator('[data-picked="true"]').getAttribute('data-point-time')),initial.last)
+      assert.equal(long.length,before)
+      await svg.press('Escape')
+      await settle()
       await drag(1)
       const moved=await viewport('history')
       assert(moved.first<initial.first&&moved.last<initial.last)
       assert.deepEqual(moved.times,times.filter(t=>t>=moved.first&&t<=moved.last))
       assert.deepEqual(await repeatPeriod(mode,moved),initial)
+      await press(oldest)
+      assert.deepEqual(await viewport('history'),start)
+      assert.equal(archives.length,priorArchives)
+      await drag(1)
+      if(mode==='1Day'){
+        const all=olderDays.map(d=>Date.parse(midnight(d))).concat(times)
+        await shown(mode,range,all.length)
+        assert.equal(await panel.getAttribute('data-archive-window'),'daily')
+        const joined=await viewport('history')
+        assert(joined.first<start.first&&joined.times.includes(start.first))
+        assert.deepEqual(joined.times,all.filter(t=>t>=joined.first&&t<=joined.last))
+        await press(oldest)
+        assert.equal((await viewport('history')).first,all[0])
+        assert.match(await chart.locator('[data-watch-hint]').innerText(),/所选范围起点/)
+        await press(panel.locator('[data-load-archive]'))
+      }else{
+        assert.deepEqual(await viewport('history'),start)
+        await press(action('回到最新'))
+      }
+      assert.deepEqual(archives.slice(priorArchives),mode==='1Day'?['NVDA.json']:[])
+      assert.deepEqual(await viewport('latest'),initial)
       return initial.times.length
     }
     async function minutePan(mode,minutes){
@@ -364,13 +439,21 @@ try{
       await ready('NVDA')
       await shown('intraday','1D',390)
       await press(grain(mode))
+      if(mode==='15Min'){
+        await shown(mode,'1W',130)
+        const recent=await viewport('latest')
+        assert.equal(recent.times.length,mobile?40:96)
+        assert.equal(recent.last,Date.parse('2026-12-18T20:45:00Z'))
+        assert.deepEqual(long.slice(before),['NVDA'])
+        await press(span('1D'))
+      }
       await shown(mode,'1D',count)
       await press(action('全图'))
       const initial=await viewport('all')
       const times=fixtures.NVDA.windows['1W'].regularCalendar.sessions.flatMap(day=>
         Array.from({length:count},(_,i)=>Date.parse(day.opensAt)+i*minutes*minute))
       assert.deepEqual(initial.times,times.slice(-count))
-      assert.equal(long.length,before)
+      assert.equal(long.length,before+(mode==='15Min'?1:0))
       await drag(1)
       await shown(mode,'1W',times.length)
       const moved=await viewport('history')
@@ -501,7 +584,8 @@ try{
       }
       assert.deepEqual(errors,[])
       assert.deepEqual(blocked,[])
-      console.log(JSON.stringify({width,daily,weekly,monthly,zoomed,quotes,long,dateWindows,minuteDrags,hourDrags,weeklyMeans,
+      assert(older.length>0)
+      console.log(JSON.stringify({width,daily,weekly,monthly,zoomed,quotes,long,failedExtensions:older.length,dateWindows,minuteDrags,hourDrags,weeklyMeans,
         offline:true,crossSymbolRejected:true}))
     }catch(error){
       console.error({width,quotes,long,blocked,errors,panel:await panel.evaluate(el=>({...el.dataset})).catch(()=>null),

@@ -55,7 +55,7 @@ function aggregate(size){
   }
   return result
 }
-const expected={'1Hour':aggregate(12),'4Hour':aggregate(48),'1Day':daily}
+const expected={'15Min':aggregate(3),'1Hour':aggregate(12),'4Hour':aggregate(48),'1Day':daily}
 
 function verifyValues(fields,row,mode){
   // Hourly samples are all in December, five hours behind UTC.
@@ -71,7 +71,7 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||p
   args:['--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND']})
 try{
   for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'320,390,1440').split(',').map(Number)){
-    const mobile=width<650,errors=[],blocked=[],requests=[],ratios={}
+    const mobile=width<650,errors=[],blocked=[],requests=[],ratios={},failedExtensions=[]
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN',timezoneId:mobile?'Asia/Shanghai':'UTC'})
     await ctx.route('**/*',async route=>{
@@ -80,6 +80,12 @@ try{
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
         if(url===site+'store/'+name&&/^(market|news|calendar|report|version)\.json$/.test(name))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+name)})
+        if(url===repo+'public-history-v1/TSLA.w1.json'&&/^\?v=\d+$/.test(u.search)){
+          const headers=await req.allHeaders()
+          if(headers.authorization||headers.cookie||headers.referer)blocked.push('Unexpected extension headers')
+          failedExtensions.push(name)
+          return route.fulfill({status:503,headers:{'access-control-allow-origin':'*'},body:''})
+        }
         if([quote,archive].includes(url)&&/^\?v=\d+$/.test(u.search)){
           const headers=await req.allHeaders()
           if(headers.authorization||headers.cookie||headers.referer)blocked.push('Unexpected feed headers')
@@ -236,17 +242,41 @@ try{
       await cleared()
       await pick(mode,middle,'volume')
     }
+    async function keepManualZoom(){
+      await svg.press('Escape')
+      await press(chart.getByRole('button',{name:'放大图表',exact:true}))
+      assert.equal(await chart.getAttribute('data-watch-capacity'),'8')
+      const before=failedExtensions.length
+      for(const id of ['1Hour','15Min','4Hour']){
+        await press(grain(id))
+        await shown(id,'1W',expected[id].length)
+        const times=await chart.locator('[data-market-candle]').evaluateAll(els=>els.map(e=>Date.parse(e.dataset.bucketTime)))
+        assert.deepEqual(times,expected[id].slice(-8).map(b=>Date.parse(b.time)))
+        assert.equal(await chart.getAttribute('data-watch-capacity'),'8')
+      }
+      assert.equal(failedExtensions.length,before,'Eight visible bars need no earlier page')
+    }
     try{
       await p.goto(site+'#market-stock?symbol=TSLA')
       await p.locator('[data-iex-symbol="TSLA"][data-iex-state="synced"]').waitFor()
       await p.locator('[data-market-phase="regular"]').waitFor()
       for(const mode of ['1Hour','4Hour']){
         await press(grain('15Min'))
+        await shown('15Min','1W',expected['15Min'].length)
+        const recent=await chart.locator('[data-market-candle]').evaluateAll(els=>els.map(e=>Date.parse(e.dataset.bucketTime)))
+        assert.deepEqual(recent,expected['15Min'].slice(mobile?-40:-96).map(b=>Date.parse(b.time)))
+        await press(range('1D'))
         await shown('15Min','1D',26)
+        const before=failedExtensions.length
         await press(grain(mode))
         await shown(mode,'1W',expected[mode].length)
+        await p.locator('[data-iex-mode="'+mode+'"][data-page-state="error"]').waitFor()
+        assert.equal(failedExtensions.length,before+1)
+        assert.equal(await panel.getAttribute('data-history-state'),'ready')
+        assert.equal(await chart.locator('[data-market-candle]').count(),expected[mode].length)
         await inspect(mode)
         if(mode==='1Hour')await inspectWideCenter(mode)
+        else await keepManualZoom()
         await press(range('1D'))
         await shown(mode,'1D',mode==='1Hour'?7:2)
       }
@@ -259,7 +289,8 @@ try{
       assert.deepEqual(requests,[quote,archive])
       assert.deepEqual(errors,[])
       assert.deepEqual(blocked,[])
-      console.log(JSON.stringify({width,input:mobile?'touch':'mouse',ratios,picks:mobile?23:22,rangeSwitch:true}))
+      console.log(JSON.stringify({width,input:mobile?'touch':'mouse',ratios,picks:mobile?23:22,rangeSwitch:true,
+        failedExtensions:failedExtensions.length,manualBars:8}))
     }catch(error){
       console.error({width,requests,blocked,errors,ratios,panel:await panel.evaluate(el=>({...el.dataset}),undefined,
         {timeout:500}).catch(()=>null),info:await info.allInnerTexts()})

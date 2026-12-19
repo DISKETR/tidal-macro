@@ -64,6 +64,19 @@ const sessionStyles={
 }
 const sessionMinutes={'1分钟':1,'5分钟':5,'15分钟':15,'1小时':60,'4小时':240}
 const sameSession=(a,b)=>a.tradingDate===b.tradingDate&&a.session===b.session
+// The virtual slots are sorted, including gaps. Locate the first visible
+// slot without visiting every older candle on each pointer movement.
+function visibleIndices(coords,left,right){
+  let lo=0,hi=coords.length
+  while(lo<hi){
+    const mid=(lo+hi)>>>1
+    if(coords[mid]<left-1e-7)lo=mid+1
+    else hi=mid
+  }
+  const indices=[]
+  for(let i=lo;i<coords.length&&coords[i]<=right+1e-7;i++)indices.push(i)
+  return indices
+}
 // Only collapse a confirmed close-to-open transition. An omitted opening
 // bucket or a missing session is still shown as a gap, including on half days.
 function regularClosures(rows,times){
@@ -94,7 +107,7 @@ const plotColor=(b,flat='currentColor')=>{
 
 export function createMarketChart(React){
   const CandleInfo=createCandleInfo(React)
-  return function MarketChart({symbol,range,interval=null,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,onWindowZoom,affectedDates=[],exactBreaks:providedBreaks=null,derived=false,suspend=false,overlays=[],volumeOverlays=[],clearToken,onPicked,terminal=false,memoryScope,viewportScope,sessions=false,onBrowseHistory,onReachStart,onViewportIntent,ignorePress,startPan=0}){
+  return function MarketChart({symbol,range,interval=null,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,onWindowZoom,onBarCountChange,affectedDates=[],exactBreaks:providedBreaks=null,derived=false,suspend=false,overlays=[],volumeOverlays=[],clearToken,onPicked,terminal=false,memoryScope,viewportScope,sessions=false,onBrowseHistory,onReachStart,onViewportIntent,ignorePress,startPan=0,moreHistory=false}){
     const {useMemo,useRef,useState}=React
     const dateBucket=['1日','1周','1月'].includes(bucketSpan)?bucketSpan:null,dayMode=dateBucket==='1日'
     const terminalDate=terminal&&!!dateBucket&&range!=='1D'
@@ -159,10 +172,8 @@ export function createMarketChart(React){
       refresh(x=>x+1)
     },[initialPan,startTime,allExplicit,suspend,slots,paneKey,capacity,allTimes,total])
     const leftEdge=frame?.left,rightEdge=frame?.right
-    const indices=useMemo(()=>leftEdge!=null?slots.coordinates.reduce((a,u,i)=>{
-      if(u>=leftEdge-1e-7&&u<=rightEdge+1e-7)a.push(i)
-      return a
-    },[]):null,[slots,leftEdge,rightEdge])
+    const indices=useMemo(()=>leftEdge!=null?visibleIndices(slots.coordinates,leftEdge,rightEdge):null,
+      [slots,leftEdge,rightEdge])
     const rows=useMemo(()=>indices?indices.map(i=>allRows[i]):allRows,[indices,allRows])
     const ts=useMemo(()=>indices?indices.map(i=>allTimes[i]):allTimes,[indices,allTimes])
     const draw=useMemo(()=>exactBreaks?rows.map(b=>({...b,gapBefore:exactBreaks.has(chartMoment(b.time))})):
@@ -186,6 +197,7 @@ export function createMarketChart(React){
       if(next.capacity===capacity)return false
       const all=next.capacity>=total
       savePane(paneKey,next.anchor,all?null:next.capacity)
+      onBarCountChange?.(all?null:next.capacity)
       if(all!==allExplicit)onWindowZoom?.(all)
       preview(null);refresh(x=>x+1)
       return true
@@ -323,11 +335,18 @@ export function createMarketChart(React){
       return layers.map(layer=>({...layer,segments:layer.segments.map(g=>g.filter(p=>visible.has(p.time))).filter(g=>g.length)}))
     }
     const drawMeans=inWindow(overlays),drawVolumeMeans=inWindow(volumeOverlays)
-    const values=draw.flatMap(b=>view==='line'||!completeOHLC(b)?[b.close]:[b.low,b.high])
+    // Never pass a whole history as function arguments. A long chart can
+    // have multiple price and volume observations for every candle.
+    let min=Infinity,max=-Infinity
+    function include(value){min=Math.min(min,value);max=Math.max(max,value)}
+    for(const b of draw){
+      if(view==='line'||!completeOHLC(b))include(b.close)
+      else{include(b.low);include(b.high)}
+    }
     // In the public terminal the prior close is a reference, not a scale bound.
-    if(!terminal&&range==='1D'&&num(previousClose)&&previousClose>0)values.push(previousClose)
-    for(const o of drawMeans)for(const group of o.segments)for(const point of group)values.push(point.value)
-    const min=Math.min(...values),max=Math.max(...values),width=max-min||Math.max(Math.abs(max)*.004,.01)
+    if(!terminal&&range==='1D'&&num(previousClose)&&previousClose>0)include(previousClose)
+    for(const o of drawMeans)for(const group of o.segments)for(const point of group)include(point.value)
+    const width=max-min||Math.max(Math.abs(max)*.004,.01)
     const pad=width*(terminal ? .10 : .06)
     // A Bollinger lower band can be negative even for positive stock prices.
     // Keep that part of the study inside the price pane, above volume.
@@ -349,8 +368,9 @@ export function createMarketChart(React){
     const volumes=draw.filter(b=>!b.provisional&&num(b.volume)&&b.volume>=0)
     const volumeBars=volumes.filter(b=>b.volume>0).map(b=>({b,direction:volumeDirection(b)}))
     const unclassified=volumeBars.some(({direction})=>direction==='unclassified')
-    const meanValues=drawVolumeMeans.flatMap(o=>o.segments.flatMap(g=>g.map(p=>p.value)))
-    const maxVolume=Math.max(0,...volumes.map(b=>b.volume),...meanValues)
+    let maxVolume=0
+    for(const b of volumes)maxVolume=Math.max(maxVolume,b.volume)
+    for(const o of drawVolumeMeans)for(const group of o.segments)for(const p of group)maxVolume=Math.max(maxVolume,p.value)
     const volY=v=>T-(V-18)*(maxVolume>0?v/maxVolume:0)
     const volumeTicks=volumeAxisTicks(maxVolume,volumes.length>0,volumeMinHalfRatio)
     const middle=sessionChart&&!frame?chartIndexAt(ts,(first+last)/2):Math.floor((ts.length-1)/2)
@@ -384,7 +404,8 @@ export function createMarketChart(React){
     const deltaText=num(inBarDelta)?inBarDelta.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4,signDisplay:'exceptZero'}):'—'
     const deltaClass='watch-change '+(inBarMove>0?'up':inBarMove<0?'down':'flat')
     const severalDays=(terminalWeek||sessionChart)&&nyIsoDay(first)!==nyIsoDay(last)
-    const labelTime=t=>terminalWeek||sessionChart?(severalDays?datePart(t)+' ':'')+timeTick.format(t):
+    const withYear=terminalWeek&&!sessionChart&&rangeYears
+    const labelTime=t=>terminalWeek||sessionChart?(severalDays?(withYear?nyIsoDay(t):datePart(t))+' ':'')+timeTick.format(t):
       range==='1D'?timeTick.format(t):terminalDate&&rangeYears?nyIsoDay(t):datePart(t)
     function point(e){
       const box=e.currentTarget.getBoundingClientRect(),v=(e.clientX-box.left)/box.width*W
@@ -400,6 +421,13 @@ export function createMarketChart(React){
     function latest(){
       intent()
       savePane(paneKey,null,pane?.capacity);preview(null);refresh(x=>x+1)
+    }
+    function oldest(){
+      // Keep the current zoom and the selected timestamp. Jumping to the
+      // loaded edge does not by itself request a new page.
+      intent()
+      savePane(paneKey,[allTimes[0],allTimes[capacity-1]],capacity)
+      preview(null);refresh(x=>x+1)
     }
     function cancel(e){
       if(press.current?.id!==e.pointerId)return
@@ -561,6 +589,19 @@ export function createMarketChart(React){
     </div>
     const dragging=press.current?.phase==='drag'||press.current?.phase==='browse'
     const pendingLabel=lastRow.formingTrade&&<span className="watch-market-forming">末根为临时成交</span>
+    const regularNav=terminal&&!sessions&&(terminalDate||['5Min','15Min','1Hour','4Hour'].includes(interval))
+    // A fractional pan can leave one fewer candle visible than the nominal
+    // zoom capacity. Report what is actually on screen, including both ends.
+    const from=(indices?.[0]??0)+1,to=indices?indices.at(-1)+1:total
+    const earliest=from===1
+    const rangeHint=frame?
+      !earliest?'可横拖查看行情':moreHistory&&canExtend?'右拖可加载更早行情':
+        terminalDate?'已到所选范围起点':'已到最早记录':
+      moreHistory&&canExtend?(canZoom?'右拖加载更早 · ＋放大':'向右横拖查看更早行情'):
+      canBrowse?(canZoom?(range==='1W'?'右拖看局部 · ＋放大':'右拖查看更早 · ＋放大'):'向右横拖查看更早行情'):
+      canZoom?'已全显，点＋放大后可横拖':'已显示全部，可点选看明细'
+    const visibleDates=regularNav&&(dateBucket||withYear?nyIsoDay(first)+' – '+nyIsoDay(last):
+      datePart(first)+' '+timeTick.format(first)+' – '+(nyIsoDay(first)!==nyIsoDay(last)?datePart(last)+' ':'')+timeTick.format(last))
     const zoomTools=total>5&&<div className="watch-market-zoom" role="group" aria-label="图表缩放">
       <button type="button" aria-label="缩小图表" title="缩小图表（−）" disabled={capacity===total} onClick={()=>{intent();zoom(.8)}}>−</button>
       <button type="button" aria-label="放大图表" title="放大图表（+）" disabled={capacity===5||shortWindow} onClick={()=>{intent();zoom(1.25)}}>+</button>
@@ -644,11 +685,23 @@ export function createMarketChart(React){
         </div>
         <div ref={timeBand} className="watch-market-time-band" aria-hidden="true" style={{top:(100*P/T)+'%',height:(100*G/T)+'%'}}>
           {labels.map((i,k)=><span key={i} className={'watch-market-axis-date pos-'+k} style={{left:(100*x(ts[i])/W)+'%'}}>{labelTime(ts[i])}</span>)}
-          {selected&&<span className="watch-market-picked-time" style={{'--picked-x':(100*x(at)/W)+'%','--picked-span':dateBucket?'83px':severalDays?'116px':'72px'}}>{dateBucket?nyIsoDay(at):labelTime(at)+' 美东'}</span>}
+          {selected&&<span className="watch-market-picked-time" style={{'--picked-x':(100*x(at)/W)+'%','--picked-span':dateBucket?'83px':severalDays?(withYear?'156px':'116px'):'72px'}}>{dateBucket?nyIsoDay(at):labelTime(at)+' 美东'}</span>}
         </div>
       </div>
       {unclassified&&<small className="watch-volume-unclassified">空心量柱：股数有效，开高低收不完整，未判方向。</small>}
-      {frame?<div className="watch-market-pan-tools">
+      {regularNav?<div className={frame?'watch-market-pan-tools':'watch-market-chart-foot'} data-watch-nav="">
+        <small data-watch-visible="" data-visible-first={from} data-visible-last={to}
+          aria-live={dragging?'off':'polite'}>
+          <b>{dateBucket?dateLabel:bucketSpan}</b>
+          <span title={'当前显示第 '+from+' 至 '+to+' 根，已加载 '+total+' 根'}>第{from}–{to}/{total}根</span>
+          <span className="watch-range-dates" title="美东时间">{visibleDates}</span>
+        </small>
+        <small data-watch-hint="">{rangeHint}{pendingLabel}</small>
+        {frame&&<button type="button" data-watch-oldest="" title="跳到已加载的第一根"
+          aria-disabled={earliest} onClick={()=>{if(!earliest)oldest()}}>最早</button>}
+        {zoomTools}
+        {frame&&<button type="button" aria-disabled={!anchor} onClick={()=>{if(anchor)latest()}}>回到最新</button>}
+      </div>:frame?<div className="watch-market-pan-tools">
         <small aria-live={dragging?'off':'polite'}>{anchor?'历史图窗':'最新图窗'} · {terminalDate||sessionChart?
           <>可横拖 <span><span>{labelTime(first)}</span> 至 <span>{labelTime(last)}</span></span></>:
           <>{labelTime(first)} 至 {labelTime(last)}{terminal&&' · 可横拖'}</>}{pendingLabel}</small>

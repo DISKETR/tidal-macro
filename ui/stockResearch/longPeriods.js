@@ -40,6 +40,13 @@ const nextDate=(day,mode)=>mode==='1Month'?moveMonth(day,1):moveDay(day,mode==='
 const bucket=(day,mode)=>mode==='1Month'?day.slice(0,7)+'-01':
   mode==='1Week'?moveDay(day,-((weekday(day)+6)%7)):day
 
+// The provider also returns unrelated securities that once used these
+// tickers. A native IPO week/month is labelled by its opening date.
+const firstTrade={SPCX:'2026-06-12',RAM:'2026-06-24'}
+export function listingStart(symbol,mode){
+  return Object.hasOwn(firstTrade,symbol)?bucket(firstTrade[symbol],mode):''
+}
+
 function project(symbol,range,h,generated){
   const regular=range==='1W',mode=frames[range]
   shape(h,fields.concat(regular?['regularCalendar','regularBarEvidence']:range==='1Y'?['dailyObservedAfterNyDay']:[]))
@@ -181,12 +188,13 @@ export function longSeries(payload,mode,range){
   const result=projections.get(payload)[key]?.[mode]
   if(!result)return empty
   const common={asOf:result.asOf,affectedDates:payload.windows[key].historyAffectedTradingDates}
+  const listed=listingStart(payload.symbol,mode)
   if(key==='1W'){
-    const rows=result.rows.filter(b=>b.intervalEnded&&!b.inProgress&&!b.coverageLag)
+    const rows=result.rows.filter(b=>b.tradingDate>=listed&&b.intervalEnded&&!b.inProgress&&!b.coverageLag)
     return {...common,rows,breaks:regularBreaks(rows,result.withheldBuckets)}
   }
   const first=cutoff(mode,range,ny(result.asOf))
-  const rows=result.rows.filter(b=>b.tradingDate>=first),breaks=new Set()
+  const rows=result.rows.filter(b=>b.tradingDate>=first&&b.tradingDate>=listed),breaks=new Set()
   for(let i=1;i<rows.length;i++)if(!contiguous(rows[i-1],rows[i]))breaks.add(Date.parse(rows[i].time))
   return {...common,rows,breaks}
 }

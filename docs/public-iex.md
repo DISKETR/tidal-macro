@@ -10,7 +10,7 @@
 
 ## 多日行情
 
-长历史走独立分支 `public-history-v1`，固定 29 个美股代码，每股一个主档和三个独立分页。选择近 7 天或日、周、月 K 时才读取当前股票，切换周期共用文件。可见时每 15 分钟复查。单日图与报价保持原有更新频率。离线文件不向外请求长历史，可从提示打开公开站。具体范围见[工作台周期表](market-workbench.md#周期与回看)。
+长历史走独立分支 `public-history-v1`，固定 29 个美股代码，每股一个主档和 12 个独立分页。选择近 7 天或日、周、月 K 时才读取当前股票，切换周期共用文件。可见时每 15 分钟复查。单日图与报价保持原有更新频率。离线文件不向外请求长历史，可从提示打开公开站。具体范围见[工作台周期表](market-workbench.md#周期与回看)。
 
 Mac 从本机服务的 `stocks/{symbol}/bars` 读取四种范围。1W 提供已验证的常规时段 5 分钟数据，1Y、5Y、ALL 分别提供日、周、月原生 K 线。按美东日历排除未结束的日、周和月。月线从 2016 年起请求，真实起点以各股票返回值为准。IEX 数据均未复权，遇到拆股可能出现明显跳变。
 
@@ -18,21 +18,35 @@ Mac 从本机服务的 `stocks/{symbol}/bars` 读取四种范围。1W 提供已�
 
 ### 盘中历史分页
 
-历史分支由 29 个 `SYMBOL.json` 主档和 87 个 `SYMBOL.w1.json` 到 `SYMBOL.w3.json` 组成。首次旧树允许只含 29 个主档。新树要求 116 个白名单文件全部到齐。保留原主档的四个独立窗口，不扩大原有单窗容量。
+历史分支由 29 个 `SYMBOL.json` 主档和 348 个 `SYMBOL.w1.json` 到 `SYMBOL.w12.json` 组成。迁移时只读接受完整的旧版 29 份主档或 116 份含三页的文件集。新版必须一次发布 377 份白名单文件，所有文件的 `generatedAt` 相同。保留原主档的四个独立窗口，不扩大原有单窗容量。
 
-Mac 复用已有只读客户端，按 Alpaca 日历和 IEX 的未复权 5 分钟数据构造更早的常规交易时段，逐次取完供应商分页。每一页截止前一窗起始日之前的最近交易日，向前回看含当日的七个自然日。前后端都校验 2025 至 2028 年交易日和收盘时间。续期时同步更新 `scripts/weekly_history.py` 和 `ui/stockResearch/usTradingDates.js`，运行日历一致性测试。无证明、明确拒权或不能核实的页不能继续向前展开，窗口用 null 表示。主档拒绝、时段变化或更正时同步复核关联日期。
+Mac 复用已有只读客户端，按 Alpaca 日历和 IEX 的未复权 5 分钟数据构造更早的常规交易时段，逐次取完供应商分页。每一页截止较新一窗起始日之前的最近交易日，向前回看含当日的七个自然日。前后端都校验 2021 至 2028 年交易日和收盘时间。续期时同步更新 `scripts/weekly_history.py` 和 `ui/stockResearch/usTradingDates.js`，运行日历一致性测试。无证明、明确拒权或不能核实的页不能继续向前展开，窗口用 null 表示。主档拒绝、时段变化或更正时同步复核关联日期。
 
-网页只在用户触发后请求旧页，以代码、主档交易日、编号和同一生成时间核对。按标的和交易日保留观察时刻、撤销截止和内容校验值，避免周界变动后旧价覆盖新价。同批数据跨 5 分、15 分、1 小时和 4 小时共用。不会把盘前、盘后或夜盘混入。
+小时图首屏会按可见柱数补读旧页，用户也可按「加载更早」或拖至左端继续读取，以代码、主档交易日、编号和同一生成时间核对。按标的和交易日保留观察时刻、撤销截止和内容校验值，避免周界变动后旧价覆盖新价。同批数据跨 5 分、15 分、1 小时和 4 小时共用。不会把盘前、盘后或夜盘混入。
+
+### 五年静态归档
+
+独立分支 `public-chart-archive-v1` 保存 2021-12-01 至 2026-12-18 的 IEX 未复权历史。本批共 495 个文件，包括 29 个 `SYMBOL.json` 清单和 466 个 `SYMBOL.YYYY-MM.json` 季度文件，月份为季度首月。29 个标的中 20 个可回看约五年，其余 9 个以实际上市日及成交记录为准。交易日内仍可能缺柱。按纽约日期过滤旧证券的同名代码，[SPCX 从 2026-06-12 起](https://www.nasdaq.com/newsroom/spacex-ipo-rocket-company-launches-historic-ipo)，[RAM 从 2026-06-24 起](https://www.roundhillinvestments.com/etf/ram/)。
+
+本批起点晚于 2021-12-01 的 9 个标的，原生日线和盘中记录的首日一致。
+
+| 代码 | 首日 | 代码 | 首日 | 代码 | 首日 |
+| --- | --- | --- | --- | --- | --- |
+| TEM | 2024-06-14 | SNDK | 2025-02-13 | CRWV | 2025-03-28 |
+| CRCL | 2025-06-05 | FRVO | 2026-05-13 | SPCX | 2026-06-12 |
+| RAM | 2026-06-24 | SKHY | 2026-07-10 | ANT | 2026-11-19 |
+
+常规盘中 5 分、15 分、1 小时和 4 小时在「近7天」或多周范围可点「5年历史」，按季度查看常规时段的 5 分钟柱及其聚合。日 K 在「1年」范围点「5年历史」读取清单内的原生日线。点「返回近期」恢复滚动窗口。重叠部分以已核验的滚动窗口为准，撤销记录继续生效。缺失交易日不补价，不从日线反推分钟。周 K 和月 K 仍取主档原生数据。
 
 ## 当前时段和价格面板
 
-美股标的下方每秒按纽约时间核对一次交易时段，切回页面时重新核对。使用 [Alpaca 交易日历](https://docs.alpaca.markets/us/reference/legacycalendar) 的 2025 至 2028 年交易日期，2026 至 2028 年节假日及半日市另与 [NYSE 日历](https://www.nyse.com/markets/hours-calendars) 核对。日历外显示「时段待核实」。延长时段按下表的行情服务时间判断。这个标识不判断个股临停、是否有成交或最后一笔的时效。更新日历时一并复查日线指标的交易日连续性。
+美股标的下方每秒按纽约时间核对一次交易时段，切回页面时重新核对。使用 [Alpaca 交易日历](https://docs.alpaca.markets/us/reference/legacycalendar) 的 2021 至 2028 年交易日期，2026 至 2028 年节假日及半日市另与 [NYSE 日历](https://www.nyse.com/markets/hours-calendars) 核对。日历外显示「时段待核实」。延长时段按下表的行情服务时间判断。这个标识不判断个股临停、是否有成交或最后一笔的时效。更新日历时一并复查日线指标的交易日连续性。
 
 点「最新价格」打开价格面板。美股沿用该行情来源的最新成交。标记价格和指数价格属于合约数据，缺少已确认的标的映射和对应数据源时保持禁用。不能用前收、买卖中间价或股票成交价代替。
 
 ## 小时图和分时段行情
 
-在[特斯拉详情](https://disketr.github.io/tidal-macro/#market-stock?symbol=TSLA)选择 1 小时或 4 小时，盘中图默认近 7 天。一个完整常规交易日有 390 分钟，分别最多 7 根和 2 根，最后一根分别为 30 分钟和 2 小时 30 分钟。周图只显示已核实结束的柱。单日有更新或多日数据暂不可用时，点「单日」可以查看独立的分钟聚合。全图首次向右拖打开局部，继续拖过左端或按 Shift + ← 加载之前一周，最多三次。点「回到最新」回到已加载范围的右端。
+在[特斯拉详情](https://disketr.github.io/tidal-macro/#market-stock?symbol=TSLA)选择 15 分、1 小时或 4 小时，公开站的常规盘中图默认近 7 天。5 分可手选近 7 天。一个完整常规交易日有 390 分钟，1 小时和 4 小时分别最多 7 根和 2 根，最后一根分别为 30 分钟和 2 小时 30 分钟。多日盘中图只显示已核实结束的柱。单日有更新或多日数据暂不可用时，点「单日」可以查看独立的分钟聚合。全图首次向右拖打开局部，继续拖过左端或按 Shift + ← 加载之前一周，最多 12 页，含主档约 13 周。点「回到最新」回到已加载范围的右端。
 
 从周期栏的「图表时段与来源」按钮点击「夜盘」「盘前」「盘后」或「全部时段」读取 `public-sessions-v1`。每个代码一份最新交易日文件，选择近 5 个交易日才另读前四日文件。分时和 1 分仅支持单日。5 分至 4 小时的分时段图按每段起点分桶，遇到缺口或换时段不连线。五日图顶部的汇总只对应最新交易日，选中较早的柱时用该交易日的前收。切回「盘中」或选择日、周、月回到 IEX。SIP 历史图片另有入口。
 
@@ -100,9 +114,66 @@ launchctl print "gui/$(id -u)/$HLAB"
 
 升级已有任务时，先备份历史任务脚本，保持同一把 history.lock，对照已有启动项装入上述七个脚本，最后替换历史发布器。不要重复注册启动项。回滚方法见[开发规划](stock-roadmap.md)。
 
-上线前核对全部 29 个主档的四组窗口及 87 个分页，抽查起止日期、根数及首尾价格。遇到空窗须查明是实际没有历史、明确撤销，还是采集失败。不要仅依靠 HTTP 状态或提交成功判断数据齐全。
+上线前核对全部 29 个主档的四组窗口及 348 个分页，抽查起止日期、根数及首尾价格。遇到空窗须查明是实际没有历史、明确撤销，还是采集失败。不要仅依靠 HTTP 状态或提交成功判断数据齐全。
 
 登录且 Mac 唤醒时每 30 分钟检查一次，美东每天 00:30 起执行一次，周一至周五另在 12:30、16:45 后各执行一次。睡眠后只补当前时段。失败时查看历史目录的 publish-errors.log。暂停历史任务用 `launchctl bootout "gui/$(id -u)/$HLAB"`，不影响当日报价和已发布历史。
+
+## 采集、导出与复验五年归档
+
+这是独立的手动任务。先完成历史任务部署，确认本机历史分支与已审核的公开版本一致。从项目根目录执行，工作目录位于本机用户目录，保留 `JOB` 的路径以便中断后续采。导出时显式传入同一提交的历史文件快照，避免将 Git 元数据或运行中的文件混入输入。
+
+```sh
+set -eu
+umask 077
+HIST="$HOME/Library/Application Support/tidal-macro/public-history"
+JOB="$(mktemp -d "$HOME/tidal-chart-archive.XXXXXXXX")"
+echo "$JOB"
+python3.12 -I -B scripts/collect-stock-archive.py "$JOB/raw"
+python3.12 -I -B scripts/collect-stock-archive.py "$JOB/raw" --verify-only
+REV="$(git -C "$HIST/snapshot" rev-parse refs/heads/public-history-v1)"
+mkdir "$JOB/history"
+git -C "$HIST/snapshot" archive --format=tar --output="$JOB/history.tar" "$REV"
+tar -xf "$JOB/history.tar" -C "$JOB/history"
+python3.12 -I -B scripts/export-stock-archive.py "$JOB/raw" "$JOB/public" --history "$JOB/history"
+python3.12 -I -B -m unittest discover -s tests -p 'test_*stock_archive.py'
+node --test tests/archiveSeries.test.mjs tests/historyPages.test.mjs
+```
+
+采集器使用已有只读客户端。固定输入为 `days.json`、2021 至 2026 年的 6 份 `1Day` 年文件和 2021 年 12 月至 2026 年 12 月的 61 份 `5Min` 月文件，截止 12 月 18 日。每次请求最多 9,600 条，每个分区最多 45 页。拒权、游标未走完、未经独立核实的整日缺失或校验异常会停止。中断后用同一个 `JOB` 重跑采集命令，已通过复验的文件不会被覆盖。修订已有分区时在新工作目录重采，保留原始批次以便对照。
+
+`--verify-only` 要求全部 68 个文件已经存在，逐份复核，不补写。唯一已知整日缺档为 2025-03-10，日线有记录，但 29 股都缺盘中数据。采集和复验时，若仅该日 5 分钟记录全空，程序都会重新向 IEX 分别请求当日 5 分和 1 分数据，两次均须明确返回空数据且没有后续游标，报告才会出现 `"verifiedGap":"2025-03-10"`。两次查询中的任一次出现新记录、错误或异常字段都要停下核查。该日保留日线，不生成盘中柱。复验失败时不要跳过采集校验直接导出。
+
+导出要求完整的 68 份输入和 116 或 377 份同批历史文件，扫描主档及所有附页的屏蔽日期。输出目录必须为空或尚未创建。以下命令用网页实际读取逻辑检查每个清单和季度文件，核对代码、时间、季别与文件集合。
+
+```sh
+node --input-type=module - "$JOB/public" <<'JS'
+import {readdirSync,readFileSync} from 'node:fs'
+import assert from 'node:assert/strict'
+import {readArchive,readQuarter} from './ui/stockResearch/archiveSeries.js'
+const dir=process.argv[2], names=readdirSync(dir)
+const load=name=>JSON.parse(readFileSync(dir+'/'+name,'utf8'))
+const manifests=names.filter(n=>/^[A-Z]+[.]json$/.test(n))
+const expected=new Set(manifests), times=new Set()
+assert.equal(manifests.length,29)
+for(const name of manifests){
+  const m=readArchive(name.slice(0,-5),load(name))
+  times.add(m.asOf)
+  for(const quarter of m.quarters){
+    const file=m.symbol+'.'+quarter+'.json'
+    expected.add(file)
+    assert.equal(readQuarter(m,load(file)).quarter,quarter)
+  }
+  console.log(m.symbol,m.daily.at(0)?.[0],m.daily.at(-1)?.[0],m.quarters.length)
+}
+assert.equal(times.size,1)
+assert.deepEqual(expected,new Set(names))
+console.log('files',names.length)
+JS
+```
+
+采集和导出脚本不会推送到 GitHub。发布时仅将复验通过的 `$JOB/public` 内容作为 `public-chart-archive-v1` 分支根目录。发布后用同一命令对该提交的干净文件副本复验，并与本机输出逐文件比对。本批的 495 份仅作对照，后续不得为了满足数量而补空季度。
+
+定时任务只更新滚动历史。静态归档不会随日期自动延长。应在滚动窗口最早一天越过归档截止日之前续接，并在出现更正、撤销时及时重核。续接需同步调整采集器与导出器的日期、分区数量、`ui/stockResearch/archiveSeries.js` 的日期及季度数校验和相关测试，核对交易日历。用新批次验证交叠日期、缺口、上市边界及撤销记录，协调更新网页及归档，避免新旧清单与季度文件混用。
 
 ## 安装分时段发布任务
 

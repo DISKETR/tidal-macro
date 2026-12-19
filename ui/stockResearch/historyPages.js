@@ -4,7 +4,8 @@ import {longSeries,readLongHistory} from './longPeriods.js'
 import {historyUrl,verifyOlderWeek} from './historyFeed.js'
 import {tradingCalendar} from './usTradingDates.js'
 
-const maxPages=3,empty=[]
+export const maxPages=12
+const empty=[]
 const required=['version','symbol','generatedAt','baseDate','page','window']
 const check=ok=>{if(!ok)throw Error('Invalid earlier IEX history')}
 const parentOf=new WeakMap()
@@ -65,11 +66,15 @@ export function pageSeries(root,pages,mode){
   const rows=parts.flatMap(p=>p.rows)
   const breaks=regularBreaks(rows)
   for(const part of parts)for(const time of part.breaks||[])breaks.add(time)
-  return {...latest,rows,breaks,affectedDates:parts.flatMap(p=>p.affectedDates)}
+  // Even if the first session was withdrawn or sparse, the rolling feed
+  // owns the entire requested window when it overlaps a static quarter.
+  return {...latest,rows,breaks,requestedStart:pages.at(-1).windows['1W'].requestedStart,
+    affectedDates:parts.flatMap(p=>p.affectedDates)}
 }
 
-// Only an explicit edge gesture or button requests a page. A new gesture
-// invalidates the automatic pan, but repeated edge hits share the same fetch.
+// The 4h view can request an older page without a pan to fill its initial
+// viewport. Repeated edge hits share that request. Other gestures cancel
+// automatic panning without discarding a validated response.
 export function useEarlierWeeks(React,root,mode,enabled,onLoaded,refreshRoot){
   const {useState,useRef,useLayoutEffect}=React
   const [loaded,save]=useState(null),pending=useRef(null)

@@ -330,7 +330,7 @@ class Publisher(unittest.TestCase):
         data = pub.assemble("AAPL", {}, reads(0), at(1))
         with TemporaryDirectory() as folder, patch.object(pub, "FILES", {"AAPL.json": "AAPL"}), patch.object(pub, "git") as git:
             batch = {"AAPL.json": data, **{f"AAPL.w{n}.json": pub.weekly.envelope(data, n, None)
-                                         for n in (1, 2, 3)}}
+                                         for n in pub.weekly.PAGES}}
             listing = b"".join(f"100644 blob fake 123\t{name}\x00".encode() for name in batch)
             git.side_effect = [b"", b"", b"tree", listing, *(json.dumps(obj).encode() for obj in batch.values()),
                                b"commit", b"", b""]
@@ -339,7 +339,7 @@ class Publisher(unittest.TestCase):
             git.assert_not_called()
             pub.push(Path(folder), "previous", batch)
             self.assertEqual(git.call_args_list[1].args, ("add", "--", *batch))
-            self.assertEqual(git.call_args_list[8].args[:4], ("commit-tree", "tree", "-p", "previous"))
+            self.assertEqual(git.call_args_list[4 + len(batch)].args[:4], ("commit-tree", "tree", "-p", "previous"))
             self.assertEqual(git.call_args.args[-1], "refs/heads/public-history-v1:refs/heads/public-history-v1")
 
     def test_outage_cannot_wipe_the_branch(self):

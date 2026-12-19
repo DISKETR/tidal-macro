@@ -25,6 +25,7 @@ fixture = module("export_fixtures", "tests/test_export_stock_feed.py")
 NEXT = "2025-06-02T20:24:00.000000Z"
 HEAD = "1" * 40
 NEXT_HEAD = "2" * 40
+TREE = "3" * 40
 
 
 def batch():
@@ -49,6 +50,7 @@ class PublishTests(unittest.TestCase):
         self.root = Path(directory.name)
         self.repo = self.root / "snapshot"
         self.old, self.fresh, self.calls = batch(), batch(), []
+        self.head, self.indexed = HEAD, True
         self.prior = {}
         self.seed = self.root / "seed"
         self.seed.mkdir()
@@ -56,6 +58,29 @@ class PublishTests(unittest.TestCase):
                        patch.object(pub.subprocess, "run", self.export)):
             change.start()
             self.addCleanup(change.stop)
+
+    def test_flat_trade_never_accepts_booleans_as_numbers(self):
+        obj = deepcopy(self.old["AAPL.json"])
+        q = obj["quote"]
+        q["previousClose"] = q["price"]
+        obj["quote"] = pub.feed.quote(q, "AAPL")
+        self.assertEqual(obj["quote"]["changePercent"], 0)
+        pub.payload(json.dumps(obj).encode(), "AAPL")
+        for field in ("change", "changePercent"):
+            with self.subTest(field=field):
+                changed = deepcopy(obj)
+                changed["quote"][field] = False
+                with self.assertRaises(ValueError):
+                    pub.payload(json.dumps(changed).encode(), "AAPL")
+
+    def blobs(self, oid):
+        if oid == self.head:
+            files = {name: json.dumps(obj).encode() for name, obj in self.old.items()}
+            if self.indexed:
+                files["directory.json"] = json.dumps(pub.directory(self.old)).encode()
+            return files
+        self.assertEqual(oid, TREE)
+        return {name: (self.repo / name).read_bytes() for name in self.calls_for("add")[-1][2:]}
 
     def git(self, *args):
         self.calls.append(args)
@@ -67,15 +92,19 @@ class PublishTests(unittest.TestCase):
             return pub.REF.encode()
         elif command == "ls-remote":
             self.assertEqual(args[1:], ("--heads", pub.URL, pub.REF))
-            return f"{HEAD}\t{pub.REF}\n".encode() if self.old else b""
+            return f"{self.head}\t{pub.REF}\n".encode() if self.old else b""
         elif command == "fetch":
             self.assertEqual(args[-2:], (pub.URL, pub.REF))
         elif command == "ls-tree":
-            return "".join(f"100644 blob {n:040x}\t{name}\0" for n, name in enumerate(pub.FILES)).encode()
+            self.assertEqual(args[1:3], ("-l", "-z"))
+            files = self.blobs(args[-1])
+            self.contents = list(files.values())
+            return "".join(f"100644 blob {n:040x} {len(raw)}\t{name}\0"
+                           for n, (name, raw) in enumerate(files.items())).encode()
         elif command == "cat-file":
-            return json.dumps(self.old[list(pub.FILES)[int(args[2], 16)]]).encode()
+            return self.contents[int(args[2], 16)]
         elif command == "write-tree":
-            return b"3" * 40
+            return TREE.encode()
         elif command == "commit-tree":
             return NEXT_HEAD.encode()
         elif command not in ("read-tree", "for-each-ref", "add", "update-ref", "push"):
@@ -106,7 +135,7 @@ class PublishTests(unittest.TestCase):
         write(self.seed, self.fresh)
         self.assertEqual(pub.publish(seed=True), "published")
         self.assertEqual(len(pub.FILES), 29)
-        self.assertEqual(self.calls_for("add"), [("add", "--", *pub.FILES)])
+        self.assertEqual(self.calls_for("add"), [("add", "--", *pub.FILES, "directory.json")])
         self.assertNotIn("-p", self.calls_for("commit-tree")[0])
         self.assertEqual(self.calls_for("update-ref"), [("update-ref", pub.REF, NEXT_HEAD)])
         self.assertEqual(self.calls_for("push"), [
@@ -116,6 +145,42 @@ class PublishTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pub.publish(seed=True)
         self.assertEqual(len(self.calls_for("push")), 1)
+
+    def test_upgrade_once_without_changing_stocks_or_mixing_cache_clocks(self):
+        self.indexed = False
+        current = self.fresh["NVDA.json"]
+        current["generatedAt"] = current["quote"]["receivedAt"] = NEXT
+        self.assertEqual(pub.publish(), "published")
+        self.assertEqual(self.prior, self.old)
+        self.assertEqual(pub.read_folder(self.root / "verified"), self.fresh)
+        self.assertEqual({p.name for p in self.repo.iterdir()}, {".git", "directory.json", *pub.FILES})
+        for name in pub.FILES:
+            self.assertEqual(json.loads((self.repo / name).read_bytes()), self.old[name])
+        self.assertEqual(json.loads((self.repo / "directory.json").read_bytes()), pub.directory(self.old))
+        self.assertEqual(self.calls_for("commit-tree")[0][2:4], ("-p", HEAD))
+        self.indexed, self.head = True, NEXT_HEAD
+        self.assertEqual(pub.publish(), "unchanged")
+        self.assertEqual(self.prior["NVDA.json"], current)
+        self.assertEqual(len(self.calls_for("commit-tree")), 1)
+        self.assertEqual(len(self.calls_for("push")), 1)
+
+    def test_upgrade_after_rejection_rechecks_new_parent_and_respects_its_withdrawal(self):
+        self.indexed = False
+        def reject(*args):
+            if args[0] == "push":
+                raise subprocess.CalledProcessError(1, args)
+            return self.git(*args)
+        with patch.object(pub, "git", reject), self.assertRaises(subprocess.CalledProcessError):
+            pub.publish()
+        self.assertTrue((self.repo / "directory.json").is_file())
+        self.assertFalse(any((self.root / "verified").iterdir()))
+        self.head = "4" * 40
+        self.old["AAPL.json"].update(quote=None, history=None, generatedAt=NEXT)
+        self.assertEqual(pub.publish(), "published")
+        self.assertEqual(self.calls_for("commit-tree")[-1][2:4], ("-p", self.head))
+        actual = json.loads((self.repo / "directory.json").read_bytes())["rows"]["AAPL"]
+        self.assertEqual(actual, dict(generatedAt=NEXT, quote=None, history=None))
+        self.assertEqual(pub.read_folder(self.root / "verified"), self.old)
 
     def test_poll_only_changes_skip_commit_but_preserve_exact_local_proof(self):
         current = self.fresh["NVDA.json"]
@@ -147,6 +212,12 @@ class PublishTests(unittest.TestCase):
         self.assertIsNone(read("MU")["history"])
         self.assertIsNone(read("GOOG")["quote"])
         self.assertTrue(read("TSLA")["quote"]["isStale"])
+        rows = read("directory")["rows"]
+        self.assertEqual(rows["NVDA"]["quote"], read("NVDA")["quote"])
+        self.assertEqual(rows["NVDA"]["history"]["asOf"], fixture.READ)
+        self.assertIsNone(rows["MU"]["history"])
+        self.assertIsNone(rows["GOOG"]["quote"])
+        self.assertTrue(rows["TSLA"]["quote"]["isStale"])
         self.assertEqual(self.calls_for("commit-tree")[0][2:4], ("-p", HEAD))
 
     def test_regression_rejected_by_event_revision_trading_day_and_both_watermarks(self):
@@ -270,6 +341,64 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(len(self.calls_for("push")), 1)
         self.assertFalse(any("force" in a or a.startswith("+") for a in self.calls_for("push")[0]))
         self.assertFalse(any((self.root / "verified").iterdir()))
+
+    def test_tree_rejects_extra_missing_duplicate_unsafe_and_oversized_entries(self):
+        listing = self.git("ls-tree", "-l", "-z", HEAD)
+        last = listing.rstrip(b"\0").split(b"\0")[-1] + b"\0"
+        self.assertTrue(last.endswith(b"\tdirectory.json\0"))
+        stocks = listing[:-len(last)]
+        for bad in (listing + last, listing + last.replace(b"directory.json", b"OTHER.json"),
+                    stocks.replace(b"AAPL.json", b"directory.json"), stocks.split(b"\0", 1)[1],
+                    stocks + last.replace(b"100644", b"120000"),
+                    stocks + last.replace(b"100644", b"100755"),
+                    stocks + last.replace(b"100644 blob", b"040000 tree"),
+                    stocks + last.replace(b"directory.json", b"dir/directory.json"),
+                    stocks + f"100644 blob {HEAD} {pub.feed.MAX_BYTES + 1}\tdirectory.json\0".encode()):
+            with self.subTest(entry=bad[-80:]), patch.object(pub, "git", return_value=bad) as git:
+                with self.assertRaises(ValueError):
+                    pub.snapshot(HEAD, allow_legacy=True)
+                self.assertEqual(git.call_count, 1)
+        with patch.object(pub, "git", return_value=stocks), self.assertRaises(ValueError):
+            pub.snapshot(TREE)  # Legacy is only valid on input.
+
+    def test_bad_remote_directory_cannot_supply_data_or_be_ignored(self):
+        files = self.blobs(HEAD)
+        raw = files["directory.json"]
+        for bad in (b"{}", b'{"version":1,' + raw[1:], raw.replace(b'"version": 1', b'"version": true'),
+                    raw.replace(b'"price": 103', b'"price": 104'), raw.replace(b'"AAPL":', b'"OTHER":'),
+                    raw.replace(b'"points":', b'"private":0,"points":')):
+            with self.subTest(case=bad[:60]), patch.object(self, "blobs", return_value={
+                    **files, "directory.json": bad}), self.assertRaises(ValueError):
+                pub.publish()
+        self.assertFalse(self.prior or self.calls_for("push"))
+
+    def test_staged_tree_must_match_final_verified_files(self):
+        self.fresh["AAPL.json"]["quote"] = None
+        remote = self.blobs(HEAD)
+        original = self.blobs
+        def stale(oid):
+            files = original(oid)
+            if oid == TREE:
+                files["directory.json"] = remote["directory.json"]
+            return files
+        for replacement in (stale, lambda oid: remote):
+            with patch.object(self, "blobs", replacement), self.assertRaises(ValueError):
+                pub.publish()
+        self.assertFalse(self.calls_for("commit-tree") or self.calls_for("push"))
+        self.assertFalse(any((self.root / "verified").iterdir()))
+
+    def test_directory_is_output_only_and_local_symlinks_fail_closed(self):
+        self.fresh["directory.json"] = pub.directory(self.fresh)
+        with self.assertRaises(ValueError):
+            pub.publish()
+        del self.fresh["directory.json"]
+        target = self.root / "untouched"
+        target.write_text("unchanged")
+        (self.repo / "directory.json").symlink_to(target)
+        with self.assertRaises(ValueError):
+            pub.publish()
+        self.assertEqual(target.read_text(), "unchanged")
+        self.assertFalse(self.calls_for("add") or self.calls_for("push"))
 
     def test_bad_seed_private_field_missing_or_extra_files_and_symlinks(self):
         self.old = {}

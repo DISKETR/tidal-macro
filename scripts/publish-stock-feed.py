@@ -18,6 +18,9 @@ spec = importlib.util.spec_from_file_location("export_stock_feed", EXPORT)
 feed = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(feed)
 FILES = {s + ".json": s for s in feed.SYMBOLS}
+DIRECTORY = "directory.json"
+PUBLIC_FILES = (*FILES, DIRECTORY)
+MAX_POINTS = 40
 URL = "https://github.com/DISKETR/tidal-macro.git"
 BRANCH = "public-iex-v1"
 REF = "refs/heads/" + BRANCH
@@ -58,7 +61,11 @@ def payload(raw, symbol):
     for name, project, clock in (("quote", feed.quote, "receivedAt"), ("history", feed.history, "asOf")):
         if obj[name] is not None:
             projected = project(obj[name], symbol)
-            feed.check(projected == obj[name] and feed.stamp(projected[clock]) <= generated)
+            # Python treats False and 0 as equal. Preserve JSON scalar types
+            # when checking the signed-off projection, including flat trades.
+            feed.check(json.dumps(projected, sort_keys=True, allow_nan=False) ==
+                       json.dumps(obj[name], sort_keys=True, allow_nan=False))
+            feed.check(feed.stamp(projected[clock]) <= generated)
             obj[name] = projected
     return obj
 
@@ -74,29 +81,61 @@ def read_folder(folder):
     return rows
 
 
-def tree(oid):
-    # No checkout of untrusted Git trees. Only normal, non-executable blobs.
-    entries = git("ls-tree", "-z", oid).decode("ascii").split("\0")
+def directory(stocks):
+    """Project the final 29 validated stock files, never the local proof cache."""
+    feed.check(stocks.keys() == FILES.keys())
     rows = {}
+    for name, symbol in FILES.items():
+        stock = stocks[name]
+        feed.check(stock["symbol"] == symbol)
+        history = stock["history"]
+        summary = None
+        if history is not None and history["bars"]:
+            # payload() already excluded unverified and still-forming minutes.
+            # Sample actual bars by index, including both ends even across gaps.
+            bars = history["bars"]
+            if len(bars) > MAX_POINTS:
+                bars = [bars[i * (len(bars) - 1) // (MAX_POINTS - 1)] for i in range(MAX_POINTS)]
+            summary = dict(tradingDate=history["tradingDate"], asOf=history["asOf"],
+                           points=[[bar["time"], bar["close"]] for bar in bars])
+        rows[symbol] = dict(generatedAt=stock["generatedAt"], quote=stock["quote"], history=summary)
+    return dict(version=1, rows=rows)
+
+
+def snapshot(oid, *, allow_legacy=False):
+    # No checkout of untrusted Git trees. Only normal, non-executable blobs.
+    entries = git("ls-tree", "-l", "-z", oid).decode("ascii").split("\0")
+    blobs = {}
     for line in filter(None, entries):
         meta, name = line.split("\t", 1)
-        mode, kind, blob = meta.split()
-        feed.check(mode == "100644" and kind == "blob" and name in FILES and name not in rows)
-        rows[name] = blob
-    feed.check(rows.keys() == FILES.keys())
-    return rows
+        mode, kind, blob, size = meta.split()
+        feed.check(mode == "100644" and kind == "blob" and name in PUBLIC_FILES and name not in blobs)
+        feed.check(0 < int(size) <= feed.MAX_BYTES)
+        blobs[name] = blob
+    indexed = DIRECTORY in blobs
+    feed.check(blobs.keys() == set(PUBLIC_FILES) or allow_legacy and blobs.keys() == FILES.keys())
+    stocks = {name: payload(git("cat-file", "blob", blobs[name]), symbol) for name, symbol in FILES.items()}
+    if indexed:
+        # A directory is never a source of quotes or bars. Check even JSON
+        # scalar types (Python equality would accept True in place of 1).
+        raw = git("cat-file", "blob", blobs[DIRECTORY])
+        feed.check(len(raw) <= feed.MAX_BYTES)
+        actual = json.loads(raw.decode("utf8"), object_pairs_hook=feed.unique)
+        feed.check(json.dumps(actual, sort_keys=True, allow_nan=False) ==
+                   json.dumps(directory(stocks), sort_keys=True, allow_nan=False))
+    return stocks, indexed
 
 
 def previous():
     listing = git("ls-remote", "--heads", URL, REF).decode("ascii").strip()
     if not listing:
-        return None, {}
+        return None, {}, False
     head, ref = listing.split()
     feed.check(ref == REF and re.fullmatch("[0-9a-f]{40}", head))
     if head != git("for-each-ref", "--format=%(objectname)", REF).decode("ascii").strip():
         git("fetch", "--no-tags", "--no-recurse-submodules", URL, REF)
-    return head, {name: payload(git("cat-file", "blob", oid), FILES[name])
-                  for name, oid in tree(head).items()}
+    stocks, indexed = snapshot(head, allow_legacy=True)
+    return head, stocks, indexed
 
 
 def observations(obj):
@@ -160,9 +199,9 @@ def publish(seed=False):
         feed.check(not any(repo.iterdir()))
         git("init", "--quiet", "--template=", "--initial-branch", BRANCH)
     feed.check((repo / ".git").is_dir() and git("symbolic-ref", "HEAD").decode().strip() == REF)
-    feed.check(all(p.name == ".git" or p.name in FILES and p.is_file() and not p.is_symlink()
+    feed.check(all(p.name == ".git" or p.name in PUBLIC_FILES and p.is_file() and not p.is_symlink()
                    for p in repo.iterdir()))
-    head, old = previous()
+    head, old, indexed = previous()
     cache = ROOT / "verified"
     cache.mkdir(mode=0o700, exist_ok=True)
     feed.check(not cache.is_symlink())
@@ -197,11 +236,13 @@ def publish(seed=False):
                 fresh[name][channel] = prior[channel]
         if observations(fresh[name]) == observations(prior):
             fresh[name] = prior
-    if fresh != old:
+    # Upgrade the old 29-file tree once, even on a quiet market day.
+    changed = not indexed or fresh != old
+    if changed:
         push(repo, head, fresh)
     for name, obj in verified.items():
         feed.save(cache / name, obj)
-    return "unchanged" if fresh == old else "published"
+    return "published" if changed else "unchanged"
 
 
 def push(repo, head, fresh):
@@ -209,10 +250,12 @@ def push(repo, head, fresh):
     # parent avoid carrying a local commit or unrelated staged files upstream.
     for name, obj in fresh.items():
         feed.save(repo / name, obj)
+    feed.save(repo / DIRECTORY, directory(fresh))
     git("read-tree", "--empty")
-    git("add", "--", *FILES)
+    git("add", "--", *PUBLIC_FILES)
     oid = git("write-tree").decode("ascii").strip()
-    tree(oid)
+    staged, _ = snapshot(oid)
+    feed.check(staged == fresh)
     commit = git("commit-tree", oid, *(("-p", head) if head else ()),
                  "-m", "Update verified IEX observations").decode("ascii").strip()
     git("update-ref", REF, commit)

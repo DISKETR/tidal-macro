@@ -118,7 +118,7 @@ export function createStockViews(React,stockFilter) {
           </select></div>
         <p id="stock-directory-filter-status" role="status" aria-live="polite">{rows.length?'显示 '+rows.length+' / '+STOCK_DIRECTORY.length+' 个标的':'未找到匹配的标的。请换用代码或中文名称。'}</p>
       </div>
-      {history&&<div className="sip-columns" aria-hidden="true"><span>代码 / 名称</span><span>市场 / 类型</span><span>价格 (USD) · 美东时间</span></div>}
+      {history&&<div className="sip-columns" aria-hidden="true"><span>代码 / 名称</span><span>市场 / 类型</span><span>价格 (USD)</span></div>}
       <ul className={'stock-dir-list'+(stars?' desk-archive-list':'')} id="fixed-stock-directory" role="list" aria-label="固定标的" hidden={!rows.length}>
         {rows.map(row=><li key={row.symbol} data-stock-code={row.symbol}>
           {stars&&<Star store={favorites} symbol={row.symbol}/>}

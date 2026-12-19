@@ -333,7 +333,6 @@
   .sip-list .stock-dir-open:is(button) {min-height:61px}
   .sip-columns {font-size:.68rem;margin-top:2px}
   .sip-list .sip-quote {height:18px}
-  .sip-list .sip-when {font-size:.69rem}
   .sip-detail {padding:10px 7px}
   .sip-metrics {padding:13px 0 10px;gap:6px;flex-wrap:wrap}
   .sip-periods {gap:0;justify-content:space-between}

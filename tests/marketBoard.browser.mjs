@@ -28,6 +28,7 @@ function snapshot(n){
     // Missing and zero have different sort semantics. Missing channels are
     // explicit withdrawals, never an excuse to redisplay the bundled seed.
     if(symbol==='NOK')quote.volume=null
+    if(symbol==='NOK'&&n===2)quote.isCached=true
     if(symbol==='TSM')quote.volume=0
     if(symbol==='AMD')quote.previousClose=quote.baselineDate=quote.change=quote.changePercent=null
     const points=Array.from({length:40},(_,i)=>{
@@ -121,6 +122,34 @@ try{
       const button=board.locator('[data-board-column="'+key+'"]')
       await press(button)
       assert.equal(await button.getAttribute('aria-pressed'),'true')
+    }
+    async function noTradeTime(list){
+      const items=list.locator('[data-stock-code]')
+      assert.equal(await items.count(),STOCK_CODES.length)
+      const tagged=await items.evaluateAll(els=>els.filter(row=>{
+        // Include hover hints, assistive text and invisible content.
+        const fields=[...row.querySelectorAll('[title],[aria-label],[alt]')]
+        const text=nodes=>[row.textContent,...nodes.flatMap(el=>['title','aria-label','alt'].map(k=>el.getAttribute(k)))].join(' ')
+        // The trend's regular-session sampling scope is independent of the price.
+        return row.querySelector('time,.sip-when')||/末笔|最后成交|\d{1,2}:\d{2}/.test(text(fields))||
+          /盘前|盘后|夜盘|盘中|常规时段/.test(text(fields.filter(el=>!el.closest('.mb-trend'))))
+      }).map(el=>el.dataset.stockCode))
+      assert.deepEqual(tagged,[],'Per-row trade times or sessions must not be exposed')
+    }
+    async function checkPrice(){
+      await noTradeTime(board)
+      assert.doesNotMatch(await board.textContent(),/末笔|最后成交/)
+      const issue=await board.locator('.mb-item').evaluateAll(items=>items.filter(item=>{
+        const field=item.querySelector('.mb-last'),price=field.querySelector('b')
+        const box=item.querySelector('.stock-dir-open').getBoundingClientRect()
+        const center=el=>{const r=el.getBoundingClientRect();return r.top+r.height/2}
+        return box.height<44||item.querySelector('[data-favorite]').getBoundingClientRect().height<44||
+          (!field.querySelector('small')&&Math.abs(center(price)-box.top-box.height/2)>1)
+      }).map(el=>el.dataset.stockCode))
+      assert.deepEqual(issue,[],'Prices must be centered and actions remain touch-sized')
+      assert.equal(await row('AAPL').locator('.mb-last').innerText(),await row('AAPL').locator('.mb-last b').innerText())
+      assert.equal(await row('AAPL').locator('.mb-last small').count(),0)
+      assert.match(await board.locator('[data-board-info]').innerText(),/美东.*IEX/s)
     }
     async function assertControls(){
       const controls=await p.evaluate(()=>{
@@ -237,7 +266,7 @@ try{
       assert.match(await row('000660.KS').innerText(),/仅资料/)
       assert.match(await row('SPCX').innerText(),/SpaceX/)
       assert.equal(await row('GOOG').locator('.mb-last b').innerText(),String(data.rows.GOOG.quote.price))
-      assert.match(await row('AAPL').locator('.mb-last').innerText(),/末笔 16:24/)
+      await checkPrice()
       assert.equal(await board.locator('[data-market-phase]').count(),1)
       assert.equal(await board.locator('.mb-overview strong').innerText(),'29')
       assert.match(await board.locator('.mb-stale').innerText(),/缺值 2/)
@@ -245,7 +274,11 @@ try{
       await press(board.locator('[data-board-info]'))
       const about=p.getByRole('dialog',{name:'行情说明'})
       assert.match(await about.innerText(),/IEX.*分钟/)
-      assert.match(await about.innerText(),/末笔.*盘后/)
+      assert.match(await about.innerText(),/可能延迟/)
+      assert.match(await about.innerText(),/最新价可包含盘前、盘后成交，报价时间见个股详情。/)
+      assert.match(await about.innerText(),/盘中走势取自常规时段/)
+      assert.match(await row('AAPL').locator('.mb-spark').getAttribute('aria-label'),/盘中走势，首末采样/)
+      assert.doesNotMatch(await about.innerText(),/末笔|最后成交/)
       await p.keyboard.press('Escape')
       await about.waitFor({state:'hidden'})
       if(layout.width<=760){
@@ -260,6 +293,7 @@ try{
       await press(board.getByRole('button',{name:'切换浅色'}))
       assert.equal(await board.evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(255, 255, 255)')
       await assertControls()
+      await checkPrice()
       await snap('light')
       await press(board.locator('[data-board-info]'))
       const closeAbout=about.getByRole('button',{name:'关闭行情说明'})
@@ -272,6 +306,8 @@ try{
       data=snapshot(2)
       await p.clock.fastForward(61000)
       await waitPrice()
+      assert.match(await row('NOK').locator('.mb-last').innerText(),/缓存/)
+      await noTradeTime(board)
       assert.notEqual(requests[0].v,requests[1].v)
       offline=true
       await p.clock.fastForward(61000)
@@ -423,7 +459,13 @@ try{
       await back()
       await board.waitFor()
       await press(board.getByRole('button',{name:'SIP 快照',exact:true}))
-      await p.locator('.sip-caption').waitFor()
+      const archive=p.locator('.sip-list')
+      await archive.locator('.sip-caption').waitFor()
+      await noTradeTime(archive)
+      assert.match(await archive.locator('.sip-caption').innerText(),/美东.*延迟 SIP.*非实时/s)
+      assert.doesNotMatch(await archive.locator('.sip-columns').textContent(),/美东时间/)
+      assert(await archive.locator('.sip-quote').count()>0)
+      await snap('sip')
       assert.equal(await p.locator('.stock-directory-list-page input[type="search"]').count(),0)
       const archived=requests.length
       await p.clock.fastForward(130000)
@@ -451,7 +493,7 @@ try{
       assert.deepEqual(errors,[])
       assert.deepEqual(historyRequests,['AAPL','TSLA'])
       assert.deepEqual(blocked,[])
-      console.log(JSON.stringify({width,rows:29,information:1,us:stocks.length-etfs.length,etfs:etfs.length,sorts:10,poll:true,localFavorites:true,
+      console.log(JSON.stringify({width,rows:29,information:1,us:stocks.length-etfs.length,etfs:etfs.length,sorts:10,compactPrices:true,hiddenTradeTimes:['IEX','SIP'],poll:true,localFavorites:true,
         restored:true,withdrawals:['MU','RAM'],next:['TSLA','SPCX'],switchTo:'NVDA',requests:feedSince(0)}))
     }catch(error){
       console.error({width,requests,errors,blocked,url:p.url(),visible:(await p.locator('body').innerText()).slice(0,950)})

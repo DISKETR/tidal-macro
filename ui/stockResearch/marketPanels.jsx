@@ -15,7 +15,7 @@ export function createMarketPanels(React) {
     if(!row?.tag)return <span className="sip-amount sip-unavailable">{symbol==='000660.KS'?'未覆盖':'暂无报价'}</span>
     return <span className={'sip-amount'+(detail?' sip-amount-detail':'')}>
       <span className="sip-number"><DisplayImage key={row.stamp} bytes={row.tag} alt={symbol+' 历史价格（美元）'} kind="quote"/>{detail&&<small>USD</small>}</span>
-      <span className="sip-when">{row.kind} <time dateTime={row.stamp} title={row.stamp}>{row.time}</time></span>
+      {detail&&<span className="sip-when">{row.kind} <time dateTime={row.stamp} title={row.stamp}>{row.time}</time></span>}
     </span>
   }
   function Session({symbol}){

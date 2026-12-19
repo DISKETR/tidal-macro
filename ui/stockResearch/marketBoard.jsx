@@ -13,7 +13,6 @@ const labels={initial:'内置快照',synced:'分钟同步',offline:'同步失败
 const phases={closed:'休市',overnight:'夜盘',pre:'盘前',regular:'盘中',post:'盘后',unknown:'时段待核实'}
 const columns=[['code','代码'],['price','最新价'],['percent','日涨跌幅'],['volume','成交量']]
 const allKeys=STOCK_DIRECTORY.map(row=>stockDirectoryAnchor(row.symbol))
-const time=new Intl.DateTimeFormat('en-GB',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const nyDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'})
 const vol=n=>!Number.isFinite(n)?'—':n>=1e8?(n/1e8).toFixed(1)+'亿':n>=1e4?(n/1e4).toFixed(1)+'万':String(n)
 const prefix='tidal.public.board.'
@@ -71,11 +70,11 @@ export function createMarketBoard(React,store,stockFilter){
         onClick={open} title={[row.name,row.market,row.type].filter(Boolean).join(' · ')}>
         <span className="mb-id"><b>{symbol}</b><small>{shortName(row)}</small></span>
         {info?<span className="mb-description">韩国 · KRX　仅资料</span>:<>
-          <span id={numeric} className="mb-last" title={v.observed?marketStamp(v.observed):v.status}>
+          <span id={numeric} className="mb-last">
             <b>{money(v.price)}</b>
-            <small>{v.observed?'末笔 '+time.format(Date.parse(v.observed)):'待核验'}</small>
-            {old?<small className="mb-earlier">较早成交<br/>{v.day}</small>:
-              v.observed&&v.status&&<small className="mb-earlier">{v.status}</small>}
+            {!v.observed?<small title={v.status}>待核验</small>:
+              old?<small className="mb-earlier">较早行情<br/>{v.day}</small>:
+              v.status&&<small className="mb-earlier">{v.status}</small>}
           </span>
           <span id={numeric+'-change'} className={'mb-move '+tone(v.percent)}><b>{signed(v.percent,'%')}</b><small>{signed(v.change)}</small></span>
           <span className="mb-vol" title={v.volume==null?'暂无数据':v.volume.toLocaleString('zh-CN')+' 股'}>{vol(v.volume)}</span>
@@ -135,7 +134,7 @@ export function createMarketBoard(React,store,stockFilter){
         <div>
           <h2>行情说明<button type="button" aria-label="关闭行情说明" onClick={()=>about.current.close()}><Icon name="close"/></button></h2>
           <p>美东交易日 {date}，美元计价。行情来自 Alpaca IEX 单一交易场所，按分钟同步，可能延迟。顶部时段按美东交易日历显示。</p>
-          <p>末笔是该股在 IEX 上的最后成交时间，含盘前和盘后。日涨跌按同一来源上一交易日的收盘价计算，成交量仅计 IEX 股数。</p>
+          <p>最新价可包含盘前、盘后成交，报价时间见个股详情。日涨跌按同一来源上一交易日的收盘价计算，成交量仅计 IEX 股数。</p>
           <p>日内区间和盘中走势取自常规时段，走势颜色按首末采样价比较。美股含美国市场股票和存托股，ETF 单列。涨跌家数只统计同日有效数据。</p>
           <p>{labels[feed.state]}{feed.latestGeneratedAt&&<><br/>最新文件 {marketStamp(feed.latestGeneratedAt)}</>}
             {feed.checkedAt&&<><br/>最近核对 {marketStamp(feed.checkedAt)}</>}</p>
@@ -254,7 +253,6 @@ export function createMarketBoard(React,store,stockFilter){
             {[['volume','成交量'],['trend','走势']].map(([id,label])=><button key={id} type="button"
               data-board-column={id} aria-pressed={column===id} onClick={()=>update({...settings,column:id})}>{label}</button>)}
           </div>
-          <span className="mb-hint">末笔为各标的最后成交时间，含盘后</span>
         </div>
         {(!!prior||!!missing)&&<div className="mb-stale">{prior>0&&<span>较早 {prior}</span>}{missing>0&&<span>缺值 {missing}</span>}</div>}
         {settings.query&&<button type="button" className="stock-query" aria-label={'清除筛选 '+settings.query} onClick={clear}>

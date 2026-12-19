@@ -600,10 +600,21 @@ export function focusTrigger(target,top,guard) {
   const position=()=>{
     const box=target.getBoundingClientRect()
     const header=document.querySelector('header.top')?.getBoundingClientRect().bottom ?? 0
-    if (Number.isFinite(top) && top>=header+6 && top+box.height<=innerHeight-6)
+    const row=target.closest?.('.market-board[data-active-board] [data-stock-code]')
+    const columns=row?.closest('.market-board').querySelector('.mb-head')
+    if (columns && Number.isFinite(top)) {
+      // A tap can hit the center while the symbol is under the sticky
+      // column headers. Restore the exact anchor unless the row is clipped.
+      const bounds=row.getBoundingClientRect()
+      const sticky=parseFloat(getComputedStyle(columns).top)
+      const edge=Number.isFinite(sticky)?Math.max(header,sticky+columns.getBoundingClientRect().height):header
+      const wanted=top-(box.top-bounds.top)
+      const safe=wanted<edge?edge+6:wanted+bounds.height>innerHeight?innerHeight-bounds.height-6:wanted
+      window.scrollBy({top:bounds.top-safe,behavior:'instant'})
+    } else if (Number.isFinite(top) && top>=header+6 && top+box.height<=innerHeight-6)
       window.scrollBy({top:box.top-top,behavior:'instant'})
     const b=target.getBoundingClientRect()
-    if (b.top<header+6 || b.bottom>innerHeight-6 ||
+    if ((columns?b.top<header||b.bottom>innerHeight:b.top<header+6||b.bottom>innerHeight-6) ||
         !target.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)))
       target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
   }

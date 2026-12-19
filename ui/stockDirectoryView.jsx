@@ -154,12 +154,21 @@ export function createStockViews(React,stockFilter) {
       if(source?.source&&row)source.returnKey=stockDirectoryAnchor(row.symbol)
     },[entry,period,range,session,kind,indicators,source,row,interactive])
     const preferences={period,setPeriod,range,setRange,session,setSession,kind,setKind,indicators,setIndicators,interactive,selectSource}
+    function changeSymbol(symbol){
+      if(source?.source&&source.full&&(!order?.includes(symbol)||
+        source.settings.filter==='favorites'&&!boardState.favorites().includes(symbol))){
+        // A choice outside the original scope explicitly opens the full list.
+        // Subsequent selections must not re-enter a discarded favorites order.
+        boardState.save(from.entry,{...source.settings,filter:'all',query:''},source.full,true,source.full)
+      }
+      go('market-stock',symbol,undefined,'change-public-symbol')
+    }
     const heading=React.useRef(null)
     React.useLayoutEffect(()=>{
       if(document.activeElement===document.body)heading.current?.focus({preventScroll:true})
     },[focus])
     if(row)return <Workbench key={row.symbol} row={row} heading={heading} macroNotice={macroNotice}
-      desk={!hasPublicStockDisplay()} order={order} onSymbol={symbol=>go('market-stock',symbol,undefined,'change-public-symbol')}
+      desk={!hasPublicStockDisplay()} order={order} onSymbol={changeSymbol}
       preferences={preferences} onBack={()=>backTo('stocks')||go('stocks')}/>
     return <section className="panel stock-directory stock-dir-detail"  aria-labelledby="stock-directory-detail-title">
       <button type="button" className="textlink stock-dir-back" onClick={()=>backTo('stocks')||go('stocks')}>← 返回股市目录</button>

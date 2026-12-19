@@ -11,6 +11,7 @@ const origin='https://disketr.github.io',folder='/tidal-macro/',entry=origin+fol
 const feed='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-iex-v1/'
 const historyFeed='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-history-v1/'
 const stocks=STOCK_CODES.filter(s=>s!=='000660.KS')
+const visibleCodes=[...stocks,'000660.KS'],byCode=[...[...stocks].sort(),'000660.KS']
 const etfs=STOCK_DIRECTORY.filter(r=>r.type.startsWith('ETF')).map(r=>r.symbol)
 const epoch=Math.max(...stocks.map(s=>Date.parse(seed[s].generatedAt)))
 const at=minutes=>new Date(epoch+minutes*60000).toISOString()
@@ -113,6 +114,28 @@ try{
       if(mobile)await el.tap()
       else await el.click()
     }
+    const snap=async name=>{
+      if(process.env.TIDAL_BOARD_SHOTS)await p.screenshot({path:process.env.TIDAL_BOARD_SHOTS+'/'+width+'-'+name+'.png'})
+    }
+    const switchColumn=async key=>{
+      const button=board.locator('[data-board-column="'+key+'"]')
+      await press(button)
+      assert.equal(await button.getAttribute('aria-pressed'),'true')
+    }
+    async function assertControls(){
+      const controls=await p.evaluate(()=>{
+        const measure=selector=>{
+          const el=document.querySelector(selector),box=el.getBoundingClientRect()
+          const hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)
+          return {selector,hit:el.contains(hit),w:box.width,h:box.height,y:box.y,bottom:box.bottom,x:box.x,right:box.right}
+        }
+        return ['#global-search','.mb-theme','[data-board-info]','[aria-label="刷新行情"]','[aria-label="SIP 快照"]'].map(measure)
+      })
+      for(const c of controls)assert(c.hit&&c.w>=44&&c.h>=44&&c.x>=0&&c.right<=width+1,JSON.stringify(c))
+      const [search,theme,info,refresh,sip]=controls
+      assert(theme.x>=search.right&&theme.bottom<=sip.y&&Math.abs(theme.y-search.y)<=2,JSON.stringify(controls))
+      assert(info.right<=refresh.x+1&&refresh.right<=sip.x+1,JSON.stringify(controls))
+    }
     const sort=key=>press(board.locator('button[data-sort="'+key+'"]'))
     const filter=key=>press(board.locator('button[data-market-filter="'+key+'"]'))
     const overflow=async()=>assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Overflow '+width)
@@ -165,7 +188,9 @@ try{
       await p.goto(entry)
       await board.waitFor()
       await waitPrice()
-      assert.deepEqual(await codes(),STOCK_CODES)
+      await assertControls()
+      await snap('volume')
+      assert.deepEqual(await codes(),visibleCodes)
       assert.match(await board.innerText(),/IEX/)
       assert.deepEqual(feedSince(0),['directory'])
       assert.equal(await board.locator('.mb-open,.stock-dir-open svg:not(.mb-spark)').count(),0)
@@ -186,8 +211,8 @@ try{
         return {width:el.clientWidth,labels:[...head.children].map(c=>c.textContent),
           visible:cells.map(c=>c.textContent),tracks:tracks(head),misaligned}
       })
-      const labels=['名称','价格','涨跌幅','成交量','日内区间','分时走势']
-      const columns=labels.filter(label=>label==='日内区间'?layout.width>920:label!=='分时走势'||layout.width>710)
+      const labels=['代码','最新价','日涨跌幅','成交量','日内区间','盘中走势']
+      const columns=labels.filter(label=>label==='日内区间'?layout.width>920:label!=='盘中走势'||layout.width>760)
       assert.deepEqual(layout.labels,labels)
       assert.deepEqual(layout.visible,columns)
       assert.equal(layout.tracks,columns.length,'No trailing empty grid track')
@@ -207,6 +232,42 @@ try{
       assert.deepEqual(clipped,[],'Critical numbers and controls must fit each row')
       await overflow()
 
+      assert.equal(await board.locator('.mb-item').count(),stocks.length)
+      assert.equal(await board.locator('.mb-info-item').count(),1)
+      assert.match(await row('000660.KS').innerText(),/仅资料/)
+      assert.match(await row('SPCX').innerText(),/SpaceX/)
+      assert.equal(await row('GOOG').locator('.mb-last b').innerText(),String(data.rows.GOOG.quote.price))
+      assert.match(await row('AAPL').locator('.mb-last').innerText(),/末笔 16:24/)
+      assert.equal(await board.locator('[data-market-phase]').count(),1)
+      assert.equal(await board.locator('.mb-overview strong').innerText(),'29')
+      assert.match(await board.locator('.mb-stale').innerText(),/缺值 2/)
+      assert.equal(await board.locator('.mb-item').filter({hasText:/盘后|盘前|盘中/}).count(),0)
+      await press(board.locator('[data-board-info]'))
+      const about=p.getByRole('dialog',{name:'行情说明'})
+      assert.match(await about.innerText(),/IEX.*分钟/)
+      assert.match(await about.innerText(),/末笔.*盘后/)
+      await p.keyboard.press('Escape')
+      await about.waitFor({state:'hidden'})
+      if(layout.width<=760){
+        await switchColumn('trend')
+        assert.equal(await row('AAPL').locator('.mb-vol').isVisible(),false)
+        assert.equal(await row('AAPL').locator('.mb-spark').isVisible(),true)
+        assert.equal(await board.locator('.mb-head .mb-trend').innerText(),'盘中走势')
+        await snap('trend')
+        await overflow()
+        await switchColumn('volume')
+      }else assert.equal(await board.locator('.mb-switch').isVisible(),false)
+      await press(board.getByRole('button',{name:'切换浅色'}))
+      assert.equal(await board.evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(255, 255, 255)')
+      await assertControls()
+      await snap('light')
+      await press(board.locator('[data-board-info]'))
+      const closeAbout=about.getByRole('button',{name:'关闭行情说明'})
+      assert.equal(await closeAbout.locator('path').evaluate(el=>getComputedStyle(el).stroke),'rgb(22, 27, 34)')
+      await press(closeAbout)
+      await about.waitFor({state:'hidden'})
+      await press(board.getByRole('button',{name:'切换深色'}))
+      assert.deepEqual(feedSince(0),['directory'])
       // One directory file per visible refresh, also when the request fails.
       data=snapshot(2)
       await p.clock.fastForward(61000)
@@ -237,20 +298,21 @@ try{
           assert.deepEqual(shown.slice(available.length).sort(),STOCK_CODES.filter(s=>value(s)===null).sort())
         }
         await sort(key)
-        assert.deepEqual(await codes(),STOCK_CODES)
+        assert.deepEqual(await codes(),visibleCodes)
       }
       await sort('code')
-      assert.deepEqual(await codes(),[...STOCK_CODES].sort())
+      assert.deepEqual(await codes(),byCode)
       await filter('etf')
       assert.deepEqual(await codes(),[...etfs].sort())
       await filter('us')
-      assert.deepEqual(await codes(),[...stocks].sort())
+      assert.deepEqual(await codes(),stocks.filter(s=>!etfs.includes(s)).sort())
       await filter('all')
       await overflow()
       const marker='搜索内容不应保存'
       assert.equal(await board.locator('input[type="search"]').count(),0)
       assert.match(await launcher.textContent(),/搜索股票/)
-      assert.match(await p.locator('header.top .status').textContent(),/宏观/)
+      assert.equal(await p.locator('header.top .status:visible,header.top [aria-label="同步缓存"]:visible').count(),0)
+      assert.equal(await p.locator('#global-search:visible').count(),1)
       await searchBoard(marker,false)
       assert.match(await modal.getByRole('status').textContent(),/没有匹配/)
       assert.equal(await modal.locator('.stock-apply-filter').count(),0)
@@ -259,10 +321,10 @@ try{
       assert.equal(await modal.locator('.stock-apply-filter').count(),0)
       await input.press('Escape')
       await modal.waitFor({state:'hidden'})
-      assert.deepEqual(await codes(),[...STOCK_CODES].sort())
+      assert.deepEqual(await codes(),byCode)
       assert.equal(await p.evaluate(m=>JSON.stringify([location.href,history.state,localStorage,sessionStorage]).includes(m),marker),false)
       await searchBoard('海力士')
-      assert.deepEqual(await codes(),['000660.KS','SKHY'])
+      assert.deepEqual(await codes(),['SKHY','000660.KS'])
       await searchBoard('ｎｖｄａ')
       assert.deepEqual(await codes(),['NVDA'])
       await press(favorite(board,'NVDA'))
@@ -294,9 +356,19 @@ try{
       await input.fill('TSLA')
       await input.press('Enter')
       await detail.locator('[data-iex-symbol="TSLA"]').waitFor()
+      await nextStock('TSM')
       await back()
+      if(layout.width<=760)await switchColumn('trend')
+      await open('TSLA',layout.width<=760?'trend':'click')
+      await nextStock('TSM')
+      await back()
+      if(layout.width<=760){
+        assert.equal(await board.locator('[data-board-column="trend"]').getAttribute('aria-pressed'),'true')
+        assert.equal(await row('TSM').locator('.mb-spark').isVisible(),true)
+        await switchColumn('volume')
+      }
       await board.waitFor()
-      assert.deepEqual(await codes(),[...STOCK_CODES].sort())
+      assert.deepEqual(await codes(),byCode)
       await press(favorite(board,'AAPL'))
       await filter('favorites')
       assert.deepEqual(await codes(),['AAPL'])
@@ -305,7 +377,7 @@ try{
       await filter('favorites')
       assert.deepEqual(await codes(),['AAPL','TSLA'])
       assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('tidal.public.favorites.v1'))),['AAPL','TSLA'])
-      await open('AAPL',columns.includes('分时走势')?'trend':'click')
+      await open('AAPL',columns.includes('盘中走势')?'trend':'click')
       const fifteen=detail.getByRole('button',{name:'15分',exact:true})
       assert.deepEqual(historyRequests,[])
       await Promise.all([p.waitForRequest(r=>r.url().startsWith(historyFeed+'AAPL.json?')),press(fifteen)])
@@ -323,7 +395,7 @@ try{
       await board.waitFor()
       await waitPrice()
       assert.deepEqual(feedSince(reload),['directory'])
-      assert.deepEqual(await codes(),STOCK_CODES)
+      assert.deepEqual(await codes(),visibleCodes)
       assert.equal(await favorite(board,'AAPL').getAttribute('aria-pressed'),'true')
       await open('AAPL')
       assert.equal(await favorite(detail,'AAPL').getAttribute('aria-pressed'),'true')
@@ -379,7 +451,7 @@ try{
       assert.deepEqual(errors,[])
       assert.deepEqual(historyRequests,['AAPL','TSLA'])
       assert.deepEqual(blocked,[])
-      console.log(JSON.stringify({width,rows:30,us:29,etfs:etfs.length,sorts:10,poll:true,localFavorites:true,
+      console.log(JSON.stringify({width,rows:29,information:1,us:stocks.length-etfs.length,etfs:etfs.length,sorts:10,poll:true,localFavorites:true,
         restored:true,withdrawals:['MU','RAM'],next:['TSLA','SPCX'],switchTo:'NVDA',requests:feedSince(0)}))
     }catch(error){
       console.error({width,requests,errors,blocked,url:p.url(),visible:(await p.locator('body').innerText()).slice(0,950)})

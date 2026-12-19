@@ -2,79 +2,197 @@ import initial from '../../content/stock-iex-start.json'
 import {STOCK_DIRECTORY,stockDirectoryAnchor} from '../stockDirectory.js'
 import {useCollectionReturn,visitIdentity,saveVisit} from '../visit.js'
 import {marketStamp} from '../watchMarketDetailModel.js'
-import {money,sessionName} from '../watchlist.js'
-import {initialBoard,boardRows,tone,signed,changeSort,onPublicSite,rangePosition} from './boardModel.js'
+import {money} from '../watchlist.js'
+import {initialBoard,boardRows,boardInfo,boardSearch,shortName,tone,signed,changeSort,onPublicSite,rangePosition} from './boardModel.js'
 import {useDirectoryFeed} from './directoryFeed.js'
+import {marketPhase} from './marketClock.js'
 import {boardIcons} from './boardIcons.jsx'
 
-const filters=[['all','全部'],['favorites','我的关注'],['us','美股'],['etf','ETF']]
-const labels={initial:'内置快照',synced:'分钟同步',offline:'同步失败 · 保留快照',older:'已拦截旧数据'}
-const columns=[['code','名称'],['price','价格'],['percent','涨跌幅'],['volume','成交量'],['range','日内区间'],['chart','分时走势']]
+const filters=[['all','全部'],['favorites','自选'],['us','美股'],['etf','ETF']]
+const labels={initial:'内置快照',synced:'分钟同步',offline:'同步失败，保留快照',older:'已拦截旧数据'}
+const phases={closed:'休市',overnight:'夜盘',pre:'盘前',regular:'盘中',post:'盘后',unknown:'时段待核实'}
+const columns=[['code','代码'],['price','最新价'],['percent','日涨跌幅'],['volume','成交量']]
 const allKeys=STOCK_DIRECTORY.map(row=>stockDirectoryAnchor(row.symbol))
 const time=new Intl.DateTimeFormat('en-GB',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
-const compact=new Intl.NumberFormat('zh-CN',{notation:'compact',maximumFractionDigits:1})
-const vol=n=>Number.isFinite(n)?compact.format(n):'—'
-const shortName=row=>row.name?.split('（')[0]||row.market||'资料待核'
+const nyDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'})
+const vol=n=>!Number.isFinite(n)?'—':n>=1e8?(n/1e8).toFixed(1)+'亿':n>=1e4?(n/1e4).toFixed(1)+'万':String(n)
+const prefix='tidal.public.board.'
+function preference(key,allowed,fallback){
+  try{if(localStorage.getItem(prefix+key)===allowed)return allowed}catch{}
+  return fallback
+}
+function remember(key,value){
+  try{localStorage.setItem(prefix+key,value)}catch{}
+}
+function returnAnchor(saved,keys){
+  const key=saved?.returnKey
+  if(!key||keys.includes(key)||saved.settings.filter!=='favorites')return key
+  const order=saved.order?.map(stockDirectoryAnchor)||[],index=order.indexOf(key)
+  if(index<0)return key
+  return order.slice(index+1).find(k=>keys.includes(k))||order.slice(0,index).reverse().find(k=>keys.includes(k))||keys[0]||key
+}
 export function createMarketBoard(React,store,stockFilter){
-  const {Icon,Badge,Star}=boardIcons(React)
-  function Spark({history}){
+  const {Icon,Star}=boardIcons(React)
+  function Spark({history,symbol}){
     const points=history?.points
     if(!points||points.length<2)return <>—</>
     const values=points.map(x=>x[1]),low=Math.min(...values),high=Math.max(...values)
     const range=high-low,first=Date.parse(points[0][0]),span=Date.parse(points.at(-1)[0])-first
     if(!span)return <>—</>
-    const path=points.map(([stamp,v],i)=>(i?'L':'M')+((Date.parse(stamp)-first)/span*102+1).toFixed(1)+' '+
-      (range?30-27*(v-low)/range:17).toFixed(1)).join('')
-    return <svg className={'mb-spark '+tone(values.at(-1)-values[0])} viewBox="0 0 104 34" aria-hidden="true">
-      <path d={path+' L103 34 L1 34 Z'} fill="currentColor" fillOpacity=".065"/>
-      <path d={path} strokeWidth="1.5" strokeLinejoin="round" fill="none" stroke="currentColor"/>
+    const path=points.map(([stamp,v],i)=>(i?'L':'M')+((Date.parse(stamp)-first)/span*140+1).toFixed(2)+' '+
+      (range?38-36*(v-low)/range:20).toFixed(2)).join('')
+    const change=values.at(-1)-values[0],id='mb-fill-'+symbol
+    return <svg className={'mb-spark '+tone(change)} viewBox="0 0 142 40" preserveAspectRatio="none"
+      role="img" aria-label={'盘中走势，首末采样'+(change>0?'上涨':change<0?'下跌':'持平')}>
+      <defs><linearGradient id={id} x2="0" y2="1">
+        <stop stopColor="currentColor" stopOpacity=".21"/><stop offset="1" stopColor="currentColor" stopOpacity=".015"/>
+      </linearGradient></defs>
+      <path d={path+' L141 40 H1 Z'} fill={'url(#'+id+')'}/>
+      <path d={path} strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" fill="none" stroke="currentColor"/>
     </svg>
   }
   function Sort({field,label,settings,update}){
     const active=settings.sort===field
     const dir=active?(settings.direction===1?'升序':'降序'):''
-    return <button type="button" data-sort={field} data-direction={active?settings.direction:undefined}
+    return <button type="button" data-sort={field} aria-pressed={active} data-direction={active?settings.direction:undefined}
       aria-label={label+'排序'+(dir?'，当前'+dir:'')} title={label+'排序 · 再次点击切换，第三次还原'} onClick={()=>update(changeSort(settings,field))}>
       {label}<svg viewBox="0 0 8 14" width="8" height="14" aria-hidden="true"><path d="M4 1 8 6H0Z"/><path d="M0 8h8l-4 5Z"/></svg></button>
   }
-  function Ticker({row,open,favorites,latestDay}){
+  function Ticker({row,open,favorites,latestDay,info=false}){
     const {symbol,values:v,feed}=row
-    const q=feed?.quote,change=tone(v.percent),stamp=q?marketStamp(v.observed):null
-    const range=Number.isFinite(v.low)&&Number.isFinite(v.high)&&v.low<=v.high
-    const position=rangePosition(v,q?.session)
-    const old=v.day&&v.day!==latestDay
-    const session=q?.isCached||q?.isStale?'缓存':q?.session==='regular'?'盘中':sessionName(q?.session)
-    const typed=row.type?.startsWith('ETF')?'ETF':null
-    const caption=symbol==='000660.KS'?'韩国 KRX · 普通股':symbol==='SKHY'?'美国 Nasdaq · ADS':shortName(row)
-    return <li data-stock-code={symbol} className="mb-item">
-      <Star symbol={symbol} store={favorites}/>
+    const old=v?.day&&v.day!==latestDay
+    const range=Number.isFinite(v?.low)&&Number.isFinite(v?.high)&&v.low<=v.high
+    const position=range?rangePosition(v,feed.quote?.session):null
+    const numeric='mb-values-'+symbol
+    return <li data-stock-code={symbol} className={info?'mb-info-item':'mb-item'}>
+      <Star symbol={symbol} store={favorites} board/>
       <button type="button" className="stock-dir-open mb-cells" data-return={stockDirectoryAnchor(symbol)}
-        aria-label={'查看 '+symbol+' 站内资料'} onClick={open} title={(row.name||symbol)+' · '+(row.market||'')+' · '+(row.type||'')}>
-        <span className="mb-id"><Badge symbol={symbol}/><span><b>{symbol}{typed&&<i>{typed}</i>}</b><small>{caption}</small></span></span>
-        <span className="mb-last" title={stamp||'未覆盖'}><b>{money(v.price)}</b>
-          {old&&<small className="mb-earlier">较早成交<br/>{v.day}</small>}
-          <small>{v.observed?session+' '+time.format(Date.parse(v.observed)):symbol==='000660.KS'?'仅资料':'待核验'}</small></span>
-        <span className={'mb-move '+change}><b>{signed(v.percent,'%')}</b><small>{signed(v.change)}</small></span>
-        <span className="mb-vol" title={v.volume==null?'暂无数据':v.volume.toLocaleString('zh-CN')+' 股'}>{vol(v.volume)}</span>
-        <span className="mb-range">{range?<><span>{money(v.low)}</span><span>{money(v.high)}</span>
-          <span className="mb-track">{position!=null&&<i style={{left:position+'%'}}/>}</span></>:'—'}</span>
-        <span className="mb-trend" title={feed?.history?feed.history.tradingDate+' 美东常规时段 · 采样收盘价':'暂无常规时段走势'}><Spark history={feed?.history}/>
-          {feed?.history&&feed.history.tradingDate!==latestDay&&<small>{feed.history.tradingDate}</small>}</span>
+        aria-label={'查看 '+symbol+' 站内资料'} aria-describedby={info?undefined:numeric+' '+numeric+'-change'}
+        onClick={open} title={[row.name,row.market,row.type].filter(Boolean).join(' · ')}>
+        <span className="mb-id"><b>{symbol}</b><small>{shortName(row)}</small></span>
+        {info?<span className="mb-description">韩国 · KRX　仅资料</span>:<>
+          <span id={numeric} className="mb-last" title={v.observed?marketStamp(v.observed):v.status}>
+            <b>{money(v.price)}</b>
+            <small>{v.observed?'末笔 '+time.format(Date.parse(v.observed)):'待核验'}</small>
+            {old?<small className="mb-earlier">较早成交<br/>{v.day}</small>:
+              v.observed&&v.status&&<small className="mb-earlier">{v.status}</small>}
+          </span>
+          <span id={numeric+'-change'} className={'mb-move '+tone(v.percent)}><b>{signed(v.percent,'%')}</b><small>{signed(v.change)}</small></span>
+          <span className="mb-vol" title={v.volume==null?'暂无数据':v.volume.toLocaleString('zh-CN')+' 股'}>{vol(v.volume)}</span>
+          <span className="mb-range">{range?<><span>{money(v.low)}</span><span>{money(v.high)}</span>
+            <span className="mb-track">{position!=null&&<i style={{left:position+'%'}}/>}</span></>:'—'}</span>
+          <span className="mb-trend" title={feed?.history?feed.history.tradingDate+' 美东常规时段 · 采样收盘价':'暂无常规时段走势'}>
+            <Spark history={feed?.history} symbol={symbol}/>
+            {feed?.history&&feed.history.tradingDate!==latestDay&&<small>{feed.history.tradingDate}</small>}
+          </span>
+        </>}
       </button>
     </li>
   }
-  return function MarketBoard({active,go,onArchive}){
-    const entry=visitIdentity()
-    const [settings,set]=React.useState(()=>store.get(entry)?.settings||initialBoard)
+  function MarketInfo({day,feed,onArchive}){
+    const [now,setNow]=React.useState(Date.now)
     const [refreshing,busy]=React.useState(false)
-    const timer=React.useRef(null),viewAll=React.useRef(null)
-    React.useEffect(()=>()=>clearTimeout(timer.current),[])
+    const about=React.useRef(null),timer=React.useRef(null)
+    React.useEffect(()=>{
+      let clock
+      function tick(){
+        clearTimeout(clock)
+        if(document.hidden)return
+        const ms=Date.now()
+        setNow(ms)
+        clock=setTimeout(tick,60000-ms%60000)
+      }
+      tick()
+      document.addEventListener('visibilitychange',tick)
+      window.addEventListener('pageshow',tick)
+      return ()=>{
+        clearTimeout(clock)
+        clearTimeout(timer.current)
+        document.removeEventListener('visibilitychange',tick)
+        window.removeEventListener('pageshow',tick)
+      }
+    },[])
+    const phase=marketPhase(now)
+    const delayed=day&&['pre','regular','post'].includes(phase)&&day<nyDate.format(now)
+    const date=day?.replaceAll('-','/')||'—'
+    return <>
+      <div className="mb-context">
+        <button type="button" data-board-info="" aria-haspopup="dialog" title="行情说明" onClick={()=>about.current.showModal()}>
+          <span data-market-phase={phase}>{phases[phase]}</span>
+          <span>·</span><span>{date} 美东</span><span>·</span><span>IEX<span className="mb-currency"> · 美元</span></span>
+          <Icon name="info" size={16}/><span className="mb-sr">行情说明</span>
+        </button>
+        <div className="mb-status">
+          {onPublicSite()&&<button type="button" aria-label="刷新行情" title="刷新行情" aria-busy={refreshing}
+            onClick={()=>{feed.refresh();busy(true);clearTimeout(timer.current);timer.current=setTimeout(()=>busy(false),900)}}><Icon name="refresh" size={17}/></button>}
+          <button type="button" aria-label="SIP 快照" title="切换到 SIP 快照" onClick={onArchive}>SIP<span> 快照</span></button>
+        </div>
+      </div>
+      {(delayed||feed.state!=='synced')&&<div role="status" className="mb-warning">
+        {delayed&&<span>行情仍为 {date} 的成交</span>}{feed.state!=='synced'&&<span>{labels[feed.state]}</span>}
+      </div>}
+      <dialog className="mb-about" aria-label="行情说明" ref={about} onClick={e=>{if(e.target===about.current)about.current.close()}}>
+        <div>
+          <h2>行情说明<button type="button" aria-label="关闭行情说明" onClick={()=>about.current.close()}><Icon name="close"/></button></h2>
+          <p>美东交易日 {date}，美元计价。行情来自 Alpaca IEX 单一交易场所，按分钟同步，可能延迟。顶部时段按美东交易日历显示。</p>
+          <p>末笔是该股在 IEX 上的最后成交时间，含盘前和盘后。日涨跌按同一来源上一交易日的收盘价计算，成交量仅计 IEX 股数。</p>
+          <p>日内区间和盘中走势取自常规时段，走势颜色按首末采样价比较。美股含美国市场股票和存托股，ETF 单列。涨跌家数只统计同日有效数据。</p>
+          <p>{labels[feed.state]}{feed.latestGeneratedAt&&<><br/>最新文件 {marketStamp(feed.latestGeneratedAt)}</>}
+            {feed.checkedAt&&<><br/>最近核对 {marketStamp(feed.checkedAt)}</>}</p>
+        </div>
+      </dialog>
+    </>
+  }
+  return function MarketBoard({active,go,onArchive}){
+    const entry=visitIdentity(),saved=store.get(entry)
+    const [settings,set]=React.useState(()=>saved?.settings||initialBoard)
+    const [theme,setTheme]=React.useState(()=>preference('theme','light','dark'))
+    const [held,hold]=React.useState(null)
+    const viewAll=React.useRef(null)
     const favorites=store.useFavorites()
+    const feed=useDirectoryFeed(React,initial,active)
+    const sorted=React.useMemo(()=>boardRows(feed.rows,settings,favorites.items),[settings,feed.rows,favorites.items])
+    // Keep the order under the finger until click, without delaying withdrawals.
+    const rows=held?held.map(s=>sorted.find(r=>r.symbol===s)).filter(Boolean):sorted
+    const info=boardInfo(settings,favorites.items)
+    const visible=[...rows,...info],keys=visible.map(row=>stockDirectoryAnchor(row.symbol))
+    const landing=useCollectionReturn(React,active?'stocks':null,keys,allKeys,false,returnAnchor(saved,keys))
+    const unlock=React.useRef(null)
+    React.useLayoutEffect(()=>{
+      if(!active)unlock.current?.()
+      return ()=>unlock.current?.()
+    },[active])
+    function lockOrder(e){
+      if(e.button!==0||['original','code'].includes(settings.sort))return
+      unlock.current?.()
+      hold(rows.map(row=>row.symbol))
+      const pointer=e.pointerId
+      let timer
+      function release(){
+        clearTimeout(timer)
+        window.removeEventListener('pointerup',end,true)
+        window.removeEventListener('pointercancel',end,true)
+        window.removeEventListener('blur',release)
+        document.removeEventListener('visibilitychange',release)
+        unlock.current=null
+        hold(null)
+      }
+      function end(event){
+        if(event.pointerId!==pointer)return
+        if(event.type==='pointercancel')release()
+        else timer=setTimeout(release,0)
+      }
+      unlock.current=release
+      window.addEventListener('pointerup',end,true)
+      window.addEventListener('pointercancel',end,true)
+      window.addEventListener('blur',release)
+      document.addEventListener('visibilitychange',release)
+    }
     function toggle(symbol){
-      const current=rows.findIndex(row=>row.symbol===symbol)
+      const current=visible.findIndex(row=>row.symbol===symbol)
       favorites.toggle(symbol)
       if(settings.filter==='favorites'&&current>=0){
-        const neighbor=rows[current+1]||rows[current-1]
+        const neighbor=visible[current+1]||visible[current-1]
         requestAnimationFrame(()=>{
           if(visitIdentity()!==entry)return
           const next=neighbor&&landing.ref.current?.querySelector('[data-favorite="'+neighbor.symbol+'"]')
@@ -82,77 +200,88 @@ export function createMarketBoard(React,store,stockFilter){
         })
       }
     }
-    const feed=useDirectoryFeed(React,initial,active)
-    const rows=React.useMemo(()=>boardRows(feed.rows,settings,favorites.items),[settings,feed.rows,favorites.items])
-    const landing=useCollectionReturn(React,active?'stocks':null,rows.map(row=>stockDirectoryAnchor(row.symbol)),allKeys,false,store.get(entry)?.returnKey)
     const days=Object.values(feed.rows).map(r=>r.quote?.tradingDate).filter(Boolean).sort()
     const latestDay=days.at(-1)
     const valid=rows.filter(r=>r.values.day===latestDay&&Number.isFinite(r.values.percent))
     const prior=rows.filter(r=>r.values.day&&r.values.day!==latestDay).length
     const missing=rows.length-valid.length-prior
     const up=valid.filter(r=>r.values.percent>0).length,down=valid.filter(r=>r.values.percent<0).length
+    const flat=valid.length-up-down
     function update(next){
       if(visitIdentity()!==entry)return
       set(next)
       store.save(entry,next)
       saveVisit({tidalSpot:null})
     }
+    const search=boardSearch({store,entry,settings,rows,source:feed.rows,favorites:favorites.items,update})
     function open(row){
-      store.save(entry,settings,rows.map(r=>r.symbol))
+      search.open(row.symbol)
       go('market-stock',row.symbol,undefined,stockDirectoryAnchor(row.symbol))
     }
-    React.useImperativeHandle(stockFilter,()=>active?query=>update({...settings,query}):null)
+    React.useImperativeHandle(stockFilter,()=>active?search:null)
     function clear(){
       update({...settings,query:''})
       document.getElementById('global-search')?.focus({preventScroll:true})
     }
-    const date=latestDay||'—'
-    return <section ref={landing.ref} className="panel market-board stock-directory-list-page" aria-labelledby="stock-directory-title" data-feed-state={feed.state}>
-      <header className="mb-title">
-        <h2 id="stock-directory-title" data-page-title="" {...landing.heading}>股市</h2>
-        <div className="mb-sources" role="group" aria-label="列表行情来源">
-          <button type="button" aria-pressed="true">IEX 行情</button>
-          <button type="button" aria-pressed="false" onClick={onArchive}>SIP 快照</button>
+    const column=settings.column||'volume'
+    const renderRow=(row,info=false)=><Ticker key={row.symbol} row={row} info={info} latestDay={latestDay} favorites={{...favorites,toggle}} open={()=>open(row)}/>
+    return <section ref={landing.ref} className="panel market-board stock-directory-list-page" aria-labelledby="stock-directory-title"
+      data-feed-state={feed.state} data-active-board={active?'':undefined} data-column={column} data-board-theme={theme}>
+      {active&&<button type="button" className="mb-theme" aria-label={theme==='light'?'切换深色':'切换浅色'}
+        onClick={()=>{const next=theme==='light'?'dark':'light';setTheme(next);remember('theme',next)}}>
+        <Icon name={theme==='light'?'moon':'sun'} size={20}/>
+      </button>}
+      <div className="mb-content">
+        <header className="mb-title">
+          <h2 id="stock-directory-title" data-page-title="" {...landing.heading}>股市</h2>
+          {active&&<MarketInfo day={latestDay} feed={feed} onArchive={onArchive}/>}
+          <div className="mb-filters" role="group" aria-label="股票范围">
+            {filters.map(([id,label])=><button key={id} type="button" data-market-filter={id} aria-pressed={settings.filter===id}
+              title={id==='favorites'?'自选只保存在当前浏览器':undefined}
+              onClick={()=>update({...settings,filter:id})}>{id==='favorites'&&<Icon name="star" size={16} solid/>}{label}
+              {id==='favorites'&&favorites.items.length>0&&<small>{favorites.items.length}</small>}</button>)}
+          </div>
+        </header>
+        <div className="mb-tools">
+          <div className="mb-overview" role="status">
+            <span><strong>{rows.length}</strong> 只</span><span className="positive">涨 {up}</span>
+            <span className="mb-breadth" aria-hidden="true">
+              {up>0&&<i className="positive" style={{flex:up}}/>}{flat>0&&<i style={{flex:flat}}/>}{down>0&&<i className="negative" style={{flex:down}}/>}
+            </span>
+            <span className="negative">跌 {down}</span><span>平 {flat}</span>
+          </div>
+          <div className="mb-switch" role="group" aria-label="最右列">
+            {[['volume','成交量'],['trend','走势']].map(([id,label])=><button key={id} type="button"
+              data-board-column={id} aria-pressed={column===id} onClick={()=>update({...settings,column:id})}>{label}</button>)}
+          </div>
+          <span className="mb-hint">末笔为各标的最后成交时间，含盘后</span>
         </div>
-        <div className="mb-status"><span>{labels[feed.state]}</span>{onPublicSite()&&<button type="button" aria-label="刷新行情" aria-busy={refreshing}
-          onClick={()=>{feed.refresh();busy(true);clearTimeout(timer.current);timer.current=setTimeout(()=>busy(false),900)}}><Icon name="refresh" size={16}/></button>}</div>
-        <div className="mb-context">
-          <span>美东 {date} · 美元 · 较前收</span>
-          <span>单一交易场所 · 非逐笔</span>
+        {(!!prior||!!missing)&&<div className="mb-stale">{prior>0&&<span>较早 {prior}</span>}{missing>0&&<span>缺值 {missing}</span>}</div>}
+        {settings.query&&<button type="button" className="stock-query" aria-label={'清除筛选 '+settings.query} onClick={clear}>
+          <span>{settings.query}</span><span aria-hidden="true">×</span></button>}
+        {favorites.temporary&&<p className="mb-notice">浏览器存储不可用，自选仅在本页有效。</p>}
+        {landing.message&&<p className="mb-notice" id={landing.messageId} role="status">{landing.message}</p>}
+        <div className="mb-head mb-cells">
+          {columns.map(([field,label])=><Sort key={field} {...{field,label,settings,update}}/>)}
+          <span className="mb-range">日内区间</span><span className="mb-trend">盘中走势</span>
         </div>
-      </header>
-      <div className="mb-tools">
-        <div className="mb-filters" role="group" aria-label="股票范围">
-          {filters.map(([id,label])=><button key={id} type="button" data-market-filter={id} aria-pressed={settings.filter===id}
-            title={id==='favorites'?'关注只保存在当前浏览器':undefined}
-            onClick={()=>update({...settings,filter:id})}>{id==='favorites'&&<Icon name="star" size={14} solid/>}{label}
-            {id==='favorites'&&favorites.items.length>0&&<small>{favorites.items.length}</small>}</button>)}
-        </div>
-        <div className="mb-overview">
-          <span role="status">{rows.length} 个标的</span>
-          {valid.length>0&&<><span className="positive">涨 {up}</span>
-            <span className="mb-breadth" aria-hidden="true"><i style={{width:100*up/valid.length+'%'}}/><i style={{width:100*down/valid.length+'%'}}/></span>
-            <span className="negative">跌 {down}</span><span>平 {valid.length-up-down}</span></>}
-          {prior>0&&<span>较早 {prior}</span>}
-          {missing>0&&<span>缺值 {missing}</span>}
-          {settings.sort!=='original'&&<button type="button" onClick={()=>update({...settings,sort:'original',direction:1})}>还原顺序</button>}
-        </div>
+        <ul className="mb-list" role="list" aria-label="固定标的" id="fixed-stock-directory"
+          onPointerDown={lockOrder}>
+          {rows.map(row=>renderRow(row))}
+        </ul>
+        {info.length>0&&<>
+          <h3 className="mb-other">其他市场<small>仅资料 · 不计入涨跌</small></h3>
+          <ul className="mb-list" role="list" aria-label="其他市场">{info.map(row=>renderRow(row,true))}</ul>
+        </>}
+        {!visible.length&&<div className="mb-empty">
+          <Icon name={settings.query?'search':'star'} size={28}/>
+          <strong>{settings.query?'未找到匹配标的':'自选列表还是空的'}</strong>
+          <p>{settings.query?'试试其他代码或公司名称。':'点亮代码左侧的星标，即可添加到自选。'}</p>
+          <button ref={viewAll} type="button" onClick={()=>{update({...settings,filter:'all',query:''});landing.ref.current?.querySelector('[data-market-filter="all"]')?.focus()}}>查看全部</button>
+        </div>}
+        <footer className="mb-disclaimer">Alpaca IEX · 成交量（股） · 星标仅保存在当前浏览器
+          {feed.latestGeneratedAt&&<span> · 最新文件 {marketStamp(feed.latestGeneratedAt)}</span>}</footer>
       </div>
-      {settings.query&&<button type="button" className="stock-query" aria-label={'清除筛选 '+settings.query} onClick={clear}>
-        <span>{settings.query}</span><span aria-hidden="true">×</span></button>}
-      {favorites.temporary&&<p className="mb-notice">浏览器存储不可用，关注仅在本页有效。</p>}
-      {landing.message&&<p className="mb-notice" id={landing.messageId} role="status">{landing.message}</p>}
-      <div className="mb-head mb-cells">
-        {columns.map(([field,label],i)=>i<4?<Sort key={field} {...{field,label,settings,update}}/>:
-          <span key={field} className={i===4?'mb-range':'mb-trend'}>{label}</span>)}
-      </div>
-      <ul className="mb-list" role="list" aria-label="固定标的" id="fixed-stock-directory">
-        {rows.map(row=><Ticker key={row.symbol} row={row} latestDay={latestDay} favorites={{...favorites,toggle}} open={()=>open(row)}/>)}
-      </ul>
-      {!rows.length&&<div className="mb-empty">{settings.filter==='favorites'&&!favorites.items.length?'点击股票旁的星标加入关注，仅保存在此浏览器。':'未找到匹配的标的。'}
-        <button ref={viewAll} type="button" onClick={()=>{update(initialBoard);landing.ref.current?.querySelector('[data-market-filter="all"]')?.focus()}}>查看全部</button></div>}
-      <footer className="mb-disclaimer">Alpaca IEX · 成交量（股）{feed.latestGeneratedAt&&<span> · 最新文件 {marketStamp(feed.latestGeneratedAt)} 美东</span>}
-        <br/>报价包含盘前和盘后成交。缩略线为常规时段采样，颜色按首末点比较。星标仅保存在当前浏览器。</footer>
     </section>
   }
 }

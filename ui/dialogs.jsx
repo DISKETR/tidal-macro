@@ -1,6 +1,6 @@
 import {dialogOrigin,observeVisitChanges,focusTrigger,mayRestore,visitIdentity,watchRestore} from './visit.js'
 import {searchLimit} from './search.js'
-import {filterStockDirectory} from './stockDirectory.js'
+import {filterStockDirectory,stockShortName} from './stockDirectory.js'
 import {fmt,pct,signed} from '../lib/research.ts'
 import {createChartRange} from './chartRange.jsx'
 import {detailAxes} from './chartWindow.js'
@@ -124,13 +124,13 @@ function visibleSearchLauncher(doc,hit=false) {
   if (!hit || launcher.contains(doc.elementFromPoint((left+right)/2,(top+bottom)/2))) return launcher
 }
 
-function directoryResults(query,groups) {
+function directoryResults(query,groups,inScope) {
   const term=query.normalize('NFKC').trim().toUpperCase()
   if(!term||query.length>80)return groups
   const matches=filterStockDirectory(query)
     .sort((a,b)=>Number(b.symbol===term)-Number(a.symbol===term))
-    .map(row=>({page:'market-stock',id:row.symbol,name:row.name?.split('（')[0]||row.symbol,
-      label:row.symbol,identity:row.market}))
+    .map(row=>({page:'market-stock',id:row.symbol,name:stockShortName(row),label:row.symbol,
+      identity:inScope&&!inScope(row.symbol)?row.market+' · 在全部中打开':row.market}))
   return matches.length?[{kind:'directory',label:'股票与 ETF',matches},...groups]:groups
 }
 
@@ -323,7 +323,7 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
 
   function Search({query,setQuery,results:siteResults,choose,close}) {
     const [inDirectory]=React.useState(()=>Boolean(stockFilter?.current))
-    const results=inDirectory?directoryResults(query,siteResults):siteResults
+    const results=inDirectory?directoryResults(query,siteResults,stockFilter?.current?.inScope):siteResults
     const choosing=React.useRef(false), box=React.useRef(null), pendingMore=React.useRef(null)
     const revealed=React.useRef(null)
     const [more,setMore]=React.useState(null)
@@ -369,6 +369,7 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
     }
     const pick=item=>{
       if (!item || choosing.current || !canInteract()) return
+      if(inDirectory&&item.page==='market-stock')stockFilter?.current?.open?.(item.id)
       choosing.current=true
       choose(item.page,item.id)
     }
@@ -401,7 +402,7 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
           {status}
           <button type="button" className="stock-apply-filter"
             onKeyDown={ignoreRepeatedEnter} onClick={()=>{
-              if(!canInteract()||!stockFilter.current)return
+              if(!canInteract()||!stockFilter?.current)return
               stockFilter.current(query.trim())
               close()
             }}>筛选股市列表</button>

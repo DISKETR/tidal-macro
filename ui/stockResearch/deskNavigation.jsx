@@ -1,5 +1,6 @@
 import {STOCK_CODES,stockDirectoryRecord,filterStockDirectory} from '../stockDirectory.js'
 import {boardIcons} from './boardIcons.jsx'
+import {boardSteps} from './boardModel.js'
 import {marketPhase} from './marketClock.js'
 
 const labels={closed:'非交易时段',overnight:'夜盘',pre:'盘前',regular:'盘中',post:'盘后',unknown:'时段待核实'}
@@ -35,11 +36,14 @@ export function createDeskNavigation(React,store){
     </span>
   }
   return function DeskNavigation({row,heading,onBack,order=STOCK_CODES,onSymbol}){
-    const eligible=order.filter(code=>code!=='000660.KS')
-    const {symbol}=row,at=eligible.indexOf(symbol)
+    const {symbol}=row
     const us=symbol!=='000660.KS'&&STOCK_CODES.includes(symbol)
     const dialog=React.useRef(null),input=React.useRef(null)
     const favorites=store.useFavorites()
+    const from=history.state?.tidalFrom
+    const scope=from?.page==='stocks'&&store.get(from.entry)
+    const limited=scope?.order===order&&scope.settings.filter==='favorites'
+    const step=boardSteps(order,symbol,limited?favorites.items:null)
     const [query,changeQuery]=React.useState('')
     const matches=filterStockDirectory(query)
     function select(value){
@@ -59,12 +63,12 @@ export function createDeskNavigation(React,store){
         </h1>
         <small>{us&&<Phase/>}<span className="stock-issuer" title={row.name}>{row.name?.split('（')[0]||'资料待核'}</span></small>
       </div>
-      {at>=0&&eligible.length>1&&<div className="desk-step">
-        <button type="button" aria-label="上一只" title={eligible[at-1]||'已是第一只'} disabled={at===0}
-          onClick={()=>select(eligible[at-1])}><Icon name="left"/></button>
-        <small>{at+1} / {eligible.length}</small>
-        <button type="button" aria-label="下一只" title={eligible[at+1]||'已是最后一只'} disabled={at>=eligible.length-1}
-          onClick={()=>select(eligible[at+1])}><Icon name="right"/></button>
+      {step&&<div className="desk-step">
+        <button type="button" aria-label="上一只" title={step.previous||'已是第一只'} disabled={!step.previous}
+          onClick={()=>select(step.previous)}><Icon name="left"/></button>
+        <small>{step.position} / {step.count}</small>
+        <button type="button" aria-label="下一只" title={step.next||'已是最后一只'} disabled={!step.next}
+          onClick={()=>select(step.next)}><Icon name="right"/></button>
       </div>}
       <Star store={favorites} symbol={symbol}/>
       <dialog className="desk-choose" aria-label="选择股票" ref={dialog} onClose={()=>changeQuery('')}

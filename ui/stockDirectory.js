@@ -66,6 +66,16 @@ export function stockDirectoryAnchor(symbol){
   return stockDirectoryRecord(symbol)?'public-stock-directory:'+symbol:null
 }
 
+// Display aliases do not replace the verified issuer names or stock codes.
+const aliases={
+  SPCX:'SpaceX',GOOG:'Alphabet',COHR:'Coherent',PLTR:'Palantir',ASTS:'AST',CRCL:'Circle',
+  SOXL:'半导体 3×',RAM:'DRAM 2×',FRVO:'Fervo',TEM:'Tempus AI',MRVL:'Marvell',
+  META:'Meta',CRWV:'CoreWeave',ANT:'Anthropic',MSTR:'Strategy'
+}
+export function stockShortName(row){
+  return aliases[row.symbol]||row.name?.split('（')[0]||row.market||'资料待核'
+}
+
 // The issuer publishes KRW history for the Korean ordinary share only.
 const koreanIssuerLinks=Object.freeze([
   Object.freeze({label:'发行人收盘资料',url:'https://www.skhynix.com/ir/UI-FR-IR01/'}),
@@ -80,7 +90,7 @@ const canonical=v=>v.normalize('NFKC').toLowerCase().trim()
 export function filterStockDirectory(query){
   const terms=typeof query==='string'?canonical(query.slice(0,80)).split(/\s+/).filter(Boolean):[]
   return STOCK_DIRECTORY.filter(row=>{
-    const text=canonical([row.symbol,row.name,row.market,row.type].filter(Boolean).join(' '))
+    const text=canonical([row.symbol,row.name,stockShortName(row),row.market,row.type].filter(Boolean).join(' '))
     const compact=text.replace(/\s+/g,'')
     return terms.every(term=>text.includes(term)||compact.includes(term))
   })

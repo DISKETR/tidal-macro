@@ -1,4 +1,7 @@
 const paths={
+  moon:'M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z',
+  sun:'M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5',
+  info:'M21.25 12a9.25 9.25 0 1 1-18.5 0 9.25 9.25 0 1 1 18.5 0ZM12 11v5m0-9v.2',
   star:'m12 2 3 6.4 7 .9-5.1 5 1.2 7-6.1-3.4-6.1 3.4 1.2-7-5.1-5 7-.9z',
   search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6',
   refresh:'M20 7V3m0 4h-4m4 0a9 9 0 1 0 1 8',
@@ -19,8 +22,8 @@ export function boardIcons(React){
     const color=colors[[...symbol].reduce((s,c)=>s+c.charCodeAt(0),0)%colors.length]
     return <span className="mb-badge" aria-hidden="true" style={{color,backgroundColor:color+'1c'}}>{symbol==='000660.KS'?'SK':symbol.slice(0,2)}</span>
   }
-  function Star({symbol,store}){
-    const checked=store.items.includes(symbol),label=(checked?'取消关注 ':'关注 ')+symbol
+  function Star({symbol,store,board=false}){
+    const checked=store.items.includes(symbol),label=(board?(checked?'移出自选 ':'加入自选 '):(checked?'取消关注 ':'关注 '))+symbol
     return <button type="button" className="mb-star" aria-label={label} title={label+' · 仅此浏览器'}
       data-favorite={symbol} aria-pressed={checked} onClick={()=>store.toggle(symbol)}><Icon name="star" solid={checked}/></button>
   }

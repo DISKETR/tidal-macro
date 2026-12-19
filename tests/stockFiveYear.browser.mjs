@@ -313,7 +313,20 @@ try{
       const extended=await shown('1Day','daily')
       assert.deepEqual(requests.slice(countBefore),['AAPL.json'])
       assert.equal(extended.frame.window,'history')
-      assert.equal(extended.frame.times.length,wholeYear.times.length)
+      // The excluded 2026-10-06 reserves a 2.25-slot gap in the original
+      // year. After panning back 3/4 of that span the gap is offscreen.
+      // Capacity stays fixed, with one more candle partly visible on the right.
+      assert.equal(await chart.getAttribute('data-watch-capacity'),String(wholeYear.times.length))
+      const visible=extended.rows.map(b=>Date.parse(b.time))
+        .filter(t=>t>=midnight('2025-03-21')&&t<=midnight('2026-03-23'))
+      assert.equal(visible.length,wholeYear.times.length+1)
+      assert.deepEqual(extended.frame.times,visible)
+      assert(await svg.evaluate(el=>{
+        const last=el.querySelectorAll('[data-market-candle] rect')
+        const bar=last[last.length-1].getBoundingClientRect()
+        const edge=el.getBoundingClientRect().right
+        return bar.left<edge&&bar.right>edge
+      }),'last candle must straddle the chart edge')
       assert(extended.frame.times.includes(wholeYear.times[0]))
       assert(extended.frame.times[0]<wholeYear.times[0])
       assert(extended.frame.times[0]>Date.parse(extended.rows[0].time))

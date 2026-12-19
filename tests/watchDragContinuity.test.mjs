@@ -408,3 +408,69 @@ for(const interval of ['intraday','5Min'])test('a panned '+interval+' line and c
   assert.ok(candles.first&&candles.last)
   assert.deepEqual([line.first,line.last],[candles.first,candles.last])
 })
+
+// FE-022. A quarter is a bounded projection. Only an intentional gesture
+// past its right edge may replace it with the next, newer projection.
+for(const interval of ['5Min','15Min','1Hour','4Hour'])for(const input of ['touch','mouse']){
+  test(interval+' '+input+' distinguishes arriving at a quarter end from crossing it',ctx=>{
+    const {render,requests}=mount(ctx,40),next=[]
+    const show=()=>render({archived:true,interval,onReachEnd:e=>next.push(e)})
+    function swipe(dx,release=dx){
+      const {svg}=show()
+      svg.onPointerDown(pointer(0,input))
+      svg.onPointerMove(pointer(dx,input))
+      svg.onPointerUp(pointer(release,input))
+    }
+    swipe(64)
+    swipe(-64)
+    assert.equal(show().last,bars.at(-1).time)
+    assert.equal(next.length,0,'arriving at the last candle does not switch quarters')
+    swipe(64)
+    swipe(-98,-69)
+    assert.equal(next.length,0,'a reversed swipe has only five pixels beyond the boundary')
+    swipe(64)
+    swipe(-64,-82)
+    assert.deepEqual(next,[{capacity:40}],'count the final release beyond the edge')
+    assert.equal(requests.length,0)
+  })
+}
+
+for(const capacity of [40,70])test('quarter gestures and Shift+Right work with '+capacity+' visible bars',ctx=>{
+  const {render,requests}=mount(ctx,capacity),next=[]
+  const props={archived:true,onReachEnd:e=>next.push(e),onReachStart:undefined}
+  const {svg}=render(props)
+  svg.onPointerDown(pointer(0))
+  svg.onPointerMove(pointer(-18))
+  svg.onPointerCancel(pointer(-18))
+  svg.onPointerUp(pointer(-18))
+  svg.onPointerDown(pointer(0))
+  svg.onPointerMove({...pointer(-24),clientY:145})
+  svg.onPointerUp({...pointer(-24),clientY:145})
+  assert.deepEqual(next,[],'cancelled and vertical input stay in the current quarter')
+  svg.onPointerDown(pointer(0))
+  svg.onPointerMove(pointer(-28))
+  svg.onPointerUp(pointer(-28))
+  const key=(key,repeat=false)=>svg.onKeyDown({key,shiftKey:true,repeat,preventDefault(){}})
+  key('ArrowRight')
+  key('ArrowRight',true)
+  key('ArrowLeft')
+  assert.deepEqual(next,[{capacity},{capacity}])
+  assert.equal(requests.length,0)
+})
+
+test('a pinch to full followed by a leftward continuation crosses only once',ctx=>{
+  const {render,pinch,touch,flush,requests}=mount(ctx,40),next=[]
+  const props={archived:true,onReachEnd:e=>next.push(e),onWindowZoom:all=>{
+    props.allExplicit=all
+    props.lastBars=all?null:40
+  }}
+  render(props)
+  const finger=pinch(0,true)
+  assert.equal(render(props).count,70)
+  touch('move',[finger(-24)])
+  flush()
+  assert.deepEqual(next,[])
+  touch('end',[],[finger(-31)])
+  assert.deepEqual(next,[{capacity:70}])
+  assert.equal(requests.length,0)
+})

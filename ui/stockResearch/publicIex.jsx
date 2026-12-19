@@ -133,10 +133,12 @@ export function createIexDisplay(React,Session){
     },archive.retry)
     const currentSeries=useMemo(()=>!extended?null:range==='1W'?pageSeries(archive.data,older.pages,mode):
       longSeries(archive.data,mode,range),[extended,archive.data,mode,range,older.pages])
+    const quarterPan=React.useRef(null)
     const past=useArchiveWindow(React,archive.data,mode,historic,currentSeries,choice=>{
       // An explicit five-year jump starts at the oldest verified bar. A drag
       // across the rolling boundary keeps the previous edge in view.
-      const pan=choice==='back'?earlierPan():choice==='first'?{time:0,capacity:size,fraction:.25}:0
+      const pan=quarterPan.current?.target===choice?quarterPan.current.pan:
+        choice==='back'?earlierPan():choice==='first'?{time:0,capacity:size,fraction:.25}:0
       setArchived(true);fill(false);setStartPan(pan);showAll(false);limit(null)
       requestClear(x=>x+1);reset();resetViewport()
     })
@@ -261,11 +263,25 @@ export function createIexDisplay(React,Session){
       range!=='1W'?rangeNames[range]:multi?'近5个交易日':older.pages.length?'多周':'近7天'
     const canLoad=paging&&rows.length>0&&older.state!=='end'
     const previousQuarter=historical&&!past.current.daily&&past.options[past.index+1]
+    const nextQuarter=historical&&!past.current.daily&&past.options[past.index-1]
     const endOfWeeks=paging&&older.pages.length===maxPages
     const extendDay=historic&&mode==='1Day'&&!historical
-    function goBack(){
-      if(past.state==='loading')return
-      past.load(previousQuarter||'back')
+    // Only a gesture crossing a quarter uses the opposite edge of the
+    // destination. Explicit navigation, retries and superseding requests
+    // must never inherit a cancelled gesture's position.
+    async function openQuarter(target,pan){
+      const request=pan?{target,pan}:null
+      quarterPan.current=request
+      try{await past.load(target)}
+      finally{if(quarterPan.current===request)quarterPan.current=null}
+    }
+    function crossQuarter(target,capacity){
+      const count=capacity>=rows.length?size:capacity
+      return openQuarter(target,target===nextQuarter?{capacity:count,time:0,fraction:.25}:{capacity:count})
+    }
+    function goBack({capacity}){
+      if(previousQuarter)return crossQuarter(previousQuarter,capacity)
+      if(past.state!=='loading')past.load('back')
     }
     function earlierPan(){
       const visible=Number(root.current?.querySelector('[data-watch-capacity]')?.dataset.watchCapacity)
@@ -335,6 +351,8 @@ export function createIexDisplay(React,Session){
         moreHistory={!!(canLoad||appendMinutes||browse&&range==='1D'||previousQuarter||endOfWeeks||extendDay)}
         onBarCountChange={!multi&&regularViewport(mode,range)?rememberSize:undefined}
         onBrowseHistory={browse?browseHistory:undefined} onReachStart={appendMinutes||browse&&range==='1D'?browseHistory:canLoad?older.load:previousQuarter||endOfWeeks||extendDay?goBack:undefined}
+        onReachEnd={nextQuarter?({capacity})=>crossQuarter(nextQuarter,capacity):undefined}
+        onReturnRecent={nextQuarter?()=>select(mode,range,true):undefined}
         onViewportIntent={historic?viewportIntent:undefined} ignorePress={dismissesQuoteMenu}
         startPan={startPan} reviewRef={pageView?reviewRef:null} archived={historical}
         exactBreaks={breaks} derived={['15Min','1Hour','4Hour'].includes(interval)||!extended&&interval==='5Min'} lastBars={all?null:startPan?startPan.capacity??panSize:localSize??size} viewportScope={viewport}
@@ -371,12 +389,12 @@ export function createIexDisplay(React,Session){
         </div>
         {past.state==='error'&&<span role="status">历史读取失败，保留原图，请重试</span>}
         {historical&&!past.current.daily&&<div className="quarter-picker" role="group" aria-label="历史季度">
-          <button type="button" disabled={!previousQuarter||past.state==='loading'} onClick={goBack}>上一季</button>
+          <button type="button" disabled={!previousQuarter||past.state==='loading'} onClick={()=>openQuarter(previousQuarter)}>上一季</button>
           <select aria-label="跳转季度" value={past.current.quarter} disabled={past.state==='loading'}
-            onChange={e=>past.load(e.target.value)}>
+            onChange={e=>openQuarter(e.target.value)}>
             {past.options.map(id=><option key={id} value={id}>{quarterText(id)}</option>)}
           </select>
-          <button type="button" disabled={!past.index||past.state==='loading'} onClick={()=>past.load(past.options[past.index-1])}>下一季</button>
+          <button type="button" disabled={!past.index||past.state==='loading'} onClick={()=>openQuarter(nextQuarter)}>下一季</button>
         </div>}
         {missingDay&&<span role="status" data-archive-gap={outageDay}>{outageDay} 盘中数据缺失</span>}
         {(extended||week)&&rows.length>0&&<span className="desk-dates">{domain(rows,mode)} · {rows.length} 根</span>}

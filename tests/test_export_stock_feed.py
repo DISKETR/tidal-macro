@@ -315,8 +315,9 @@ class ExportStockFeed(unittest.TestCase):
                     q.update(tradeUpdate="corrected", quoteRevision=1, quoteIntegrity="verified")
                 if q["symbol"] == "MU":
                     q.update(error="trade_canceled")
+            rejected["items"].append(dict(symbol="RAM", invalidateQuote=True, error="trade_canceled"))
             report, rows = self.run_export(root / "rejected", rejected, {"MU": None}, prior)
-            for symbol in ("NVDA", "AMD", "MU"):
+            for symbol in ("NVDA", "AMD", "MU", "RAM"):
                 self.assertIn(symbol, report["blockedHistories"])
                 self.assertIsNone(rows[symbol]["history"])
             self.assertIsNone(rows["NVDA"]["quote"])
@@ -361,6 +362,7 @@ class ExportStockFeed(unittest.TestCase):
         for status, body, retry in [(429, {}, True), (503, {"error": "provider_unavailable"}, True),
                                     (503, {"error": "feed_not_entitled"}, False),
                                     (503, {"error": "provider_auth"}, False),
+                                    (503, {"error": "provider_rate_limit", "invalidateQuote": True}, False),
                                     (503, {"error": "invalid_history_row"}, False),
                                     (403, {}, False), (502, {}, True)]:
             with self.subTest(status=status, body=body), patch.object(feed.http.client, "HTTPConnection") as cls:

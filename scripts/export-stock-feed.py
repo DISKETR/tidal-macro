@@ -57,7 +57,7 @@ def read_api(endpoint):
         if transient:
             if not value or set(value) == {"error"} and value["error"] in TRANSIENT:
                 return None
-            return {"error": value.get("error")}
+            return {}
         return value
     except (OSError, http.client.HTTPException):
         return None
@@ -296,8 +296,10 @@ def withdrawn(raw, symbol):
     except ValueError:
         return False
     evidence = raw.get("regularBarEvidence")
+    affected = raw.get("historyAffectedTradingDates")
     return (raw.get("invalidateQuote") is True or raw.get("tradeUpdate") in ("canceled", "incorrect")
             or raw.get("historyIntegrityPending") is True or bool(raw.get("historyPendingTradingDates"))
+            or isinstance(affected, list) and raw.get("tradingDate") in affected
             or raw.get("error") in ("trade_canceled", "trade_incorrect", "invalidated_trade_repeated")
             or isinstance(evidence, dict) and bool(evidence.get("conflictingTimes")))
 
@@ -314,6 +316,7 @@ def retryable(raw, symbol):
         return False
     return not (withdrawn(raw, symbol) or raw.get("historyAffectedTradingDates")
                 or raw.get("historyIntegrityAt") or raw.get("displayMaskAll")
+                or raw.get("displayMaskedDays") or raw.get("tradeUpdate") or raw.get("quoteRevision")
                 or raw.get("quoteIntegrity") not in (None, "verified"))
 
 
@@ -341,11 +344,14 @@ def export(folder, prior=None):
     batch = read_api("quotes?symbols=" + ",".join(SYMBOLS))
     items = (batch or {}).get("items")
     quotes = {}
-    if isinstance(items, list) and not batch.get("error"):
+    cancellations = set()
+    if isinstance(items, list):
         for row in items:
             symbol = row.get("symbol") if isinstance(row, dict) else None
             if symbol in SYMBOLS:
-                quotes[symbol] = {} if symbol in quotes else row
+                if withdrawn(row, symbol):
+                    cancellations.add(symbol)
+                quotes[symbol] = {} if symbol in quotes or batch.get("error") else row
     with ThreadPoolExecutor(max_workers=4) as pool:
         reads = dict(zip(SYMBOLS, pool.map(get_history, SYMBOLS)))
     generated = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
@@ -360,7 +366,7 @@ def export(folder, prior=None):
         oq, oh = old.get("quote"), old.get("history")
         item = quotes.get(symbol, None if retryable(batch, symbol) else {})
         q, h = project(quote, item, symbol), project(history, raw, symbol)
-        cancelled = withdrawn(item, symbol)
+        cancelled = symbol in cancellations
         removed = cancelled or withdrawn(raw, symbol)
         # A prior null is a withdrawal boundary, not an invitation to replay
         # an older successful cache entry after a subsequent reconnect.
@@ -368,10 +374,11 @@ def export(folder, prior=None):
             q = None
         if h and old and not oh and stamp(h["asOf"]) <= stamp(old["generatedAt"]):
             h = None
-        correction = bool(q and (q.get("tradeUpdate") == "corrected"
-                                 or q.get("quoteRevision", 0) > (oq or {}).get("quoteRevision", 0)))
+        revision = (item or {}).get("quoteRevision", 0)
+        correction = ((item or {}).get("tradeUpdate") == "corrected"
+                      or type(revision) is int and revision > (oq or {}).get("quoteRevision", 0))
         blocked_history = cancelled or correction and (
-            not h or h["tradingDate"] == q["tradingDate"] and stamp(h["asOf"]) <= stamp(q["receivedAt"]))
+            not q or not h or h["tradingDate"] == q["tradingDate"] and stamp(h["asOf"]) <= stamp(q["receivedAt"]))
         if blocked_history:
             h = None
         publishable |= bool(q or h or removed)
@@ -394,7 +401,7 @@ def export(folder, prior=None):
                 h = oh
         elif h and oh and regressed_history(h, oh):
             report["regressedHistories"].append(symbol)
-            h = None if removed or h.get("historyIntegrityAt") else oh
+            h = None if removed or correction or h.get("historyIntegrityAt") else oh
         elif h is None:
             if (raw and "regularBarEvidence" not in raw and not removed
                     and symbol not in report["blockedQuotes"] and project(history_body, raw, symbol)):

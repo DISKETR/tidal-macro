@@ -47,6 +47,8 @@ launchctl print "gui/$(id -u)/$LABEL"
 
 ## 安装历史发布任务
 
+先用 `bash scripts/watchlist/status.sh` 核对实际运行的本机后端。需要具有逐行凭据恢复能力的版本，已验证的版本为 [0d31e94](https://github.com/DISKETR/tidal-macro/commit/0d31e946cb8f50c81c1109d6188aaf9d3b76d329)。旧版 6cfe4fc 在增量采集时可能只验证最后两根 5 分钟线。遇到此情况，按[私有服务更新与备份说明](watchlist-mac.md)升级，重新采集。不要把旧批次的核验时间改成最新时间。
+
 先按上节部署当日行情。历史发布器单独安装在用户目录，复用当日行情的本机读取及 Git 传输模块。首次执行会检查并发布历史数据分支，确认首批可用后再启动定时任务。以下命令用于首次安装。
 
 ```sh
@@ -64,6 +66,8 @@ python3.12 -I -B "$HIST/publish-stock-history.py" --once
 launchctl bootstrap "gui/$(id -u)" "$HP"
 launchctl print "gui/$(id -u)/$HLAB"
 ```
+
+上线前核对全部 29 个文件的四组窗口，抽查起止日期、根数及首尾价格。遇到空窗须查明是实际没有历史、明确撤销，还是采集失败。不要仅依靠 HTTP 状态或提交成功判断数据齐全。
 
 登录且 Mac 唤醒时每 30 分钟检查一次，美东每天 00:30 起执行一次，周一至周五另在 12:30、16:45 后各执行一次。睡眠后只补当前时段。失败时查看历史目录的 publish-errors.log。暂停历史任务用 `launchctl bootout "gui/$(id -u)/$HLAB"`，不影响当日报价和已发布历史。
 

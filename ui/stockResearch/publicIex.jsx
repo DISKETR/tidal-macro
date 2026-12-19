@@ -1,5 +1,5 @@
 import {studyPicker} from './studyPicker.jsx'
-import {chartIndicators} from './chartIndicators.js'
+import {chartIndicators,hourlyStudies} from './chartIndicators.js'
 import initial from '../../content/stock-iex-start.json'
 import {createIexCache,publicIexUrl} from './publicIexModel.js'
 import {createMarketChart} from '../watchMarketChart.jsx'
@@ -165,18 +165,18 @@ export function createIexDisplay(React,Session){
     },[emptyRange,extended,multi,startPan,mode])
     const breaks=useMemo(()=>multi||extended?result.breaks:regularBreaks(rows,result?.withheldBuckets),[multi,extended,rows,result])
     const mean=multi?sessionMeans:extended?longMeans:deskMeans
-    const means=useMemo(()=>({
+    const hours=hourly(mode)
+    const weekHours=hours&&extended&&range==='1W'
+    const means=useMemo(()=>weekHours?hourlyStudies(rows,indicators):({
       price:indicators.kind==='SMA'?[5,10,20].filter(n=>indicators[n]).map(n=>mean(rows,n)):
         chartIndicators(rows,indicators.kind,{periods:indicators[indicators.kind],breaks}),
       volume:[5,10].map(n=>mean(rows,n,'volume'))
-    }),[rows,indicators,mean,breaks])
+    }),[rows,indicators,mean,breaks,weekHours])
     const status={initial:'内置快照',offline:'同步失败，保留上次快照',older:'已拦截旧数据',synced:'分钟同步'}[state]
     // Preserve the initial bar count while rotating or entering expanded mode.
     const compactView=React.useRef(narrow).current
     const size=allowed[mode]?(compactView?42:110):(compactView?64:120)
     const appendMinutes=onPublicSite()&&range==='1D'&&(mode==='5Min'||mode==='15Min')
-    const hours=hourly(mode)
-    const weekHours=hours&&extended&&range==='1W'
     const dayHour=weekHours&&periods?.[interval]?.rows?.at(-1)
     // Compare a real minute's start with the end of the last complete
     // historical candle. Retrieval times alone do not prove a newer trade.
@@ -233,6 +233,7 @@ export function createIexDisplay(React,Session){
     return <section ref={root} className={'watch watch-private-detail iex-public-detail'+(wide?' desk-wide':'')} aria-label={symbol+(multi?' · 分时段互动行情':' · Alpaca IEX 互动行情')}
       role={wide?'dialog':undefined} aria-modal={wide||undefined}
       data-active-session={session} data-session-state={delayed.state}
+      data-hour-studies={weekHours||undefined}
       data-history-pages={paging?older.pages.length:undefined} data-page-state={paging?older.state:undefined}
       data-iex-state={state} data-iex-symbol={symbol} data-iex-bars={rows.length} data-iex-generated={multi?delayed.data?.generatedAt:data.generatedAt}
       data-iex-mode={mode} data-iex-range={range} data-history-state={extended?archive.state:undefined}>
@@ -310,6 +311,7 @@ export function createIexDisplay(React,Session){
         <small>{rows.length} 根 · {multi?'分时段图':'IEX'} · 未复权</small>
       </div>
       <div className="iex-meta iex-note"><span>{multi?(delayed.data?'成交数据截至 '+marketStamp(delayed.data.through)+' · 未复权':'分时段行情') :extended?'历史核验至 ' +marketStamp(result.asOf):'行情文件生成于 '+marketStamp(data.generatedAt)}</span>
+        {weekHours&&rows.length>0&&<span>指标按交易柱连续计算，含收盘短尾，缺数据时重新起算</span>}
         <span>滚轮或双指缩放 · 方向键选点 · Esc 退出</span></div>
     </section>
   }

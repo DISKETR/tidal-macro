@@ -56,6 +56,24 @@ function history(symbol){
   return result
 }
 const fixtures={NVDA:history('NVDA'),SKHY:history('SKHY'),MU:history('MU')}
+// Aggregate the intercepted source independently of the UI. Never join
+// adjacent sessions into one candle. The last 30m / 150m are fully observed.
+function hourSamples(mode){
+  const h=fixtures.NVDA.windows['1W'],stride=mode==='1Hour'?12:48
+  return h.regularCalendar.sessions.flatMap(({opensAt,closesAt})=>{
+    const source=h.bars.filter(b=>b.time>=opensAt&&b.time<closesAt)
+    const rows=[]
+    for(let i=0;i<source.length;i+=stride){
+      const group=source.slice(i,i+stride)
+      const time=Date.parse(group[0].time),end=Date.parse(group.at(-1).time)+5*minute
+      assert.equal(end,Math.min(time+stride*5*minute,Date.parse(closesAt)))
+      rows.push({time,end,close:group.at(-1).close,high:Math.max(...group.map(b=>b.high)),
+        low:Math.min(...group.map(b=>b.low)),volume:group.reduce((sum,b)=>sum+b.volume,0)})
+    }
+    assert.equal(rows.at(-1).end-rows.at(-1).time,(mode==='1Hour'?30:150)*minute)
+    return rows
+  })
+}
 const entry=code=>site+'#market-stock?symbol='+code
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||process.env.CHROMIUM_EXECUTABLE,
   args:['--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND']})
@@ -151,6 +169,75 @@ try{
       }
       await settle()
     }
+    const weeklyMeans={}
+    async function checkHourMeans(mode){
+      const rows=hourSamples(mode)
+      const mean=(key,n,i)=>rows.slice(i-n+1,i+1).reduce((sum,b)=>sum+b[key],0)/n
+      assert.equal(await panel.locator('[data-study="MA"]').getAttribute('aria-pressed'),'true')
+      const marks=await svg.evaluate(el=>{
+        const volumes=[...el.querySelectorAll('[data-market-volume]')]
+        return [...el.querySelectorAll('[data-market-candle]')].map((g,i)=>{
+          const wick=g.querySelector('line'),v=volumes[i]
+          return {time:Date.parse(g.dataset.bucketTime),end:Date.parse(g.dataset.bucketEnd),
+            x:+wick.getAttribute('x1'),high:+wick.getAttribute('y1'),low:+wick.getAttribute('y2'),
+            volumeTime:Date.parse(v.dataset.bucketTime),y:+v.getAttribute('y'),height:+v.getAttribute('height')}
+        })
+      })
+      assert.deepEqual(marks.map(m=>[m.time,m.end,m.volumeTime]),rows.map(b=>[b.time,b.end,b.time]))
+      // Recover price and volume axes from actual wicks and bars, not tick labels.
+      const yPrice=value=>marks[0].low+(marks.at(-1).high-marks[0].low)*
+        (value-rows[0].low)/(rows.at(-1).high-rows[0].low)
+      const yVolume=value=>marks[0].y+marks[0].height*(1-value/rows[0].volume)
+      const counts={}
+      for(const [key,n] of [['close',7],['close',25],['close',99],['volume',5]]){
+        const id=key==='close'?'MA('+n+')':'volume'+n
+        const group=svg.locator(key==='close'?'g[data-study-line="'+id+'"]':'g[data-watch-volume-mean="'+n+'"]')
+        const count=counts[id]=Math.max(0,rows.length-n+1)
+        if(!count){
+          assert.equal(await group.count(),0,mode+' must not draw '+id+' without enough candles')
+          continue
+        }
+        assert.equal(await group.count(),1,mode+' '+id+' should continue over confirmed closures')
+        const path=group.locator('path')
+        assert(await path.isVisible())
+        const {d,stroke}=await path.evaluate(el=>({d:el.getAttribute('d'),stroke:getComputedStyle(el).stroke}))
+        assert(stroke!=='none'&&d&&!/NaN|Infinity/.test(d))
+        assert.equal(d.match(/M/g)?.length,1)
+        const points=[...d.matchAll(/[ML](-?[\d.]+)[ ,]+(-?[\d.]+)/g)]
+        assert.equal(points.length,count,mode+' '+id+' sample count')
+        for(const [j,pair] of points.entries()){
+          const i=n-1+j,value=mean(key,n,i),x=marks[i].x,y=key==='close'?yPrice(value):yVolume(value)
+          assert(Math.abs(Number(pair[1])-x)<.01&&Math.abs(Number(pair[2])-y)<.01,
+            JSON.stringify({width,mode,id,i,value,x,y,actual:pair[0]}))
+        }
+      }
+      // Include the exchange-close stub, then move to the preceding full candle.
+      for(const [key,i] of [['End',rows.length-1],['ArrowLeft',rows.length-2]]){
+        await svg.press(key)
+        await settle()
+        const picked=chart.locator('[data-picked="true"]')
+        assert.equal(Date.parse(await picked.getAttribute('data-point-time')),rows[i].time)
+        assert.equal(await picked.getAttribute('data-bucket-state'),key==='End'?'short-tail':null)
+        for(const n of [7,25,99]){
+          const label='MA('+n+')'
+          const legend=chart.locator('[data-study-readout="'+label+'"]')
+          assert(await legend.isVisible(),JSON.stringify({width,mode,key,label}))
+          const text=(await legend.innerText()).split(':').at(-1).replaceAll(',','').trim()
+          if(i+1<n)assert.equal(text,'—')
+          else assert(Math.abs(Number(text)-mean('close',n,i))<.00051,JSON.stringify({width,mode,key,label,text}))
+        }
+        const volumeKey=chart.locator('[data-volume-average="5"]')
+        const vol=volumeKey.locator('.watch-volume-value'),expected=mean('volume',5,i)
+        assert(await vol.isVisible())
+        // The visible legend abbreviates large counts, its title keeps the share value.
+        assert.equal(Number((await volumeKey.getAttribute('title')).replaceAll(',','').split(' ')[0]),expected)
+        if(expected<100000)assert.equal(Number((await vol.innerText()).replaceAll(',','')),expected)
+        await fits()
+      }
+      await svg.press('Escape')
+      await settle()
+      return counts
+    }
     async function hourDefault(mode,count){
       const stride=(mode==='1Hour'?60:240)*minute
       const times=fixtures.NVDA.windows['1W'].regularCalendar.sessions.flatMap(day=>
@@ -168,10 +255,15 @@ try{
       assert.equal(centers.length,times.length)
       assert(pitch>0&&centers.every((x,i)=>Math.abs(x-centers[0]-i*pitch)<.1),
         JSON.stringify({width,mode,centers}))
+      if(!weeklyMeans[mode])weeklyMeans[mode]=await checkHourMeans(mode)
       await press(span('1D'))
       await shown(mode,'1D',count)
       assert.equal(await span('1D').getAttribute('aria-pressed'),'true')
       assert.deepEqual((await viewport('all')).times,times.slice(-count))
+      // The 1D study still requires full-length samples only, without any
+      // history borrowed from the previously visible 1W chart.
+      assert.equal(await svg.locator('g[data-study-line]').count(),0)
+      assert.equal(await svg.locator('g[data-watch-volume-mean="5"] path').count(),mode==='1Hour'?1:0)
       return times
     }
     async function hourPan(mode,count,direction){
@@ -409,7 +501,7 @@ try{
       }
       assert.deepEqual(errors,[])
       assert.deepEqual(blocked,[])
-      console.log(JSON.stringify({width,daily,weekly,monthly,zoomed,quotes,long,dateWindows,minuteDrags,hourDrags,
+      console.log(JSON.stringify({width,daily,weekly,monthly,zoomed,quotes,long,dateWindows,minuteDrags,hourDrags,weeklyMeans,
         offline:true,crossSymbolRejected:true}))
     }catch(error){
       console.error({width,quotes,long,blocked,errors,panel:await panel.evaluate(el=>({...el.dataset})).catch(()=>null),

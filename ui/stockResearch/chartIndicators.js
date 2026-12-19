@@ -1,4 +1,5 @@
 import {nextListedDay} from './usTradingDates.js'
+import {hourStudyRuns} from './hourStudyRuns.js'
 import {completeOHLC} from '../watchChartModel.js'
 import {utcKey} from '../watchHistoryControl.js'
 
@@ -8,8 +9,8 @@ const spans={'1Min':1,'5Min':5,'15Min':15,'1Hour':60,'4Hour':240}
 const sessions=['overnight','pre','regular','post']
 const dayMs=86400000,minute=60000
 
-// All public series have complete OHLCV, but use different evidence for a
-// full interval. Short tails are visible candles, not full indicator samples.
+// Single-session studies require the entire nominal interval. The multi-day
+// hourly view independently verifies exchange boundaries in hourStudyRuns.
 function sample(row){
   if(row?.intervalEnded!==true||row.inProgress||row.provisional||row.formingTrade||row.coverageLag||
      row.shortSessionTail||row.slotsMissing||row.unusableCloseFraction||!completeOHLC(row)||
@@ -92,10 +93,14 @@ function values(run,i,kind,n,ema){
 
 export function chartIndicators(rows,kind,options={}){
   if(!Array.isArray(rows)||!Object.hasOwn(studyDefaults,kind))return []
-  const custom=options?.periods,single=kind==='BOLL'||kind==='VWAP'
+  return studyLines(uninterrupted(rows,options?.breaks instanceof Set?options.breaks:null),kind,options?.periods)
+}
+
+function studyLines(runs,kind,custom){
+  if(!Object.hasOwn(studyDefaults,kind))return []
+  const single=kind==='BOLL'||kind==='VWAP'
   const requested=Array.isArray(custom)&&(!single||custom.length===1)?custom:studyDefaults[kind]
   const periods=[...new Set(requested.filter(n=>Number.isSafeInteger(n)&&n>0))]
-  const runs=uninterrupted(rows,options?.breaks instanceof Set?options.breaks:null)
   return periods.flatMap((n,index)=>{
     const labels=kind==='BOLL'?[ `BOLL(${n},2)`,'UP','DN' ]:
       [kind==='VWAP'?`VWAP估算(${n})`:`${kind}(${n})`]
@@ -117,4 +122,29 @@ export function chartIndicators(rows,kind,options={}){
     }
     return lines
   })
+}
+
+// One verified sequence drives both panels. A short final bar counts once
+// at its actual close. No overnight prices or volume are interpolated.
+export function hourlyStudies(rows,indicators){
+  const runs=hourStudyRuns(rows)
+  const {kind}=indicators
+  const price=kind==='SMA'
+    ? studyLines(runs,'MA',[5,10,20].filter(n=>indicators[n])).map(({n,segments})=>({n,segments}))
+    : studyLines(runs,kind,indicators[kind])
+  const volume=[5,10].map(n=>{
+    const segments=[]
+    for(const run of runs){
+      let line=[]
+      for(let i=n-1;i<run.length;i++){
+        let sum=0
+        for(let j=i-n+1;j<=i;j++)sum+=run[j].row.volume
+        if(!Number.isSafeInteger(sum)){line=[];continue}
+        if(!line.length)segments.push(line)
+        line.push({time:run[i].time,value:sum/n})
+      }
+    }
+    return {n,segments}
+  })
+  return {price,volume}
 }

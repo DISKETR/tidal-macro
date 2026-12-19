@@ -324,6 +324,20 @@
       & [data-picked=false]:has(small+small) dl {display:none}
     }
   }
+  /* Keep the hourly legend and OHLC anchored above a reserved status line.
+     Only a real bucket note fills it. Withdrawn selections keep their warning. */
+  .stock-workbench.stock-paper .iex-public-detail[data-hour-studies="true"] [data-terminal]:not([data-terminal-sessions]) {
+    & .watch-market-legends:has(+ [data-tone]) {
+      display:flex;
+      order:-1;
+      flex-wrap:wrap;
+      row-gap:0;
+    }
+    & .watch-market-legends + [data-tone] {
+      min-height:34px;
+      align-content:flex-start;
+    }
+  }
 }
 @container (max-width:355px) {
   .stock-workbench.stock-paper .iex-public-detail [data-terminal] .watch-market-volume-key {

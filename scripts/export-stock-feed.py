@@ -335,25 +335,55 @@ def regressed_history(h, old):
             or old["postCloseReconciled"] and not h["postCloseReconciled"])
 
 
-def export(folder, prior=None):
-    check(folder.is_dir() and not folder.is_symlink())
-    if prior is not None:
-        check(prior.is_dir() and not prior.is_symlink())
-    # A snapshot lookup can durably register a cancellation. Start every
-    # history request only after that barrier has been applied by the service.
-    batch = read_api("quotes?symbols=" + ",".join(SYMBOLS))
+def read_quotes(symbols):
+    batch = read_api("quotes?symbols=" + ",".join(symbols))
     items = (batch or {}).get("items")
     quotes = {}
     cancellations = set()
     if isinstance(items, list):
         for row in items:
             symbol = row.get("symbol") if isinstance(row, dict) else None
-            if symbol in SYMBOLS:
+            if symbol in symbols:
                 if withdrawn(row, symbol):
                     cancellations.add(symbol)
                 quotes[symbol] = {} if symbol in quotes or batch.get("error") else row
+    return batch, quotes, cancellations
+
+
+def needs_recheck(raw, symbol, item):
+    if not raw or not item or not project(quote, item, symbol):
+        return False
+    if withdrawn(raw, symbol):
+        return True
+    notice = raw.get("historyIntegrityAt")
+    if notice is None:
+        return False
+    try:
+        return stamp(notice) >= stamp(item["receivedAt"])
+    except ValueError:
+        return True
+
+
+def export(folder, prior=None):
+    check(folder.is_dir() and not folder.is_symlink())
+    if prior is not None:
+        check(prior.is_dir() and not prior.is_symlink())
+    # A quote lookup can register a cancellation before history is read.
+    batch, quotes, cancellations = read_quotes(SYMBOLS)
     with ThreadPoolExecutor(max_workers=4) as pool:
         reads = dict(zip(SYMBOLS, pool.map(get_history, SYMBOLS)))
+    # A later history notice can also invalidate the first quote. Confirm
+    # only affected symbols. A different, still-valid trade may keep its
+    # earlier receivedAt. A failed confirmation must never restore old data.
+    affected = [s for s in SYMBOLS if s not in cancellations and needs_recheck(reads[s], s, quotes.get(s))]
+    if affected:
+        _, confirmed, withdrawn_again = read_quotes(affected)
+        cancellations.update(withdrawn_again)
+        for s in affected:
+            value = confirmed.get(s)
+            quotes[s] = value if project(quote, value, s) and s not in cancellations else {}
+            if not quotes[s]:
+                cancellations.add(s)
     generated = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
     report = dict(version=1, generatedAt=generated, quotes=0, histories=0,
                   missingQuotes=[], missingHistories=[], blockedQuotes=[], blockedHistories=[],
@@ -367,6 +397,8 @@ def export(folder, prior=None):
         item = quotes.get(symbol, None if retryable(batch, symbol) else {})
         q, h = project(quote, item, symbol), project(history, raw, symbol)
         cancelled = symbol in cancellations
+        if cancelled:
+            q = None
         removed = cancelled or withdrawn(raw, symbol)
         # A prior null is a withdrawal boundary, not an invitation to replay
         # an older successful cache entry after a subsequent reconnect.

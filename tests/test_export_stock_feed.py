@@ -337,6 +337,33 @@ class ExportStockFeed(unittest.TestCase):
             self.assertIsNotNone(restored["NVDA"]["quote"])
             self.assertEqual(restored["NVDA"]["history"], h)
 
+    def test_history_notice_after_quote_requires_targeted_confirmation(self):
+        for replacement, price in [(None, None), ({"symbol": "MU", "invalidateQuote": True}, None),
+                                   (dict(quote("MU"), price=102), 102)]:
+            calls = []
+
+            def read(path):
+                calls.append(path)
+                if path == "quotes?symbols=MU":
+                    return {"items": [replacement]} if replacement else None
+                if path.startswith("quotes?"):
+                    return {"items": [quote(s) for s in feed.SYMBOLS]}
+                symbol = path.split("/")[1]
+                h = history(symbol)
+                if symbol == "MU":
+                    h.update(historyIntegrityPending=True, historyPendingTradingDates=[DAY],
+                             historyIntegrityAt="2025-06-02T20:22:00Z")
+                return h
+
+            with tempfile.TemporaryDirectory() as tmp, patch.object(feed, "read_api", side_effect=read):
+                feed.export(Path(tmp))
+                row = json.loads((Path(tmp) / "MU.json").read_bytes())
+                self.assertEqual(calls[-1], "quotes?symbols=MU")
+                self.assertEqual(len(calls), 31)
+                self.assertIsNone(row["history"])
+                self.assertEqual((row["quote"] or {}).get("price"), price)
+                self.assertEqual(json.loads((Path(tmp) / "NVDA.json").read_bytes())["quote"]["price"], 103)
+
     def test_mixed_withdrawal_and_total_temporary_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

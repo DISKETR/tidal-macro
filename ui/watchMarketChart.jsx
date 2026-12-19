@@ -1,6 +1,6 @@
 import {normalBars,num} from './watchlist.js'
 import {compactBars,completeOHLC,lineBasis} from './watchChartModel.js'
-import {chartWindowSlots,chartWindowFrame,panChartWindow} from './watchChartWindow.js'
+import {chartWindowSlots,chartWindowFrame,panChartWindow,zoomChartWindow} from './watchChartWindow.js'
 import {volumeDirection,volumeAxisTicks,volumeAxisLabel} from './watchVolumeDisplay.js'
 import {chartAmount,chartDatum,chartIndexAt,chartMoment,chartReadout,findChartMoment,marketStamp} from './watchMarketDetailModel.js'
 
@@ -25,10 +25,14 @@ function staticPriceFormatter(step){
   return new Intl.NumberFormat('en-US',{minimumFractionDigits:n,maximumFractionDigits:n})
 }
 const cursorMemory=new Map(),paneMemory=new Map()
-function savePane(key,anchor){
+export function clearPrivateChartMemory(){
+  cursorMemory.clear()
+  paneMemory.clear()
+}
+function savePane(key,anchor,capacity){
   paneMemory.delete(key)
-  if(!anchor)return
-  paneMemory.set(key,anchor)
+  if(!anchor&&!capacity)return
+  paneMemory.set(key,{anchor,capacity})
   if(paneMemory.size>48)paneMemory.delete(paneMemory.keys().next().value)
 }
 function remember(key,t,withdrawn=false){
@@ -54,18 +58,28 @@ const plotColor=(b,flat='currentColor')=>{
 }
 
 export function createMarketChart(React){
-  return function MarketChart({symbol,range,interval=null,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,affectedDates=[],exactBreaks=null,derived=false,suspend=false,overlays=[],volumeOverlays=[],clearToken,onPicked}){
+  return function MarketChart({symbol,range,interval=null,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,onWindowZoom,affectedDates=[],exactBreaks=null,derived=false,suspend=false,overlays=[],volumeOverlays=[],clearToken,onPicked}){
     const {useMemo,useRef,useState}=React
     const dateBucket=['1日','1周','1月'].includes(bucketSpan)?bucketSpan:null,dayMode=dateBucket==='1日'
     const grainMark=bucketSpan?(view==='line'?'每点'+bucketSpan:dateBucket==='1日'?'日K':dateBucket==='1周'?'周K':dateBucket==='1月'?'月K':bucketSpan+'K'):'粒度待核'
     const bucketLabel=rangeLabel+' · '+(bucketSpan?(view==='line'?'每点':'每根')+bucketSpan:'采样粒度待核')
     const key=symbol+'|'+range+(interval?'|'+interval:''),[hover,preview]=useState(null),[,refresh]=useState(0),press=useRef(null),skipClick=useRef(false),clearSeen=useRef(clearToken)
-    const paneKey=key+'|'+lastBars+'|'+bucketSpan
+    const paneKey=key+'|'+bucketSpan
+    const plot=useRef(null),gesture=useRef(null),timeBand=useRef(null)
     const allRows=useMemo(()=>normalBars(bars),[bars])
     const allTimes=useMemo(()=>allRows.map(b=>chartMoment(b.time)),[allRows])
-    const slots=useMemo(()=>lastBars&&allTimes.length>lastBars?chartWindowSlots(allTimes,range,dayMode,affectedDates,exactBreaks):null,[allTimes,lastBars,range,dayMode,affectedDates,exactBreaks])
-    const anchor=slots?paneMemory.get(paneKey):null
-    const frame=slots?chartWindowFrame(allTimes,slots.coordinates,lastBars,anchor):null
+    const pane=allExplicit?null:paneMemory.get(paneKey)
+    const total=allTimes.length,capacity=Math.min(pane?.capacity||lastBars||total,total)
+    const slots=useMemo(()=>total>capacity?chartWindowSlots(allTimes,range,dayMode,affectedDates,exactBreaks):null,[allTimes,total,capacity,range,dayMode,affectedDates,exactBreaks])
+    // A new 1D session may initially fit on screen. Drop yesterday's time
+    // bounds now, before the first full viewport can resurface the old pan.
+    const sessionDay=range==='1D'&&total?nyIsoDay(allTimes[0]):null
+    const expired=!!(sessionDay&&pane?.anchor&&nyIsoDay(pane.anchor[1])!==sessionDay)
+    const anchor=slots&&!expired?pane?.anchor:null
+    React.useLayoutEffect(()=>{
+      if(expired&&pane===paneMemory.get(paneKey))savePane(paneKey,null,pane.capacity)
+    },[expired,pane,paneKey])
+    const frame=slots?chartWindowFrame(allTimes,slots.coordinates,capacity,anchor):null
     const leftEdge=frame?.left,rightEdge=frame?.right
     const indices=useMemo(()=>slots?slots.coordinates.reduce((a,u,i)=>{
       if(u>=leftEdge-1e-7&&u<=rightEdge+1e-7)a.push(i)
@@ -80,7 +94,62 @@ export function createMarketChart(React){
     },[allExplicit,key])
     React.useEffect(()=>()=>{
       if(press.current){clearTimeout(press.current.timer);press.current=null}
-    },[paneKey])
+    },[paneKey,sessionDay,suspend,total===0])
+    // Freeze the starting frame of a pinch. A live append during the gesture
+    // must not change the reference distance or drop a historical time anchor.
+    function zoomStart(pivot){
+      const coords=slots?.coordinates||chartWindowSlots(allTimes,range,dayMode,affectedDates,exactBreaks).coordinates
+      return {times:allTimes,coords,from:frame||{left:0,right:coords.at(-1)},capacity,pivot,following:!anchor}
+    }
+    function zoom(ratio,start=zoomStart(.5)){
+      const next=zoomChartWindow(start.times,start.coords,start.from,start.capacity,ratio,start.pivot,start.following)
+      if(next.capacity===capacity)return false
+      const all=next.capacity>=total
+      savePane(paneKey,next.anchor,all?null:next.capacity)
+      if(all!==allExplicit)onWindowZoom?.(all)
+      preview(null);refresh(x=>x+1)
+      return true
+    }
+    // Quote updates and hover events should not replace active touch listeners.
+    React.useLayoutEffect(()=>{gesture.current={zoom,zoomStart,cancel,capacity}})
+    const canZoom=!suspend&&total>5
+    React.useLayoutEffect(()=>{
+      const el=plot.current
+      if(!el||!canZoom)return
+      let pinch=null
+      const pivot=x=>{
+        const box=el.getBoundingClientRect()
+        return Math.max(0,Math.min(1,((x-box.left)/box.width*W-L)/(R-L)))
+      }
+      function wheel(e){
+        // Let browser zoom and horizontal trackpad navigation pass through.
+        if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||press.current||!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY))return
+        const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?el.clientHeight:1)
+        const current=gesture.current
+        if(current.zoom(Math.exp(Math.max(-.5,Math.min(.5,-delta/500))),current.zoomStart(pivot(e.clientX))))e.preventDefault()
+      }
+      const distance=(a,b)=>Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)
+      function start(e){
+        pinch=null
+        if(e.touches.length!==2||!Array.from(e.touches).every(t=>el.contains(t.target)))return
+        const [a,b]=e.touches,span=distance(a,b)
+        if(span<8)return
+        if(press.current)gesture.current.cancel({pointerId:press.current.id})
+        skipClick.current=true
+        pinch={span,base:gesture.current.zoomStart(pivot((a.clientX+b.clientX)/2))}
+      }
+      function change(e){
+        if(!pinch||e.touches.length!==2)return
+        if(e.cancelable)e.preventDefault()
+        const {span,base}=pinch
+        const d=distance(e.touches[0],e.touches[1])
+        if(Math.abs(d-span)>4||gesture.current.capacity!==base.capacity)gesture.current.zoom(d/span,base)
+      }
+      function end(){pinch=null}
+      const handlers={wheel,touchstart:start,touchmove:change,touchend:end,touchcancel:end}
+      for(const [type,handler] of Object.entries(handlers))el.addEventListener(type,handler,{passive:type!=='wheel'&&type!=='touchmove'})
+      return ()=>{for(const [type,handler] of Object.entries(handlers))el.removeEventListener(type,handler)}
+    },[paneKey,sessionDay,canZoom])
     const pinned=cursorMemory.get(key),saved=pinned?.at
     React.useEffect(()=>{
       if(!suspend&&pinned&&!pinned.withdrawn&&!findChartMoment(allRows,saved)&&cursorMemory.get(key)===pinned){
@@ -95,6 +164,29 @@ export function createMarketChart(React){
     const resolved=chartReadout(allRows,saved,hover?.key===key?hover.at:null,pinned?.withdrawn)
     const outside=Boolean(resolved.selected&&frame&&!ts.includes(chartMoment(resolved.selected.time)))
     const selected=outside?null:resolved.selected,missing=outside||resolved.missing
+    // The selected stamp is clamped at both edges. Its real pixel bounds,
+    // not a percentage of the plot, determine which time ticks still fit.
+    React.useLayoutEffect(()=>{
+      const band=timeBand.current
+      if(!band)return
+      const chip=band.querySelector('.watch-market-picked-time')
+      const ticks=[...band.querySelectorAll('.watch-market-axis-date')]
+      function arrange(){
+        for(const tick of ticks)tick.hidden=false
+        if(!chip)return
+        const box=chip.getBoundingClientRect()
+        const blocked=ticks.filter(tick=>{
+          const rect=tick.getBoundingClientRect()
+          return rect.left<box.right+4&&rect.right>box.left-4
+        })
+        for(const tick of blocked)tick.hidden=true
+      }
+      arrange()
+      if(!chip||!globalThis.ResizeObserver)return
+      const resize=new ResizeObserver(arrange)
+      resize.observe(band);resize.observe(chip)
+      return ()=>resize.disconnect()
+    },[selected,allTimes,leftEdge,rightEdge,suspend])
     const shownRow=missing?null:selected||rows.at(-1)
     const shown=chartDatum(shownRow),at=chartMoment(selected?.time)
     const partial=shownRow&&(shownRow.inProgress||shownRow.coverageLag||shownRow.slotsMissing||shownRow.unusableCloseFraction)
@@ -165,11 +257,11 @@ export function createMarketChart(React){
     }
     function pin(t){remember(key,t);preview(null);refresh(x=>x+1)}
     function pan(from,coords,times,delta){
-      savePane(paneKey,panChartWindow(times,coords,from,delta))
+      savePane(paneKey,panChartWindow(times,coords,from,delta),pane?.capacity)
       refresh(x=>x+1)
     }
     function latest(){
-      savePane(paneKey,null);preview(null);refresh(x=>x+1)
+      savePane(paneKey,null,pane?.capacity);preview(null);refresh(x=>x+1)
     }
     function cancel(e){
       if(press.current?.id!==e.pointerId)return
@@ -231,6 +323,9 @@ export function createMarketChart(React){
       refresh(x=>x+1)
     }
     function keyboard(e){
+      if(total>5&&['+','=','-'].includes(e.key)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+        e.preventDefault();zoom(e.key==='-' ? .8 : 1.25);return
+      }
       if(!['ArrowLeft','ArrowRight','Home','End','Escape'].includes(e.key))return
       e.preventDefault()
       if(e.shiftKey&&frame&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){
@@ -260,21 +355,27 @@ export function createMarketChart(React){
       </div>
       {barStatus&&<small className="watch-market-bucket-note">{barStatus}
         {shownRow.endTime&&<> · 至 {marketStamp(shownRow.endTime)}</>}</small>}
-      {shown.provisional&&<small>最近成交暂记；未形成正式分钟线，无开高低量。</small>}
+      {shownRow.formingTrade&&<small>临时成交 · 等待分钟线确认</small>}
+      {shown.provisional&&!shownRow.formingTrade&&<small>最近成交暂记；未形成正式分钟线，无开高低量。</small>}
       {!shown.provisional&&!shown.complete&&<small>缺少完整 OHLC，未绘制蜡烛。{shown.volume>0&&'股数仍可核对，这根量柱未判方向。'}</small>}
     </div>
     const dragging=press.current?.phase==='drag'
+    const pendingLabel=lastRow.formingTrade&&<span className="watch-market-forming">末根为临时成交</span>
+    const zoomTools=total>5&&<div className="watch-market-zoom" role="group" aria-label="图表缩放">
+      <button type="button" aria-label="缩小图表" title="缩小图表（−）" disabled={capacity===total} onClick={()=>zoom(.8)}>−</button>
+      <button type="button" aria-label="放大图表" title="放大图表（+）" disabled={capacity===5} onClick={()=>zoom(1.25)}>+</button>
+    </div>
     return <div className="watch-chart watch-market-chart" aria-label="价格与成交量"
       data-watch-window={frame?(anchor?'history':'latest'):'all'} data-watch-first={rows[0].time} data-watch-last={rows.at(-1).time}
       data-watch-interval={interval||undefined} data-watch-renderer={view}
       data-watch-dragging={dragging||undefined}>
-      <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选点，Home 和 End 跳首尾，Escape 清除。时刻、开高低收与股数显示在图内。末图点不是上方最新成交，与选点重叠时优先显示选点。{volumeTicks.length>0&&'成交量以股计，刻度从零起。对开高低收完整的桶，收盘高于或等于开盘用上涨色，低于开盘用下跌色；这不表示买卖成交方向。股数有效但价格不完整的量柱为空心，未判方向。'}{frame&&'轻触或长按可选点。拖动或按 Shift 和左右方向键可查看已加载的较早或较新走势，不会加载更多数据。局部图窗按实际已观察桶排布，间距不表示连续时间。'}</span>
+      <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选点，Home 和 End 跳首尾，Escape 清除。时刻、开高低收与股数显示在图内。末图点与上方最新成交分开计算，与选点重叠时优先显示选点。{total>5&&'滚轮、双指捏合或加减键可缩放。'}{volumeTicks.length>0&&'成交量以股计，刻度从零起。对开高低收完整的桶，收盘高于或等于开盘用上涨色，低于开盘用下跌色；这不表示买卖成交方向。股数有效但价格不完整的量柱为空心，未判方向。'}{frame&&'轻触或长按可选点。拖动或按 Shift 和左右方向键可查看已加载的较早或较新走势，不会加载更多数据。局部图窗按实际已观察桶排布，间距不表示连续时间。'}</span>
       <div className="watch-market-plot">
         <div className="watch-market-float">
           {samples.length>0&&<div className="watch-market-legends" aria-label="所示桶的收盘均线">{samples.map(({n,point:p})=><span key={n} data-average={n}>SMA({n}{dayMode?'日K':''}): {axisAmount(p?.value)}</span>)}</div>}
           {withdrawn||picker}
         </div>
-        <svg viewBox={'0 0 '+W+' '+T} preserveAspectRatio="none" role="img" aria-label="价格或成交量历史走势" aria-describedby="watch-market-chart-help" tabIndex={0}
+        <svg ref={plot} viewBox={'0 0 '+W+' '+T} preserveAspectRatio="none" role="img" aria-label="价格或成交量历史走势" aria-describedby="watch-market-chart-help" tabIndex={0}
           onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={cancel}
           onLostPointerCapture={lostCapture}
           onPointerLeave={e=>{if(press.current?.phase==='waiting'&&!press.current.touch)cancel(e);if(!press.current)preview(null)}}
@@ -335,16 +436,17 @@ export function createMarketChart(React){
           {volumeSamples.map(({n,point:p})=><span key={n} data-volume-average={n} title={p?preciseVolumeMean(p.value)+' 股':'该桶没有足够、连续的已核实股数'}>
             <span className="watch-volume-label">MA({n})</span>{' '}<span className="watch-volume-value">{p?legendVolume(p.value,preciseVolumeMean):'—'}</span></span>)}
         </div>
-        <div className="watch-market-time-band" aria-hidden="true" style={{top:(100*P/T)+'%',height:(100*G/T)+'%'}}>
-          {labels.map((i,k)=>(!selected||Math.abs(x(ts[i])-x(at))>=W*.18)&&<span key={i} className={'watch-market-axis-date pos-'+k} style={{left:(100*x(ts[i])/W)+'%'}}>{labelTime(ts[i])}</span>)}
+        <div ref={timeBand} className="watch-market-time-band" aria-hidden="true" style={{top:(100*P/T)+'%',height:(100*G/T)+'%'}}>
+          {labels.map((i,k)=><span key={i} className={'watch-market-axis-date pos-'+k} style={{left:(100*x(ts[i])/W)+'%'}}>{labelTime(ts[i])}</span>)}
           {selected&&<span className="watch-market-picked-time" style={{'--picked-x':(100*x(at)/W)+'%','--picked-span':dateBucket?'83px':'64px'}}>{dateBucket?nyIsoDay(at):labelTime(at)+' 美东'}</span>}
         </div>
       </div>
       {unclassified&&<small className="watch-volume-unclassified">空心量柱：股数有效，开高低收不完整，未判方向。</small>}
       {frame?<div className="watch-market-pan-tools">
-        <small aria-live={dragging?'off':'polite'}>{anchor?'历史图窗':'最新图窗'} · {labelTime(first)} 至 {labelTime(last)} · 仅已加载数据</small>
+        <small aria-live={dragging?'off':'polite'}>{anchor?'历史图窗':'最新图窗'} · {labelTime(first)} 至 {labelTime(last)}{pendingLabel}</small>
+        {zoomTools}
         <button type="button" aria-disabled={!anchor} onClick={()=>{if(anchor)latest()}}>回到最新</button>
-      </div>:<div className="watch-market-chart-foot"><small>{rows.length<2?'此区间暂无更多已加载观察点可拖动。':'已显示全部已加载走势。'}{draw.length<rows.length&&' 长区间按段绘制；选点仍用原始桶。'}</small></div>}
+      </div>:<div className="watch-market-chart-foot"><small>{rows.length<2?'此区间暂无更多已加载观察点可拖动。':'已显示全部已加载走势。'}{draw.length<rows.length&&' 长区间按段绘制，选点仍用原始桶。'}{pendingLabel}</small>{zoomTools}</div>}
     </div>
   }
 }

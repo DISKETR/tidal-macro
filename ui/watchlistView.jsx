@@ -1,13 +1,14 @@
 import {createHistoryHook} from './watchHistoryHook.js'
+import {withLivePeriod} from './watchLivePeriod.js'
 import {createPeriodControls} from './watchPeriodControls.jsx'
 import {defaults,findPeriod,getPeriodWindow,classifyPeriods,isDerived,periodPresentation,regularBreaks,nativeLegacyPoints} from './watchPeriodPresentation.js'
 import {backTo,useCollectionReturn} from './visit.js'
 import {createWatchDetailParts} from './watchDetailParts.jsx'
 import {quoteChartBaseline} from './watchChartModel.js'
 import {colorPreference,saveColor,closeSyncKey} from './watchDetailModel.js'
-import {createQuoteHook} from './watchStream.js'
+import {createQuoteHook,privateSession} from './watchStream.js'
 import {createStockChart} from './watchChart.jsx'
-import {createMarketChart} from './watchMarketChart.jsx'
+import {clearPrivateChartMemory,createMarketChart} from './watchMarketChart.jsx'
 import {stockSma,stockVolumeSma,periodMove} from './watchSmaModel.js'
 import {stockDailyMean,stockDailyMove} from './watchDailyAverages.js'
 import {createWeek52} from './watchWeek52.jsx'
@@ -36,7 +37,7 @@ export function createWatchlist(React){
   function Change({q,amount}){
     return <span className={'watch-change '+tone(q?.change)}>{q?.change==null?'—':amount?sign(q.change):sign(q.changePercent)+'%'}</span>
   }
-  const QuoteRow=(React.memo||(fn=>fn))(function QuoteRow({id,q,live,client,active,open,amount,toggle,name,refresh,reportVisible,signals}){
+  const QuoteRow=(React.memo||(fn=>fn))(function QuoteRow({id,q,quoteFailed,live,client,active,open,amount,toggle,name,refresh,reportVisible,signals}){
     const ref=useRef(null),[visible,setVisible]=useState(false)
     useEffect(()=>{
       const elem=ref.current
@@ -49,7 +50,7 @@ export function createWatchlist(React){
     return <li ref={ref} className="watch-row"><button className="watch-stock" data-return={'watch-'+id} onClick={()=>open(id)} aria-label={'查看 '+id+' 详情'}>
       <span><strong>{id}</strong><small>{name||q?.name||'美国股票'}</small></span>
       <span className="watch-mini" aria-hidden="true">{points.length?<Chart bars={points} range="1D" previousClose={quoteChartBaseline(bars.data,q)} compact/>:'—'}</span>
-      <span className="watch-number"><b>{money(q?.price)}</b><small>{q?.invalidateQuote?'原成交已撤销 · 等待核验':q?.unavailable?(num(q.price)?'缓存 · 获取失败':'行情不可用'):q?.isCached?'缓存':q?.isStale?'较早成交':active?'推送已确认':q?'仅快照':'行情暂缺'}</small></span>
+      <span className="watch-number"><b>{money(q?.price)}</b><small>{q?.invalidateQuote?'原成交已撤销 · 等待核验':quoteFailed?'报价刷新失败':q?.unavailable?(num(q.price)?'缓存 · 获取失败':'行情不可用'):q?.isCached?'缓存':q?.isStale?'较早成交':active?'推送已确认':q?'仅快照':'行情暂缺'}</small></span>
     </button><button className="watch-unit" onClick={toggle} aria-label={id+' 切换涨跌幅或涨跌额'}><Change q={q} amount={amount}/></button></li>
   })
   function MoreInfo({client,id}) {
@@ -58,7 +59,7 @@ export function createWatchlist(React){
     return <><h3>公司资料</h3><p>{profile?.name || profile?.companyName || p.error || (p.data?.profile?'资料来源待核，暂不展示':'暂无公司资料')}</p><ProfileFields profile={profile} source={p.data?.source}/>
       <h3>相关新闻</h3>{items.length?<ul>{items.slice(0,10).map((x,i)=>safeNews(x.url)&&<li key={x.id??i}><a href={safeNews(x.url)} target="_blank" rel="noopener noreferrer">{x.headline||x.title||'原文'}</a> <small>{x.source} {x.time?timeLabel(x.time):''}</small></li>)}</ul>:<p>{n.error||'暂无新闻'}</p>}</>
   }
-  function Detail({id,q,live,client,refresh,go,value,apply,signals,syncDetail,sessionLive,sessionLabel,macroNotice}){
+  function Detail({id,q,quoteFailed,live,recovery,client,refresh,go,value,apply,signals,syncDetail,sessionLive,sessionLabel,macroNotice}){
     const [selectedPeriod,setPeriod]=useState(null),[customView,setView]=useState(null)
     const [more,show]=useState(false),[activeTab,setTab]=useState('price'),[indicators,setIndicators]=useState({5:true,20:true}),[clearToken,requestClear]=useState(0),[picked,setPicked]=useState(false)
     const selection=selectedPeriod?.id===id?selectedPeriod:defaults
@@ -75,11 +76,22 @@ export function createWatchlist(React){
       return ()=>m.removeEventListener?.('change',sync)
     },[])
     const priceRef=useRef(null),sessionsRef=useRef(null),infoRef=useRef(null),sourceRef=useRef(null)
-    const data=useHistory({key:id+range+'-'+refresh+'-'+(q?.quoteRevision||0)+'-'+(q?.regularCloseUnavailableReason||''),id,range,client,signals})
+    const data=useHistory({key:id+range+'-'+refresh+'-'+(q?.quoteRevision||0)+'-'+(q?.regularCloseUnavailableReason||''),id,range,client,signals,recovery,live,quote:q})
     const lastCheck=useRef(null),closeKey=closeSyncKey(id,data.data,q)
     useEffect(()=>{if(closeKey&&closeKey!==lastCheck.current&&syncDetail(id))lastCheck.current=closeKey},[closeKey,id,syncDetail])
     const history=data.data
-    const results=useMemo(()=>classifyPeriods(id,range,history),[id,range,history])
+    const historical=useMemo(()=>classifyPeriods(id,range,history),[id,range,history])
+    // Keep the source proof intact. Only the selected intraday view needs a
+    // live overlay, except at the open before the first full minute exists.
+    const results=useMemo(()=>{
+      if(range!=='1D'||!history)return historical
+      const next={...historical}
+      for(const [key,result] of Object.entries(historical)){
+        if(key===periodId||result.status==='empty')
+          next[key]=withLivePeriod({history,result,live:live||empty,quote:q})
+      }
+      return next
+    },[historical,range,periodId,history,live,q])
     const actual=useMemo(()=>periodPresentation({symbol:id,selection,history,error:data.error,result:results[periodId]}),
       [id,selection,history,data.error,results,periodId])
     const points=useMemo(()=>actual.nativeFallback?nativeLegacyPoints({history,live:live||empty,quote:q,domain:actual.domain}):actual.rows||empty,[history,live,q,actual])
@@ -149,6 +161,7 @@ export function createWatchlist(React){
         <small className="watch-market-observation">成交 {hasEasternSuffix?<>{observedStamp.slice(0,-3)} <span className="watch-market-time-zone">美东</span></>:observedStamp}{quoteStatusParts.length>0&&<>{' '}<span className="watch-market-observation-state">
           {quoteStatusParts.map((part,i)=><React.Fragment key={i}>{i>0&&<wbr/>}<span className="watch-market-observation-phrase">{i===0?'·\u00a0':''}{part}</span></React.Fragment>)}
         </span></>}</small>
+        {quoteFailed&&!q?.invalidateQuote&&<small role="status" className="watch-quote-warning">{quote.price!==null?'报价刷新失败，显示上次有效成交。':'报价刷新失败，暂无有效成交。'}</small>}
       </div>
       <section aria-label="日度指标" className="watch-market-stats">
         <dl>{fields.map(([k,v,help])=><div key={k} data-watch-day-volume={help?'':undefined}><dt title={help}>{k}</dt><dd>{chartAmount(v)}</dd></div>)}</dl>
@@ -170,11 +183,13 @@ export function createWatchlist(React){
             </div>}/>
         </div>
         {historyWarning&&<p className="watch-market-native-warning" role="status">{historyAlert}</p>}
+        {!historyWarning&&data.recoveryWarning&&<p className="watch-market-native-warning" role="status">{data.recoveryWarning}</p>}
         {historyWarning&&<div className="watch-market-inline"><Coverage history={history}/></div>}
         {/* Keep exact cursor history while hidden; only loading suspends, not a proved withdrawal. */}
         <MarketChart symbol={id} bars={points} range={range} interval={periodId} view={view} bucketSpan={barSpan} rangeLabel={rangeLabel}
           suspend={actual.mode==='loading'} exactBreaks={exactBreaks} derived={derived} lastBars={recent?count:null} allExplicit={viewWindow?.scope===scope&&viewWindow.all}
           affectedDates={history?.historyAffectedTradingDates} overlays={overlays} volumeOverlays={volumeOverlays} clearToken={clearToken}
+          onWindowZoom={all=>setViewWindow({scope,all})}
           onPicked={setPicked} previousClose={periodId==='intraday'?quoteChartBaseline(history,q):null}/>
         {actual.shown?<>
           <div className="watch-market-indicators" role="group" aria-label="已核实收盘均线">
@@ -197,7 +212,9 @@ export function createWatchlist(React){
             {!historyWarning&&<Coverage history={data.data}/>}
             <p>{[data.data.source,data.data.feed,data.data.adjustment].filter(Boolean).join(' / ')}。股数与价格共用时间轴，缺值不补零。</p>
             {overlays.map(({n,reason})=><p key={n}>SMA {n}{dayMode?' 日K':''} · {reason||(dayMode?'最近有核实来源的已结束日桶收盘价算术均值，不保证连续交易日。':'最近连续已核实收盘桶的简单平均。')}</p>)}
-            <p>分时用 IEX 美东常规时段的 1 分钟桶，5分用同口径的 5 分钟桶。量柱是该根的股数，不是右上日累计。「均5／均10」指 5／10 根，不是以分钟或天数另设的周期。</p>
+            <p>单交易日内，分时和 1 分钟 K 线共用 IEX 常规时段数据。选择 15 分、1 小时或 4 小时后，从美东开盘时刻起合并。盘前和盘后成交只更新对应报价。</p>
+            <p>盘中暂记仅反映已收到的成交，股数待分钟线核对。未定稿的成交不参与已核均线和区间涨跌计算。拖动查看历史，点“回到最新”恢复跟随。</p>
+            <p>5 分图使用常规时段的 5 分钟线。量柱表示每根 K 线的成交股数，均 5 和均 10 按根数计算。</p>
             {dayMode?<p>日K是美东日期的 IEX 供方原始桶，未复权（拆股会影响原价对比）；不是官方收盘。日量按供方规则聚合，未另筛常规时段，不代表全市场股数。日K均线、量均和首末原价变化只用日界后再次取得凭据的已结束日桶；均量按 5／10 根可核日桶，不代表连续交易日。待订正或缺股数不补。</p>:
               derived?<p>本档只画已核实的常规时段基础桶所能组成的观察。未结束、源覆盖落后、缺口、短交易尾段及扣留桶不补为整段，也不套用旧粒度的均线或区间涨跌。</p>:<p>分时量均 5／10 只用同一美东交易日内连续、已核实并结束的对应 IEX 分钟桶股数；例如 1周的均5是 5 根 5 分钟桶。缺量、待核或不满根数时不画该段。周K与月K暂不计算均线。</p>}
             {canWindow&&<p>拖动只查看此范围内已加载的实际观察桶，不读取更早数据。局部图窗按观察桶排布，间距不表示连续时间；缺口会标记或断开。全图窗按自然时间排布，均值及原价比较仍用所选范围内完整可核的样本。</p>}
@@ -247,8 +264,12 @@ export function createWatchlist(React){
       <div className="watch-tools"><button disabled={pending||!!conflict} onClick={save}>保存列表</button><button disabled={pending} onClick={()=>setDraft(base.symbols.slice())}>撤销全部修改</button><button disabled={pending} onClick={close}>取消</button></div>
     </div>
   }
-  function Private({id,detail,go,macroNotice}){
-    const client=useMemo(()=>createClient(),[]),[v,save]=useState(null),[err,setErr]=useState(''),[refresh,retry]=useState(0),[edit,setEdit]=useState(false),[amount,flip]=useState(false)
+  function Private({id,detail,go,macroNotice,setDenied}){
+    const client=useMemo(()=>privateSession(createClient(),()=>{
+      clearPrivateChartMemory()
+      setDenied(true)
+    }),[setDenied])
+    const [v,save]=useState(null),[err,setErr]=useState(''),[refresh,retry]=useState(0),[edit,setEdit]=useState(false),[amount,flip]=useState(false)
     const [visible,setVisible]=useState(()=>new Set()),reportVisible=React.useCallback((symbol,isVisible)=>setVisible(old=>{
       if(old.has(symbol)===isVisible)return old
       const next=new Set(old);if(isVisible)next.add(symbol);else next.delete(symbol);return next
@@ -269,11 +290,11 @@ export function createWatchlist(React){
     const controls=<div className="watch-meta">{!detail&&<span>私人行情 · {quotes.label}</span>}<label className="watch-palette">涨跌配色 <select aria-label="涨跌配色" value={color} onChange={e=>{setColor(e.target.value);saveColor(e.target.value)}}><option value="green-up">绿涨红跌（默认）</option><option value="red-up">红涨绿跌</option></select></label><button onClick={()=>retry(r=>r+1)}>重新同步</button></div>
     return <section className={'panel watch'+(detail&&id?' watch-private-detail':'')} ref={landing.ref} data-watch-colors={color}>{!detail&&controls}
       {err&&<p role="status">{err}。{v?'保留本页最后读取的列表。':'未载入私人列表。'}</p>}
-      {detail?(id?<Detail id={id} sessionLabel={quotes.label} sessionLive={quotes.active.includes(id)} syncDetail={quotes.syncDetail} macroNotice={macroNotice} q={quotes.rows[id]} client={client} live={quotes.bars[id]} signals={quotes.historySignals[id]} refresh={refresh} go={go} value={v} apply={save}/>:<><p>股票代码无效</p><button onClick={()=>go('watchlist')}>返回自选列表</button></>):
+      {detail?(id?<Detail id={id} sessionLabel={quotes.label} sessionLive={quotes.active.includes(id)} syncDetail={quotes.syncDetail} macroNotice={macroNotice} q={quotes.rows[id]} quoteFailed={quotes.quoteFailures[id]} client={client} live={quotes.bars[id]} recovery={quotes.recovery} signals={quotes.historySignals[id]} refresh={refresh} go={go} value={v} apply={save}/>:<><p>股票代码无效</p><button onClick={()=>go('watchlist')}>返回自选列表</button></>):
       <><div className="watch-head"><div><small>个人市场观察</small><h2 data-page-title="" {...landing.heading}>我的自选</h2>{landing.message&&<p id={landing.messageId} role="status">{landing.message}</p>}</div>{v&&!edit&&<button onClick={()=>setEdit(true)}>管理自选</button>}</div>
       {edit&&v?<Editor client={client} value={v} apply={x=>{save(x);setEdit(false);setErr('')}} close={()=>{setEdit(false);retry(x=>x+1)}}/>:
       !v?<p>{err?'没有可显示的列表':'读取列表中…'}</p>:!symbols.length?<p>还没有自选股。打开「管理自选」，搜索并添加第一只股票。</p>:
-      <ul className="watch-rows">{symbols.map(s=><QuoteRow key={s} id={s} q={quotes.rows[s]} live={quotes.bars[s]} signals={quotes.historySignals[s]} active={quotes.active.includes(s)} client={client} open={open} amount={amount} toggle={toggle} reportVisible={reportVisible} refresh={refresh}/>)}</ul>}
+      <ul className="watch-rows">{symbols.map(s=><QuoteRow key={s} id={s} q={quotes.rows[s]} quoteFailed={quotes.quoteFailures[s]} live={quotes.bars[s]} signals={quotes.historySignals[s]} active={quotes.active.includes(s)} client={client} open={open} amount={amount} toggle={toggle} reportVisible={reportVisible} refresh={refresh}/>)}</ul>}
       {!edit&&v&&<p className="watch-muted">价格来自私有服务；单一交易所的成交不代表全市场。{times.length?'最近接收：'+timeLabel(new Date(Math.max(...times)).toISOString()):'尚无已验证的行情时间。'}</p>}</>}
       {detail&&<div className="watch-market-actions" aria-label="私有行情设置">{controls}</div>}
       {/* Macro sync is independent of stock quotes. Never insert its late
@@ -281,8 +302,34 @@ export function createWatchlist(React){
       {!detail&&macroNotice}
     </section>
   }
+  function AccessGate(props){
+    const [denied,setDenied]=useState(false),[checking,setChecking]=useState(false),pending=useRef(null)
+    useEffect(()=>()=>pending.current?.abort(),[])
+    if(!denied)return <Private {...props} setDenied={setDenied}/>
+    // Unmount all restricted panels. Never reveal a previous watchlist, chart
+    // or quote while a fresh same-origin permission check is outstanding.
+    async function retry(){
+      if(pending.current)return
+      const controller=pending.current=new AbortController()
+      setChecking(true)
+      try{
+        const list=await createClient().list(controller.signal)
+        if(!controller.signal.aborted&&validList(list))setDenied(false)
+      }catch{/* Keep the gate closed on network failure or renewed denial. */}
+      finally{
+        pending.current=null
+        if(!controller.signal.aborted)setChecking(false)
+      }
+    }
+    return <section className="panel watch">
+      <h2 data-page-title="" tabIndex={-1}>私人行情</h2>
+      <p role="alert">无访问权限。请恢复私有服务访问权限后重新同步。</p>
+      <button type="button" disabled={checking} onClick={retry}>{checking?'正在核验权限…':'重新同步'}</button>
+      <button type="button" onClick={()=>props.go('home')}>返回市场总览</button>
+    </section>
+  }
   return function Watchlist({page,focus,go,macroNotice}){
     if(!privateMode())return <section className="panel watch"><small>个人市场观察</small><h2 data-page-title="" tabIndex={-1}>私人自选股</h2><p>此公开页面不连接行情服务。请从你的 Mac 私有站点打开自选股。</p><button onClick={()=>go('home')}>返回市场总览</button></section>
-    return <Private detail={page==='stock'} id={symbolOK(focus)?focus:''} go={go} macroNotice={macroNotice}/>
+    return <AccessGate detail={page==='stock'} id={symbolOK(focus)?focus:''} go={go} macroNotice={macroNotice}/>
   }
 }

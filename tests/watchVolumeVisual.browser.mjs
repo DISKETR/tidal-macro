@@ -189,7 +189,8 @@ try{
   assert.match(await readout.innerText(),/缺少完整 OHLC，未绘制蜡烛。股数仍可核对，这根量柱未判方向/)
   await select(12,'0');await select(13,'—')
   const policy=page.getByRole('combobox',{name:'涨跌配色'})
-  await policy.focus();await page.keyboard.press('End')
+  // Desktop Chromium on macOS does not commit the last select option with End.
+  await policy.selectOption('red-up')
   await page.waitForFunction(()=>document.querySelector('.watch-private-detail')?.dataset.watchColors==='red-up')
   await colorProof(true);assert.equal(await flatCandle.evaluate(el=>getComputedStyle(el).fill),flatFill)
   await select(11,'21,500')

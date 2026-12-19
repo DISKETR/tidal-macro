@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {observedWindowSlots,chartWindowSlots,chartWindowFrame,panChartWindow} from '../ui/watchChartWindow.js'
+import {observedWindowSlots,chartWindowSlots,chartWindowFrame,panChartWindow,zoomChartWindow} from '../ui/watchChartWindow.js'
 const ms=s=>Date.parse(s)
 
 test('compact daily layout keeps exactly the timestamps and normal weekends, with a soft long-weekend divider',()=>{
@@ -61,4 +61,53 @@ test('gaps remain observable gaps; a withdrawn bucket cannot be fabricated or pu
  const clamped=chartWindowFrame(c,slots.coordinates,4,[-180000,-60000])
  assert.equal(clamped.left,0)
  assert(clamped.right>0)
+})
+
+test('zoom keeps the live edge pinned and the selected capacity on append',()=>{
+ const t=Array.from({length:20},(_,i)=>i*60_000),c=chartWindowSlots(t,'1D',false).coordinates
+ const z=zoomChartWindow(t,c,chartWindowFrame(t,c,20),20,2,.15,true)
+ assert.deepEqual(z,{capacity:10,anchor:null})
+ const newer=[...t,20*60_000],v=chartWindowSlots(newer,'1D',false).coordinates
+ assert.deepEqual(chartWindowFrame(newer,v,z.capacity,z.anchor),{left:11,right:20})
+ assert.deepEqual(zoomChartWindow(t,c,null,10,1.01,.5,true),{capacity:9,anchor:null})
+ assert.deepEqual(zoomChartWindow(t,c,null,10,.99,.5,true),{capacity:11,anchor:null})
+})
+
+test('zoom in history keeps the fractional pointer location and survives append and correction',()=>{
+ const t=Array.from({length:30},(_,i)=>i*60_000),c=chartWindowSlots(t,'1D',false).coordinates
+ const view={left:4.25,right:15.25}
+ const z=zoomChartWindow(t,c,view,12,2,.25,false)
+ assert.equal(z.capacity,6)
+ const f=chartWindowFrame(t,c,z.capacity,z.anchor)
+ assert.equal(f.left+(f.right-f.left)*.25,7)
+ const corrected=[...t.filter(v=>v!==t[6]),30*60_000]
+ const slots=chartWindowSlots(corrected,'1D',false).coordinates
+ const now=chartWindowFrame(corrected,slots,z.capacity,z.anchor)
+ assert.deepEqual(panChartWindow(corrected,slots,now,0),z.anchor)
+ assert.deepEqual(chartWindowFrame(corrected,slots,z.capacity,null),{left:24,right:29})
+})
+
+test('historical zoom respects gaps, extremes and noisy input without snapping to the tail',()=>{
+ const t=Array.from({length:25},(_,i)=>(i<6?i:i+5)*60_000)
+ const c=chartWindowSlots(t,'1D',false).coordinates
+ const view={left:1.25,right:11},pivot=.5
+ const z=zoomChartWindow(t,c,view,10,5,pivot,false)
+ assert.equal(z.capacity,5)
+ const f=chartWindowFrame(t,c,z.capacity,z.anchor)
+ assert.equal((f.left+f.right)/2,(view.left+view.right)/2)
+ for(const ratio of [1,1.00001,4,0,NaN,Infinity]){
+  assert.deepEqual(zoomChartWindow(t,c,f,5,ratio,pivot,false),z)
+ }
+ const left=zoomChartWindow(t,c,{left:0,right:4},5,.5,.9,false)
+ assert.equal(left.anchor[0],t[0])
+ const end=c.at(-1)
+ assert.deepEqual(zoomChartWindow(t,c,{left:end-5,right:end-1},5,.5,0,false),{capacity:10,anchor:null})
+ assert.deepEqual(zoomChartWindow(t,c,f,5,.01,.5,false),{capacity:t.length,anchor:null})
+})
+
+test('zoom does not invent a range for empty, one-point or tiny inputs',()=>{
+ for(let size=0;size<=5;size++){
+  const t=Array.from({length:size},(_,i)=>i*60_000),c=chartWindowSlots(t,'1D',false).coordinates
+  assert.deepEqual(zoomChartWindow(t,c,null,64,3,.5,false),{capacity:size,anchor:null})
+ }
 })

@@ -99,7 +99,8 @@ export function periodPresentation({symbol,selection,history,error,result}){
     const partial=preciseRegular&&(result.withheldBuckets.length>0||result.droppedAffected>0||result.droppedCloseOverlap>0||
       result.sessions.some(s=>s.slotsMissing||s.withheldAfterCorrection)||result.rows.some(x=>x.inProgress||x.coverageLag||x.slotsMissing))
     const cached=history.coverageStatus==='cached'
-    return report(partial?'partial':'verified',item.actualLabel+(partial?' · 仅绘已核实的观察':cached?' · 已核缓存':''),
+    const forming=result.rows.at(-1)?.formingTrade
+    return report(partial?'partial':'verified',item.actualLabel+(forming?' · 盘中暂记':partial?' · 仅绘已核实的观察':cached?' · 已核缓存':''),
       {shown:true,rows:result.rows,preciseRegular,withheld:result.withheldBuckets})
   }
   // Backwards compatibility is expressly unverified. A source mismatch, a bad

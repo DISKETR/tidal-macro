@@ -98,7 +98,16 @@ async function smallTextContrast(p,width){
  const root=p.locator('.watch-private-detail')
  await select.evaluate(e=>{window.visualToneActions=[];e.addEventListener('change',ev=>window.visualToneActions.push([ev.target.value,ev.isTrusted]))})
  async function choose(key,keyboard){
-   await select.focus();await p.keyboard.press(keyboard)
+   await select.focus()
+   if(desktop&&process.platform==='darwin'){
+     // macOS native menus ignore End/Home in headless mode. Exercise real
+     // keyboard typeahead instead, retaining the trusted-change assertion.
+     const cdp=await p.context().newCDPSession(p)
+     try{
+       if(key==='green-up')await p.waitForTimeout(1050)
+       await cdp.send('Input.dispatchKeyEvent',{type:'char',text:key==='red-up'?'红':'绿'})
+     }finally{await cdp.detach()}
+   }else await p.keyboard.press(keyboard)
    await p.waitForFunction(k=>document.querySelector('.watch-private-detail')?.dataset.watchColors===k,key)
  }
  const regular=await peek()

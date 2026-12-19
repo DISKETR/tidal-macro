@@ -432,6 +432,45 @@ class HistoryRegularCalendarTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(again["regularBarEvidence"]["conflictingTimes"],[])
         self.assert_paths("/v2/calendar","/v2/stocks/bars")
 
+    async def test_foreground_rebuilds_lost_proof_after_restart_even_on_reconciled_cache(self):
+        first = await self.bars()
+        for later in ("2026-11-27T17:59:37Z", "2026-11-27T18:30:01Z", "2026-11-27T18:32:21Z"):
+            await self.close_app()
+            await self.open_app()
+            self.now = instant(later)
+            before = len(self.calls)
+            fresh = await self.bars()
+            self.assertGreater(fresh["asOf"], first["asOf"])
+            self.assertEqual(fresh["regularBarEvidence"]["verifiedTimes"],
+                             [row["time"] for row in fresh["bars"]])
+            self.assertEqual(self.calls[-1][1]["start"], first["requestedStart"])
+            self.assertEqual(len(self.calls), before + 2)
+            self.now += dt.timedelta(seconds=2)
+            again = await self.bars()
+            self.assertEqual(again["regularBarEvidence"], fresh["regularBarEvidence"])
+            self.assertEqual(len(self.calls), before + 2)
+            first = fresh
+        self.assertTrue(first["postCloseReconciled"])
+
+    async def test_cold_provider_error_never_promotes_unverified_cache(self):
+        original = await self.bars()
+        await self.close_app()
+        await self.open_app()
+        self.now += dt.timedelta(seconds=4)
+        self.bars_status = 503
+        failed = await self.bars()
+        self.assertNotIn("regularBarEvidence", failed)
+        self.assertEqual(failed["bars"], original["bars"])
+        self.assertEqual(failed["coverageStatus"], "cached_on_error")
+        self.bars_status = 200
+        self.now += dt.timedelta(seconds=5)
+        await self.bars()
+        self.assertEqual(len(self.calls), 4)
+        self.now += dt.timedelta(seconds=61)
+        restored = await self.bars()
+        self.assertEqual(self.calls[-1][1]["start"], original["requestedStart"])
+        self.assertEqual(len(restored["regularBarEvidence"]["verifiedTimes"]), 3)
+
 
 class RegularReadEvidenceTest(unittest.TestCase):
     def test_expiry_evict_overflow_and_backwards_revisions_fail_closed(self):

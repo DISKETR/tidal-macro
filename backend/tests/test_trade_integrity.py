@@ -432,7 +432,7 @@ class SnapshotUpdate(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(
                     200,
                     json={
-                        k: {"latestTrade": {**STD, **({"u": v} if v else {})}}
+                        k: {"latestTrade": {**STD, "S": k, **({"u": v} if v else {})}}
                         for k, v in flags.items()
                     },
                 )

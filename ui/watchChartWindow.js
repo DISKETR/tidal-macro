@@ -1,4 +1,5 @@
 import {chartGap} from './watchChartModel.js'
+import {chartIndexAt} from './watchMarketDetailModel.js'
 const ny=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'America/New_York'})
 function date(t){
  const p=Object.fromEntries(ny.formatToParts(t).map(({type,value})=>[type,value]))
@@ -72,4 +73,27 @@ export function panChartWindow(times,coordinates,frame,delta){
  const left=clamp(frame.left+delta,0,Math.max(0,end-size)),right=left+size
  if(end-right<1e-7)return null
  return [interpolate(coordinates,times,left),interpolate(coordinates,times,right)]
+}
+
+// Follow the live edge until the user pans. A historical zoom instead keeps
+// the point under the wheel/pinch fixed, including between observed slots.
+export function zoomChartWindow(times,coordinates,frame,capacity,ratio,pivot,following){
+ const total=times.length,min=Math.min(5,total)
+ const current=clamp(Number.isFinite(capacity)?Math.round(capacity):total,min,total)
+ let next=current
+ if(Number.isFinite(ratio)&&ratio>0&&Math.abs(ratio-1)>1e-3){
+  const target=Math.round(current/ratio),step=ratio>1?-1:1
+  next=clamp(target===current?current+step:target,min,total)
+ }
+ if(following||!frame||next===total)return {capacity:next,anchor:null}
+ if(next===current)return {capacity:current,anchor:panChartWindow(times,coordinates,frame,0)}
+ const fraction=Number.isFinite(pivot)?clamp(pivot,0,1):.5
+ const width=frame.right-frame.left,focus=frame.left+fraction*width
+ // Respect gaps when choosing the span. Use the nearest real observation
+ // as a reference, then anchor the viewport to the exact fractional focus.
+ const nearest=chartIndexAt(coordinates,focus)
+ const start=clamp(Math.round(nearest-fraction*(next-1)),0,total-next)
+ const span=coordinates[start+next-1]-coordinates[start]
+ const anchor=panChartWindow(times,coordinates,{left:0,right:span},focus-fraction*span)
+ return {capacity:next,anchor}
 }

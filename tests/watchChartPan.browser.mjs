@@ -125,6 +125,13 @@ try{
   }
   async function button(k){await chooseStockPeriod(page,k,act);await svg.waitFor();await actualCandleMode(page,act)}
   const opts=(x,y,id=1)=>({x,y,id,radiusX:2,radiusY:2,force:.7})
+  // Chromium can acknowledge a touch move before React has painted it.
+  // Inspect the viewport with the pointer still down, after the next paint.
+  async function inspectDrag(check){
+   if(!check)return
+   await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+   await check()
+  }
   async function drag(from,to,{beforeRelease,cancel=false,otherFinger=false,midTouch}={}){
    if(mobile){
     await cd.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[opts(...from)]})
@@ -132,14 +139,14 @@ try{
     for(let i=1;i<=8;i++){
      const x=from[0]+(to[0]-from[0])*i/8,y=from[1]+(to[1]-from[1])*i/8
      await cd.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:otherFinger?[opts(x,y),opts(x+30,y+10,2)]:[opts(x,y)]})
-     if(i===4&&midTouch)await midTouch()
+     if(i===4&&midTouch)await inspectDrag(midTouch)
     }
-    if(beforeRelease)await beforeRelease()
+    await inspectDrag(beforeRelease)
     await cd.send('Input.dispatchTouchEvent',{type:cancel?'touchCancel':'touchEnd',touchPoints:[]})
     lastTouchEnded=performance.now()
    }else{
     await page.mouse.move(...from);await page.mouse.down()
-    await page.mouse.move(...to,{steps:9});if(beforeRelease)await beforeRelease();await page.mouse.up()
+    await page.mouse.move(...to,{steps:9});await inspectDrag(beforeRelease);await page.mouse.up()
     await page.mouse.move(4,5) // no incidental hover before the receipt
    }
   }
@@ -362,6 +369,48 @@ try{
   assert.equal(repaired.count,0);assert(!repaired.candles.some(b=>b[0]===token))
   await act(resume);await page.waitForFunction(last=>document.querySelector('.watch-market-chart')?.dataset.watchLast===last,appended.time)
   assert.equal((await geometry()).mode,'latest')
+  // Use a real wheel on desktop and two changing touch points on mobile.
+  // Verify the price/volume scale together, including after an anchored zoom.
+  await svg.focus();await page.keyboard.press('Escape')
+  await svg.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+  const prior=await geometry(),box=await svg.boundingBox(),center=box.x+box.width/2,y=box.y+box.height*.54
+  const scrollBefore=await page.evaluate(()=>scrollY),networkBefore=requests.length
+  if(mobile){
+   const pair=d=>[opts(center-d,y),opts(center+d,y,2)]
+   const start=box.width*.14
+   await cd.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:pair(start)})
+   for(let step=1;step<=8;step++){
+    await cd.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:pair(start*(1+step/8))})
+   }
+   await cd.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+   lastTouchEnded=performance.now()
+  }else{
+   await page.mouse.move(center,y);await page.mouse.wheel(0,-250);await page.mouse.move(0,0)
+  }
+  await page.waitForFunction(n=>document.querySelectorAll('[data-market-candle]').length<n,prior.candles.length-5)
+  const zoomed=await geometry()
+  assert.equal(zoomed.last,prior.last);assert.equal(zoomed.mode,'latest')
+  assert.equal(zoomed.count,0);aligned(zoomed)
+  assert.equal(await page.evaluate(()=>scrollY),scrollBefore)
+  await hdrag(.15,.7)
+  const panned=await geometry();assert.equal(panned.mode,'history')
+  await svg.focus();await page.keyboard.press('=')
+  const tighter=await geometry();assert.equal(tighter.mode,'history');aligned(tighter)
+  assert(tighter.candles.length<panned.candles.length)
+  assert(Date.parse(tighter.first)>Date.parse(panned.first)&&Date.parse(tighter.last)<Date.parse(panned.last))
+  await act(resume)
+  const followed=await geometry()
+  assert.equal(followed.last,prior.last);assert.equal(followed.mode,'latest');aligned(followed)
+  assert.equal(followed.candles.length,Math.round(zoomed.candles.length/1.25))
+  await act(chart.getByRole('button',{name:'缩小图表'}))
+  assert((await geometry()).candles.length>followed.candles.length)
+  const switchWindow=page.getByRole('button',{name:'仅显示局部图窗'})
+  await act(switchWindow);assert.equal((await geometry()).mode,'all')
+  await act(chart.getByRole('button',{name:'放大图表'}))
+  assert.equal((await geometry()).mode,'latest');assert.equal(await switchWindow.getAttribute('aria-pressed'),'true')
+  assert.equal(requests.length,networkBefore)
+  const zoomReceipt={method:mobile?'pinch':'wheel',prior:prior.candles.length,zoomed:zoomed.candles.length,afterResume:followed.candles.length}
+  await snap('zoomed')
   const rangeReceipts={}
   for(const k of ['1W','3M']){
    const periodControl=await nativePeriodControl(page,k,act)
@@ -410,7 +459,7 @@ try{
   assert(native.some(m=>m[0]==='pointermove'&&m[1]&&m[5]===1))
   const captureReceipts=await captureMatrix()
   assert.deepEqual(errors,[])
-  const result={width,realInput:mobile?'CDP touch':'native mouse',captureReceipts,panDuringMove:true,newerAndOlder:true,latestFocusRestoration:true,
+  const result={width,realInput:mobile?'CDP touch':'native mouse',captureReceipts,zoomReceipt,panDuringMove:true,newerAndOlder:true,latestFocusRestoration:true,
    noPanNetwork:true,rawCandlesVolumeAndMeans:true,realVerticalScroll:mobile||undefined,cancelAndMultiTouch:mobile||undefined,
    longPress:mobile||undefined,liveAppendRetainedHistoricalDomain:true,correctedRawSelection:true,withdrawnNotSnapped:true,
    oldestNativeClamp:true,lineModeSameWindow:true,fullAndOneNotFake:true,rangeReceipts,publicREST:0,publicWebSocket:0,nativeEvents:native.length}

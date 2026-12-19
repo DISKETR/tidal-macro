@@ -17,6 +17,7 @@ from .market import (
     clock,
     instant,
     iso,
+    matches_symbol,
     number,
     quote,
     session,
@@ -268,13 +269,16 @@ class Providers:
         out = SnapshotBatch()
         for s in symbols:
             b = rows.get(s)
-            if not isinstance(b, dict):
+            if not matches_symbol(b, s):
                 continue
 
             def obj(k):
                 return b[k] if isinstance(b.get(k), dict) else {}
 
             trade = obj("latestTrade")
+            # A mislabeled correction must not invalidate a different ticker.
+            if not matches_symbol(trade, s):
+                continue
             why = update_fault(trade)
             if why:
                 at = instant(trade.get("t"))
@@ -327,6 +331,10 @@ class Providers:
             if not isinstance(page, list):
                 raise Upstream("invalid_history")
             for x in page:
+                # Exclude cross-symbol observations before storage, duplicate
+                # resolution or issuance of any regular-minute evidence.
+                if isinstance(x, dict) and not matches_symbol(x, w.symbol):
+                    continue
                 b = bar(x) if isinstance(x, dict) else None
                 if b is None:
                     raise Upstream("invalid_history_row")

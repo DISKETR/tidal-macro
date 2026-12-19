@@ -29,7 +29,7 @@ function verifiedMinutes({symbol,range,history,rows}){
   }
   return {step,timeframe,points:rows.map(b=>{
     const t=slot(b?.time),v=evidence.get(t)
-    return t!==null&&!b.provisional&&!dupes.has(t)&&v&&fields.every(k=>b[k]===v[k])?{t,bar:v,shown:b}:null
+    return t!==null&&!b.provisional&&!b.formingTrade&&!dupes.has(t)&&v&&fields.every(k=>b[k]===v[k])?{t,bar:v,shown:b}:null
   })}
 }
 

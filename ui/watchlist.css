@@ -83,6 +83,7 @@
 .watch-market-time-zone{white-space:nowrap;overflow-wrap:normal}
 .watch-market-observation-phrase{display:inline-block;max-inline-size:100%;overflow-wrap:anywhere}
 .app .watch-private-detail :is(.watch-market-quote,.watch-market-price-meta)>small{font-size:11.5px;color:var(--watch-terminal-muted)}
+.app .watch-private-detail .watch-market-quote>small.watch-quote-warning{display:block;color:var(--watch-terminal-focus)}
 .watch-market-stats{min-width:0;padding-top:3px}
 .watch-market-stats dl{margin:0;display:grid;gap:2px}
 .watch-market-stats dl>div{display:flex;align-items:baseline;justify-content:space-between;gap:4px;line-height:1.15}
@@ -110,9 +111,13 @@
 .watch-private-detail [data-watch-window]:not([data-watch-window="all"]) .watch-market-plot svg{cursor:grab}
 .watch-private-detail [data-watch-dragging] .watch-market-plot svg{cursor:grabbing}
 .watch-private-detail .watch-market-pan-tools{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-inline:10px;border-top:1px solid var(--watch-terminal-line)}
-.watch-private-detail .watch-market-pan-tools small{font-size:.72rem}
+.watch-private-detail .watch-market-pan-tools small{font-size:.72rem;flex:1;min-width:0;text-wrap:balance}
 .watch-private-detail .watch-market-pan-tools button{min-height:44px;white-space:nowrap}
 .watch-private-detail .watch-market-pan-tools button[aria-disabled=true]{color:var(--watch-terminal-muted);cursor:default}
+.watch-market-zoom{display:flex;flex:none}
+.watch-private-detail .watch-market-zoom button{height:44px;width:44px;padding:0;border:0;font-size:20px;line-height:1}
+.watch-private-detail .watch-market-zoom button:disabled{opacity:.38}
+.watch-market-forming{display:inline-block;white-space:nowrap;color:var(--watch-terminal-focus);padding-inline-start:5px;font-size:11px}
 .watch-market-grid,.watch-market-cross,.watch-market-cross line{vector-effect:non-scaling-stroke}
 .watch-market-gap{stroke:var(--watch-terminal-muted);opacity:.32;stroke-dasharray:2 5;vector-effect:non-scaling-stroke}
 .watch-market-gap.severe{opacity:.62;stroke-dasharray:3 4}

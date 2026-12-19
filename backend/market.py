@@ -151,16 +151,40 @@ def calc(q):
     return q
 
 
+def matches_symbol(row, symbol):
+    """The parent key supplies the symbol only when no row field contradicts it."""
+    return isinstance(row, dict) and all(
+        field not in row or row[field] == symbol for field in ("S", "symbol")
+    )
+
+
+def iex_venue(row):
+    """Legacy messages may omit a venue. Never erase a conflicting venue."""
+    return isinstance(row, dict) and all(
+        field not in row or row[field] == "V"
+        for field in ("x", "tradeExchange", "venueCode")
+    )
+
+
 def quote(s, trade, baseline, daybar, cal, now):
     from .trade_integrity import update_fault, valid_trade_id
 
-    if update_fault(trade) or ("i" in trade and not valid_trade_id(trade["i"])):
+    if (
+        not matches_symbol(trade, s)
+        or not iex_venue(trade)
+        or update_fault(trade)
+        or ("i" in trade and not valid_trade_id(trade["i"]))
+    ):
         return None
     t = instant(trade.get("t"))
     p = number(trade.get("p"), positive=True)
     if not t or p is None:
         return None
     day = t.astimezone(NY).date()
+    if not matches_symbol(baseline, s):
+        baseline = {}
+    if not matches_symbol(daybar, s):
+        daybar = {}
     prior = instant(baseline.get("t"))
     # Only attach a previous close from the preceding verified trading day.
     known = sorted(d for d in cal if d < day)
@@ -174,11 +198,10 @@ def quote(s, trade, baseline, daybar, cal, now):
             "symbol": s,
             "source": "alpaca",
             "tradeId": trade.get("i"),
-            "tradeExchange": trade.get("x"),
+            **({"tradeExchange": "V", "venueCode": "V"} if "x" in trade else {}),
             "tradeUpdate": trade.get("u"),
             "feed": "iex",
             "currency": "USD",
-            "venueCode": trade.get("x") if trade.get("x") == "V" else None,
             "price": p,
             "previousClose": number(baseline.get("c"), positive=True)
             if prior_valid

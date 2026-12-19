@@ -6,7 +6,9 @@ import json
 import random
 import time
 import uuid
-from .market import NY, calc, clock, instant, iso, number, session, observation_fault
+from .market import (
+    NY, calc, clock, iex_venue, instant, iso, number, session, observation_fault,
+)
 from .providers import Upstream, stream_error, failure
 from websockets.exceptions import WebSocketException, InvalidStatus
 
@@ -136,11 +138,15 @@ class Hub:
         now = clock()
         q = self.quotes.get(s)
         observed = instant(q.get("eventTime")) if q else None
-        if observation_fault(observed, now) or self.integrity.invalid(quote_ref(q)):
+        if (
+            not iex_venue(q)
+            or observation_fault(observed, now)
+            or self.integrity.invalid(quote_ref(q))
+        ):
             q = self.db.quote(s)
             observed = instant(q.get("eventTime")) if q else None
         if (
-            not q
+            not iex_venue(q)
             or observation_fault(observed, now)
             or self.integrity.invalid(quote_ref(q))
             or (revision and quote_ref(q) is None)
@@ -228,6 +234,8 @@ class Hub:
     def save(self, q, *, stream=False, push_session=False):
         s = q["symbol"]
         old = self.get(s)
+        if not iex_venue(q):
+            return old
         trade_ref = quote_ref(q)
         revision, blocked = self.integrity.state(s)
         if observation_fault(
@@ -561,6 +569,9 @@ class Hub:
                             )
                             continue
                         q = rows.get(s)
+                        if q and not iex_venue(q):
+                            self.checked[s] = (expires, "invalid_trade_venue")
+                            continue
                         reason = (
                             observation_fault(instant(q.get("eventTime")), clock())
                             if q
@@ -648,7 +659,11 @@ class Hub:
         s = x.get("S")
         t = instant(x.get("t"))
         price = number(x.get("p"), positive=True)
-        if update_fault(x) or ("i" in x and not valid_trade_id(x["i"])):
+        if (
+            not iex_venue(x)
+            or update_fault(x)
+            or ("i" in x and not valid_trade_id(x["i"]))
+        ):
             return
         now = clock()
         if (
@@ -669,6 +684,11 @@ class Hub:
             return
         publish = not old or old["eventTime"] < ts
         current = old if old and old["tradingDate"] == date else {}
+        # Venue identifies an execution, not the issuer or trading day.
+        current.pop("tradeExchange", None)
+        current.pop("venueCode", None)
+        if "x" in x:
+            current.update(tradeExchange=x["x"], venueCode=x["x"])
         q = self.save(
             dict(
                 current,
@@ -677,11 +697,9 @@ class Hub:
                 previousClose=current.get("previousClose"),
                 baselineDate=current.get("baselineDate"),
                 currency="USD",
-                venueCode=x.get("x") if x.get("x") == "V" else None,
                 feed="iex",
                 source="alpaca",
                 tradeId=x.get("i"),
-                tradeExchange=x.get("x"),
                 tradeUpdate=x.get("u"),
                 eventTime=ts,
                 receivedAt=iso(now),

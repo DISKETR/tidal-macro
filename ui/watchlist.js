@@ -1,5 +1,6 @@
 import {mergeSessionEvidence} from './watchSessionModel.js'
 import {mergeCloseIntegrity} from './watchCloseIntegrity.js'
+import {utcKey} from './watchHistoryControl.js'
 export const symbolOK = s => typeof s==='string' && /^[A-Z][A-Z0-9]{0,8}(?:[.-][A-Z0-9]{1,3})?$/.test(s)
 export const validList = x => Number.isSafeInteger(x?.version) && x.version>=0 &&
   Array.isArray(x.symbols) && x.symbols.length<=100 && x.symbols.every(symbolOK) && new Set(x.symbols).size===x.symbols.length
@@ -15,8 +16,12 @@ export function move(xs,from,to) {
 export const safeNews = value => {
   try {const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password?url.href:null}catch{return null}
 }
+// Older private feeds can omit venue fields. A conflicting venue, including
+// a null left by a lossy adapter, cannot update an IEX price or a candle.
+const venueFields=['venueCode','tradeExchange','x']
+export const iexVenue=row=>!!row&&venueFields.every(k=>!Object.hasOwn(row,k)||row[k]==='V')
 export function mergeQuote(previous,next){
-  if(!next||!symbolOK(next.symbol)||next.isMock===true)return previous
+  if(!next||!symbolOK(next.symbol)||next.isMock===true||(next.invalidateQuote!==true&&!iexVenue(next)))return previous
   return mergeSessionEvidence(mergeCloseIntegrity(mergeTrade(previous,next),previous,next),previous,next)
 }
 function mergeTrade(previous, next) {
@@ -54,6 +59,8 @@ function mergeTrade(previous, next) {
   const stable=same?{name:previous.name,exchange:previous.exchange,currency:previous.currency}:{}
   const q={...(sameDay?previous:{...meta,...stable}),...next,error:next.error??null,isCached:!!next.isCached,
     unavailable:!!next.error,isStale:!!(next.isStale||next.error)}
+  // A provider omitting a venue on this print must not inherit the previous print's venue.
+  for(const k of venueFields)if(!Object.hasOwn(next,k))delete q[k]
   q.change=num(q.previousClose)&&q.previousClose>0 ? q.price-q.previousClose : null
   q.changePercent=q.change==null ? null : q.change/q.previousClose*100
   return q
@@ -123,10 +130,26 @@ export function mergeIntraday(history,live,quote){
   // A completed post-close verification is authoritative for its own day.
   // Keep accepting next-day regular observations, not superseded bars/trades.
   const fixed=history.postCloseReconciled===true?(history.tradingDate||(base.length?nyDate.format(Date.parse(base.at(-1).time)):'')||null):null
-  const verified=history.displayVerifiedDays||[],asOf=Date.parse(history.displayVerifiedAsOf)
-  const rows=live.filter(m=>(!fixed||m.tradingDate>fixed)&&(!verified.includes(m.tradingDate)||Date.parse(m.bar?.time)>=asOf)).filter(m=>m.session==='regular' && m.feed===history.feed && m.source===history.source && /^\d{4}-\d{2}-\d{2}$/.test(m.tradingDate||'') && num(m.bar?.close)&&Number.isFinite(Date.parse(m.bar?.time))&&nyDate.format(Date.parse(m.bar.time))===m.tradingDate)
+  // A fresh browser can learn about a cancellation only from the server.
+  // Failed refreshes carry the affected dates but may lack a trusted cutoff.
+  // Retain the filtered REST series and block stream replays for those days.
+  const affected=history.historyAffectedTradingDates??[]
+  const verified=history.displayVerifiedDays??[]
+  if(!Array.isArray(affected)||!Array.isArray(verified))return base
+  const asOf=utcKey(history.displayVerifiedAsOf)
+  const admit=(m,stamp,trade=false)=>{
+    const date=m?.tradingDate
+    if(!iexVenue(m)||m.session!=='regular'||m.feed!==history.feed||m.source!==history.source||
+       !/^\d{4}-\d{2}-\d{2}$/.test(date||'')||!Number.isFinite(Date.parse(stamp))||
+       nyDate.format(Date.parse(stamp))!==date||(fixed&&date<=fixed))return false
+    if(!verified.includes(date))return !affected.includes(date)
+    const time=utcKey(stamp)
+    return !!asOf&&!!time&&['provider','cached'].includes(history.coverageStatus)&&
+      !history.refreshError&&!history.isPartial&&(trade?time>asOf:time>=asOf)
+  }
+  const rows=live.filter(m=>num(m?.bar?.close)&&admit(m,m.bar.time))
   const day=(base.length?nyDate.format(Date.parse(base.at(-1).time)):'')
-  const recentQ=(!fixed||quote?.tradingDate>fixed)&&(!verified.includes(quote?.tradingDate)||Date.parse(quote?.eventTime)>asOf)&&quote?.feed===history.feed&&quote?.source===history.source&&quote?.session==='regular'&&!quote?.isStale&&!quote?.unavailable&&num(quote?.price)&&Number.isFinite(Date.parse(quote?.eventTime))&&nyDate.format(Date.parse(quote.eventTime))===quote?.tradingDate?quote:null
+  const recentQ=num(quote?.price)&&!quote.isStale&&!quote.unavailable&&admit(quote,quote.eventTime,true)?quote:null
   const latest=[day,...rows.map(x=>x.tradingDate),recentQ?.tradingDate||''].sort().at(-1)
   const map=new Map()
   const bucket=t=>Math.floor(Date.parse(t)/60000)*60000

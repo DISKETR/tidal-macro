@@ -6,6 +6,8 @@ import sqlite3
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
+from .market import iex_venue
+
 
 class Conflict(Exception):
     def __init__(self, current):
@@ -113,13 +115,18 @@ class Store:
 
     def quote(self, s):
         r = self.db.execute("SELECT body FROM quotes WHERE symbol=?", (s,)).fetchone()
-        return json.loads(r[0]) if r else None
+        row = json.loads(r[0]) if r else None
+        return row if iex_venue(row) else None
 
     def write_quotes(self, rows):
         with self.join_tx():
             self.db.executemany(
                 "INSERT OR REPLACE INTO quotes VALUES(?,?)",
-                ((q["symbol"], json.dumps(q, allow_nan=False)) for q in rows),
+                (
+                    (q["symbol"], json.dumps(q, allow_nan=False))
+                    for q in rows
+                    if iex_venue(q)
+                ),
             )
 
     def close(self):

@@ -26,7 +26,7 @@ const server=createServer((req,res)=>{
 await new Promise(ok=>server.listen(0,'127.0.0.1',ok))
 const origin='http://127.0.0.1:'+server.address().port
 const home='#home?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
-const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,headless:true,
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||process.env.CHROMIUM_PATH||undefined,headless:true,
   args:['--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']})
 const widths=process.argv.length>2?process.argv.slice(2).map(Number):[320,390,1440]
 const records=[]
@@ -67,12 +67,15 @@ try{
     }
     const oldNetwork=await summary('#sources'),newNetwork=await summary('#stocks')
     assert.deepEqual([...newNetwork].sort(),[...oldNetwork].sort())
-    const section=p.locator('.stock-directory')
-    assert.equal(await section.getByText('暂无站内行情。',{exact:true}).count(),1)
+    const section=p.locator('.stock-directory-list-page')
+    const caption=section.locator('.sip-caption')
+    await caption.waitFor()
+    assert.match(await caption.innerText(),/(历史|延迟)快照[\s\S]*Alpaca[\s\S]*非实时/)
+    assert.equal(await section.locator('img.sip-quote').count(),Number((await caption.innerText()).match(/(\d+) 个标的有价格/)[1]))
     const rows=await section.locator('[data-stock-code]').evaluateAll(els=>els.map(el=>el.dataset.stockCode))
     assert.deepEqual(rows,STOCK_CODES)
-    const hrefs=await section.locator('a').evaluateAll(els=>els.map(el=>[el.getAttribute('href'),el.target,el.rel,el.referrerPolicy]))
-    assert.deepEqual(hrefs,STOCK_DIRECTORY.map(x=>[x.url,'_blank','noopener noreferrer','no-referrer']))
+    assert.equal(await section.locator('.stock-dir-open').count(),STOCK_DIRECTORY.length)
+    assert.equal(await section.locator('a').count(),0) // official links live on the issuer tab
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
     const search=section.getByRole('searchbox',{name:'搜索代码或名称'})
     assert.ok((await search.boundingBox()).height>=44)
@@ -94,53 +97,27 @@ try{
     await search.fill('海力士')
     assert.deepEqual(await section.locator('[data-stock-code]').evaluateAll(els=>els.map(e=>e.dataset.stockCode)),['000660.KS','SKHY'])
     assert.equal(new URL(p.url()).hash,'#stocks')
-    // A single exact clicked destination is fulfilled entirely in memory.
-    // The fixture certifies native navigation/referrer only, not the website.
-    const link=section.locator('[data-stock-code="000660.KS"] a')
-    const snapshot=()=>p.evaluate(()=>({hash:location.hash,title:document.querySelector('.stock-directory h2')?.textContent,
-      query:document.querySelector('#stock-directory-filter')?.value,
-      rows:[...document.querySelectorAll('[data-stock-code]')].map(el=>[el.dataset.stockCode,el.querySelector('a')?.getAttribute('href')])}))
-    const before=await snapshot()
-    await p.waitForTimeout(150)
-    const stable=await snapshot()
-    if(JSON.stringify(before)!==JSON.stringify(stable)||!await link.count()){
-      console.error(JSON.stringify({before,stable,errors,log}))
-      assert.fail('visible filter/link unexpectedly changed without another input')
-    }
-    assert.equal(await link.getAttribute('aria-label'),'查看 000660.KS 官方资料（新标签页）')
-    assert.ok((await link.boundingBox()).height>=44)
-    await link.evaluate(a=>{
-      a.addEventListener('click',e=>{window.__stockTestClick={trusted:e.isTrusted,href:a.href}}, {once:true})
-    })
-    permittedIntent=true
-    const opening=p.waitForEvent('popup',{timeout:6500}).catch(()=>null)
-    if(touch)await link.tap();else await link.click()
-    const popup=await opening
-    assert.deepEqual(await p.evaluate(()=>window.__stockTestClick),{trusted:true,href:official})
-    if(!popup)console.error(JSON.stringify({before,stable,after:await snapshot(),errors,log}))
-    assert.ok(popup,'native official-link popup was not created')
-    await popup.locator('#stock-link-fixture').waitFor({timeout:6500})
-    assert.equal(popup.url(),official)
-    assert.equal(log.filter(x=>x.external).at(-1).url,official)
-    assert.equal(log.filter(x=>x.external).length,1)
-    await popup.close()
-    permittedIntent=false
     await p.reload({waitUntil:'domcontentloaded'})
-    assert.equal(await search.inputValue(),'海力士')
-    assert.equal(await section.locator('[data-stock-code]').count(),2)
+    // A full reload clears ephemeral search; in-page back/forward restores it.
+    assert.equal(await search.inputValue(),'')
+    assert.equal(await section.locator('[data-stock-code]').count(),STOCK_DIRECTORY.length)
+    await search.fill('海力士')
     const stock=section.getByRole('button',{name:'查看 000660.KS 站内资料',exact:true})
     const detail=p.locator('.stock-dir-detail')
-    const back=p.getByRole('button',{name:'← 返回股市目录',exact:true})
+    const back=p.getByRole('button',{name:/^(← )?返回股市目录$/})
     async function assertDetails(){
       await detail.waitFor()
       assert.equal(new URL(p.url()).hash,'#market-stock?symbol=000660.KS')
-      assert.match(await detail.getByRole('heading',{level:2}).innerText(),/000660\.KS.*海力士/)
-      assert.match(await detail.locator('dl').innerText(),/KRX.*KOSPI/s)
-      assert.match(await detail.innerText(),/价格、成交量和 K 线暂不可用/)
+      await detail.getByRole('heading',{level:1,name:/000660\.KS.*海力士/}).waitFor()
+      await detail.getByRole('tab',{name:'价格',exact:true}).click()
+      assert.match(await detail.innerText(),/不支持韩国 000660 普通股/)
       assert.equal(await detail.locator('iframe,canvas').count(),0)
+      await detail.getByRole('tab',{name:'信息',exact:true}).click()
+      assert.match(await detail.locator('.stock-dir-detail-facts').innerText(),/KRX.*KOSPI/s)
+      await detail.getByRole('tab',{name:'公司',exact:true}).click()
       assert.equal(await detail.getByRole('link',{name:'查看 000660.KS 官方资料（新标签页）',exact:true}).getAttribute('href'),official)
-      assert.equal(await detail.getByRole('link',{name:'发行人收盘资料（新标签页）'}).getAttribute('href'),'https://www.skhynix.com/ir/UI-FR-IR01/')
-      assert.equal(await detail.getByRole('link',{name:'发行人股价走势（新标签页）'}).getAttribute('href'),'https://www.skhynix.com/ir/UI-FR-IR02/')
+      assert.equal(await detail.getByRole('link',{name:/发行人收盘资料/}).getAttribute('href'),'https://www.skhynix.com/ir/UI-FR-IR01/')
+      assert.equal(await detail.getByRole('link',{name:/发行人股价走势/}).getAttribute('href'),'https://www.skhynix.com/ir/UI-FR-IR02/')
       assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
     }
     async function assertReturned(){
@@ -168,10 +145,43 @@ try{
     assert.ok(log.slice(pathLog).every(x=>!x.external&&!x.socket&&firstParty.has(x.path)))
     await p.goto(origin+folder+'#market-stock?symbol=000660.KS')
     await assertDetails()
+    // Fulfil only the Korean issuer link clicked by the browser, entirely in memory.
+    const link=detail.getByRole('link',{name:'查看 000660.KS 官方资料（新标签页）',exact:true})
+    assert.deepEqual(await link.evaluate(el=>[el.target,el.rel,el.referrerPolicy]),['_blank','noopener noreferrer','no-referrer'])
+    assert.equal(await link.getAttribute('aria-label'),'查看 000660.KS 官方资料（新标签页）')
+    assert.ok((await link.boundingBox()).height>=44)
+    await link.evaluate(a=>{
+      a.addEventListener('click',e=>{window.__stockTestClick={trusted:e.isTrusted,href:a.href}}, {once:true})
+    })
+    permittedIntent=true
+    const opening=p.waitForEvent('popup',{timeout:6500}).catch(()=>null)
+    if(touch)await link.tap();else await link.click()
+    const popup=await opening
+    assert.deepEqual(await p.evaluate(()=>window.__stockTestClick),{trusted:true,href:official})
+    if(!popup)console.error(JSON.stringify({errors,log}))
+    assert.ok(popup,'native official-link popup was not created')
+    await popup.locator('#stock-link-fixture').waitFor({timeout:6500})
+    assert.equal(popup.url(),official)
+    assert.equal(log.filter(x=>x.external).at(-1).url,official)
+    assert.equal(log.filter(x=>x.external).length,1)
+    await popup.close()
+    permittedIntent=false
+    await p.goto(origin+folder+'#market-stock?symbol=NVDA')
+    await detail.getByRole('heading',{name:/NVDA/}).waitFor()
+    await detail.locator('img.sip-chart').waitFor()
+    assert.match(await detail.locator('.sip-date').innerText(),/非实时/)
+    for(const label of ['1 分','15 分','1 小时','4 小时']){
+      const period=detail.getByRole('button',{name:label,exact:true})
+      await period.click()
+      assert.equal(await period.getAttribute('aria-pressed'),'true')
+      assert.match(await detail.locator('img.sip-chart').getAttribute('src'),/^data:image\/webp;base64,/)
+    }
+    assert.equal(await detail.locator('iframe,canvas').count(),0)
     await p.goto(origin+folder+'#market-stock?symbol=SKHY')
     await detail.getByRole('heading',{name:/SKHY/}).waitFor()
     assert.equal(await detail.getByRole('link',{name:/发行人收盘资料|发行人股价走势/}).count(),0)
-    assert.match(await detail.locator('dl').innerText(),/Nasdaq.*ADS/s)
+    await detail.getByRole('tab',{name:'信息',exact:true}).click()
+    assert.match(await detail.locator('.stock-dir-detail-facts').innerText(),/Nasdaq.*ADS/s)
     await p.goto(origin+folder+'#market-stock?symbol=__proto__')
     await detail.getByRole('heading',{name:'目录未收录该代码'}).waitFor()
     assert.equal(await detail.getByRole('link').count(),0)
@@ -197,6 +207,7 @@ try{
     assert.equal(new URL(p.url()).hash,'#stocks')
     assert.equal(await section.locator('[data-stock-code]').count(),30)
     assert.deepEqual(errors,[])
+    assert.equal(log.filter(x=>x.socket||x.path?.startsWith('/api/v1/')).length,0)
     records.push({width,rows:30,sameOriginShell:[...newNetwork],thirdPartyOnDirect:0,apiOnDirect:0,nativeBack:home,
       nativeForward:'#stocks',details:'000660.KS, native Back/Forward, explicit return and result focus',officialIntent:'000660.KS fulfilled inside the test; no referrer or outbound network'})
     await ctx.close()

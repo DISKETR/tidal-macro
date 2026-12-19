@@ -171,6 +171,7 @@ class History:
         self.old_calendar_date, self.old_rows = self.db.calendar()
         self.originals = OrderedDict()
         self.regular_evidence = RegularReadEvidence()
+        self.proof_attempts = OrderedDict()
 
     async def calendar(self, now):
         from .market import sessions
@@ -463,6 +464,34 @@ class History:
                 w, now, cal, scheduled, calendar_day=calendar_day, calendar_proof=calendar_proof
             )
 
+    def _needs_proof_read(self, w, now, cal, cov, calendar_day, calendar_proof):
+        """Rebuild lost per-row evidence on a foreground read, never from SQLite alone."""
+        if (
+            not cov or w.range not in ("1D", "1W")
+            or calendar_day != now.astimezone(NY).date()
+            or cov["refreshed_at"] >= iso(now)
+            or not regular_calendar_window(w, cal, calendar_proof)
+        ):
+            return False
+        key = (w.key, w.window_key)
+        previous = self.proof_attempts.get(key)
+        if previous is not None and now - previous < dt.timedelta(seconds=60):
+            return False
+        through = min(w.end, cov["end_at"], cov["refreshed_at"])
+        rows = self.db.bars(w.key, w.start, through, include_observation=True)
+        proof = self.regular_evidence.project(w.key, cov["refreshed_at"], through, rows)
+        # A provider conflict is known evidence and must stay withheld. It
+        # is not a reason to bypass normal refresh intervals. A restarted
+        # worker may already have read just the tail on a scheduled refresh.
+        if proof is None:
+            return True
+        proven = len(proof["verifiedTimes"]) + len(proof["conflictingTimes"])
+        # If a just-finished read crossed midnight the prior calendar was
+        # rejected. Do not immediately repeat it under the next day's clock.
+        if not proven and now - instant(cov["refreshed_at"]) < dt.timedelta(seconds=60):
+            return False
+        return proven < len(rows)
+
     async def _get(self, w, now, cal, scheduled, *, calendar_day=None, calendar_proof=None):
         def reply(state, error=None, *, regular_read=None):
             return self.build(
@@ -514,10 +543,13 @@ class History:
             and not newer_notice
             and not still_unsafe
         )
-        if fully_reconciled:
+        restore = not scheduled and not holds and self._needs_proof_read(
+            w, now, cal, cov, calendar_day, calendar_proof
+        )
+        if fully_reconciled and not restore:
             return reply("cached")
         full_correction = bool(closed_due)
-        full_fetch = full_correction or newer_notice or still_unsafe
+        full_fetch = full_correction or newer_notice or still_unsafe or restore
         if st and st["error"]:
             ttl = EMPTY_RETRY_SECONDS if st["error"] == EMPTY_CORRECTION else 60
             if self.now() - instant(st["attempted_at"]) < dt.timedelta(seconds=ttl):
@@ -552,6 +584,12 @@ class History:
             # Aggregates may need a larger correction span at month/year boundaries.
         try:
             stamp = iso(self.now())
+            if restore:
+                key = (w.key, w.window_key)
+                self.proof_attempts[key] = now
+                self.proof_attempts.move_to_end(key)
+                if len(self.proof_attempts) > 128:
+                    self.proof_attempts.popitem(last=False)
             async with asyncio.timeout(FETCH_TIMEOUT_SECONDS):
                 bars = await self.p.history_bars(replace(w, start=fetch_start), cal)
             if full_correction and not bars:

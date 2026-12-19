@@ -128,7 +128,9 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
 
     def test_refuses_unknown_stale_and_outside_iex(self):
         for t, kw in [
-            ("2025-12-01T13:10:00Z", dict(x="Q")),
+            # The raw parser now drops Q. Exercise the session book's
+            # independent check by injecting a conflicting normalized row.
+            ("2025-12-01T13:10:00Z", dict(tradeExchange="Q", venueCode="Q")),
             ("2025-12-01T21:02:00Z", dict(feed="sip")),
             ("2025-12-01T21:03:00Z", dict(isMock=True)),
             ("2025-12-01T12:59:59Z", {}),

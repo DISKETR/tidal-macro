@@ -1,28 +1,41 @@
 import {utcKey} from '../watchHistoryControl.js'
 import {validQuote} from './directoryFeed.js'
 import {marketPhase} from './marketClock.js'
-import {quoteReference} from './quoteReference.js'
-import {sessionSeries} from './sessionModel.js'
-import {nextListedDay} from './usTradingDates.js'
+import {compactPost,validPostRow} from './postDirectory.js'
+import {readSessions} from './sessionModel.js'
+
+// Remove subtraction noise at the published price precision, before
+// computing percentages. Do not round either input to display cents.
+export function postMove(price,baseline){
+  if(!(Number.isFinite(price)&&price>0&&Number.isFinite(baseline)&&baseline>0))
+    return {change:null,percent:null,baseline:null}
+  const decimals=n=>{
+    const [value,exponent]=String(n).split('e')
+    return Math.max(0,(value.split('.')[1]?.length??0)-Number(exponent??0))
+  }
+  const digits=Math.max(decimals(price),decimals(baseline))
+  const change=digits<=100?Number((price-baseline).toFixed(digits)):price-baseline
+  const percent=change/baseline*100
+  return {change,percent:Number.isFinite(percent)?percent:null,baseline}
+}
 
 // Compare trades on the same exchange day. A weekend clock can legitimately
 // show Friday's final quote. Never advance the IEX chart or mix its baseline in.
-export function afterHoursQuote({symbol,q,data,state,now=Date.now()}={}){
+export function afterHoursQuote({symbol,q,data,postRow,state,now=Date.now()}={}){
   if(state!=='ready'||q?.session!=='regular'||q.isStale||q.isCached||
-    !data||data.symbol!==symbol||data.tradeDate!==q.tradingDate||
-    !nextListedDay(data.previousDate,data.tradeDate)||
     !Number.isFinite(now)||!Number.isFinite(new Date(now).getTime()))return null
   const clock=utcKey(new Date(now).toISOString())
-  if(!clock||!validQuote(symbol,q,clock)||marketPhase(Date.parse(q.eventTime))!=='regular'||
-    !(Date.parse(data.generatedAt)<=now))return null
-
-  // The summary retains the last minute's timestamp even with a single
-  // four-hour bucket. sessionSeries checks all minutes and the delay watermark.
-  let values
-  try{values=sessionSeries(data,'post','4Hour').summary}
-  catch{return null}
-  if(!values||utcKey(values.time)<=utcKey(q.eventTime)||
-    data.sessions.post.some(row=>row.volume===0))return null
-  const reference=quoteReference({symbol,session:'post',data,summary:values})
-  return reference?.source==='SIP'&&reference.price>0?{values,reference}:null
+  if(!clock||!validQuote(symbol,q,clock)||marketPhase(Date.parse(q.eventTime))!=='regular')return null
+  let row=postRow
+  if(!row||data&&data.generatedAt>=row.generatedAt){
+    // A full withdrawal and a same-generation summary must never be
+    // combined. A more recent checked projection supersedes the older one.
+    if(row&&data.generatedAt===row.generatedAt&&(!row.post||!row.regularClose))return null
+    try{row=compactPost(readSessions(symbol,data))}
+    catch{return null}
+  }
+  if(!validPostRow(symbol,row,now)||row.tradeDate!==q.tradingDate||
+    !row.post||!row.regularClose||utcKey(row.post.time)<=utcKey(q.eventTime))return null
+  const {price,time}=row.regularClose
+  return {values:{...row.post,...postMove(row.post.price,price)},reference:{label:'收盘',price,source:'SIP',time}}
 }

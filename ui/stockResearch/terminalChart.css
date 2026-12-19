@@ -279,6 +279,19 @@
     font-weight:600;
   }
   & .watch-market-axis .watch-market-last-chip {border-color:var(--last-color)}
+  & .watch-market-axis [data-long-price] {
+    padding-inline:1px;
+    letter-spacing:-.04em;
+    font-size:clamp(10px,calc((var(--watch-axis-width) - 7px) * 1.56 / var(--price-chars)),13px);
+  }
+  & [data-latest-edge]::after {
+    content:"";
+    position:absolute;
+    left:calc(50% - 5px);
+    border-inline:5px solid transparent;
+  }
+  & [data-latest-edge="above"]::after {bottom:100%;border-bottom:6px solid var(--last-color)}
+  & [data-latest-edge="below"]::after {top:100%;border-top:6px solid var(--last-color)}
   & .watch-market-last-guide {stroke-dasharray:4 3;opacity:1}
   & .watch-market-session {color:color-mix(in srgb,var(--session-color) 62%,#141920)}
   & .watch-market-legends {font-weight:500}

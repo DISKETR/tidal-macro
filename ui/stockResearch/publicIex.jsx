@@ -11,8 +11,7 @@ import {maxPages,useEarlierWeeks,pageSeries} from './historyPages.js'
 import {useArchiveWindow,quarterText} from './archiveWindow.js'
 import {dismissesQuoteMenu} from './stockQuote.jsx'
 import {useSessionFeed} from './sessionFeed.js'
-import {quoteReference} from './quoteReference.js'
-import {afterHoursQuote} from './afterHoursQuote.js'
+import {selectPublicQuote,sessionValues} from './publicQuote.js'
 import {sessionName} from '../watchlist.js'
 import {sessionSeries,sessionWeek,sessionMeans} from './sessionModel.js'
 import {sessionViews} from './sessionViews.jsx'
@@ -93,7 +92,7 @@ export function createIexDisplay(React,Session){
     return useMemo(()=>online?{...feed,data:startingPoint(symbol)}:feed,[feed,online,enabled,symbol])
   }
   function Interactive({symbol,data,state,preferences,active}){
-    const {history,q,quote}=data
+    const {history,q,directory}=data
     const {period:mode,setPeriod:choose,range,setRange,kind,setKind,indicators,setIndicators}=preferences
     const {session,setSession}=preferences
     const multi=session!=='regular'
@@ -102,14 +101,17 @@ export function createIexDisplay(React,Session){
     const needsToday=state!=='initial'&&(q?.session==='regular'||q?.session==='pre')
     const previousFor=!week&&(session==='all'||session==='overnight')?session:null
     const delayed=useSessionFeed(React,symbol,active&&(multi||needsToday),week,previousFor)
-    // Reuse the existing reference feed. Only the quote block can switch
-    // sources. The selected chart, its price scale and its baseline stay IEX.
-    const after=useMemo(()=>!multi&&state==='synced'&&delayed.state==='ready'
-      ?afterHoursQuote({symbol,q,data:delayed.data,state:delayed.state}):null,
-      [multi,state,symbol,q,delayed.data,delayed.state])
-    const reference=multi?null:after?.reference??quoteReference({symbol,q,history,session,data:delayed.data})
+    const current=useMemo(()=>multi?null:selectPublicQuote({symbol,q,history,directory,state,
+      data:delayed.data,delayedState:delayed.state,postRow:delayed.postRow}),
+      [multi,symbol,q,history,directory,state,delayed.data,delayed.state,delayed.postRow])
+    const after=current?.source==='SIP'
     const selected=useMemo(()=>!multi?null:week?sessionWeek(delayed.days,session,mode):
       sessionSeries(delayed.data,session,mode),[multi,week,delayed.days,delayed.data,session,mode])
+    // The header and chart marker share the same quote. The plotted candles
+    // and their statistics continue to come from the chosen chart source.
+    const latestQuote=useMemo(()=>multi?sessionValues({symbol,session,data:delayed.data,
+      days:delayed.days,summary:selected.summary}):current.values,
+      [multi,symbol,session,delayed.data,delayed.days,selected,current])
     const archive=useHistoryFeed(React,symbol,active&&extended)
     const [all,showAll]=useState(multi||extended&&!allowed[mode]&&!regularViewport(mode,range))
     const [autoFill,fill]=useState(true)
@@ -324,12 +326,12 @@ export function createIexDisplay(React,Session){
       data-history-pages={paging?older.pages.length:undefined} data-page-state={paging?older.state:undefined}
       data-iex-state={state} data-iex-symbol={symbol} data-iex-bars={rows.length} data-iex-generated={multi?delayed.data?.generatedAt:data.generatedAt}
       data-iex-mode={mode} data-iex-range={range} data-history-state={extended?archive.state:undefined}>
-      {multi?<Summary {...{symbol,session,wide,week}} data={delayed.data} days={delayed.days} summary={selected.summary}/>:<>
-        <Quote {...{symbol,wide,reference}} values={after?.values??(q?quote:null)} delayed={!!after} post={!!after}/>
-        <div className="iex-meta stock-stamp" data-quote-source={after?'SIP':'IEX'} data-quote-session={after?'post':q?.session}>
-          {after?<><span title="SIP 盘后分钟价"><b>盘后<span className="stamp-basis">分钟价</span></b> {marketStamp(after.values.time).replace(':00 美东',' 美东')}</span>
+      {multi?<Summary {...{symbol,session,wide,week}} data={delayed.data} days={delayed.days} summary={latestQuote}/>:<>
+        <Quote {...{symbol,wide}} reference={current.reference} values={latestQuote} delayed={current.delayed} post={after}/>
+        <div className="iex-meta stock-stamp" data-quote-source={current.source} data-quote-session={current.session}>
+          {after?<><span title="SIP 盘后分钟价"><b>盘后<span className="stamp-basis">分钟价</span></b> {marketStamp(current.time).replace(':00 美东',' 美东')}</span>
             <span role="status"><b>SIP 延迟至少 15 分钟</b> · 图表 IEX</span></>:
-            <><span>{q?<><b>{q.session==='regular'?'盘中':sessionName(q.session)}</b> {marketStamp(quote.observed)}{quote.status&&' · '+quote.status}</>:'成交待核实'}</span>
+            <><span>{latestQuote?.price!=null?<><b>{current.session==='regular'?'盘中':sessionName(current.session)}</b> {marketStamp(current.time)}{latestQuote.status&&' · '+latestQuote.status}</>:'成交待核实'}</span>
               <span role="status">IEX · {data.quoteFromDirectory?'行情榜 · ':''}{status} · 非逐笔</span></>}
         </div>
       {!extended&&data.chartBehind&&<div className="iex-meta" role="status">{history?'图表待更新 · 已核实至 '+marketStamp(history.asOf):'正在等待对应的完整分钟数据'}</div>}
@@ -359,7 +361,7 @@ export function createIexDisplay(React,Session){
       {paging&&older.state==='error'&&<div className="desk-retry" role="status">
         更早行情加载失败，已保留当前图表
         <button type="button" onClick={loadEarlier}>重试</button></div>}
-      {rows.length?<Chart terminal sessions={multi} symbol={symbol} bars={rows} range={range} interval={interval} memoryScope={instance+'-'+session+'-'+scope}
+      {rows.length?<Chart terminal latestQuote={latestQuote} sessions={multi} symbol={symbol} bars={rows} range={range} interval={interval} memoryScope={instance+'-'+session+'-'+scope}
         view={kind} rangeLabel={extended||week?lookback:'单交易日'} bucketSpan={findPeriod(interval).span}
         moreHistory={!!(canLoad||appendMinutes||browse&&range==='1D'||previousQuarter||endOfWeeks||extendDay)}
         onBarCountChange={!multi&&regularViewport(mode,range)?rememberSize:undefined}

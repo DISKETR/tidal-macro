@@ -1,11 +1,15 @@
 """Offline publisher replay. Never access local settings, HTTP, Git or deployed files."""
 import copy
+from contextlib import redirect_stderr, redirect_stdout
 import datetime as dt
 from email.message import Message
 import gzip
 import importlib.util
+from io import StringIO
 import json
 from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
@@ -15,6 +19,7 @@ spec = importlib.util.spec_from_file_location("publish_stock_extended", ROOT / "
 pub = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pub)
 NOW = dt.datetime(2025, 3, 14, 18, tzinfo=dt.timezone.utc)
+WEEKEND = NOW + dt.timedelta(days=1)
 ROLLOVER = NOW.replace(hour=0)  # 20:00 New York, on the preceding calendar date
 MINUTE = dt.timedelta(minutes=1)
 A, B = "AAPL", "NVDA"
@@ -43,6 +48,26 @@ def provider(kind, **params):
     return {"bars": {s: [bar(params["start"])] for s in pub.SYMBOLS}}
 
 
+def closing_batch(now=WEEKEND, short=False):
+    calendar = dates()
+    if short:
+        next(d for d in calendar if d["date"] == "2025-03-14")["close"] = "13:00"
+    schedule = pub.layouts(Mock(return_value=calendar), now)
+    items = pub.collect(provider, schedule, {})
+    plan = schedule[-1]
+    close = pub.feed.stamp(plan["close"])
+
+    def at(offset, **fields):
+        return bar(pub.utc(close + offset * MINUTE), **fields)
+
+    # Distinct extremes outside post, gaps within it, and neither post
+    # extreme on the final bar. No snapshot or daily close may fill a gap.
+    sip = [bar(plan["preStart"], h=90, l=1), at(-2, v=0), at(-1, c=12.5, v=17),
+           at(0, v=17), at(11, o=12, h=15, l=7, c=10, v=11), at(61, o=11, h=12, l=8, c=9, v=6)]
+    items["AAPL.json"] = pub.model.build(A, plan, 88, None, [bar(plan["nightStart"], h=99)], sip)
+    return items
+
+
 def response(status=200, body=b'{"bars":{}}', mime="application/json"):
     headers = Message()
     headers["Content-Type"] = mime
@@ -54,6 +79,8 @@ class Offline(unittest.TestCase):
         self.credentials = self.stub(pub, "headers", return_value={"X-Offline": "fixture"})
         self.https = self.stub(pub.http.client, "HTTPSConnection", side_effect=AssertionError("HTTP disabled"))
         self.git = self.stub(pub, "git", side_effect=AssertionError("Git disabled"))
+        self.stub(pub.transport, "git", new=self.git)
+        self.stub(subprocess, "run", side_effect=AssertionError("external commands disabled"))
         self.save = self.stub(pub.feed, "save", side_effect=AssertionError("file writes disabled"))
         self.sleep = self.stub(pub.time, "sleep")
 
@@ -418,6 +445,57 @@ class SessionArchive(Offline):
             pub.verify_file("AAPL.json", day)
 
 
+class SessionDirectory(Offline):
+    def test_exact_projection_for_regular_and_short_sessions(self):
+        keys = ("symbol", "generatedAt", "tradeDate", "previousDate", "close", "end", "through")
+        for short, closing, post in ((False, "19:59", "21:01"), (True, "16:59", "18:01")):
+            with self.subTest(short=short):
+                items = closing_batch(short=short)
+                before = copy.deepcopy(items)
+                result = pub.directory(items)
+                self.assertEqual(items, before)
+                self.assertEqual(set(result), {"version", "rows"})
+                self.assertIs(type(result["version"]), int)
+                self.assertEqual(result["version"], 1)
+                self.assertEqual(set(result["rows"]), set(pub.SYMBOLS))
+                for symbol, row in result["rows"].items():
+                    expected = {k: items[symbol + ".json"][k] for k in keys}
+                    expected.update(regularClose=None, post=None)
+                    if symbol == A:
+                        expected["regularClose"] = dict(time=f"2025-03-14T{closing}:00.000Z", price=12.5, volume=17)
+                        expected["post"] = dict(time=f"2025-03-14T{post}:00.000Z", price=9,
+                                                open=10, high=15, low=7, volume=34)
+                    self.assertEqual(row, expected)
+
+    def test_close_requires_the_last_minute_and_post_requires_every_volume(self):
+        original = closing_batch()
+        expected = pub.directory(original)["rows"][A]
+        sessions = original["AAPL.json"]["sessions"]
+        for phase, field in (("regular", "regularClose"), ("post", "post")):
+            invalid = [None, []]
+            for index in ([-1] if phase == "regular" else [0, 1, 2]):
+                zero = copy.deepcopy(sessions[phase])
+                zero[index]["volume"] = 0
+                invalid.append(zero)
+            for replacement in invalid:
+                with self.subTest(phase=phase, replacement=replacement):
+                    items = copy.deepcopy(original)
+                    items["AAPL.json"]["sessions"][phase] = replacement
+                    self.assertEqual(pub.directory(items)["rows"][A], {**expected, field: None})
+        sessions["regular"] = [{**sessions["regular"][0], "volume": 11}]
+        self.assertEqual(pub.directory(original)["rows"][A], {**expected, "regularClose": None})
+
+    def test_delay_cutoff_never_uses_an_unfinished_close_or_post_minute(self):
+        for minute, closed, post in ((15, False, False), (16, True, False), (17, True, True)):
+            items = closing_batch(NOW.replace(hour=20, minute=minute))
+            row = pub.directory(items)["rows"][A]
+            self.assertEqual(row["regularClose"] is not None, closed)
+            self.assertEqual(row["post"] is not None, post)
+            if post:
+                self.assertEqual(row["post"], dict(time="2025-03-14T20:00:00.000Z", price=12,
+                                                   open=10, high=13, low=9, volume=17))
+
+
 class BlobContract(Offline):
     @staticmethod
     def listing(items):
@@ -428,7 +506,10 @@ class BlobContract(Offline):
         listing = self.listing(items)
         blobs = [json.dumps(doc).encode() for doc in items.values()]
         self.git.side_effect = [listing, *blobs]
-        self.assertEqual(pub.read_tree("old", NOW), items)
+        self.assertEqual(pub.read_tree("old", NOW, allow_legacy=True), items)
+        self.git.side_effect = [listing, *blobs]
+        with self.assertRaises(ValueError):
+            pub.read_tree("old", NOW)
         first = listing.split(b"\0", 1)[0] + b"\0"
         for invalid in (b"", listing + first, listing.replace(b"100644", b"120000", 1),
                         listing.replace(b" 100\t", b" 0\t", 1),
@@ -436,24 +517,62 @@ class BlobContract(Offline):
                         listing.replace(b"AAPL.json", b"../unexpected", 1)):
             self.git.side_effect = [invalid]
             with self.assertRaises(ValueError):
-                pub.read_tree("old", NOW)
+                pub.read_tree("old", NOW, allow_legacy=True)
         for malformed in (b'{"version":1,"version":1}', b'{"private":"extra"}',
                           json.dumps(dict(next(iter(items.values())), internal="private")).encode()):
             self.git.side_effect = [listing, malformed]
             with self.assertRaises(ValueError):
-                pub.read_tree("old", NOW)
+                pub.read_tree("old", NOW, allow_legacy=True)
         self.git.side_effect = [listing, *blobs]
         with self.assertRaises(ValueError):
-            pub.read_tree("old", NOW - MINUTE)
+            pub.read_tree("old", NOW - MINUTE, allow_legacy=True)
+
+    def test_exact_59_blob_tree_and_recomputed_directory(self):
+        items = closing_batch()
+        self.assertEqual(len(pub.FILES), 58)
+        self.assertEqual(pub.DIRECTORY, "directory.json")
+        self.assertEqual(len(pub.PUBLIC_FILES), 59)
+        self.assertEqual(set(pub.PUBLIC_FILES), {*pub.FILES, "directory.json"})
+        full = {**items, pub.DIRECTORY: pub.directory(items)}
+        listing = self.listing(full)
+        blobs = [json.dumps(doc).encode() for doc in full.values()]
+        self.git.side_effect = [listing, *blobs]
+        self.assertEqual(pub.read_tree("new", WEEKEND), items)
+        entry = listing[len(self.listing(items)):]
+        for altered in (listing + entry, listing + entry.replace(b"directory.json", b"extra.json"),
+                        listing.replace(b"AAPL.previous.json", b"other.json"),
+                        listing.replace(entry, entry.replace(b"100644", b"120000")),
+                        listing.replace(entry, entry.replace(b"100644", b"100755")),
+                        listing.replace(entry, entry.replace(b" 100\t", b" 1048577\t"))):
+            self.git.side_effect = [altered, *blobs]
+            with self.assertRaises(ValueError):
+                pub.read_tree("new", WEEKEND, allow_legacy=True)
+        data = full[pub.DIRECTORY]
+        row = data["rows"][A]
+        for change in ({"post": None}, {"regularClose": None}, {"symbol": B},
+                       {"generatedAt": row["through"]}, {"extra": "private"},
+                       {"post": {**row["post"], "volume": 100}},
+                       {"regularClose": {**row["regularClose"], "price": 88}}):
+            tampered = {**data, "rows": {**data["rows"], A: {**row, **change}}}
+            self.git.side_effect = [listing, *blobs[:-1], json.dumps(tampered).encode()]
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                pub.read_tree("new", WEEKEND, allow_legacy=True)
+        for raw in (b'{"version":1,' + blobs[-1][1:], json.dumps({**data, "version": True}).encode(),
+                    json.dumps({**data, "extra": "private"}).encode()):
+            self.git.side_effect = [listing, *blobs[:-1], raw]
+            with self.assertRaises(ValueError):
+                pub.read_tree("new", WEEKEND, allow_legacy=True)
 
     def test_uploaded_tree_is_checked_before_fixed_ref_push(self):
         items = pub.collect(provider, plans(), {})
+        full = {**items, pub.DIRECTORY: pub.directory(items)}
         self.save.side_effect = None
-        self.git.side_effect = [b"", b"", b"tree", self.listing(items),
-                                *(json.dumps(doc).encode() for doc in items.values()), b"commit", b"", b""]
+        self.git.side_effect = [b"", b"", b"tree", self.listing(full),
+                                *(json.dumps(doc).encode() for doc in full.values()), b"commit", b"", b""]
         pub.upload(Path("mock-only"), "parent", items, NOW)
-        self.assertEqual(self.save.call_count, 58)
-        self.assertEqual(set(self.git.call_args_list[1].args[2:]), set(pub.FILES))
+        self.assertEqual(self.save.call_count, 59)
+        self.assertEqual({call.args[0].name: call.args[1] for call in self.save.call_args_list}, full)
+        self.assertEqual(set(self.git.call_args_list[1].args[2:]), set(pub.PUBLIC_FILES))
         self.assertEqual(self.git.call_args_list[-3].args[:4], ("commit-tree", "tree", "-p", "parent"))
         self.assertEqual(self.git.call_args.args[0], "push")
         self.assertEqual(self.git.call_args.args[-1], pub.REF + ":" + pub.REF)
@@ -507,6 +626,209 @@ class BlobContract(Offline):
         collect.return_value[B + ".previous.json"][2]["sessions"]["post"] = None
         self.assertEqual(pub.publish(closed, force=True), "published")
         self.save.assert_called_once_with(mark, None)
+
+
+class DirectoryMigration(Offline):
+    """Model Git's remote, local ref and index separately, including rejected pushes."""
+
+    def setUp(self):
+        save = pub.feed.save
+        super().setUp()
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.stub(pub, "ROOT", new=self.root)
+        self.stub(pub.transport, "ROOT", new=self.root)
+        self.stub(pub.os, "umask", return_value=0o022)
+        self.clock = self.stub(pub, "dt", wraps=dt)
+        self.clock.datetime.now.return_value = WEEKEND
+        self.client = self.stub(pub, "client", side_effect=AssertionError("no broker client"))
+        self.snapshot = self.root / "snapshot"
+        (self.snapshot / ".git").mkdir(parents=True)
+        self.mark = self.root / "last-run.json"
+        self.items = closing_batch()
+        self.remote = self.local = "a" * 40
+        self.objects = {}
+        self.trees = {self.remote: {k: self.blob(json.dumps(v, indent=1).encode()) for k, v in self.items.items()}}
+        self.reject = self.rewrite = False
+        self.git.side_effect = self.command
+        def local_save(path, data):
+            self.assertIn(path.parent, (self.snapshot, self.root))
+            save(path, data)
+
+        self.save.side_effect = local_save
+
+    def blob(self, data):
+        oid = f"{len(self.objects) + 1:040x}"
+        self.objects[oid] = data
+        return oid
+
+    def command(self, op, *args):
+        if op == "symbolic-ref":
+            return pub.REF.encode()
+        if op == "ls-remote":
+            self.assertEqual(args, ("--heads", pub.URL, pub.REF))
+            return f"{self.remote}\t{pub.REF}\n".encode() if self.remote else b""
+        if op == "for-each-ref":
+            return self.local.encode()
+        if op == "fetch":
+            self.assertEqual(args[-2:], (pub.URL, pub.REF))
+        elif op == "ls-tree":
+            return b"".join(f"100644 blob {oid} {len(self.objects[oid])}\t{name}\0".encode()
+                            for name, oid in sorted(self.trees[args[-1]].items()))
+        elif op == "cat-file":
+            return self.objects[args[-1]]
+        elif op == "read-tree":
+            self.index = {} if args == ("--empty",) else self.trees[args[0]].copy()
+        elif op == "add":
+            self.assertEqual(args[0], "--")
+            for name in args[1:]:
+                self.index[name] = self.blob((self.snapshot / name).read_bytes())
+        elif op == "write-tree":
+            if self.rewrite:  # Same decoded market data, different bytes.
+                self.index["AAPL.json"] = self.blob(self.objects[self.index["AAPL.json"]] + b"\n")
+            self.trees["tree"] = self.index.copy()
+            return b"tree"
+        elif op == "commit-tree":
+            self.assertEqual(args[:3], ("tree", "-p", self.remote))
+            commit = f"{len(self.trees):040x}"
+            self.trees[commit] = self.trees["tree"]
+            return commit.encode()
+        elif op == "update-ref":
+            self.assertEqual(args[0], pub.REF)
+            self.local = args[1]
+        elif op == "push":
+            self.assertEqual(args, ("--no-follow-tags", "--recurse-submodules=no", pub.URL, pub.REF + ":" + pub.REF))
+            if self.reject:
+                raise subprocess.CalledProcessError(1, ["git", "push"])
+            self.remote = self.local
+        else:
+            self.fail(op)
+        return b""
+
+    def cli(self, *args, success=True):
+        out, err = StringIO(), StringIO()
+        with patch.object(pub.sys, "argv", ["publisher", *args]), redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(pub.main(), 0 if success else 1, err.getvalue())
+        if not success:
+            self.assertEqual(out.getvalue(), "")
+        return out.getvalue()
+
+    def test_modes_are_exclusive_and_busy_migration_does_not_report_success(self):
+        build = ("--build-directory", str(self.root))
+        for args in (("--once", "--directory-only"), ("--once", *build), ("--directory-only", *build),
+                     ("--directory-o",)):
+            with self.subTest(args=args), self.assertRaises(SystemExit) as error:
+                self.cli(*args)
+            self.assertEqual(error.exception.code, 2)
+        self.stub(pub.fcntl, "flock", side_effect=BlockingIOError)
+        self.cli("--directory-only", success=False)
+        self.cli()  # A scheduled overlap still exits quietly.
+        self.git.assert_not_called()
+        self.client.assert_not_called()
+        self.save.assert_not_called()
+
+    def test_weekend_only_adds_directory_once_and_allows_the_next_session_run(self):
+        original = self.trees[self.remote].copy()
+        self.mark.write_text('"2025-03-14"')
+        self.cli("--directory-only")
+        uploaded = self.trees[self.remote].copy()
+        raw = self.objects[uploaded.pop(pub.DIRECTORY)]
+        self.assertEqual(json.loads(raw), pub.directory(self.items))
+        self.assertEqual(uploaded, original)
+        self.assertEqual(pub.previous(WEEKEND), (self.remote, self.items))
+        self.assertEqual(pub.publish(WEEKEND, directory_only=True), "unchanged")
+        self.assertEqual([c.args for c in self.git.call_args_list if c.args[0] == "add"],
+                         [("add", "--", pub.DIRECTORY)])
+        self.assertEqual([c.args[0] for c in self.save.call_args_list], [self.snapshot / pub.DIRECTORY])
+        self.assertEqual(self.mark.read_text(), '"2025-03-14"')
+        self.client.assert_not_called()
+        self.credentials.assert_not_called()
+        self.client.side_effect = None
+        self.client.return_value = provider
+        self.assertEqual(pub.publish(WEEKEND), "closed")
+        monday = WEEKEND + dt.timedelta(days=2)
+        self.clock.datetime.now.return_value = monday
+        self.assertEqual(pub.publish(monday), "published")
+        self.assertIsNone(json.loads(self.mark.read_text()))
+        self.assertEqual(set(self.trees[self.remote]), set(pub.PUBLIC_FILES))
+        row = json.loads(self.objects[self.trees[self.remote][pub.DIRECTORY]])["rows"][A]
+        self.assertEqual(row["tradeDate"], "2025-03-17")
+        self.assertIsNone(row["post"])
+
+    def test_empty_branch_or_byte_change_cannot_be_published(self):
+        head = self.remote
+        self.remote = None
+        with self.assertRaises(ValueError):
+            pub.publish(WEEKEND, directory_only=True)
+        self.remote, self.rewrite = head, True
+        with self.assertRaises(ValueError):
+            pub.publish(WEEKEND, directory_only=True)
+        self.assertFalse({"commit-tree", "push"} & {c.args[0] for c in self.git.call_args_list})
+        self.assertFalse(self.mark.exists())
+        self.client.assert_not_called()
+
+    def test_rejected_push_retries_on_latest_remote_and_preserves_new_withdrawals(self):
+        old = self.remote
+        self.reject = True
+        with self.assertRaises(subprocess.CalledProcessError):
+            pub.publish(WEEKEND, directory_only=True)
+        self.assertEqual(self.remote, old)
+        self.assertNotEqual(self.local, old)
+        self.assertFalse(self.mark.exists())
+        self.reject = False
+        self.remote = "b" * 40
+        self.items["AAPL.json"]["sessions"]["post"] = None
+        edited = self.blob(json.dumps(self.items["AAPL.json"]).encode())
+        self.trees[self.remote] = {**self.trees[old], "AAPL.json": edited}
+        self.assertEqual(pub.publish(WEEKEND, directory_only=True), "published")
+        actual = json.loads(self.objects[self.trees[self.remote][pub.DIRECTORY]])
+        self.assertEqual(actual, pub.directory(self.items))
+        self.assertIsNone(actual["rows"][A]["post"])
+        self.assertFalse(self.mark.exists())
+        self.client.assert_not_called()
+
+    def test_build_directory_validates_exact_local_bundle_without_transport_or_writes(self):
+        folder = self.root / "offline"
+        folder.mkdir()
+        for name, oid in self.trees[self.remote].items():
+            (folder / name).write_bytes(self.objects[oid])
+        args = ("--build-directory", str(folder))
+        expected = pub.directory(self.items)
+        self.assertEqual(json.loads(self.cli(*args)), expected)
+        directory = folder / pub.DIRECTORY
+        self.assertFalse(directory.exists())
+        directory.write_text(json.dumps(expected))
+        self.assertEqual(json.loads(self.cli(*args)), expected)
+        directory.write_text('{"version":1,"rows":{}}')
+        self.cli(*args, success=False)
+        directory.unlink()
+        extra = folder / "extra.json"
+        extra.write_text("{}")
+        self.cli(*args, success=False)
+        extra.unlink()
+        current = folder / "AAPL.json"
+        original = current.read_bytes()
+        for patch_data in (dict(previousDate="2025-03-12"), dict(internal="private"),
+                           # Valid closed session in isolation, but not this batch.
+                           dict(generatedAt="2025-03-15T17:59:59.999Z"),
+                           dict(generatedAt="2025-03-15T18:00:00.001Z")):
+            current.write_text(json.dumps({**self.items["AAPL.json"], **patch_data}))
+            self.cli(*args, success=False)
+        current.write_bytes(original)
+        archive = folder / "AAPL.previous.json"
+        valid = archive.read_bytes()
+        archive.write_text(json.dumps(self.items["NVDA.previous.json"]))
+        self.cli(*args, success=False)
+        archive.unlink()
+        self.cli(*args, success=False)
+        outside = self.root / "outside"
+        outside.write_bytes(valid)
+        archive.symlink_to(outside)
+        self.cli(*args, success=False)
+        self.assertFalse(self.mark.exists())
+        self.git.assert_not_called()
+        self.client.assert_not_called()
+        self.credentials.assert_not_called()
+        self.save.assert_not_called()
 
 
 if __name__ == "__main__":

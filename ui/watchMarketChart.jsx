@@ -1,4 +1,4 @@
-import {normalBars,num} from './watchlist.js'
+import {normalBars,num,money} from './watchlist.js'
 import {compactBars,completeOHLC,lineBasis} from './watchChartModel.js'
 import {chartWindowSlots,chartWindowFrame,panChartWindow,zoomChartWindow,shiftCandles,historyPanWindow,visibleWindow} from './watchChartWindow.js'
 import {volumeDirection,volumeAxisTicks,volumeAxisLabel} from './watchVolumeDisplay.js'
@@ -135,7 +135,7 @@ const plotColor=(b,flat='currentColor')=>{
 
 export function createMarketChart(React){
   const CandleInfo=createCandleInfo(React)
-  return function MarketChart({symbol,range,interval=null,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,onWindowZoom,onBarCountChange,affectedDates=empty,exactBreaks:providedBreaks=null,derived=false,suspend=false,overlays=empty,volumeOverlays=empty,clearToken,onPicked,terminal=false,memoryScope,viewportScope,sessions=false,onBrowseHistory,onReachStart,onReachEnd,onReturnRecent,onViewportIntent,ignorePress,startPan=0,moreHistory=false,reviewRef,archived=false}){
+  return function MarketChart({symbol,range,interval=null,bars,previousClose,latestQuote=null,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,onWindowZoom,onBarCountChange,affectedDates=empty,exactBreaks:providedBreaks=null,derived=false,suspend=false,overlays=empty,volumeOverlays=empty,clearToken,onPicked,terminal=false,memoryScope,viewportScope,sessions=false,onBrowseHistory,onReachStart,onReachEnd,onReturnRecent,onViewportIntent,ignorePress,startPan=0,moreHistory=false,reviewRef,archived=false}){
     const {useMemo,useRef,useState}=React
     const dateBucket=['1日','1周','1月'].includes(bucketSpan)?bucketSpan:null,dayMode=dateBucket==='1日'
     const terminalDate=terminal&&!!dateBucket&&range!=='1D'
@@ -469,11 +469,19 @@ export function createMarketChart(React){
     if(!terminal&&range==='1D'&&num(previousClose)&&previousClose>0)include(previousClose)
     for(const o of drawMeans)for(const group of o.segments)for(const point of group)include(point.value)
     if(!draw.length)min=max=0
+    // A quote is a separate observation. Keep candle extremes, studies and
+    // cursor prices intact, and never pull a historical viewport towards today.
+    const latestPrice=terminal&&!archived&&!anchor&&num(latestQuote?.price)&&latestQuote.price>0?latestQuote.price:null
     const width=max-min||Math.max(Math.abs(max)*.004,.01)
-    const pad=width*(terminal ? .10 : .06)
+    // Do not compress the plotted data to less than half its original height.
+    // A larger move gets an edge marker, never a guide at a fictitious price.
+    const beyond=latestPrice===null?null:latestPrice>max+width?'above':latestPrice<min-width?'below':null
+    const fit=latestPrice!==null&&!beyond
+    const upper=fit?Math.max(max,latestPrice):max,lower=fit?Math.min(min,latestPrice):min
+    const pad=(upper-lower||width)*(terminal ? .10 : .06)
     // A Bollinger lower band can be negative even for positive stock prices.
     // Keep that part of the study inside the price pane, above volume.
-    const hi=max+pad,lo=min<0?min-pad:Math.max(0,min-pad),y=p=>P-9-(p-lo)/(hi-lo)*(P-36)
+    const hi=upper+pad,lo=lower<0?lower-pad:Math.max(0,lower-pad),y=p=>P-9-(p-lo)/(hi-lo)*(P-36)
     const showPrevious=range==='1D'&&num(previousClose)&&(!terminal||(previousClose>0&&previousClose>=lo&&previousClose<=hi))
     // Only label extremes with a clear margin outside both candles and averages.
     const extremes=terminal&&max!==min?['high','low'].map(side=>{
@@ -528,13 +536,13 @@ export function createMarketChart(React){
     if(!rows.length)return <div className="watch-market-chart-empty">{withdrawn}<p className="watch-muted">此区间暂无可用走势</p></div>
     const line=view==='line'?draw.map((b,i)=>(!i||b.gapBefore||slots?.discontinuity.has(b.stamp)?'M':'L')+x(b.stamp)+' '+y(b.close)).join(' '):null
     const firstClose=allRows[0]?.close,baseline=lineBasis(range,previousClose,firstClose),end=rows.at(-1)?.close
-    const lastRow=rows.at(-1),lastY=y(end),selectedY=selected?y(selected.close):null
-    // Keep the selected price intelligible when the two readings meet; the
-    // current header trade is a different quantity from either plotted bucket.
-    const showLast=completeOHLC(lastRow)&&!lastRow.provisional
+    const lastRow=rows.at(-1),selectedY=selected?y(selected.close):null
+    const lastY=beyond==='above'?36:beyond==='below'?P-20:y(latestPrice??end)
+    const showLast=terminal?latestPrice!==null:completeOHLC(lastRow)&&!lastRow.provisional
     const labelLast=showLast&&(selected?Math.abs(lastY-selectedY)>=28:terminal)
+    const latestText=latestPrice!==null?money(latestPrice):null
     const tint=end>baseline?'var(--watch-up)':end<baseline?'var(--watch-down)':'currentColor'
-    const lastColor=view==='line'?(end===baseline?'var(--watch-terminal-muted)':tint):plotColor(lastRow,'var(--watch-terminal-muted)')
+    const lastColor=latestQuote?.percent>0?'var(--watch-up)':latestQuote?.percent<0?'var(--watch-down)':'var(--watch-terminal-muted)'
     const observed=chartMoment(shown?.time)
     const samples=atBucket(overlays,observed),volumeSamples=atBucket(volumeOverlays,observed)
     const rangeYears=range==='5Y'||range==='ALL'||nyIsoDay(chartMoment(allRows[0].time)).slice(0,4)!==nyIsoDay(chartMoment(allRows.at(-1).time)).slice(0,4)
@@ -825,7 +833,7 @@ export function createMarketChart(React){
       data-watch-window={frame?(anchor?'history':'latest'):'all'} data-watch-first={rows[0].time} data-watch-last={rows.at(-1).time} data-watch-capacity={capacity}
       data-watch-interval={interval||undefined} data-watch-renderer={view} data-terminal-period={terminalDate?dateBucket:undefined}
       data-watch-dragging={dragging||undefined} data-terminal-sessions={sessionChart||undefined} data-browse-history={canBrowse||undefined}>
-      <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选点，Home 和 End 跳首尾，Escape 清除。时刻、开高低收与股数显示在图内。末图点与上方最新成交分开计算，与选点重叠时优先显示选点。{terminal&&'长按后左右滑动可逐根查价。'}{canBrowse&&(canExtend||browseEnabled)&&'向右横拖或按 Shift 和左方向键查看更早行情。'}{canAdvance&&'向左拖过季末或按 Shift 和右方向键查看下一季。'}{total>5&&'滚轮、双指捏合或加减键可缩放。'}{volumeTicks.length>0&&'成交量以股计，刻度从零起。对开高低收完整的桶，收盘高于或等于开盘用上涨色，低于开盘用下跌色；这不表示买卖成交方向。股数有效但价格不完整的量柱为空心，未判方向。'}{frame&&<>轻触或长按可选点，拖动或按 Shift 和左右方向键平移。{canExtend?'向右拖过最早一根可加载多日行情。':'只显示已加载的行情。'}局部图按实际观察排列，间距不表示连续时间。</>}</span>
+      <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选点，Home 和 End 跳首尾，Escape 清除。时刻、开高低收与股数显示在图内。{terminal?'最新价取自上方报价，超出图示范围以箭头标示，历史回看时隐藏。':'末图点与上方最新成交分开计算。'}与选点重叠时优先显示选点。{terminal&&'长按后左右滑动可逐根查价。'}{canBrowse&&(canExtend||browseEnabled)&&'向右横拖或按 Shift 和左方向键查看更早行情。'}{canAdvance&&'向左拖过季末或按 Shift 和右方向键查看下一季。'}{total>5&&'滚轮、双指捏合或加减键可缩放。'}{volumeTicks.length>0&&'成交量以股计，刻度从零起。对开高低收完整的桶，收盘高于或等于开盘用上涨色，低于开盘用下跌色；这不表示买卖成交方向。股数有效但价格不完整的量柱为空心，未判方向。'}{frame&&<>轻触或长按可选点，拖动或按 Shift 和左右方向键平移。{canExtend?'向右拖过最早一根可加载多日行情。':'只显示已加载的行情。'}局部图按实际观察排列，间距不表示连续时间。</>}</span>
       {terminal&&readout}
       <div className="watch-market-plot">
         {!terminal&&readout}
@@ -851,7 +859,7 @@ export function createMarketChart(React){
           <line className="watch-market-grid" x1="0" x2={W} y1={P} y2={P}/>
           <line className="watch-market-grid" x1="0" x2={W} y1={P+G} y2={P+G}/>
           {showPrevious&&<line className="watch-market-cross" x1={L} x2={R} y1={y(previousClose)} y2={y(previousClose)} opacity=".55"/>}
-          {terminal&&showLast&&<line className="watch-market-last-guide" style={{stroke:lastColor}} x1="0" x2={W} y1={lastY} y2={lastY}/>}
+          {terminal&&labelLast&&!beyond&&<line data-latest-guide={latestPrice} className="watch-market-last-guide" style={{stroke:lastColor}} x1="0" x2={W} y1={lastY} y2={lastY}/>}
           {view==='line'&&<><path d={line} data-watch-price-line="" stroke={tint} strokeWidth="2" fill="none" vectorEffect="non-scaling-stroke"/>
             {sessionChart&&draw.map((b,i)=>((!i||b.gapBefore)&&draw[i+1]?.gapBefore)?
               <circle key={b.time} data-session-point={b.time} cx={x(ts[i])} cy={y(b.close)} r="2.4" fill={tint}/>:null)}
@@ -875,7 +883,11 @@ export function createMarketChart(React){
           })}
           {volumeTicks.map(v=><span key={v} className={'watch-market-volaxis'+(v===0?' at-zero':'')}
             data-volume-tick={v} style={{top:(100*volY(v)/T)+'%'}} title={chartAmount(v)+' 股'}>{volumeAxisLabel(v,{terminal})}</span>)}
-          {labelLast&&<span className="watch-market-last-chip" style={{top:(100*lastY/T)+'%','--last-color':terminal?lastColor:undefined}} title="末图点的桶价不是上方最新成交">{terminal?priceText(end):<><small>末图点</small>{axisAmount(end)}</>}</span>}
+          {labelLast&&<span className="watch-market-last-chip" data-latest-price={latestPrice??undefined}
+            data-latest-edge={beyond??undefined} data-long-price={latestText?.length>=8||undefined}
+            style={{top:(100*lastY/T)+'%','--last-color':terminal?lastColor:undefined,'--price-chars':latestText?.length}}
+            title={terminal?'最新价 '+latestText:'末图点的桶价不是上方最新成交'}>
+            {terminal?latestText:<><small>末图点</small>{axisAmount(end)}</>}</span>}
           {selected&&<span className="watch-market-price-chip" style={{top:(100*selectedY/T)+'%'}}>{terminal?priceText(selected.close):axisAmount(selected.close)}</span>}
         </div>
         {selected&&(!edge||x(at)<=W)&&<span className="watch-market-cross-dot" aria-hidden="true" style={{'--watch-selected-x':x(at)/W,top:(100*y(selected.close)/T)+'%'}}/>}

@@ -36,7 +36,7 @@ test('the public terminal only draws a prior close inside the current scale',()=
 })
 
 test('terminal reads the visible close until selection and never substitutes a missing bucket',()=>{
-  const view=options=>render({terminal:true,...options})
+  const view=options=>render({terminal:true,latestQuote:{price:100.3,percent:1},...options})
   try{
     const chart=view()
     assert.equal(chart.readout.props['data-point-time'],bars.at(-1).time)
@@ -86,7 +86,7 @@ const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node?.children?
 
 test('terminal price labels keep fractional cents and use the price line colour independently of the surface',()=>{
   for(const [close,tone] of [[100.125,'var(--watch-up)'],[99.875,'var(--watch-down)'],[100,'var(--watch-terminal-muted)']]){
-    const view=()=>render({terminal:true,bars:[bars[0],{...bars[1],close}]})
+    const view=()=>render({terminal:true,bars:[bars[0],{...bars[1],close}],latestQuote:{price:close,percent:close-100}})
     try{
       const chart=view(),chip=chart.find('watch-market-last-chip')
       assert.equal(chip.props.style['--last-color'],tone)
@@ -100,6 +100,70 @@ test('terminal price labels keep fractional cents and use the price line colour 
       assert(picked.nodes.some(n=>'data-crosshair' in n.props))
     }finally{clearPrivateChartMemory()}
   }
+})
+
+test('the latest quote is independent of candles, selected data and the chart renderer',()=>{
+  try{
+    for(const view of ['candles','line']){
+      const draw=options=>render({terminal:true,view,...options})
+      const latestQuote={price:101.25438,percent:-1.23}
+      const chart=draw({latestQuote})
+      const chip=chart.find('watch-market-last-chip'),guide=chart.find('watch-market-last-guide')
+      assert.equal(textOf(chip),'101.2544')
+      assert.equal(guide.props.style.stroke,'var(--watch-down)')
+      assert.equal(guide.props['data-latest-guide'],latestQuote.price)
+      assert.equal(guide.props.y1,guide.props.y2)
+      assert.equal(chip.props.style.top,100*guide.props.y1/367+'%')
+      assert.equal(chart.readout.props['data-point-time'],bars.at(-1).time)
+      assert.equal(textOf(chart.nodes.filter(n=>n.type==='dd')[3]),'100.70')
+      chart.key('End')
+      const picked=draw({latestQuote})
+      assert.equal(textOf(picked.find('watch-market-price-chip')),'100.70')
+      assert.equal(textOf(picked.find('watch-market-last-chip')),'101.2544')
+      const near=draw({latestQuote:{price:100.71,percent:null}})
+      assert(!near.find('watch-market-last-chip'))
+      assert(!near.find('watch-market-last-guide'))
+      picked.key('Escape')
+      assert.equal(draw({latestQuote:{price:100.71,percent:null}}).find('watch-market-last-guide').props.style.stroke,'var(--watch-terminal-muted)')
+    }
+  }finally{clearPrivateChartMemory()}
+})
+
+test('missing quotes and historical windows never adopt the visible closing price',()=>{
+  try{
+    const latestQuote={price:102.25,percent:2}
+    const view=options=>render({terminal:true,lastBars:5,latestQuote,...options})
+    function absent(chart){
+      assert(!chart.find('watch-market-last-chip'))
+      assert(!chart.find('watch-market-last-guide'))
+    }
+    for(const price of [null,0,-1,NaN,Infinity,'12'])absent(view({latestQuote:{price}}))
+    absent(view({latestQuote:null}))
+    absent(view({latestQuote:undefined}))
+    absent(view({archived:true}))
+    assert.equal(textOf(view().find('watch-market-last-chip')),'102.25')
+    view().key('ArrowLeft',true)
+    assert.equal(view().nodes[0].props['data-watch-window'],'history')
+    absent(view())
+    view().key('ArrowRight',true)
+    assert.equal(textOf(view().find('watch-market-last-chip')),'102.25')
+  }finally{clearPrivateChartMemory()}
+})
+
+test('large dislocations get an edge quote without moving candles or drawing a false price line',()=>{
+  const view=latestQuote=>render({terminal:true,latestQuote})
+  const candles=chart=>chart.nodes.filter(n=>'data-market-candle' in n.props)
+  const base=candles(view(null))
+  for(const [price,side] of [[1,'below'],[1725.12345,'above']]){
+    const chart=view({price,percent:price-100}),chip=chart.find('watch-market-last-chip')
+    assert.equal(chip.props['data-latest-edge'],side)
+    assert.equal(textOf(chip),side==='above'?'1,725.1235':'1.00')
+    assert(!chart.find('watch-market-last-guide'))
+    assert.deepEqual(candles(chart),base)
+  }
+  const nearby=view({price:102.45,percent:1})
+  assert(nearby.find('watch-market-last-guide').props.y1>27)
+  assert.deepEqual(nearby.nodes.filter(n=>n.props['data-extreme']).map(textOf),['102.00','99.00'])
 })
 
 const svgEvents=chart=>chart.nodes.find(n=>n.type==='svg').props

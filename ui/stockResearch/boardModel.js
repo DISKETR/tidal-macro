@@ -1,5 +1,5 @@
 import {STOCK_CODES,filterStockDirectory,stockShortName} from '../stockDirectory.js'
-import {marketDetail} from '../watchMarketDetailModel.js'
+import {selectPublicQuote} from './publicQuote.js'
 
 export {stockShortName as shortName}
 const infoSymbol='000660.KS'
@@ -7,7 +7,8 @@ const infoSymbol='000660.KS'
 export const onPublicSite=()=>location.origin==='https://disketr.github.io'&&location.pathname.startsWith('/tidal-macro/')
 export const initialBoard=Object.freeze({query:'',filter:'all',sort:'original',direction:1})
 export const tone=n=>n>0?'positive':n<0?'negative':'unchanged'
-export const signed=(value,unit='')=>Number.isFinite(value)?(value>0?'+':'')+value.toFixed(2)+unit:'—'
+const hundredths=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2,useGrouping:false})
+export const signed=(value,unit='')=>Number.isFinite(value)?(value>0?'+':'')+hundredths.format(value)+unit:'—'
 export function rangePosition({price,low,high},session){
   if(session!=='regular'||![price,low,high].every(n=>Number.isFinite(n)&&n>0)||price<low||price>high)return null
   return high===low?50:(price-low)/(high-low)*100
@@ -26,7 +27,8 @@ export function boardRows(source,settings,favorites){
     return true
   }).map(row=>{
     const feed=source[row.symbol]
-    return {...row,feed,values:marketDetail(row.symbol,feed?.quote)}
+    const selected=selectPublicQuote({symbol:row.symbol,q:feed?.quote,directory:feed,postRow:feed?.postRow})
+    return {...row,feed,selected,values:selected.values}
   })
   if(sort==='original')return items
   return items.sort((a,b)=>{

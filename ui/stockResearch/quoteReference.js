@@ -34,7 +34,7 @@ function traded(row,symbol,feed,session){
 
 // readIex verifies the source rows, but the displayed trade can arrive via
 // the directory ahead of its chart. Join on trade date, never on view range.
-function iexClose(symbol,day,h){
+export function iexClose(symbol,day,h){
   if(h?.symbol!==symbol||h.source!=='alpaca'||h.feed!=='iex'||h.tradingDate!==day||h.isMock||
     h.range!=='1D'||h.timeframe!=='1Min'||h.sessionFilter!=='regular'||h.adjustment!=='raw'||
     h.postCloseReconciled!==true||h.isPartial!==false||h.historyIntegrityPending!==false||

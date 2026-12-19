@@ -21,7 +21,8 @@ let count=0
 // A minimal effect runner lets these tests drive real network cancellation
 // signals and tab reloads without building the UI or contacting a provider.
 async function mount(ctx){
-  const calls=[],storage=new Map(),win=new EventTarget(),doc=new EventTarget()
+  const calls=[],storage=new Map(),doc=new EventTarget()
+  let win=new EventTarget()
   doc.hidden=false
   let now=Date.parse('2026-12-24T00:00:00Z')
   ctx.mock.method(Date,'now',()=>now)
@@ -52,6 +53,9 @@ async function mount(ctx){
   }
   const reload=async()=>{
     cleanup?.()
+    // A reload replaces the window and its in-memory shared quote cache.
+    // Only the explicitly retained sessionStorage clocks survive.
+    globalThis.window=win=new EventTarget()
     status=cleanup=deps=effect=null
     ref={}
     hook=(await import('../ui/stockResearch/sessionFeed.js?tab='+count++)).useSessionFeed

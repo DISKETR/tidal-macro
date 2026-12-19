@@ -65,7 +65,7 @@ export function createIexCache(initial){
     // Only the quote is identical in the two feeds. Keep the last complete
     // chart with its own asOf until the detail request catches up.
     const q=newer?row.quote:data.q
-    return {...data,generatedAt:row.generatedAt,q,quote:marketDetail(symbol,q),
+    return {...data,generatedAt:row.generatedAt,q,quote:marketDetail(symbol,q),directory:row,
       quoteFromDirectory:newer&&!!q,chartBehind,summaryHistory:chartBehind?row.history:null}
   }
   function receive(symbol,input){

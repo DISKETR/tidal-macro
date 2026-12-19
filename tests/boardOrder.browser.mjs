@@ -8,17 +8,22 @@ import {directorySeed} from '../ui/stockResearch/directoryFeed.js'
 const read=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8')
 const html=process.env.TIDAL_BOARD_HTML?readFileSync(process.env.TIDAL_BOARD_HTML,'utf8'):read('public/index.html')
 const seed=JSON.parse(read('content/stock-iex-start.json'))
-const directory={version:1,rows:directorySeed(seed)}
+// Keep the legacy payload restricted to the three v1 fields.
+const directory={version:1,rows:Object.fromEntries(Object.entries(directorySeed(seed))
+  .map(([code,{generatedAt,quote,history}])=>[code,{generatedAt,quote,history}]))}
 const site='https://disketr.github.io/tidal-macro/',page=site+'#stocks'
 const root='https://raw.githubusercontent.com/DISKETR/tidal-macro/'
 const time=Date.parse('2026-12-19T15:00:00Z')
 const feed=root+'public-iex-v1/',version='?v='+Math.floor(time/60000)
+const v2=feed+'directory-v2.json'+version,v1=feed+'directory.json'+version
 const sessionVersion='?v='+Math.floor(time/300000)
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||process.env.CHROMIUM_EXECUTABLE,
   args:['--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND']})
 try{
   for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'390,1440').split(',').map(Number)){
     const mobile=width<650,blocked=[],errors=[],requests=[]
+    const directoryRequests=[]
+    let v2Status=404
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       reducedMotion:'reduce',locale:'zh-CN',serviceWorkers:'block'})
     await ctx.routeWebSocket('**/*',ws=>{blocked.push('WebSocket');ws.close()})
@@ -30,11 +35,17 @@ try{
           return route.fulfill({contentType:'application/json',body:read('public/'+url.slice(site.length))})
         const key=new URL(url).pathname.split('/').at(-1).replace(/\.json$/,'')
         const current=new URL(req.frame().url()).hash
-        const list=key==='directory'&&current==='#stocks'
+        const list=(url===v2||url===v1)&&current==='#stocks'
         const selected=Object.hasOwn(seed,key)&&current==='#market-stock?symbol='+key
         if(list||selected){
           const headers=await req.allHeaders()
           if(headers.authorization||headers.referer||headers.cookie)blocked.push('unexpected metadata')
+          // SIP directory requests are unexpected on both the 404 and 503 paths.
+          // Only individual detail pages may request their own session file.
+          if(list){
+            directoryRequests.push(url)
+            if(url===v2)return route.fulfill({status:v2Status,headers:{'access-control-allow-origin':'*'},body:''})
+          }
           if(url===feed+key+'.json'+version){
             requests.push(key)
             return route.fulfill({contentType:'text/plain',headers:{'access-control-allow-origin':'*'},
@@ -78,11 +89,13 @@ try{
       await search.waitFor({state:'hidden'})
     }
     async function back(focus,native=false){
-      const response=p.waitForResponse(r=>r.url()===feed+'directory.json'+version)
+      const before=directoryRequests.length
+      const response=p.waitForResponse(r=>r.url()===v1)
       if(native)await p.goBack()
       else await press(step('返回股市目录'))
       await board.waitFor()
       await (await response).finished()
+      assert.deepEqual(directoryRequests.slice(before),[v2,v1],'Return must retry v2 before same-minute fallback')
       assert.equal(p.url(),page)
       if(focus)await p.waitForFunction(id=>id==='global-search'?document.activeElement?.id===id:
         document.activeElement?.dataset.return==='public-stock-directory:'+id,focus)
@@ -115,6 +128,8 @@ try{
       await p.goto(page)
       await board.waitFor()
       await board.locator('[data-stock-code="TSM"]').waitFor()
+      await p.locator('.market-board[data-feed-state="synced"]').waitFor()
+      assert.deepEqual(directoryRequests,[v2,v1])
       assert.deepEqual(requests,['directory'])
       await checkRowReturn(-17)
       await checkRowReturn(80)
@@ -190,11 +205,17 @@ try{
       await back('000660.KS')
       assert.deepEqual(await codes(),['SKHY'])
       assert.equal(await board.locator('.stock-query span').first().innerText(),'海力士')
+      // A service outage must not silently switch to the legacy directory.
+      const before=directoryRequests.length
+      v2Status=503
+      await p.reload()
+      await p.locator('.market-board[data-feed-state="offline"]').waitFor()
+      assert.deepEqual(directoryRequests.slice(before),[v2])
       assert.deepEqual(blocked,[])
       assert.deepEqual(errors,[])
-      console.log(JSON.stringify({width,codeOrder:true,favorites:true,outside:true,info:true,requests:requests.length}))
+      console.log(JSON.stringify({width,fallback404:true,noFallback503:true,codeOrder:true,favorites:true,outside:true,info:true,requests:requests.length}))
     }catch(error){
-      console.error({width,blocked,errors,requests,url:p.url(),focus:await p.evaluate(()=>document.activeElement?.dataset.return)})
+      console.error({width,blocked,errors,requests,directoryRequests,url:p.url(),focus:await p.evaluate(()=>document.activeElement?.dataset.return)})
       throw error
     }finally{await ctx.close()}
   }

@@ -2,6 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {hookFixture} from './reactHookFixture.mjs'
+import {selectPublicQuote} from '../ui/stockResearch/publicQuote.js'
+import {currentPost,rememberPost} from '../ui/stockResearch/postDirectory.js'
+import {boardRows,initialBoard} from '../ui/stockResearch/boardModel.js'
 import {STOCK_CODES} from '../ui/stockDirectory.js'
 import {readIex,createIexCache} from '../ui/stockResearch/publicIexModel.js'
 import {
@@ -98,7 +101,7 @@ function fixture(t){
     location:{...base},window:new EventTarget(),document:Object.assign(new EventTarget(),{hidden:false}),
     sessionStorage:{getItem:key=>saved.get(key)??null,setItem:(key,x)=>saved.set(key,x)},
     fetch:(url,options)=>new Promise((resolve,reject)=>requests.push({
-      url,options,reject,deliver:(input,ok=true)=>resolve({ok,text:async()=>typeof input==='string'?input:JSON.stringify(input)})
+      url,options,reject,deliver:(input,ok=true,status=ok?200:500)=>resolve({ok,status,text:async()=>typeof input==='string'?input:JSON.stringify(input)})
     })),
     setInterval:(fn,ms)=>{polls.set(++id,{fn,ms});return id},clearInterval:id=>polls.delete(id),
     setTimeout:(fn,ms)=>{timeouts.set(++id,{fn,ms});return id},clearTimeout:id=>timeouts.delete(id),
@@ -158,7 +161,7 @@ test('only an active, visible public list polls one anonymous file per minute an
   render().refresh()
   assert.equal(requests.length,1)
   const {options,url}=requests[0]
-  assert.match(url,/^https:\/\/raw\.githubusercontent\.com\/DISKETR\/tidal-macro\/public-iex-v1\/directory\.json\?v=\d+$/)
+  assert.match(url,/^https:\/\/raw\.githubusercontent\.com\/DISKETR\/tidal-macro\/public-iex-v1\/directory-v2\.json\?v=\d+$/)
   assert.deepEqual({...options,signal:undefined},{signal:undefined,redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store'})
   requests[0].deliver(input())
   await turn()
@@ -458,4 +461,108 @@ test('QA-032: legacy millisecond stops remain conservative while six-digit zero 
   payload.generatedAt=at(34)
   payload.quote.receivedAt=stop.slice(0,-2)+'1Z'
   assert(maskDetailWithdrawals(s,readIex(s,payload)).q)
+})
+
+function verifiedAgain(){
+  const packet=input()
+  for(const row of Object.values(packet.rows))
+    row.generatedAt=row.quote.receivedAt=row.history.asOf=at(60)
+  return packet
+}
+function joined(){
+  const iex=verifiedAgain(),rows={}
+  iex.version=2
+  for(const [symbol,row] of Object.entries(iex.rows)){
+    const b=seed[symbol].history.bars.at(-1)
+    row.regularClose={time:b.time,price:b.close,volume:b.volume}
+    rows[symbol]={symbol,generatedAt:'2026-12-19T01:16:00.000Z',tradeDate:'2026-12-18',
+      previousDate:'2026-12-17',close:'2026-12-18T21:00:00.000Z',end:'2026-12-19T01:00:00.000Z',
+      through:'2026-12-19T01:00:00.000Z',
+      regularClose:{time:'2026-12-18T20:59:00.000Z',price:153.98,volume:100},
+      post:{time:'2026-12-19T00:59:00.000Z',price:154.5934,open:154,high:155,low:153,volume:1000}}
+  }
+  return {iex,delayed:{version:1,rows}}
+}
+const displayed=(view,symbol='SPCX')=>boardRows(view.rows,initialBoard,[]).find(r=>r.symbol===symbol).selected
+
+test('v2 polls a single delayed directory, keeps the selected trade on refresh and honors a superseding withdrawal',async t=>{
+  let now=Date.parse('2026-12-19T16:00:00Z')
+  t.mock.method(Date,'now',()=>now)
+  const {mount,requests,initial,hide}=fixture(t),{render}=mount()
+  const {iex,delayed}=joined()
+  render()
+  requests[0].deliver(iex)
+  await turn()
+  assert.equal(render().postState,'loading')
+  assert.equal(displayed(render()).source,'IEX')
+  assert.equal(requests.length,2)
+  const req=requests[1]
+  assert.equal(req.url,'https://raw.githubusercontent.com/DISKETR/tidal-macro/public-sessions-v1/directory.json?v='+Math.floor(now/300000))
+  assert.deepEqual({...req.options,signal:undefined},{signal:undefined,redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store'})
+  req.deliver(delayed)
+  await turn()
+  const first=displayed(render())
+  assert.equal(first.source,'SIP')
+  assert.equal(render().postState,'synced')
+  assert.equal(first.values.price,154.5934)
+  for(const state of ['initial','synced']){
+    const detail=createIexCache(initial).startingPoint('SPCX')
+    assert.deepEqual(selectPublicQuote({symbol:'SPCX',...detail,state,delayedState:'loading',
+      postRow:currentPost('SPCX')}),first)
+  }
+  now+=60000
+  render().refresh()
+  requests[2].deliver(iex)
+  await turn()
+  assert.equal(requests.length,3)
+  now+=240000
+  render().refresh()
+  requests[3].deliver(iex)
+  await turn()
+  assert.equal(requests.length,5)
+  assert.equal(render().postState,'loading')
+  assert.deepEqual(displayed(render()),first)
+  const removal={...delayed.rows.SPCX,generatedAt:'2026-12-19T01:20:00.000Z',post:null}
+  // Simulate the detail response reaching the shared state before the directory.
+  assert(rememberPost(removal))
+  requests[4].deliver(delayed)
+  await turn()
+  assert.equal(render().postState,'older')
+  assert.equal(displayed(render()).source,'IEX')
+  assert.equal(displayed(render(),'GOOG').source,'SIP')
+  now+=300000
+  render().refresh()
+  requests[5].deliver(iex)
+  await turn()
+  hide(true)
+  assert(requests[6].options.signal.aborted)
+  requests[6].deliver(delayed)
+  await turn()
+  assert.equal(displayed(render()).source,'IEX')
+  hide(false)
+  requests[7].deliver(iex)
+  await turn()
+  requests[8].reject(Error('offline'))
+  await turn()
+  assert.equal(render().state,'synced')
+  assert.equal(render().postState,'offline')
+  assert.equal(displayed(render(),'GOOG').source,'IEX')
+})
+
+test('a missing v2 deployment alone permits the legacy URL, whose sparkline cannot supply a post basis',async t=>{
+  const {requests,mount}=fixture(t),{render}=mount()
+  render()
+  requests[0].deliver('',false,404)
+  await turn()
+  assert.equal(requests[1].url,requests[0].url.replace('directory-v2.json','directory.json'))
+  requests[1].deliver(verifiedAgain())
+  await turn()
+  assert.equal(render().state,'synced')
+  assert.equal(displayed(render(),'AAPL').values.percent,null)
+  assert.equal(requests.length,2)
+  render().refresh()
+  requests[2].deliver('',false,403)
+  await turn()
+  assert.equal(requests.length,3)
+  assert.equal(render().state,'offline')
 })

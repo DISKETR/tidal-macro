@@ -19,7 +19,8 @@ feed = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(feed)
 FILES = {s + ".json": s for s in feed.SYMBOLS}
 DIRECTORY = "directory.json"
-PUBLIC_FILES = (*FILES, DIRECTORY)
+DIRECTORY_V2 = "directory-v2.json"
+PUBLIC_FILES = (*FILES, DIRECTORY, DIRECTORY_V2)
 MAX_POINTS = 40
 URL = "https://github.com/DISKETR/tidal-macro.git"
 BRANCH = "public-iex-v1"
@@ -70,15 +71,22 @@ def payload(raw, symbol):
     return obj
 
 
-def read_folder(folder):
+def local_files(folder):
+    """Read only files from a flat snapshot after the caller checks the exact name set."""
     feed.check(folder.is_dir() and not folder.is_symlink())
-    feed.check({p.name for p in folder.iterdir()} == FILES.keys())
-    rows = {}
-    for name, symbol in FILES.items():
+
+    def read(name):
         path = folder / name
-        feed.check(not path.is_symlink() and path.is_file() and path.stat().st_size <= feed.MAX_BYTES)
-        rows[name] = payload(path.read_bytes(), symbol)
-    return rows
+        feed.check(not path.is_symlink() and path.is_file() and 0 < path.stat().st_size <= feed.MAX_BYTES)
+        return path.read_bytes()
+
+    return {p.name for p in folder.iterdir()}, read
+
+
+def read_folder(folder):
+    names, read = local_files(folder)
+    feed.check(names == FILES.keys())
+    return {name: payload(read(name), symbol) for name, symbol in FILES.items()}
 
 
 def directory(stocks):
@@ -102,28 +110,97 @@ def directory(stocks):
     return dict(version=1, rows=rows)
 
 
-def snapshot(oid, *, allow_legacy=False):
+def regular_close(bars, close, through):
+    """Only the final completed, traded minute of this feed can prove its close."""
+    if not bars or through < close:
+        return None
+    last = bars[-1]
+    if last["volume"] > 0 and feed.stamp(last["time"]) + dt.timedelta(minutes=1) == close:
+        return dict(time=last["time"], price=last["close"], volume=last["volume"])
+    return None
+
+
+def directory_v2(stocks):
+    # Start from the same sampling and quote projection as the legacy index.
+    rows = directory(stocks)["rows"]
+    for name, symbol in FILES.items():
+        history = stocks[name]["history"]
+        proof = None
+        if history and history["postCloseReconciled"] is True:
+            close = feed.stamp(history["regularCalendar"]["sessions"][0]["closesAt"])
+            if feed.stamp(history["requestedEnd"]) == feed.stamp(history["fetchedThrough"]) == close:
+                proof = regular_close(history["bars"], close, feed.stamp(history["asOf"]))
+        rows[symbol]["regularClose"] = proof
+    return dict(version=2, rows=rows)
+
+
+def check_directory(raw, expected):
+    # Python equality alone accepts True in place of 1.
+    feed.check(0 < len(raw) <= feed.MAX_BYTES)
+    actual = json.loads(raw.decode("utf8"), object_pairs_hook=feed.unique)
+    feed.check(json.dumps(actual, sort_keys=True, allow_nan=False) ==
+               json.dumps(expected, sort_keys=True, allow_nan=False))
+
+
+def tree_blobs(run, oid, allowed):
     # No checkout of untrusted Git trees. Only normal, non-executable blobs.
-    entries = git("ls-tree", "-l", "-z", oid).decode("ascii").split("\0")
+    entries = run("ls-tree", "-l", "-z", oid).decode("ascii").split("\0")
     blobs = {}
     for line in filter(None, entries):
         meta, name = line.split("\t", 1)
         mode, kind, blob, size = meta.split()
-        feed.check(mode == "100644" and kind == "blob" and name in PUBLIC_FILES and name not in blobs)
+        feed.check(mode == "100644" and kind == "blob" and name in allowed and name not in blobs)
         feed.check(0 < int(size) <= feed.MAX_BYTES)
         blobs[name] = blob
-    indexed = DIRECTORY in blobs
-    feed.check(blobs.keys() == set(PUBLIC_FILES) or allow_legacy and blobs.keys() == FILES.keys())
-    stocks = {name: payload(git("cat-file", "blob", blobs[name]), symbol) for name, symbol in FILES.items()}
-    if indexed:
-        # A directory is never a source of quotes or bars. Check even JSON
-        # scalar types (Python equality would accept True in place of 1).
-        raw = git("cat-file", "blob", blobs[DIRECTORY])
-        feed.check(len(raw) <= feed.MAX_BYTES)
-        actual = json.loads(raw.decode("utf8"), object_pairs_hook=feed.unique)
-        feed.check(json.dumps(actual, sort_keys=True, allow_nan=False) ==
-                   json.dumps(directory(stocks), sort_keys=True, allow_nan=False))
-    return stocks, indexed
+    return blobs
+
+
+def checked_snapshot(names, read, *, allow_legacy):
+    feed.check(names == set(PUBLIC_FILES) or allow_legacy and names in (FILES.keys(), {*FILES, DIRECTORY}))
+    stocks = {name: payload(read(name), symbol) for name, symbol in FILES.items()}
+    if DIRECTORY in names:
+        check_directory(read(DIRECTORY), directory(stocks))
+    if DIRECTORY_V2 in names:
+        check_directory(read(DIRECTORY_V2), directory_v2(stocks))
+    return stocks, DIRECTORY_V2 in names
+
+
+def snapshot(oid, *, allow_legacy=False):
+    blobs = tree_blobs(git, oid, PUBLIC_FILES)
+    return checked_snapshot(blobs.keys(), lambda name: git("cat-file", "blob", blobs[name]),
+                            allow_legacy=allow_legacy)
+
+
+def build_directory(folder):
+    names, read = local_files(folder)
+    feed.check(DIRECTORY in names)
+    stocks, _ = checked_snapshot(names, read, allow_legacy=True)
+    return directory_v2(stocks)
+
+
+def commit_tree(run, ref, parent, tree, message):
+    commit = run("commit-tree", tree, *(("-p", parent) if parent else ()),
+                 "-m", message).decode("ascii").strip()
+    run("update-ref", ref, commit)
+    run("push", "--no-follow-tags", "--recurse-submodules=no", URL, ref + ":" + ref)
+
+
+def add_directory(run, folder, ref, parent, files, name, data):
+    """Extend a fully checked remote tree without reserializing any old blob."""
+    before = tree_blobs(run, parent, files)
+    if name in before:
+        feed.check(before.keys() == set(files))
+        return "unchanged"
+    feed.check(before.keys() == set(files) - {name})
+    feed.save(folder / name, data)
+    run("read-tree", parent)
+    run("add", "--", name)
+    tree = run("write-tree").decode("ascii").strip()
+    staged = tree_blobs(run, tree, files)
+    feed.check(staged.keys() == set(files) and all(staged[k] == v for k, v in before.items()))
+    check_directory(run("cat-file", "blob", staged[name]), data)
+    commit_tree(run, ref, parent, tree, "Add verified " + name)
+    return "published"
 
 
 def previous():
@@ -190,7 +267,8 @@ def prior_for_export(cache, public):
     return guarded_update(public, candidate) if observations(candidate) == observations(public) else public
 
 
-def publish(seed=False):
+def publish(seed=False, *, directory_only=False):
+    feed.check(not (seed and directory_only))
     feed.check(len(FILES) == 29 and all(re.fullmatch("[A-Z]+", s) for s in FILES.values()))
     repo = ROOT / "snapshot"
     repo.mkdir(mode=0o700, exist_ok=True)
@@ -202,6 +280,9 @@ def publish(seed=False):
     feed.check(all(p.name == ".git" or p.name in PUBLIC_FILES and p.is_file() and not p.is_symlink()
                    for p in repo.iterdir()))
     head, old, indexed = previous()
+    if directory_only:
+        feed.check(head)
+        return add_directory(git, repo, REF, head, PUBLIC_FILES, DIRECTORY_V2, directory_v2(old))
     cache = ROOT / "verified"
     cache.mkdir(mode=0o700, exist_ok=True)
     feed.check(not cache.is_symlink())
@@ -236,7 +317,7 @@ def publish(seed=False):
                 fresh[name][channel] = prior[channel]
         if observations(fresh[name]) == observations(prior):
             fresh[name] = prior
-    # Upgrade the old 29-file tree once, even on a quiet market day.
+    # Upgrade either legacy tree once, even on a quiet market day.
     changed = not indexed or fresh != old
     if changed:
         push(repo, head, fresh)
@@ -251,31 +332,42 @@ def push(repo, head, fresh):
     for name, obj in fresh.items():
         feed.save(repo / name, obj)
     feed.save(repo / DIRECTORY, directory(fresh))
+    feed.save(repo / DIRECTORY_V2, directory_v2(fresh))
     git("read-tree", "--empty")
     git("add", "--", *PUBLIC_FILES)
     oid = git("write-tree").decode("ascii").strip()
     staged, _ = snapshot(oid)
     feed.check(staged == fresh)
-    commit = git("commit-tree", oid, *(("-p", head) if head else ()),
-                 "-m", "Update verified IEX observations").decode("ascii").strip()
-    git("update-ref", REF, commit)
-    git("push", "--no-follow-tags", "--recurse-submodules=no", URL, REF + ":" + REF)
+    commit_tree(git, REF, head, oid, "Update verified IEX observations")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group()
     parser.add_argument("--once", action="store_true", help="run immediately outside scheduled hours")
     parser.add_argument("--seed", action="store_true", help="initialize a new branch from the sibling seed folder")
+    mode.add_argument("--build-directory", type=Path, metavar="DIR",
+                      help="verify a flat public snapshot offline and print directory-v2.json")
+    mode.add_argument("--directory-only", action="store_true",
+                      help="publish only directory-v2.json from the verified public branch, without exporting")
     args = parser.parse_args()
-    if not (args.once or args.seed or trading_hours(dt.datetime.now(dt.timezone.utc))):
-        return 0
+    if (args.once or args.seed) and (args.build_directory or args.directory_only):
+        parser.error("directory operations cannot be combined with --seed or --once")
     try:
+        if args.build_directory:
+            print(json.dumps(build_directory(args.build_directory), allow_nan=False, separators=(",", ":")))
+            return 0
+        if not (args.once or args.seed or args.directory_only or trading_hours(dt.datetime.now(dt.timezone.utc))):
+            return 0
         with (ROOT / "publish.lock").open("a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                if args.directory_only:
+                    print("Stock feed publisher busy.", file=sys.stderr)
+                    return 1
                 return 0
-            print(publish(args.seed))
+            print(publish(args.seed, directory_only=args.directory_only))
         return 0
     except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError, subprocess.SubprocessError):
         print("Stock feed publication failed. Check the export, branch and GitHub access.", file=sys.stderr)

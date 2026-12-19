@@ -2,10 +2,15 @@ import {STOCK_CODES} from '../stockDirectory.js'
 import {utcKey} from '../watchHistoryControl.js'
 import {isDay,marketDetail} from '../watchMarketDetailModel.js'
 import {iexVenue} from '../watchlist.js'
+import {iexClose} from './quoteReference.js'
+import {acceptPostDirectory,currentPost,postInterval,validIexClose} from './postDirectory.js'
 
 const symbols=STOCK_CODES.filter(s=>s!=='000660.KS')
 const minute=60000
-const endpoint='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-iex-v1/directory.json?v='
+const base='https://raw.githubusercontent.com/DISKETR/tidal-macro/'
+const endpoint=base+'public-iex-v1/directory-v2.json?v='
+const legacy=base+'public-iex-v1/directory.json?v='
+const delayed=base+'public-sessions-v1/directory.json?v='
 const published=()=>globalThis.location?.origin==='https://disketr.github.io'&&
   globalThis.location.pathname.startsWith('/tidal-macro/')
 const price=n=>Number.isFinite(n)&&n>0
@@ -52,13 +57,17 @@ function validHistory(h,generated){
 }
 
 // Validate the entire, fixed universe before changing any tab's withdrawal records.
-export function readDirectory(input){
-  if(!fields(input,['version','rows'])||input.version!==1||!fields(input.rows,symbols))throw Error('directory')
+export function readDirectory(input,now=Date.now()){
+  if(!fields(input,['version','rows'])||![1,2].includes(input.version)||!fields(input.rows,symbols))throw Error('directory')
+  const columns=['generatedAt','quote','history']
+  if(input.version===2)columns.push('regularClose')
   for(const symbol of symbols){
     const row=input.rows[symbol],generated=utcKey(row?.generatedAt)
-    if(!fields(row,['generatedAt','quote','history'])||!generated||
+    if(!fields(row,columns)||!generated||
       row.quote!==null&&!validQuote(symbol,row.quote,generated)||
-      row.history!==null&&!validHistory(row.history,generated))throw Error('directory row')
+      row.history!==null&&!validHistory(row.history,generated)||
+      input.version===2&&(!(Date.parse(generated)<=now)||
+        row.regularClose!==null&&!validIexClose(row.history,row.regularClose)))throw Error('directory row')
   }
   return input.rows
 }
@@ -114,6 +123,7 @@ function outOfDate(row,k,stop){
 function mask(row,stop){
   let current=row
   for(const k of channels)if(outOfDate(row,k,stop))current={...current,[k]:null}
+  if(!current.history&&current.regularClose)current={...current,regularClose:null}
   return current
 }
 export function maskDetailWithdrawals(symbol,data){
@@ -124,6 +134,10 @@ export function maskDetailWithdrawals(symbol,data){
 
 const seeds=new WeakMap()
 const latest=new WeakMap()
+function closeProof(symbol,h){
+  const bar=h&&iexClose(symbol,h.tradingDate,h)
+  return bar?{time:bar.time,price:bar.close,volume:bar.volume}:null
+}
 function sample(h,bars){
   if(!bars?.length)return null
   const chosen=bars.length<=40?bars:Array.from({length:40},(_,i)=>bars[Math.floor(i*(bars.length-1)/39)])
@@ -159,8 +173,14 @@ export function olderQuote(q,old){
 export function olderHistory(h,old){
   return h.tradingDate<old.tradingDate||h.tradingDate===old.tradingDate&&utcKey(h.asOf)<utcKey(old.asOf)
 }
-function visibleRows(rows){
-  return Object.fromEntries(symbols.map(s=>[s,mask(rows[s],withdrawal(s))]))
+function visibleRows({rows,state,postState},initial,online){
+  const seed=directorySeed(initial)
+  return Object.fromEntries(symbols.map(s=>{
+    const row=online?mask(rows[s],withdrawal(s)):rows[s]
+    const regularClose=row===seed[s]?closeProof(s,initial[s].history):row.regularClose??null
+    const postRow=online&&state!=='offline'&&postState!=='offline'?currentPost(s):null
+    return [s,{...row,regularClose,postRow}]
+  }))
 }
 export function reconcileDirectory(previous,input){
   const incoming=readDirectory(input),rows={}
@@ -178,6 +198,7 @@ export function reconcileDirectory(previous,input){
       if(next[k]===null)continue
       if(outOfDate(next,k,stop)||prior[k]&&(k==='quote'?olderQuote:olderHistory)(next[k],prior[k])){
         row[k]=prior[k]
+        if(k==='history')row.regularClose=prior.regularClose??null
         state='older'
       }
     }
@@ -199,14 +220,17 @@ export function shareDetail(initial,symbol,data,source){
   const prior=current.rows[symbol]
   if(utcKey(data.generatedAt)<utcKey(prior.generatedAt))return
   const history=sample(data.history,data.periods?.intraday?.rows)
-  const row={generatedAt:data.generatedAt,quote:data.q,history}
-  if(source.history&&!data.history||history&&prior.history&&olderHistory(history,prior.history))
+  const row={generatedAt:data.generatedAt,quote:data.q,history,regularClose:closeProof(symbol,data.history)}
+  if(source.history&&!data.history||history&&prior.history&&olderHistory(history,prior.history)){
     row.history=prior.history
+    row.regularClose=prior.regularClose??null
+  }
   latest.set(initial,{...current,rows:{...current.rows,[symbol]:row}})
 }
 export function acceptDirectory(initial,input){
-  const previous=latest.get(initial)?.rows??directorySeed(initial)
-  const current={...reconcileDirectory(previous,input),checkedAt:new Date().toISOString()}
+  const existing=latest.get(initial)
+  const previous=existing?.rows??directorySeed(initial)
+  const current={...existing,...reconcileDirectory(previous,input),checkedAt:new Date().toISOString()}
   latest.set(initial,current)
   return current
 }
@@ -218,17 +242,54 @@ export function useDirectoryFeed(React,initial,active){
   const refresh=React.useCallback(()=>pendingRefresh.current?.(),[])
   React.useEffect(()=>{
     if(!online||!active)return
-    let pending=null
-    const stop=()=>{
-      const task=pending
-      pending=null
+    let pending=null,post=null
+    function abort(task){
       if(task){clearTimeout(task.timer);task.controller.abort()}
     }
+    function stop(){abort(pending);abort(post);pending=post=null}
     const offline=()=>{
       const previous=latest.get(initial)??{rows:directorySeed(initial)}
       const current={...previous,state:'offline'}
       latest.set(initial,current)
       setFeed(current)
+    }
+    async function read(url,task,fallback){
+      const options={credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',signal:task.controller.signal}
+      let response=await fetch(url,options)
+      if(response.status===404&&fallback&&!options.signal.aborted)response=await fetch(fallback,options)
+      if(!response.ok)throw Error('http')
+      const text=await response.text()
+      if(text.length>256000)throw Error('size')
+      return JSON.parse(text)
+    }
+    function report(postState,checked){
+      const current={...latest.get(initial),postState,postChecked:checked}
+      latest.set(initial,current)
+      setFeed(current)
+    }
+    async function loadPost(current){
+      const now=Date.now()
+      if(post||document.hidden||!Object.values(current.rows).some(r=>r.quote?.session==='regular')||
+        now>=current.postChecked&&now-current.postChecked<postInterval)return
+      const task={controller:new AbortController()}
+      post=task
+      report('loading')
+      task.timer=setTimeout(()=>{
+        if(post!==task)return
+        abort(task);post=null
+        if(!document.hidden)report('offline')
+      },15000)
+      try{
+        const packet=await read(delayed+Math.floor(now/postInterval),task)
+        if(post!==task||document.hidden)return
+        const checked=Date.now()
+        report(acceptPostDirectory(packet,checked),now)
+      }catch{
+        if(post===task&&!document.hidden)report('offline')
+      }finally{
+        clearTimeout(task.timer)
+        if(post===task)post=null
+      }
     }
     async function load(){
       if(document.hidden||pending||!published())return
@@ -236,17 +297,16 @@ export function useDirectoryFeed(React,initial,active){
       pending=task
       task.timer=setTimeout(()=>{
         if(pending!==task)return
-        stop()
+        abort(task);pending=null
         if(!document.hidden)offline()
       },15000)
       try{
-        const response=await fetch(endpoint+Math.floor(Date.now()/minute),{credentials:'omit',redirect:'error',
-          referrerPolicy:'no-referrer',cache:'no-store',signal:controller.signal})
-        if(!response.ok)throw Error('http')
-        const text=await response.text()
-        if(text.length>256000)throw Error('size')
+        const version=Math.floor(Date.now()/minute)
+        const input=await read(endpoint+version,task,legacy+version)
         if(pending!==task||document.hidden)return
-        setFeed(acceptDirectory(initial,JSON.parse(text)))
+        const current=acceptDirectory(initial,input)
+        setFeed(current)
+        if(input.version===2)loadPost(current)
       }catch{
         if(pending===task&&!document.hidden)offline()
       }finally{
@@ -269,8 +329,8 @@ export function useDirectoryFeed(React,initial,active){
     }
   },[initial,online,active])
   const current=online&&latest.get(initial)||feed
-  const rows=React.useMemo(()=>online?visibleRows(current.rows):current.rows,[current,online,active])
+  const rows=React.useMemo(()=>visibleRows(current,initial,online),[current,online,initial,active])
   const latestGeneratedAt=React.useMemo(()=>Object.values(rows).reduce((t,row)=>
     !t||utcKey(row.generatedAt)>utcKey(t)?row.generatedAt:t,null),[rows])
-  return {rows,state:current.state,refresh,latestGeneratedAt,checkedAt:current.checkedAt??null}
+  return {rows,state:current.state,postState:current.postState??'initial',refresh,latestGeneratedAt,checkedAt:current.checkedAt??null}
 }

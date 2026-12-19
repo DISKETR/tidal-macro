@@ -11,7 +11,7 @@ import {boardIcons} from './boardIcons.jsx'
 const filters=[['all','全部'],['favorites','自选'],['us','美股'],['etf','ETF']]
 const labels={initial:'内置快照',synced:'分钟同步',offline:'同步失败，保留快照',older:'已拦截旧数据'}
 const phases={closed:'休市',overnight:'夜盘',pre:'盘前',regular:'盘中',post:'盘后',unknown:'时段待核实'}
-const columns=[['code','代码'],['price','最新价'],['percent','日涨跌幅'],['volume','成交量']]
+const columns=[['code','代码'],['price','最新价'],['percent','涨跌幅'],['volume','成交量']]
 const allKeys=STOCK_DIRECTORY.map(row=>stockDirectoryAnchor(row.symbol))
 const nyDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'})
 const vol=n=>!Number.isFinite(n)?'—':n>=1e8?(n/1e8).toFixed(1)+'亿':n>=1e4?(n/1e4).toFixed(1)+'万':String(n)
@@ -58,25 +58,31 @@ export function createMarketBoard(React,store,stockFilter){
       {label}<svg viewBox="0 0 8 14" width="8" height="14" aria-hidden="true"><path d="M4 1 8 6H0Z"/><path d="M0 8h8l-4 5Z"/></svg></button>
   }
   function Ticker({row,open,favorites,latestDay,info=false}){
-    const {symbol,values:v,feed}=row
+    const {symbol,values:v,feed,selected}=row
+    const source=v?.price!=null?selected?.source:null
+    const origin=source&&(selected.delayed?'延迟 '+source:source)
+    const price=info?null:money(v.price)
     const old=v?.day&&v.day!==latestDay
     const range=Number.isFinite(v?.low)&&Number.isFinite(v?.high)&&v.low<=v.high
-    const position=range?rangePosition(v,feed.quote?.session):null
+    const position=range?rangePosition(v,selected?.session):null
     const numeric='mb-values-'+symbol
     return <li data-stock-code={symbol} className={info?'mb-info-item':'mb-item'}>
       <Star symbol={symbol} store={favorites} board/>
       <button type="button" className="stock-dir-open mb-cells" data-return={stockDirectoryAnchor(symbol)}
-        aria-label={'查看 '+symbol+' 站内资料'} aria-describedby={info?undefined:numeric+' '+numeric+'-change'}
+        aria-label={'查看 '+symbol+' 站内资料'+(origin?'，报价来自 '+origin:'')} aria-describedby={info?undefined:numeric+' '+numeric+'-change'}
         onClick={open} title={[row.name,row.market,row.type].filter(Boolean).join(' · ')}>
         <span className="mb-id"><b>{symbol}</b><small>{shortName(row)}</small></span>
         {info?<span className="mb-description">韩国 · KRX　仅资料</span>:<>
-          <span id={numeric} className="mb-last">
-            <b>{money(v.price)}</b>
+          <span id={numeric} className="mb-last" data-quote-source={source} title={origin}>
+            <b className={price.length>=8?'mb-precise':undefined}>{price}</b>
             {!v.observed?<small title={v.status}>待核验</small>:
               old?<small className="mb-earlier">较早行情<br/>{v.day}</small>:
               v.status&&<small className="mb-earlier">{v.status}</small>}
           </span>
-          <span id={numeric+'-change'} className={'mb-move '+tone(v.percent)}><b>{signed(v.percent,'%')}</b><small>{signed(v.change)}</small></span>
+          <span id={numeric+'-change'} className={'mb-move '+tone(v.percent)}
+            title={origin&&origin+(selected.session==='post'?' · 较当日收盘':' · 较前收')}>
+            <b>{signed(v.percent,'%')}</b><small>{signed(v.change)}</small>
+          </span>
           <span className="mb-vol" title={v.volume==null?'暂无数据':v.volume.toLocaleString('zh-CN')+' 股'}>{vol(v.volume)}</span>
           <span className="mb-range">{range?<><span>{money(v.low)}</span><span>{money(v.high)}</span>
             <span className="mb-track">{position!=null&&<i style={{left:position+'%'}}/>}</span></>:'—'}</span>
@@ -88,7 +94,7 @@ export function createMarketBoard(React,store,stockFilter){
       </button>
     </li>
   }
-  function MarketInfo({day,feed,onArchive}){
+  function MarketInfo({day,feed,onArchive,sip}){
     const [now,setNow]=React.useState(Date.now)
     const [refreshing,busy]=React.useState(false)
     const about=React.useRef(null),timer=React.useRef(null)
@@ -113,12 +119,18 @@ export function createMarketBoard(React,store,stockFilter){
     },[])
     const phase=marketPhase(now)
     const delayed=day&&['pre','regular','post'].includes(phase)&&day<nyDate.format(now)
+    const syncing=feed.postState==='loading'
+    const sources=sip.length?'IEX + 延迟 SIP':'IEX'
+    const postWarning=feed.postState==='offline'?'延迟 SIP 同步失败':feed.postState==='older'?'已拦截较早的 SIP 行情':null
     const date=day?.replaceAll('-','/')||'—'
     return <>
       <div className="mb-context">
         <button type="button" data-board-info="" aria-haspopup="dialog" title="行情说明" onClick={()=>about.current.showModal()}>
           <span data-market-phase={phase}>{phases[phase]}</span>
-          <span>·</span><span>{date} 美东</span><span>·</span><span>IEX<span className="mb-currency"> · 美元</span></span>
+          <span>·</span><span title={date+' 美东'}><span className="mb-year">{date.slice(0,-5)}</span>{date.slice(-5)} 美东</span><span>·</span>
+          <span><span aria-live="polite" className="mb-sources-label">
+            {syncing?(sip.length?'延迟 SIP 同步中':'IEX · 同步中'):sources}
+          </span><span className="mb-currency"> · 美元</span></span>
           <Icon name="info" size={16}/><span className="mb-sr">行情说明</span>
         </button>
         <div className="mb-status">
@@ -127,16 +139,19 @@ export function createMarketBoard(React,store,stockFilter){
           <button type="button" aria-label="SIP 快照" title="切换到 SIP 快照" onClick={onArchive}>SIP<span> 快照</span></button>
         </div>
       </div>
-      {(delayed||feed.state!=='synced')&&<div role="status" className="mb-warning">
+      {(delayed||feed.state!=='synced'||postWarning)&&<div role="status" className="mb-warning">
         {delayed&&<span>行情仍为 {date} 的成交</span>}{feed.state!=='synced'&&<span>{labels[feed.state]}</span>}
+        {postWarning&&<span>{postWarning}</span>}
       </div>}
       <dialog className="mb-about" aria-label="行情说明" ref={about} onClick={e=>{if(e.target===about.current)about.current.close()}}>
         <div>
           <h2>行情说明<button type="button" aria-label="关闭行情说明" onClick={()=>about.current.close()}><Icon name="close"/></button></h2>
-          <p>美东交易日 {date}，美元计价。行情来自 Alpaca IEX 单一交易场所，按分钟同步，可能延迟。顶部时段按美东交易日历显示。</p>
-          <p>最新价可包含盘前、盘后成交，报价时间见个股详情。日涨跌按同一来源上一交易日的收盘价计算，成交量仅计 IEX 股数。</p>
-          <p>日内区间和盘中走势取自常规时段，走势颜色按首末采样价比较。美股含美国市场股票和存托股，ETF 单列。涨跌家数只统计同日有效数据。</p>
-          <p>{labels[feed.state]}{feed.latestGeneratedAt&&<><br/>最新文件 {marketStamp(feed.latestGeneratedAt)}</>}
+          <p>美东交易日 {date}，美元计价。顶部时段按美东交易日历显示。Alpaca IEX 按分钟同步，可能延迟。SIP 补充盘后成交，延迟至少 15 分钟。</p>
+          {syncing&&<p>延迟 SIP 报价同步中，部分价格和排序可能更新。</p>}
+          {sip.length>0&&<p className="mb-sip-symbols">当前列表中，{sip.join('、')} 使用延迟 SIP 报价，其余有效报价来自 IEX。</p>}
+          <p>最新价可包含盘前、盘后成交，报价时间见个股详情。盘后涨跌按同日同源的常规时段收盘价计算，盘前和盘中按前收计算。缺少可核实的基准时显示「—」。</p>
+          <p>成交量以股计。SIP 报价的成交量和区间仅计盘后。IEX 盘中走势取自常规时段，颜色按首末采样价比较。美股含美国市场股票和存托股，ETF 单列。涨跌家数只统计同日有效数据。</p>
+          <p>IEX {labels[feed.state]}{feed.latestGeneratedAt&&<><br/>IEX 最新文件 {marketStamp(feed.latestGeneratedAt)}</>}
             {feed.checkedAt&&<><br/>最近核对 {marketStamp(feed.checkedAt)}</>}</p>
         </div>
       </dialog>
@@ -201,6 +216,7 @@ export function createMarketBoard(React,store,stockFilter){
     }
     const days=Object.values(feed.rows).map(r=>r.quote?.tradingDate).filter(Boolean).sort()
     const latestDay=days.at(-1)
+    const sip=rows.filter(r=>r.selected?.source==='SIP').map(r=>r.symbol)
     const valid=rows.filter(r=>r.values.day===latestDay&&Number.isFinite(r.values.percent))
     const prior=rows.filter(r=>r.values.day&&r.values.day!==latestDay).length
     const missing=rows.length-valid.length-prior
@@ -225,7 +241,7 @@ export function createMarketBoard(React,store,stockFilter){
     const column=settings.column||'volume'
     const renderRow=(row,info=false)=><Ticker key={row.symbol} row={row} info={info} latestDay={latestDay} favorites={{...favorites,toggle}} open={()=>open(row)}/>
     return <section ref={landing.ref} className="panel market-board stock-directory-list-page" aria-labelledby="stock-directory-title"
-      data-feed-state={feed.state} data-active-board={active?'':undefined} data-column={column} data-board-theme={theme}>
+      data-feed-state={feed.state} data-post-state={feed.postState} data-active-board={active?'':undefined} data-column={column} data-board-theme={theme}>
       {active&&<button type="button" className="mb-theme" aria-label={theme==='light'?'切换深色':'切换浅色'}
         onClick={()=>{const next=theme==='light'?'dark':'light';setTheme(next);remember('theme',next)}}>
         <Icon name={theme==='light'?'moon':'sun'} size={20}/>
@@ -233,7 +249,7 @@ export function createMarketBoard(React,store,stockFilter){
       <div className="mb-content">
         <header className="mb-title">
           <h2 id="stock-directory-title" data-page-title="" {...landing.heading}>股市</h2>
-          {active&&<MarketInfo day={latestDay} feed={feed} onArchive={onArchive}/>}
+          {active&&<MarketInfo day={latestDay} feed={feed} onArchive={onArchive} sip={sip}/>}
           <div className="mb-filters" role="group" aria-label="股票范围">
             {filters.map(([id,label])=><button key={id} type="button" data-market-filter={id} aria-pressed={settings.filter===id}
               title={id==='favorites'?'自选只保存在当前浏览器':undefined}
@@ -277,8 +293,8 @@ export function createMarketBoard(React,store,stockFilter){
           <p>{settings.query?'试试其他代码或公司名称。':'点亮代码左侧的星标，即可添加到自选。'}</p>
           <button ref={viewAll} type="button" onClick={()=>{update({...settings,filter:'all',query:''});landing.ref.current?.querySelector('[data-market-filter="all"]')?.focus()}}>查看全部</button>
         </div>}
-        <footer className="mb-disclaimer">Alpaca IEX · 成交量（股） · 星标仅保存在当前浏览器
-          {feed.latestGeneratedAt&&<span> · 最新文件 {marketStamp(feed.latestGeneratedAt)}</span>}</footer>
+        <footer className="mb-disclaimer">Alpaca IEX{sip.length>0&&' + 延迟 SIP'} · 成交量（股） · 星标仅保存在当前浏览器
+          {feed.latestGeneratedAt&&<span> · IEX 最新文件 {marketStamp(feed.latestGeneratedAt)}</span>}</footer>
       </div>
     </section>
   }

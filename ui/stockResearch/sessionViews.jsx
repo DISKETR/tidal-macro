@@ -43,7 +43,7 @@ export function sessionViews(React){
     const empty=!data?'等待行情':missing?.length?'该时段数据暂不可用':waiting?'尚无可发布的成交':'该时段暂无成交记录'
     const source=venues.find(([id])=>session===id)[2]
     return <div data-session-summary="" className="venue-summary">
-      <Quote {...{symbol,wide}} values={s} reference={quoteReference({symbol,session,data,days,summary:s})} delayed/>
+      <Quote {...{symbol,wide}} values={s} reference={quoteReference({symbol,session,data,days,summary:s})} delayed post={session==='post'}/>
       {!s&&<div className="venue-empty">{empty}</div>}
       {night&&q&&<div className="venue-reference" data-session-reference="">
         <span>夜盘参考</span><span>买 <b>{money(q.bid)}</b></span><span>卖 <b>{money(q.ask)}</b></span>

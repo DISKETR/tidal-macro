@@ -2,6 +2,7 @@ import {onPublicSite} from './boardModel.js'
 import {listedUS} from './publicIexModel.js'
 import {readSessions} from './sessionModel.js'
 import {needsPreviousSession} from './quoteReference.js'
+import {behindPost,compactPost,currentPost,rememberPost,validPostRow} from './postDirectory.js'
 
 const files=new Map(),clocks=new Map()
 const root='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-sessions-v1/'
@@ -81,6 +82,8 @@ function filterArchive(day,stops){
 function acceptCurrent(symbol,{day,clock},joining){
   const marks=records(symbol),last=Object.keys(marks).sort().at(-1)
   if(last&&(day.tradeDate<last||day.tradeDate>last&&day.previousDate<last||!allowed(marks[last],clock)))return false
+  const post=compactPost(day)
+  if(validPostRow(symbol,post,Date.now())&&!rememberPost(post))return false
   const cached=files.get(symbol),archive=cached?.days?.slice(0,4)
   // The overnight reference has its own event clock. A delayed snapshot
   // cannot replace a newer reference or reinstate a cleared one. Keep the
@@ -151,7 +154,7 @@ export function useSessionFeed(React,symbol,enabled,week,previousFor=null){
     async function load(force=false){
       if(document.hidden||pending)return
       const cached=files.get(symbol),now=Date.now()
-      const current=force||!fresh(cached?.checked,now)
+      const current=force||!fresh(cached?.checked,now)||behindPost(symbol,cached?.data)
       const previous=week&&(current||!cached?.days||!fresh(cached.archiveChecked,now))
       const needPrior=file=>!week&&previousFor&&file?.data&&needsPreviousSession(previousFor,file.data)&&
         (!file.days||!fresh(file.archiveChecked,now))
@@ -207,9 +210,11 @@ export function useSessionFeed(React,symbol,enabled,week,previousFor=null){
       window.removeEventListener('online',refresh)
     }
   },[symbol,enabled,online,week,previousFor])
-  const cached=enabled&&online?files.get(symbol):null
+  const entry=enabled&&online?files.get(symbol):null
+  const cached=entry&&!behindPost(symbol,entry.data)?entry:null
   const state=!enabled?'idle':!online?'local':
     feed?.symbol===symbol&&feed.week===week?feed.state:'loading'
   const includeDays=week||previousFor&&fresh(cached?.archiveChecked,Date.now())
-  return {state,data:cached?.data??null,days:includeDays?cached?.days??null:null,retry:()=>retry.current?.()}
+  return {state,data:cached?.data??null,postRow:online?currentPost(symbol):null,
+    days:includeDays?cached?.days??null:null,retry:()=>retry.current?.()}
 }

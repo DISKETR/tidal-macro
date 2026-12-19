@@ -36,12 +36,14 @@ SYMBOLS = feed.SYMBOLS
 BRANCH = "public-sessions-v1"
 REF = "refs/heads/" + BRANCH
 FILES = {s + suffix: s for s in SYMBOLS for suffix in (".json", ".previous.json")}
+DIRECTORY = "directory.json"
+PUBLIC_FILES = (*FILES, DIRECTORY)
 ENDPOINTS = {
     "calendar": ("paper-api.alpaca.markets", "/v2/calendar"),
     "bars": ("data.alpaca.markets", "/v2/stocks/bars"),
     "snapshots": ("data.alpaca.markets", "/v2/stocks/snapshots"),
 }
-MAX_FILE = 1024 * 1024
+MAX_FILE = feed.MAX_BYTES
 ID_HEADER = "APCA-API-KEY-ID"
 AUTH_HEADER = "APCA-API-SECRET-KEY"
 UTC = dt.timezone.utc
@@ -285,28 +287,61 @@ def collect(get, plans, prior, refresh=False, quotes=None):
     return result
 
 
-def read_tree(oid, now):
-    listing = git("ls-tree", "-l", "-z", oid).decode("ascii")
-    blobs = {}
-    for record in filter(None, listing.split("\0")):
-        meta, name = record.split("\t", 1)
-        mode, kind, blob, size = meta.split()
-        check(mode == "100644" and kind == "blob" and 0 < int(size) <= MAX_FILE)
-        check(name in FILES and name not in blobs)
-        blobs[name] = blob
-    check(blobs.keys() == FILES.keys())
+def directory(items):
+    """Project the checked current sessions only. Never borrow prices from another date."""
+    check(items.keys() == FILES.keys())
+    rows = {}
+    for symbol in SYMBOLS:
+        current = items[symbol + ".json"]
+        check(current["symbol"] == symbol)
+        row = {k: current[k] for k in ("symbol", "generatedAt", "tradeDate", "previousDate",
+                                       "close", "end", "through")}
+        sessions = current["sessions"]
+        row["regularClose"] = transport.regular_close(
+            sessions["regular"], feed.stamp(row["close"]), feed.stamp(row["through"]))
+        post = sessions["post"]
+        row["post"] = None
+        if post and all(bar["volume"] > 0 for bar in post):
+            # checked() enforces ordered unique minutes, the delay and a safe total volume.
+            row["post"] = dict(time=post[-1]["time"], price=post[-1]["close"], open=post[0]["open"],
+                               high=max(bar["high"] for bar in post), low=min(bar["low"] for bar in post),
+                               volume=sum(bar["volume"] for bar in post))
+        rows[symbol] = row
+    return dict(version=1, rows=rows)
+
+
+def checked_snapshot(names, read, now, *, allow_legacy):
+    check(names == set(PUBLIC_FILES) or allow_legacy and names == FILES.keys())
     result = {}
-    for name, blob in blobs.items():
-        data = git("cat-file", "blob", blob)
+    for name in FILES:
+        data = read(name)
+        check(0 < len(data) <= MAX_FILE)
         obj = json.loads(data.decode("utf8"), object_pairs_hook=feed.unique)
         result[name] = verify_file(name, obj)
+    # collect() freezes one layout for all current symbols. Earlier dates may
+    # have been retained from a previous round, so keep their own clocks.
+    layout = result[SYMBOLS[0] + ".json"]
     for s in SYMBOLS:
         current = result[s + ".json"]
         older = result[s + ".previous.json"]
+        check(all(current[k] == layout[k] for k in model.PLAN_FIELDS))
         check(current["previousDate"] == older[-1]["tradeDate"])
         check(feed.stamp(current["generatedAt"]) <= now)
         check(all(d["generatedAt"] <= current["generatedAt"] for d in older))
+    if DIRECTORY in names:
+        transport.check_directory(read(DIRECTORY), directory(result))
     return result
+
+
+def read_tree(oid, now, *, allow_legacy=False):
+    blobs = transport.tree_blobs(git, oid, PUBLIC_FILES)
+    return checked_snapshot(blobs.keys(), lambda name: git("cat-file", "blob", blobs[name]), now,
+                            allow_legacy=allow_legacy)
+
+
+def build_directory(folder, now):
+    items = checked_snapshot(*transport.local_files(folder), now, allow_legacy=True)
+    return directory(items)
 
 
 def previous(now):
@@ -317,24 +352,23 @@ def previous(now):
     check(ref == REF and re.fullmatch("[0-9a-f]{40}", oid))
     if git("for-each-ref", "--format=%(objectname)", REF).decode().strip() != oid:
         git("fetch", "--no-tags", "--no-recurse-submodules", URL, REF)
-    return oid, read_tree(oid, now)
+    return oid, read_tree(oid, now, allow_legacy=True)
 
 
 def upload(folder, parent, items, now):
     check(items.keys() == FILES.keys())
     for name, obj in items.items():
         feed.save(folder / name, verify_file(name, obj))
+    feed.save(folder / DIRECTORY, directory(items))
     git("read-tree", "--empty")
-    git("add", "--", *FILES)
+    git("add", "--", *PUBLIC_FILES)
     tree = git("write-tree").decode().strip()
     check(read_tree(tree, now) == items)
-    commit = git("commit-tree", tree, *(("-p", parent) if parent else ()),
-                 "-m", "Update delayed US market sessions").decode().strip()
-    git("update-ref", REF, commit)
-    git("push", "--no-follow-tags", "--recurse-submodules=no", URL, REF + ":" + REF)
+    transport.commit_tree(git, REF, parent, tree, "Update delayed US market sessions")
 
 
-def publish(now, force=False):
+def publish(now, force=False, *, directory_only=False):
+    check(not (force and directory_only))
     check(len(FILES) == 58 and all(re.fullmatch("[A-Z]+", s) for s in SYMBOLS))
     # Use the same pinned, non-interactive Git transport as the IEX job, in
     # its own repo. No worktree from the data branch is ever executed.
@@ -345,8 +379,12 @@ def publish(now, force=False):
         check(not any(folder.iterdir()))
         git("init", "--quiet", "--template=", "--initial-branch", BRANCH)
     check((folder / ".git").is_dir() and git("symbolic-ref", "HEAD").decode().strip() == REF)
-    check(all(p.name == ".git" or p.name in FILES and p.is_file() and not p.is_symlink()
+    check(all(p.name == ".git" or p.name in PUBLIC_FILES and p.is_file() and not p.is_symlink()
               for p in folder.iterdir()))
+    if directory_only:
+        parent, old = previous(now)
+        check(parent)
+        return transport.add_directory(git, folder, REF, parent, PUBLIC_FILES, DIRECTORY, directory(old))
     get = client()
     # Capture the indicative quote before freezing this batch's cutoff. A
     # quote that arrives during an earlier bars request would appear future.
@@ -370,16 +408,28 @@ def publish(now, force=False):
 
 def main():
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--once", action="store_true", help="also refresh the previous four dates")
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--once", action="store_true", help="also refresh the previous four dates")
+    mode.add_argument("--build-directory", type=Path, metavar="DIR",
+                      help="verify a flat public snapshot offline and print directory.json")
+    mode.add_argument("--directory-only", action="store_true",
+                      help="publish only directory.json from the verified public branch, without collection")
     args = parser.parse_args()
     try:
+        if args.build_directory:
+            data = build_directory(args.build_directory, dt.datetime.now(UTC))
+            print(json.dumps(data, allow_nan=False, separators=(",", ":")))
+            return 0
         with (ROOT / "publisher.lock").open("a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                if args.directory_only:
+                    print("Session publisher busy.", file=sys.stderr)
+                    return 1
                 return 0
-            print(publish(dt.datetime.now(UTC), args.once))
+            print(publish(dt.datetime.now(UTC), args.once, directory_only=args.directory_only))
         return 0
     except (ValueError, OverflowError, TypeError, KeyError, OSError, EOFError, Denied, RecursionError,
             subprocess.SubprocessError, http.client.HTTPException):

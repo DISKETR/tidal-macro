@@ -162,6 +162,7 @@
 .app .market-board .mb-about button{color:var(--mb-ink);display:grid;place-items:center;margin-right:-10px}
 .app .market-board .mb-about button svg{color:inherit}
 .mb-about p{line-height:1.65;font-size:14px;margin:12px 0;color:var(--mb-dim)}
+.mb-about .mb-sip-symbols{overflow-wrap:anywhere;color:var(--mb-ink)}
 @media(hover:hover){
  .mb-item:hover,.mb-info-item:hover,.mb-theme:hover,.mb-status button:hover{background:var(--mb-hover)}
  .market-board .mb-star:hover,.mb-filters button:hover,.market-board [data-board-info]:hover{color:var(--mb-gold)}
@@ -200,6 +201,10 @@
  .app .market-board .mb-about{margin:auto auto 0;border-radius:20px 20px 0 0}
  .mb-about>div{padding:12px 20px calc(14px + env(safe-area-inset-bottom))}
 }
+@container market (max-width:460px){
+ .mb-context .mb-currency{display:none}
+ .mb-context:has([data-market-phase=unknown]) .mb-year{display:none}
+}
 @container market (max-width:410px){
  .mb-status button[aria-label="SIP 快照"]{padding-inline:0}
  .mb-status button span{display:none}
@@ -215,12 +220,17 @@
  .mb-switch{gap:2px}
  .mb-switch button{padding:0 4px}
  .mb-context{font-size:11.5px}
- .mb-context .mb-currency,.mb-context [data-market-phase=unknown]::before{display:none}
- .mb-context:has([data-market-phase=unknown]) [data-board-info]{gap:3px}
+ .mb-context [data-market-phase]::before{display:none}
+ .market-board [data-board-info]{gap:2px}
+ .mb-context:has([data-market-phase=unknown]){flex-wrap:wrap}
+ .mb-last .mb-precise{font-size:min(14px,3.9cqw)}
  .mb-status{margin-right:-5px}
  .mb-id small{font-size:11px;letter-spacing:-.015em}
  .mb-item .mb-vol{font-size:13px}
  .mb-head button{font-size:11px;gap:2px}
  .mb-description{font-size:12px}
  .mb-cells .mb-earlier{font-size:10px}
+}
+@container market (max-width:345px){
+ .mb-context .mb-year{display:none}
 }

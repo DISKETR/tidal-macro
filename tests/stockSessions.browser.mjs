@@ -78,9 +78,11 @@ try{
           requests.push(code)
           if(code==='SKHY'&&requests.filter(s=>s===code).length===1){
             // The old post view's request is cancelled when moving to IEX.
-            // A late packet must not clear the new pre-market reference.
+            // A late packet must not clear the new close or the post quote.
             const obsolete=fixture('SKHY',1)
             obsolete.sessions.pre=null
+            obsolete.sessions.regular=null
+            obsolete.sessions.post=null
             await slow
             try{await send(obsolete)}finally{finished()}
             return
@@ -124,20 +126,28 @@ try{
       else assert.equal(await chart.count(),0)
       await fits()
     }
-    async function regular(symbol){
+    async function regular(symbol,post=null){
       await p.locator('[data-iex-symbol="'+symbol+'"][data-iex-state="synced"]').waitFor()
       await shown('regular',seed[symbol].history.bars.length)
-      assert.equal(await root.locator('.iex-price strong').innerText(),seed[symbol].quote.price.toFixed(2))
+      if(post){
+        await root.locator('.stock-stamp[data-quote-source="SIP"][data-quote-session="post"]').waitFor()
+        assert.equal(await root.locator('[data-reference-label]').innerText(),'收盘')
+        assert.equal(await root.locator('[data-reference-price]').innerText(),post.sessions.regular.at(-1).close.toFixed(2))
+        const volume=await root.locator('[data-session-volume]').innerText()
+        assert.equal(Number(volume.replaceAll(',','')),post.sessions.post.reduce((v,b)=>v+b.volume,0))
+      }
+      const price=post?post.sessions.post.at(-1).close:seed[symbol].quote.price
+      assert.equal(await root.locator('.iex-price strong').innerText(),price.toFixed(2))
       assert.equal(await chart.locator('[data-session-band]').count(),0)
       assert.equal(Date.parse(await chart.getAttribute('data-watch-last')),Date.parse(seed[symbol].history.bars.at(-1).time))
     }
-    async function open(symbol){
+    async function open(symbol,post=null){
       const n=requests.length
       await p.goto('about:blank')
       const reference=['regular','pre'].includes(seed[symbol].quote.session)
       const reply=reference&&p.waitForResponse(r=>r.url().startsWith(sessionFeed+symbol+'.json?'))
       await p.goto(site+'#market-stock?symbol='+symbol)
-      await regular(symbol)
+      await regular(symbol,post)
       if(reply){
         await (await reply).finished()
         await paint()
@@ -248,15 +258,11 @@ try{
       await state('loading')
       await shown('post',0)
       await press(session('regular'))
-      await regular('SKHY')
-      const reference=root.locator('[data-reference-price]')
-      await reference.filter({hasText:'123.30'}).waitFor()
-      assert.equal(await root.locator('[data-reference-label]').innerText(),'盘前')
+      await regular('SKHY',responses.SKHY)
       release()
       await delivered
       await paint()
-      await regular('SKHY')
-      assert.equal(Number(await reference.innerText()),responses.SKHY.sessions.pre.at(-1).close)
+      await regular('SKHY',responses.SKHY)
       await open('AAPL')
       await press(session('pre'))
       await state('offline')
@@ -313,7 +319,7 @@ try{
       sparse.sessions.post.splice(-2,1)
       responses.RAM=sparse
       archive=previous.map(day=>({...day,symbol:'RAM'}))
-      await open('RAM')
+      await open('RAM',sparse)
       await press(session('all'))
       await shown('all',1439)
       await press(grain('5Min'))

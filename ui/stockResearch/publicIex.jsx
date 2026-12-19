@@ -12,6 +12,8 @@ import {useArchiveWindow,quarterText} from './archiveWindow.js'
 import {dismissesQuoteMenu} from './stockQuote.jsx'
 import {useSessionFeed} from './sessionFeed.js'
 import {quoteReference} from './quoteReference.js'
+import {afterHoursQuote} from './afterHoursQuote.js'
+import {sessionName} from '../watchlist.js'
 import {sessionSeries,sessionWeek,sessionMeans} from './sessionModel.js'
 import {sessionViews} from './sessionViews.jsx'
 import {onPublicSite} from './boardModel.js'
@@ -100,7 +102,12 @@ export function createIexDisplay(React,Session){
     const needsToday=state!=='initial'&&(q?.session==='regular'||q?.session==='pre')
     const previousFor=!week&&(session==='all'||session==='overnight')?session:null
     const delayed=useSessionFeed(React,symbol,active&&(multi||needsToday),week,previousFor)
-    const reference=multi?null:quoteReference({symbol,q,history,session,data:delayed.data})
+    // Reuse the existing reference feed. Only the quote block can switch
+    // sources. The selected chart, its price scale and its baseline stay IEX.
+    const after=useMemo(()=>!multi&&state==='synced'&&delayed.state==='ready'
+      ?afterHoursQuote({symbol,q,data:delayed.data,state:delayed.state}):null,
+      [multi,state,symbol,q,delayed.data,delayed.state])
+    const reference=multi?null:after?.reference??quoteReference({symbol,q,history,session,data:delayed.data})
     const selected=useMemo(()=>!multi?null:week?sessionWeek(delayed.days,session,mode):
       sessionSeries(delayed.data,session,mode),[multi,week,delayed.days,delayed.data,session,mode])
     const archive=useHistoryFeed(React,symbol,active&&extended)
@@ -309,7 +316,7 @@ export function createIexDisplay(React,Session){
     const grain=([id,label])=><button key={id} type="button" data-grain={id} aria-pressed={mode===id}
       title={multi&&allowed[id]?'切换至 IEX 历史图':id==='line'?'分时走势':'每根 '+findPeriod(id).span}
       onClick={()=>select(id)}>{label}</button>
-    return <section ref={root} className={'watch watch-private-detail iex-public-detail'+(wide?' desk-wide':'')} aria-label={symbol+(multi?' · 分时段互动行情':' · Alpaca IEX 互动行情')}
+    return <section ref={root} className={'watch watch-private-detail iex-public-detail'+(wide?' desk-wide':'')} aria-label={symbol+(multi?' · 分时段互动行情':after?' · SIP 盘后报价 · IEX 互动图表':' · Alpaca IEX 互动行情')}
       role={wide?'dialog':undefined} aria-modal={wide||undefined}
       data-active-session={session} data-session-state={multi?delayed.state:'idle'}
       data-hour-studies={weekHours||undefined}
@@ -318,10 +325,12 @@ export function createIexDisplay(React,Session){
       data-iex-state={state} data-iex-symbol={symbol} data-iex-bars={rows.length} data-iex-generated={multi?delayed.data?.generatedAt:data.generatedAt}
       data-iex-mode={mode} data-iex-range={range} data-history-state={extended?archive.state:undefined}>
       {multi?<Summary {...{symbol,session,wide,week}} data={delayed.data} days={delayed.days} summary={selected.summary}/>:<>
-        <Quote {...{symbol,wide}} values={q?quote:null} reference={reference}/>
-        <div className="iex-meta stock-stamp">
-          <span>{q?marketStamp(quote.observed)+(quote.status?' · '+quote.status:''):'成交待核实'}</span>
-          <span role="status">IEX · {data.quoteFromDirectory?'行情榜 · ':''}{status} · 非逐笔</span>
+        <Quote {...{symbol,wide,reference}} values={after?.values??(q?quote:null)} delayed={!!after} post={!!after}/>
+        <div className="iex-meta stock-stamp" data-quote-source={after?'SIP':'IEX'} data-quote-session={after?'post':q?.session}>
+          {after?<><span title="SIP 盘后分钟价"><b>盘后<span className="stamp-basis">分钟价</span></b> {marketStamp(after.values.time).replace(':00 美东',' 美东')}</span>
+            <span role="status"><b>SIP 延迟至少 15 分钟</b> · 图表 IEX</span></>:
+            <><span>{q?<><b>{q.session==='regular'?'盘中':sessionName(q.session)}</b> {marketStamp(quote.observed)}{quote.status&&' · '+quote.status}</>:'成交待核实'}</span>
+              <span role="status">IEX · {data.quoteFromDirectory?'行情榜 · ':''}{status} · 非逐笔</span></>}
         </div>
       {!extended&&data.chartBehind&&<div className="iex-meta" role="status">{history?'图表待更新 · 已核实至 '+marketStamp(history.asOf):'正在等待对应的完整分钟数据'}</div>}
       </>}
@@ -413,7 +422,7 @@ export function createIexDisplay(React,Session){
             }}>局部</button>
         <small>{rows.length} 根 · {multi?'分时段图':'IEX'} · 未复权</small>
       </div>
-      <div className="iex-meta iex-note"><span>{multi?(delayed.data?'成交数据截至 '+marketStamp(delayed.data.through)+' · 未复权':'分时段行情') :extended?'历史核验至 ' +marketStamp(result.asOf):'行情文件生成于 '+marketStamp(data.generatedAt)}</span>
+      <div className="iex-meta iex-note"><span>{multi?(delayed.data?'成交数据截至 '+marketStamp(delayed.data.through)+' · 未复权':'分时段行情') :extended?'历史核验至 ' +marketStamp(result.asOf):(after?'IEX 图表文件生成于 ':'行情文件生成于 ')+marketStamp(data.generatedAt)}</span>
         {weekHours&&rows.length>0&&<span>指标按交易柱连续计算，含收盘短尾，缺数据时重新起算</span>}
         {mode==='1Week'&&<span>仅显示已结束的周，日期为周一</span>}
         {mode==='1Month'&&<span>仅显示已结束的月份</span>}

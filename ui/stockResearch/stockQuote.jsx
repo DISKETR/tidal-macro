@@ -83,10 +83,10 @@ export function quoteControls(React){
       </div>
     </div>
   }
-  function Quote({symbol,wide,values:v,reference,delayed=false}){
+  function Quote({symbol,wide,values:v,reference,delayed=false,post=false}){
     const tone=v?.percent>0?'up':v?.percent<0?'down':'flat'
     const price=v?.price==null?'—':money(v.price)
-    const referenceTitle=reference&&((reference.price==null?reference.label+'参考价暂无可核实的成交。':
+    const referenceTitle=reference&&((post?'最新价格为 SIP 盘后分钟价。':'')+(reference.price==null?reference.label+'参考价暂无可核实的成交。':
       reference.source+' · 美东 '+marketStamp(reference.time).replace(':00 美东','')+' 起的 1 分钟收盘价。'+
       (reference.source==='IEX'?'分钟快照可能延迟。':'成交延迟至少 15 分钟。')+
       (reference.label==='收盘'?'非上市交易所官方收盘价。':''))+
@@ -103,9 +103,9 @@ export function quoteControls(React){
           {referenceTitle}
         </Choices>}
       </div>
-      <dl>{[['最高价',v?.high],['最低价',v?.low],['开盘价',v?.open]].map(([name,value])=>
+      <dl>{[[post?'盘后最高':'最高价',v?.high],[post?'盘后最低':'最低价',v?.low],[post?'盘后开盘':'开盘价',v?.open]].map(([name,value])=>
         <div key={name}><dt>{name}</dt><dd>{value==null?'—':money(value)}</dd></div>)}
-        <div><dt>成交量(股)</dt><dd data-session-volume={delayed?'':undefined}>{v?.volume==null?'—':chartAmount(v.volume)}</dd></div>
+        <div><dt>{post?'盘后量(股)':'成交量(股)'}</dt><dd data-session-volume={delayed?'':undefined}>{v?.volume==null?'—':chartAmount(v.volume)}</dd></div>
       </dl>
     </div>
   }

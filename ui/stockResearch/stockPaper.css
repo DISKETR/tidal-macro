@@ -53,6 +53,9 @@
 .stock-paper .stock-quote dd{font-size:18px;color:var(--wb-ink);font-weight:550;overflow-wrap:anywhere}
 .stock-paper .iex-public-detail .iex-meta{color:var(--wb-muted);font-size:12px;line-height:1.45;padding:0 18px 7px;gap:1px 6px}
 .stock-paper .iex-public-detail :is(.stock-stamp,.venue-meta){font-variant-numeric:tabular-nums;border-bottom:5px solid #f5f6f8}
+.stock-paper .stock-stamp b{font-weight:600;color:var(--wb-ink)}
+.stock-paper .stock-stamp[data-quote-source=SIP] b{color:#845400}
+.stock-paper .iex-public-detail .stock-stamp[data-quote-source=SIP]{justify-content:flex-start;column-gap:clamp(5px,2vw,18px)}
 .stock-paper .iex-meta.iex-note{padding-block:8px}
 .stock-paper .stock-quote :is(.venue-empty,.desk-retry),.stock-paper :is(.venue-warning,.venue-empty,.desk-retry,.desk-gap){color:#8a5a07}
 .stock-paper :is(.venue-empty,.venue-reference){font-size:13px;margin:0 14px 6px}
@@ -142,6 +145,10 @@
   .stock-paper .desk-strip .desk-controls{gap:0}
   .stock-paper .desk-strip .desk-controls svg{width:17px}
   .stock-paper .desk-window small{font-size:11px}
+}
+@media(max-width:383px){
+  .stock-paper .stock-stamp .stamp-basis{display:none}
+  .stock-paper .iex-public-detail .stock-stamp[data-quote-source=SIP]{letter-spacing:-.02em;column-gap:5px}
 }
 @media(max-width:360px){
   .stock-paper .iex-switch .stock-quote{padding-inline:10px;gap:4px}

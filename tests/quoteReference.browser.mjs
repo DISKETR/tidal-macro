@@ -40,8 +40,15 @@ try{
           const send=body=>route.fulfill({contentType:'text/plain',headers:{'access-control-allow-origin':'*'},body:JSON.stringify(body)})
           if(iex)return send(seed[file.split('.')[0]])
           requests.push(file)
-          if(file==='TSLA.json')return send(fixture(18))
-          if(requests.length===2){
+          if(file==='TSLA.json'){
+            // No after-hours prints on the first load. A later refresh adds
+            // them while the user is explicitly viewing premarket trades.
+            const day=fixture(18)
+            if(requests.length===1)day.sessions.post=[]
+            else day.generatedAt='2026-12-19T01:16:01.000Z'
+            return send(day)
+          }
+          if(requests.filter(f=>f===file).length===1){
             pending.resolve()
             await release.promise
             return route.fulfill({status:503,headers:{'access-control-allow-origin':'*'},body:''})
@@ -153,11 +160,15 @@ try{
       await session('pre')
       await detail.waitFor({state:'hidden'})
       await check('夜盘','100.125','BOATS','03:59')
+      assert.deepEqual(requests,['TSLA.json'])
+      await p.evaluate(()=>window.dispatchEvent(new Event('online')))
+      await p.locator('[data-active-session="pre"][data-iex-generated="2026-12-19T01:16:01.000Z"]').waitFor()
+      await check('夜盘','100.125','BOATS','03:59')
       await session('post')
       await check('收盘','102.75','SIP','15:59')
       await session('all')
       await check('收盘','102.75','SIP','15:59')
-      assert.deepEqual(requests,['TSLA.json'])
+      assert.deepEqual(requests,['TSLA.json','TSLA.json'])
       const response=p.waitForResponse(r=>r.url().startsWith(sessionURL+'.previous.json?'))
       await session('overnight')
       await Promise.race([pending.promise,response])
@@ -179,7 +190,7 @@ try{
       await session('post')
       await session('overnight')
       await check('盘后','103.17','SIP','19:50')
-      assert.deepEqual(requests,['TSLA.json','TSLA.previous.json','TSLA.previous.json'])
+      assert.deepEqual(requests,['TSLA.json','TSLA.json','TSLA.previous.json','TSLA.previous.json'])
       assert.deepEqual(blocked,[])
       assert.deepEqual(errors,[])
       console.log(JSON.stringify({width,requests,postClose:true,independentDay:true,retry:true,tapDetails:true}))

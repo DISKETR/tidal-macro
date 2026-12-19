@@ -1,0 +1,165 @@
+name: Rolling chart checks
+
+'on':
+  push:
+    branches:
+      - feature/private-rolling-chart
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rolling-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  report:
+    name: 日报签版回归
+    if: ${{ github.ref == 'refs/heads/feature/private-rolling-chart' && github.event.deleted == false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.22.2'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: 检查真实临时路径和 /proc/self/fd 目录访问
+        run: |
+          TMPDIR="$(realpath -e "$RUNNER_TEMP")"
+          export TMPDIR
+          python3 -I -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import fs from 'node:fs'
+          import os from 'node:os'
+          import {join} from 'node:path'
+          assert.equal(process.version, 'v22.22.2')
+          const tmp = os.tmpdir()
+          assert.equal(fs.realpathSync(tmp), tmp)
+          const dir = fs.mkdtempSync(join(tmp, 'rolling-fd-'))
+          try {
+            const c = fs.constants
+            const fd = fs.openSync(dir, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW)
+            try {
+              const path = '/proc/self/fd/' + fd
+              const id = fs.fstatSync(fd, {bigint: true})
+              const via = fs.statSync(path, {bigint: true})
+              assert(via.isDirectory() && id.dev === via.dev && id.ino === via.ino)
+              fs.writeFileSync(join(dir, 'probe'), 'ok', {flag: 'wx', mode: 0o600})
+              fs.renameSync(join(path, 'probe'), join(path, 'moved'))
+              fs.fsyncSync(fd)
+              assert.equal(fs.readFileSync(join(dir, 'moved'), 'utf8'), 'ok')
+            } finally {
+              fs.closeSync(fd)
+            }
+          } finally {
+            fs.rmSync(dir, {recursive: true, force: true})
+          }
+          NODE
+          printf 'TMPDIR=%s\n' "$TMPDIR" >> "$GITHUB_ENV"
+
+      - name: 日报全文件回归（含正向签版与异常目标）
+        run: |
+          set -eo pipefail
+          env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" LANG=C.UTF-8 \
+            node --experimental-strip-types --test --test-reporter=tap tests/reportCarryBackend.test.mjs 2>&1 |
+            awk '/^not ok [0-9]+ / {print $1, $2, $3}
+                 /^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$/ {print; n[$2]=$3}
+                 END {exit !(n["tests"] >= 107 && n["pass"] == n["tests"] && n["skipped"] == 0 && n["todo"] == 0)}'
+
+  market:
+    name: 行情 · 单测与 NVDA 合成回放
+    if: ${{ github.ref == 'refs/heads/feature/private-rolling-chart' && github.event.deleted == false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.22.2'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: 准备独立临时目录
+        id: temp
+        run: |
+          tmp="$(realpath -e "$RUNNER_TEMP")"
+          printf 'TMPDIR=%s\n' "$tmp" >> "$GITHUB_ENV"
+
+      - name: 安装锁文件中的前端依赖
+        id: node_deps
+        run: npm ci --include=dev --include=optional --ignore-scripts --no-audit --no-fund
+
+      - name: 安装后端测试依赖
+        id: python_deps
+        if: ${{ !cancelled() && steps.temp.outcome == 'success' }}
+        run: |
+          python3 -m venv "$TMPDIR/rolling-venv"
+          export PATH="$TMPDIR/rolling-venv/bin:$PATH"
+          python3 -m pip install --disable-pip-version-check --only-binary=:all: -q -r backend/requirements.txt
+          python3 -m pip check
+          printf '%s\n' "$TMPDIR/rolling-venv/bin" >> "$GITHUB_PATH"
+
+      - name: 检查已提交的 UI 与源码一致
+        if: ${{ !cancelled() && steps.node_deps.outcome == 'success' }}
+        run: |
+          env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" LANG=C.UTF-8 \
+            node scripts/build-ui.mjs --check >/dev/null 2>&1
+
+      - name: 行情前端单测
+        if: ${{ !cancelled() && steps.node_deps.outcome == 'success' }}
+        run: |
+          set -eo pipefail
+          env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" LANG=C.UTF-8 \
+            node --experimental-strip-types --test --test-concurrency=2 --test-reporter=tap tests/watch*.test.mjs 2>&1 |
+            awk '/^not ok [0-9]+ / {print $1, $2, $3}
+                 /^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$/ {print; n[$2]=$3}
+                 END {exit !(n["tests"] >= 122 && n["pass"] == n["tests"] && n["skipped"] == 0 && n["todo"] == 0)}'
+
+      - name: 行情后端单测（合成输入）
+        if: ${{ !cancelled() && steps.python_deps.outcome == 'success' }}
+        run: |
+          set -eo pipefail
+          env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" LANG=C.UTF-8 \
+            python3 -B -m unittest discover -s backend/tests 2>&1 |
+            awk '/^Ran [0-9]+ tests in [0-9.]+s$/ {print; total=$2}
+                 /^OK$/ {passed=1}
+                 END {exit !(total >= 121 && passed)}'
+
+      - name: 仅安装 Playwright 无头 Chromium 和系统依赖
+        timeout-minutes: 6
+        run: ./node_modules/.bin/playwright install --with-deps --only-shell chromium
+
+      - name: NVDA 合成回放（1440 与 390 像素）
+        timeout-minutes: 3
+        run: |
+          set -eo pipefail
+          env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" LANG=C.UTF-8 \
+            node tests/rollingPreview.browser.mjs 2>&1 |
+            awk '/^PASS synthetic private REST [+] WebSocket [+] SQLite [+] browser/ {ok=1}
+                 END {exit !ok}'
+          echo 'NVDA synthetic replay passed on both viewports.'
+
+      - name: 缓存重连与三标的连续切换
+        timeout-minutes: 3
+        run: |
+          env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" LANG=C.UTF-8 \
+            node tests/watchLiveSession.browser.mjs >/dev/null
+          env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" LANG=C.UTF-8 \
+            node tests/watchMultiSymbol.browser.mjs "$TMPDIR/switches" 12 390 >/dev/null
+          echo 'Cache recovery and multi-symbol checks passed.'

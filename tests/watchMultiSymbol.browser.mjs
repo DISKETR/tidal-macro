@@ -190,6 +190,10 @@ async function choose(g){
 try{
  await page.goto(site+'#watchlist')
  await page.locator('.watch-row').last().waitFor()
+ // The visible watchlist rows fetch their own sparklines on intersection.
+ // Drain those requests before holding the first pair of detail requests.
+ await poll(()=>ids.every(id=>audit.network.some(req=>req.kind==='bars'&&
+   req.symbols[0]===id&&req.completed)),'watchlist sparkline load did not complete')
  for(let r=0;r<rounds;r++){
   // Burst through all three while the old view's GETs are withheld.
   const pending=[]

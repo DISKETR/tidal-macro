@@ -45,7 +45,7 @@
 .stock-paper .stock-quote .quote-close{font-size:14px;line-height:1.5;font-weight:500}
 .stock-paper .stock-quote .quote-top{height:24px;align-items:center;flex-wrap:nowrap}
 .stock-paper .stock-quote .desk-wide-id{font-size:17px;color:var(--wb-ink)}
-.stock-paper .stock-quote .quote-close span,.stock-paper .stock-quote .quote-change>span{color:var(--wb-muted)}
+.stock-paper .stock-quote .quote-close [data-reference-label],.stock-paper .stock-quote .quote-change>span{color:var(--wb-muted)}
 .stock-paper .stock-quote dl{
   min-width:0;width:100%;max-width:none;display:grid;grid-template-columns:repeat(4,auto);gap:12px;justify-content:space-around
 }
@@ -63,6 +63,15 @@
   border:0;background:transparent;display:flex;align-items:center;gap:5px;
   min-width:0;min-height:40px;padding:0;color:#717680;font-weight:450;font-size:14px;white-space:nowrap
 }
+.stock-paper .stock-quote .quote-reference .quote-close{
+  min-height:24px;align-items:baseline;color:var(--wb-ink);font-weight:500
+}
+.stock-paper .stock-quote .quote-reference .quote-options{
+  top:auto;bottom:calc(100% + 2px);width:min(300px,calc(100vw - 24px));
+  padding:8px 10px;box-sizing:border-box;color:var(--wb-ink);
+  font-size:12px;line-height:1.45;text-align:left;overflow-y:auto
+}
+.stock-paper .stock-quote .quote-reference .quote-options[data-below]{top:calc(100% + 2px);bottom:auto}
 .stock-paper .quote-options{
   position:absolute;z-index:25;background:#fff;border-radius:10px;
   box-shadow:0 6px 30px #171d2824;border:1px solid #edf0f4;

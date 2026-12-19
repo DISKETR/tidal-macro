@@ -78,7 +78,7 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||p
   args:['--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND']})
 try{
   for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'320,390,1440').split(',').map(Number)){
-    const mobile=width<650,target=mobile?40:96,blocked=[],errors=[],requests=[],roots=[],archives=[]
+    const mobile=width<650,target=mobile?40:96,blocked=[],errors=[],requests=[],roots=[],archives=[],references=[]
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN'})
     let reply,gate,scenario,batch=files
@@ -88,6 +88,13 @@ try{
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
         if(url===site+'store/'+name&&/^(market|news|calendar|report|version)\.json$/.test(name))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+name)})
+        // Only SPCX has a regular-session latest trade in this set.
+        if(url===repo+'public-sessions-v1/SPCX.json'&&/^\?v=\d+$/.test(u.search)){
+          const headers=await req.allHeaders()
+          if(headers.referer||headers.cookie||headers.authorization)blocked.push('Unexpected reference metadata')
+          references.push(name)
+          return route.fulfill({status:503,headers:{'access-control-allow-origin':'*'},body:''})
+        }
         if(url===repo+'public-chart-archive-v1/'+name&&!u.search&&Object.hasOwn(archiveFiles,name)){
           const headers=await req.allHeaders()
           if(headers.referer||headers.cookie||headers.authorization)blocked.push('Unexpected archive metadata')
@@ -660,6 +667,7 @@ try{
       await keyboard()
       for(const next of ['continue','symbol','interval','latest'])await delayed(next)
       await rollover()
+      assert.deepEqual(references,Array(3).fill('SPCX.json'),'One current-day reference on each SPCX visit')
       assert.deepEqual(archives,['AAPL.json','AAPL.2026-07.json'])
       assert.deepEqual(errors,[])
       assert.deepEqual(blocked,[])

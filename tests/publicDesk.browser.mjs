@@ -45,6 +45,15 @@ try{
         if(url===site+'store/'+name&&/^(market|news|calendar|report|version)\.json$/.test(name))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+name)})
         const code=name.replace(/\.json$/,'')
+        // The current IEX quote may need today's earlier session. An
+        // unavailable reference must not disrupt the main quote or chart.
+        if(!req.postData()&&Object.hasOwn(prices,code)&&['regular','pre'].includes(seed[code].quote?.session)&&
+          u.origin+u.pathname==='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-sessions-v1/'+code+'.json'&&
+          /^\?v=\d+$/.test(u.search)&&new URL(req.frame().url()).hash==='#market-stock?symbol='+code){
+          const h=await req.allHeaders()
+          if(h.cookie||h.authorization||h.referer)blocked.push('Unexpected reference headers')
+          return route.abort('failed')
+        }
         if(url===appleHistory&&/^\?v=\d+$/.test(u.search)){
           const headers=await req.allHeaders()
           if(headers.cookie||headers.authorization||headers.referer)blocked.push('Unexpected history headers')

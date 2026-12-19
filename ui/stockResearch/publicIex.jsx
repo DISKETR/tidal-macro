@@ -11,6 +11,7 @@ import {maxPages,useEarlierWeeks,pageSeries} from './historyPages.js'
 import {useArchiveWindow,quarterText} from './archiveWindow.js'
 import {dismissesQuoteMenu} from './stockQuote.jsx'
 import {useSessionFeed} from './sessionFeed.js'
+import {quoteReference} from './quoteReference.js'
 import {sessionSeries,sessionWeek,sessionMeans} from './sessionModel.js'
 import {sessionViews} from './sessionViews.jsx'
 import {onPublicSite} from './boardModel.js'
@@ -96,7 +97,10 @@ export function createIexDisplay(React,Session){
     const multi=session!=='regular'
     const week=multi&&range==='1W'
     const extended=!multi&&range!=='1D'
-    const delayed=useSessionFeed(React,symbol,active&&multi,week)
+    const needsToday=state!=='initial'&&(q?.session==='regular'||q?.session==='pre')
+    const previousFor=!week&&(session==='all'||session==='overnight')?session:null
+    const delayed=useSessionFeed(React,symbol,active&&(multi||needsToday),week,previousFor)
+    const reference=multi?null:quoteReference({symbol,q,history,session,data:delayed.data})
     const selected=useMemo(()=>!multi?null:week?sessionWeek(delayed.days,session,mode):
       sessionSeries(delayed.data,session,mode),[multi,week,delayed.days,delayed.data,session,mode])
     const archive=useHistoryFeed(React,symbol,active&&extended)
@@ -307,14 +311,14 @@ export function createIexDisplay(React,Session){
       onClick={()=>select(id)}>{label}</button>
     return <section ref={root} className={'watch watch-private-detail iex-public-detail'+(wide?' desk-wide':'')} aria-label={symbol+(multi?' · 分时段互动行情':' · Alpaca IEX 互动行情')}
       role={wide?'dialog':undefined} aria-modal={wide||undefined}
-      data-active-session={session} data-session-state={delayed.state}
+      data-active-session={session} data-session-state={multi?delayed.state:'idle'}
       data-hour-studies={weekHours||undefined}
       data-archive-window={past.current?.quarter??(historical?'daily':undefined)} data-archive-state={historic?past.state:undefined}
       data-history-pages={paging?older.pages.length:undefined} data-page-state={paging?older.state:undefined}
       data-iex-state={state} data-iex-symbol={symbol} data-iex-bars={rows.length} data-iex-generated={multi?delayed.data?.generatedAt:data.generatedAt}
       data-iex-mode={mode} data-iex-range={range} data-history-state={extended?archive.state:undefined}>
-      {multi?<Summary {...{symbol,session,wide,week}} data={delayed.data} summary={selected.summary}/>:<>
-        <Quote {...{symbol,wide}} values={q?quote:null} baseline={q?quote.baseline:null}/>
+      {multi?<Summary {...{symbol,session,wide,week}} data={delayed.data} days={delayed.days} summary={selected.summary}/>:<>
+        <Quote {...{symbol,wide}} values={q?quote:null} reference={reference}/>
         <div className="iex-meta stock-stamp">
           <span>{q?marketStamp(quote.observed)+(quote.status?' · '+quote.status:''):'成交待核实'}</span>
           <span role="status">IEX · {data.quoteFromDirectory?'行情榜 · ':''}{status} · 非逐笔</span>

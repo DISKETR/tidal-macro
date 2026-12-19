@@ -98,7 +98,8 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||p
   args:['--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND']})
 try{
   for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'320,390,1440').split(',').map(Number)){
-    const mobile=width<650,requests=[],pages=[],blocked=[],errors=[]
+    const mobile=width<650,requests=[],pages=[],blocked=[],errors=[],references=[]
+    const now=new Date('2026-12-19T14:00:00Z')
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN',timezoneId:mobile?'Asia/Shanghai':'UTC'})
     let fault,gate,scenario
@@ -112,6 +113,12 @@ try{
         if(match){
           const [,symbol,id,page]=match,headers=await req.allHeaders()
           if(headers.referer||headers.authorization||headers.cookie)blocked.push('unexpected request headers')
+          if(req.url()===repo+'public-sessions-v1/SPCX.json?v='+Math.floor(now.getTime()/300000)){
+            // Switching into SPCX's regular-session trade asks for the
+            // pre-market reference, independent of the quarter request.
+            references.push(scenario)
+            return route.fulfill({status:404,headers:{'access-control-allow-origin':'*'},body:''})
+          }
           const send=value=>route.fulfill({contentType:'text/plain',headers:{'access-control-allow-origin':'*'},
             body:JSON.stringify(value)})
           if(!id&&/^\?v=\d+$/.test(u.search)){
@@ -149,7 +156,7 @@ try{
     p.setDefaultTimeout(6500)
     p.setDefaultNavigationTimeout(25000)
     p.on('pageerror',e=>errors.push(e.message))
-    await p.clock.setFixedTime(new Date('2026-12-19T14:00:00Z'))
+    await p.clock.setFixedTime(now)
     const panel=p.locator('.iex-public-detail'),chart=panel.locator('[data-watch-window]')
     const svg=chart.locator('.watch-market-plot > svg[role="img"]')
     const archive=panel.locator('button[data-load-archive]'),picker=panel.getByLabel('跳转季度')
@@ -381,6 +388,7 @@ try{
       await navigation()
       await changeSymbol()
       for(const next of ['interval','symbol','week','older'])await delayed(next)
+      assert.deepEqual(references,['change symbol with a quarter already visible','late quarter after symbol'])
       assert.deepEqual(blocked,[])
       assert.deepEqual(errors,[])
       console.log(JSON.stringify({width,archiveRequests:requests.length,quarters:2,withdrawals:excluded.length,

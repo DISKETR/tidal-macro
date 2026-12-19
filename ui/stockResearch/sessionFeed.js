@@ -1,6 +1,7 @@
 import {onPublicSite} from './boardModel.js'
 import {listedUS} from './publicIexModel.js'
 import {readSessions} from './sessionModel.js'
+import {needsPreviousSession} from './quoteReference.js'
 
 const files=new Map(),clocks=new Map()
 const root='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-sessions-v1/'
@@ -133,7 +134,7 @@ function acceptArchive(symbol,batch){
   return !older
 }
 
-export function useSessionFeed(React,symbol,enabled,week){
+export function useSessionFeed(React,symbol,enabled,week,previousFor=null){
   const [feed,setFeed]=React.useState(null),retry=React.useRef(null)
   const online=onPublicSite()&&listedUS(symbol)
   React.useEffect(()=>{
@@ -152,11 +153,13 @@ export function useSessionFeed(React,symbol,enabled,week){
       const cached=files.get(symbol),now=Date.now()
       const current=force||!fresh(cached?.checked,now)
       const previous=week&&(current||!cached?.days||!fresh(cached.archiveChecked,now))
-      if(!current&&!previous){display('ready');return}
+      const needPrior=file=>!week&&previousFor&&file?.data&&needsPreviousSession(previousFor,file.data)&&
+        (!file.days||!fresh(file.archiveChecked,now))
+      if(!current&&!previous&&!needPrior(cached)){display('ready');return}
       const task={controller:new AbortController()}
       pending=task
       const live=()=>pending===task&&!document.hidden
-      task.timer=setTimeout(()=>{if(live()){cancel();display('offline')}},20_000)
+      task.timer=setTimeout(()=>{if(live()){cancel();if(!task.optional)display('offline')}},20_000)
       if(!cached||week&&!cached.days)display('loading')
       try{
         const get=prior=>request(symbol,prior,now,task.controller.signal)
@@ -176,8 +179,17 @@ export function useSessionFeed(React,symbol,enabled,week){
           check(batch)
           if(!acceptArchive(symbol,batch)){display('older');return}
         }
+        // A single-day overnight quote can use the previous post-market
+        // close. Its optional file must never block or fail today's chart.
+        if(needPrior(files.get(symbol))){
+          task.optional=true
+          display('ready')
+          const batch=await get(true)
+          if(!live())return
+          acceptArchive(symbol,batch)
+        }
         display('ready')
-      }catch{if(live())display('offline')}
+      }catch{if(live()&&!task.optional)display('offline')}
       finally{if(pending===task)cancel()}
     }
     const refresh=()=>load(true)
@@ -194,9 +206,10 @@ export function useSessionFeed(React,symbol,enabled,week){
       document.removeEventListener('visibilitychange',visibility)
       window.removeEventListener('online',refresh)
     }
-  },[symbol,enabled,online,week])
+  },[symbol,enabled,online,week,previousFor])
   const cached=enabled&&online?files.get(symbol):null
   const state=!enabled?'idle':!online?'local':
     feed?.symbol===symbol&&feed.week===week?feed.state:'loading'
-  return {state,data:cached?.data??null,days:week?cached?.days??null:null,retry:()=>retry.current?.()}
+  const includeDays=week||previousFor&&fresh(cached?.archiveChecked,Date.now())
+  return {state,data:cached?.data??null,days:includeDays?cached?.days??null:null,retry:()=>retry.current?.()}
 }

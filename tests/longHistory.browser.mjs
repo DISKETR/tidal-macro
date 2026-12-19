@@ -84,7 +84,7 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||p
   args:['--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND']})
 try{
   for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'320,390,1440').split(',').map(Number)){
-    const mobile=width<650,errors=[],blocked=[],quotes=[],long=[],older=[],archives=[]
+    const mobile=width<650,errors=[],blocked=[],quotes=[],long=[],older=[],archives=[],references=[]
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,
       hasTouch:mobile,serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN'})
     let release
@@ -96,6 +96,14 @@ try{
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
         if(url===site+'store/'+name&&/^(market|news|calendar|report|version)\.json$/.test(name))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+name)})
+        // SKHY has a regular-session trade. A missing pre-market reference
+        // must not prevent an otherwise independent history request.
+        if(url===repo+'public-sessions-v1/SKHY.json'&&/^\?v=\d+$/.test(u.search)){
+          const headers=await req.allHeaders()
+          if(headers.cookie||headers.authorization||headers.referer)blocked.push('Unexpected reference headers')
+          references.push(code)
+          return route.fulfill({status:503,headers:{'access-control-allow-origin':'*'},body:''})
+        }
         if(url===repo+'public-chart-archive-v1/NVDA.json'&&!u.search){
           const headers=await req.allHeaders()
           if(headers.cookie||headers.authorization||headers.referer)blocked.push('Unexpected archive headers')
@@ -576,6 +584,7 @@ try{
         await shown('intraday','1D',seed[symbol].history.bars.length)
       }
       assert.deepEqual(quotes,['NVDA','SKHY','MU','AAPL'])
+      assert.deepEqual(references,['SKHY'])
       assert.deepEqual(long,['NVDA','SKHY','MU','MU','AAPL'])
       const minuteDrags=[await minutePan('5Min',5),await minutePan('15Min',15)]
       const hourDrags=[]

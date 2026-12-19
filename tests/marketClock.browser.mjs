@@ -9,6 +9,7 @@ const site='https://disketr.github.io/tidal-macro/'
 const entry=code=>site+'#market-stock?symbol='+code
 const repo='https://raw.githubusercontent.com/DISKETR/tidal-macro/'
 const quotes=repo+'public-iex-v1/AAPL.json',sessions=repo+'public-sessions-v1/AAPL.json'
+const previous=repo+'public-sessions-v1/AAPL.previous.json'
 const labels={closed:'非交易时段',overnight:'夜盘',pre:'盘前',regular:'盘中',post:'盘后'}
 const nightStart='2026-12-18T01:00:00.000Z'
 const history={version:1,symbol:'AAPL',tradeDate:'2026-12-18',previousDate:'2026-12-17',previousClose:99,
@@ -22,6 +23,7 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||p
 try{
   for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'320,390,1440').split(',').map(Number)){
     const mobile=width<650,errors=[],blocked=[],requests=[]
+    let expectedPrior=null
     // Neither the user's timezone nor the time of the last quote is the exchange clock.
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN',timezoneId:mobile?'Asia/Shanghai':'UTC'})
@@ -31,6 +33,13 @@ try{
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
         if(url===site+'store/'+name&&/^(market|news|calendar|report|version)\.json$/.test(name))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+name)})
+        if(url===previous&&req.url()===expectedPrior&&requests.at(-1)===sessions){
+          expectedPrior=null
+          const headers=await req.allHeaders()
+          if(headers.cookie||headers.authorization||headers.referer)blocked.push('Unexpected prior-day metadata')
+          requests.push(url)
+          return route.fulfill({status:404,headers:{'access-control-allow-origin':'*'},body:''})
+        }
         if([quotes,sessions].includes(url)&&/^\?v=\d+$/.test(u.search)){
           const headers=await req.allHeaders()
           if(headers.cookie||headers.authorization||headers.referer)blocked.push('Unexpected feed metadata')
@@ -185,13 +194,24 @@ try{
       await check('regular')
       await press(menu)
       assert(!requests.includes(sessions))
+      // An actual overnight trade can request one previous post-market
+      // reference after today's session file has been accepted.
+      const referenceURL=previous+'?v='+await p.evaluate(()=>Math.floor(Date.now()/300000))
+      expectedPrior=referenceURL
+      const priorResponse=p.waitForResponse(r=>r.url()===referenceURL)
       await press(p.locator('[data-session="overnight"]:visible'))
+      assert.equal((await priorResponse).status(),404)
       await p.locator('[data-active-session="overnight"][data-iex-bars="1"]').waitFor()
+      assert.deepEqual(requests.slice(-2),[sessions,previous])
+      assert.equal(await chart.locator('[data-reference-label]').innerText(),'盘后')
+      assert.equal(await chart.locator('[data-reference-price]').innerText(),'—')
+      assert.equal(await chart.locator('[data-session-price]').innerText(),'101.00')
       assert.equal(Date.parse(await chart.locator('.watch-market-chart').getAttribute('data-watch-first')),Date.parse(nightStart))
       await check('regular')
       await boundary('2026-12-21T21:00:00Z','regular','post')
       assert.equal(await chart.getAttribute('data-active-session'),'overnight')
       assert.equal(requests.filter(url=>url===sessions).length,1)
+      assert.equal(requests.filter(url=>url===previous).length,1)
       const beforeKorea=requests.length
       await p.goto(entry('000660.KS'))
       await p.getByText(/不支持韩国 000660 普通股/).first().waitFor()

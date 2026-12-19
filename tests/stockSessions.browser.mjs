@@ -76,9 +76,13 @@ try{
             return send(archive)
           }
           requests.push(code)
-          if(code==='SKHY'){
+          if(code==='SKHY'&&requests.filter(s=>s===code).length===1){
+            // The old post view's request is cancelled when moving to IEX.
+            // A late packet must not clear the new pre-market reference.
+            const obsolete=fixture('SKHY',1)
+            obsolete.sessions.pre=null
             await slow
-            try{await send(responses[code])}finally{finished()}
+            try{await send(obsolete)}finally{finished()}
             return
           }
           return responses[code]?send(responses[code]):route.abort('failed')
@@ -130,9 +134,15 @@ try{
     async function open(symbol){
       const n=requests.length
       await p.goto('about:blank')
+      const reference=['regular','pre'].includes(seed[symbol].quote.session)
+      const reply=reference&&p.waitForResponse(r=>r.url().startsWith(sessionFeed+symbol+'.json?'))
       await p.goto(site+'#market-stock?symbol='+symbol)
       await regular(symbol)
-      assert.equal(requests.length,n,'Session files are opt-in')
+      if(reply){
+        await (await reply).finished()
+        await paint()
+      }
+      assert.deepEqual(requests.slice(n),reference?[symbol]:[],'Only the indicated current-day reference may be fetched')
     }
     async function pick(key,expected){
       await svg.press(key)
@@ -239,10 +249,14 @@ try{
       await shown('post',0)
       await press(session('regular'))
       await regular('SKHY')
+      const reference=root.locator('[data-reference-price]')
+      await reference.filter({hasText:'123.30'}).waitFor()
+      assert.equal(await root.locator('[data-reference-label]').innerText(),'盘前')
       release()
       await delivered
       await paint()
       await regular('SKHY')
+      assert.equal(Number(await reference.innerText()),responses.SKHY.sessions.pre.at(-1).close)
       await open('AAPL')
       await press(session('pre'))
       await state('offline')
@@ -270,7 +284,7 @@ try{
       await shown('all',1260)
       await press(session('regular'))
       await regular('MU')
-      assert.deepEqual(requests,['NVDA','NVDA','NVDA','NVDA','NVDA','SKHY','AAPL','AAPL','MU','MU'])
+      assert.deepEqual(requests,['NVDA','NVDA','NVDA','NVDA','NVDA','SKHY','SKHY','AAPL','AAPL','MU','MU'])
       // QA-055. An inaccessible feed cannot establish that no trades occurred.
       // Check both the summary and the chart's own message on fresh symbols.
       const unavailable=/暂不可用/,noTrades=/暂无.*成交/

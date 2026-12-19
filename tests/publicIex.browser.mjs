@@ -53,6 +53,15 @@ try{
         if(u.origin===origin&&/^\/tidal-macro\/store\/(market|news|calendar|report|version)\.json$/.test(u.pathname))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+u.pathname.split('/').at(-1))})
         const code=u.pathname.split('/').at(-1).replace(/\.json$/,'')
+        // The current IEX quote may need today's earlier session. An
+        // unavailable reference must not disrupt the main quote or chart.
+        if(!req.postData()&&stocks.includes(code)&&(code==='NVDA'||['regular','pre'].includes(seed[code].quote?.session))&&
+          u.origin+u.pathname==='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-sessions-v1/'+code+'.json'&&
+          /^\?v=\d+$/.test(u.search)&&new URL(req.frame().url()).hash==='#market-stock?symbol='+code){
+          const h=await req.allHeaders()
+          if(h.cookie||h.authorization||h.referer)blocked.push('Unexpected reference headers')
+          return route.abort('failed')
+        }
         if(u.origin+u.pathname===historyURL&&/^\?v=\d+$/.test(u.search)){
           const headers=await req.allHeaders()
           if(headers.referer||headers.cookie||headers.authorization)blocked.push('Unexpected metadata on history request')

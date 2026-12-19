@@ -55,6 +55,15 @@ try{
         if(u.origin===origin&&/^\/tidal-macro\/store\/(market|news|calendar|report|version)\.json$/.test(u.pathname))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+u.pathname.split('/').at(-1))})
         const key=u.pathname.split('/').at(-1).replace(/\.json$/,'')
+        // The current IEX quote may need today's earlier session. An
+        // unavailable reference must not disrupt the main quote or chart.
+        if(!req.postData()&&stocks.includes(key)&&['regular','pre'].includes(data.rows[key]?.quote?.session)&&
+          u.origin+u.pathname==='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-sessions-v1/'+key+'.json'&&
+          /^\?v=\d+$/.test(u.search)&&new URL(req.frame().url()).hash==='#market-stock?symbol='+key){
+          const h=await req.allHeaders()
+          if(h.cookie||h.authorization||h.referer)blocked.push('Unexpected reference headers')
+          return route.abort('failed')
+        }
         // 15-minute candles now open a week. Verify the two expected
         // requests and use the existing single-day fallback in this test.
         if(['AAPL','TSLA'].includes(key)&&u.origin+u.pathname===historyFeed+key+'.json'&&/^\?v=\d+$/.test(u.search)){

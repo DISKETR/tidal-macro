@@ -193,6 +193,102 @@ function mountChart(options){
   }
   return {view,dispose(){instance.dispose();clearPrivateChartMemory()}}
 }
+const stampsOf=chart=>chart.nodes.filter(n=>'data-market-candle' in n.props).map(n=>n.props['data-bucket-time'])
+const timesOf=series=>series.map(b=>b.time)
+test('minute charts page twice in one selection scope and preserve the old time, size and pin',()=>{
+  for(const minutes of [5,15]){
+    const series=Array.from({length:26},(_,i)=>({...bars[i%8],
+      time:new Date(Date.UTC(2026,11,18,14,30+minutes*i)).toISOString()}))
+    const requests=[],events=[]
+    const {view,dispose}=mountChart({bars:series.slice(16,25),range:'1W',bucketSpan:minutes+'分钟',
+      interval:minutes+'Min',memoryScope:'week',viewportScope:0,allExplicit:true,exactBreaks:new Set(),
+      onViewportIntent:()=>events.push('intent'),onReachStart:page=>{events.push('page');requests.push(page)}})
+    try{
+      view().key('Home')
+      drag(view(),'touch',50,200)
+      assert.deepEqual(events,['intent','intent','page'])
+      assert.deepEqual(requests,[{time:Date.parse(series[16].time),capacity:9,fraction:.375}])
+      assert.deepEqual(stampsOf(view()),timesOf(series.slice(16,25)))
+      const first={bars:series.slice(8),viewportScope:1,allExplicit:false,startPan:requests[0]}
+      view(first)
+      const changed=view(first)
+      assert.deepEqual(stampsOf(changed),timesOf(series.slice(13,22)))
+      assert.equal(changed.readout.props['data-picked'],'true')
+      assert.equal(changed.readout.props['data-point-time'],series[16].time)
+      assert.deepEqual(events,['intent','intent','page'])
+      // Five slots reach the old edge. Only the remaining two slots
+      // should be replayed when a second page is installed.
+      drag(changed,'mouse',10,10+385*7/8)
+      assert.deepEqual(requests[1],{time:Date.parse(series[8].time),capacity:9,fraction:.25})
+      assert.deepEqual(stampsOf(view(first)),timesOf(series.slice(8,17)))
+      const second={...first,bars:series,viewportScope:2,startPan:requests[1]}
+      view(second)
+      const older=view(second)
+      assert.deepEqual(stampsOf(older),timesOf(series.slice(6,15)))
+      assert.equal(older.find('watch-market-readout watch-market-withdrawn').props['data-picked'],'outside')
+      older.nodes.find(n=>n.type==='button'&&textOf(n)==='回到最新').props.onClick()
+      assert.deepEqual(stampsOf(view(second)),timesOf(series.slice(-9)))
+      assert.equal(view({bars:series,viewportScope:3}).readout.props['data-point-time'],series[16].time)
+      assert.equal(requests.length,2)
+    }finally{dispose()}
+  }
+})
+
+test('hourly full panes browse locally first, then only extend past the first loaded bar',()=>{
+  for(const [bucketSpan,method] of [['1小时','mouse'],['4小时','keyboard']]){
+    const browse=[],extend=[],intents=[]
+    const {view,dispose}=mountChart({bars,range:'1W',bucketSpan,allExplicit:true,exactBreaks:new Set(),
+      onViewportIntent:()=>intents.push('intent'),
+      onBrowseHistory:f=>browse.push(f),onReachStart:page=>extend.push(page)})
+    try{
+      if(method==='mouse')drag(view(),'mouse',50,150)
+      else view().key('ArrowLeft',true)
+      assert.deepEqual(browse,[.25])
+      assert.deepEqual(extend,[])
+      const local={viewportScope:1,allExplicit:false,lastBars:5,startPan:browse[0]}
+      view(local)
+      for(let i=0;i<2;i++)view(local).key('ArrowLeft',true)
+      assert.deepEqual(stampsOf(view(local)),timesOf(bars.slice(0,5)))
+      assert.deepEqual(extend,[])
+      if(method==='mouse')drag(view(local),'mouse',50,50+385/4)
+      else view(local).key('ArrowLeft',true)
+      assert.deepEqual(extend,[{time:Date.parse(bars[0].time),capacity:5,fraction:.25}])
+      svgEvents(view(local)).onKeyDown({key:'ArrowLeft',shiftKey:true,repeat:true,preventDefault(){}})
+      assert.equal(intents.length,4)
+      assert.equal(extend.length,1)
+      assert.equal(browse.length,1)
+    }finally{dispose()}
+  }
+})
+
+test('only user navigation signals viewport intent, never hover, async render, or private charts',()=>{
+  const intents=[],pages=[]
+  const {view,dispose}=mountChart({bars,range:'1W',lastBars:6,exactBreaks:new Set(),
+    onReachStart:page=>pages.push(page),onViewportIntent:()=>intents.push('intent')})
+  try{
+    svgEvents(view()).onPointerMove({...pointer('mouse',50),buttons:0})
+    view({bars:[...bars]})
+    view().key('Tab')
+    view({terminal:false}).key('End')
+    assert.equal(intents.length,0)
+    drag(view(),'mouse',200,201)
+    view().key('ArrowLeft',true)
+    view().nodes.find(n=>n.type==='button'&&textOf(n)==='回到最新').props.onClick()
+    view().nodes.find(n=>n.props['aria-label']==='放大图表').props.onClick()
+    assert.equal(intents.length,4)
+    assert.deepEqual(pages,[])
+  }finally{dispose()}
+})
+
+test('multiple IEX weeks with exact breaks keep every individual five-minute OHLCV bar',()=>{
+  const series=[4,7,8,9,10,11,14,15,16,17,18].flatMap(day=>Array.from({length:78},(_,i)=>({
+    ...bars[i%8],time:new Date(Date.UTC(2026,11,day,14,30+5*i)).toISOString()})))
+  const exactBreaks=new Set(series.filter((_,i)=>i>0&&i%78===0).map(b=>Date.parse(b.time)))
+  const chart=render({bars:series,range:'1W',terminal:true,bucketSpan:'5分钟',allExplicit:true,exactBreaks})
+  assert.deepEqual(stampsOf(chart),timesOf(series))
+  assert.deepEqual(chart.nodes.filter(n=>'data-market-volume' in n.props).map(n=>n.props['data-bucket-time']),timesOf(series))
+})
+
 test('startPan waits for a local frame, applies proportionally once per scope and respects returning to latest',()=>{
   const series=Array.from({length:18},(_,i)=>sessionBar(60*i,dayModeAt(60*i)))
   const {view,dispose}=mountChart({bars:series,range:'1W',bucketSpan:'1小时',interval:'1Hour',lastBars:9,

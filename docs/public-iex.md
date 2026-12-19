@@ -10,11 +10,19 @@
 
 ## 多日行情
 
-长历史走独立分支 `public-history-v1`，固定 29 个美股代码，各一个 JSON。选择近 7 天或日、周、月 K 时才读取当前股票，切换周期共用文件。可见时每 15 分钟复查。单日图与报价保持原有更新频率。离线文件不向外请求长历史，可从提示打开公开站。具体范围见[工作台周期表](market-workbench.md#周期与回看)。
+长历史走独立分支 `public-history-v1`，固定 29 个美股代码，每股一个主档和三个独立分页。选择近 7 天或日、周、月 K 时才读取当前股票，切换周期共用文件。可见时每 15 分钟复查。单日图与报价保持原有更新频率。离线文件不向外请求长历史，可从提示打开公开站。具体范围见[工作台周期表](market-workbench.md#周期与回看)。
 
 Mac 从本机服务的 `stocks/{symbol}/bars` 读取四种范围。1W 提供已验证的常规时段 5 分钟数据，1Y、5Y、ALL 分别提供日、周、月原生 K 线。按美东日历排除未结束的日、周和月。月线从 2016 年起请求，真实起点以各股票返回值为准。IEX 数据均未复权，遇到拆股可能出现明显跳变。
 
 发布器对每组独立校验。超时允许保留最近核实的历史，明确拒绝、冲突或撤销会屏蔽对应数据。受影响日期会联动屏蔽所在周和月。空窗撤销时间由 `withdrawnAt` 记录，逐日待核时间由 `affectedAt` 记录。每日记录另核对当日凭据，更新时间更晚的文件仍可能带过旧的行。不要把文件提交时间用作成交时间。
+
+### 盘中历史分页
+
+历史分支由 29 个 `SYMBOL.json` 主档和 87 个 `SYMBOL.w1.json` 到 `SYMBOL.w3.json` 组成。首次旧树允许只含 29 个主档。新树要求 116 个白名单文件全部到齐。保留原主档的四个独立窗口，不扩大原有单窗容量。
+
+Mac 复用已有只读客户端，按 Alpaca 日历和 IEX 的未复权 5 分钟数据构造更早的常规交易时段，逐次取完供应商分页。每一页截止前一窗起始日之前的最近交易日，向前回看含当日的七个自然日。前后端都校验 2025 至 2028 年交易日和收盘时间。续期时同步更新 `scripts/weekly_history.py` 和 `ui/stockResearch/usTradingDates.js`，运行日历一致性测试。无证明、明确拒权或不能核实的页不能继续向前展开，窗口用 null 表示。主档拒绝、时段变化或更正时同步复核关联日期。
+
+网页只在用户触发后请求旧页，以代码、主档交易日、编号和同一生成时间核对。按标的和交易日保留观察时刻、撤销截止和内容校验值，避免周界变动后旧价覆盖新价。同批数据跨 5 分、15 分、1 小时和 4 小时共用。不会把盘前、盘后或夜盘混入。
 
 ## 当前时段和价格面板
 
@@ -81,7 +89,7 @@ HIST="$HOME/Library/Application Support/tidal-macro/public-history"
 HLAB=io.github.disketr.tidal-macro.history
 HP="$HOME/Library/LaunchAgents/$HLAB.plist"
 mkdir -m 700 "$HIST"
-install -m 600 scripts/export-stock-feed.py scripts/publish-stock-feed.py scripts/export-stock-history.py scripts/publish-stock-history.py "$HIST/"
+install -m 600 scripts/export-stock-feed.py scripts/publish-stock-feed.py scripts/export-stock-history.py scripts/weekly_history.py scripts/venue_model.py scripts/publish-stock-extended.py scripts/publish-stock-history.py "$HIST/"
 install -m 700 "$HOME/Library/Application Support/tidal-macro/public-feed/gh" "$HIST/gh"
 python3.12 -I -B scripts/stock-history-launcher.py
 plutil -lint "$HP"
@@ -90,7 +98,9 @@ launchctl bootstrap "gui/$(id -u)" "$HP"
 launchctl print "gui/$(id -u)/$HLAB"
 ```
 
-上线前核对全部 29 个文件的四组窗口，抽查起止日期、根数及首尾价格。遇到空窗须查明是实际没有历史、明确撤销，还是采集失败。不要仅依靠 HTTP 状态或提交成功判断数据齐全。
+升级已有任务时，先备份历史任务脚本，保持同一把 history.lock，对照已有启动项装入上述七个脚本，最后替换历史发布器。不要重复注册启动项。回滚方法见[开发规划](stock-roadmap.md)。
+
+上线前核对全部 29 个主档的四组窗口及 87 个分页，抽查起止日期、根数及首尾价格。遇到空窗须查明是实际没有历史、明确撤销，还是采集失败。不要仅依靠 HTTP 状态或提交成功判断数据齐全。
 
 登录且 Mac 唤醒时每 30 分钟检查一次，美东每天 00:30 起执行一次，周一至周五另在 12:30、16:45 后各执行一次。睡眠后只补当前时段。失败时查看历史目录的 publish-errors.log。暂停历史任务用 `launchctl bootout "gui/$(id -u)/$HLAB"`，不影响当日报价和已发布历史。
 
@@ -135,6 +145,9 @@ node tests/marketClock.browser.mjs
 node tests/stockCursor.browser.mjs
 node tests/stockIndicators.browser.mjs
 node tests/stockSessions.browser.mjs
+python3.12 -I -B tests/test_weekly_history.py
+node --test tests/historyFeed.test.mjs tests/historyPages.test.mjs
+node tests/stockPaging.browser.mjs
 node tests/longHistory.browser.mjs
 node tests/marketBoard.browser.mjs
 node tests/publicDesk.browser.mjs

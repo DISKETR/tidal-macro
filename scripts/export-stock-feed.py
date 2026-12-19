@@ -23,6 +23,7 @@ BASE = {"source": "alpaca", "feed": "iex"}
 HISTORY = {**BASE, "range": "1D", "timeframe": "1Min", "sessionFilter": "regular", "adjustment": "raw"}
 SESSIONS = ("pre", "regular", "post", "closed", "unknown")
 TRANSIENT = ("provider_unavailable", "provider_rate_limit", "connection_limit")
+CALENDAR_TRANSIENT = ("calendar_unavailable", "calendar_stale")
 
 
 def check(condition):
@@ -55,8 +56,20 @@ def read_api(endpoint):
         value = json.loads(body.decode("utf8"), object_pairs_hook=unique)
         check(isinstance(value, dict))
         if transient:
-            if not value or set(value) == {"error"} and value["error"] in TRANSIENT:
+            long_history = re.fullmatch(r"stocks/[A-Z]+/bars\?range=(1W|1Y|5Y|ALL)", endpoint)
+            retry = TRANSIENT
+            if long_history and response.status == 503:
+                retry += ("history_timeout",)
+                if long_history[1] == "1W":
+                    retry += CALENDAR_TRANSIENT
+            if not value or set(value) == {"error"} and value["error"] in retry:
                 return None
+            # A failed long-history request can still carry a cross-window
+            # withdrawal. Never allow the error body to become a valid chart.
+            if long_history and any(k in value for k in ("historyAffectedTradingDates", "historyPendingTradingDates",
+                    "historyIntegrityPending", "historyIntegrityAt", "invalidateQuote", "tradeUpdate",
+                    "displayMaskAll", "displayMaskedDays")):
+                return {**value, "coverageStatus": "withheld"}
             return {}
         return value
     except (OSError, http.client.HTTPException):

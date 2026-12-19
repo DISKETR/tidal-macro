@@ -75,6 +75,24 @@ export function panChartWindow(times,coordinates,frame,delta){
  return [interpolate(coordinates,times,left),interpolate(coordinates,times,right)]
 }
 
+// Snap both edges to observations. Across a closure a fractional slot can
+// otherwise hide a candle, or leave a two-candle viewport empty.
+export function shiftCandles(times,coords,capacity,left,delta){
+ const from=chartIndexAt(coords,left),target=chartIndexAt(coords,left+delta)
+ const start=Math.max(0,target===from?from+Math.sign(delta):target)
+ return start>=times.length-capacity?null:[times[start],times[start+capacity-1]]
+}
+
+// Replay only the part of the gesture beyond the old first observation.
+// Earlier pages can be sparse and new candles may have arrived at the right.
+export function historyPanWindow(times,coords,capacity,time,fraction){
+ if(!times.length||capacity>=times.length||capacity<1||!(fraction>0))return null
+ const latest=times.length-capacity
+ const from=Number.isFinite(time)?Math.min(chartIndexAt(times,time),latest):latest
+ const left=coords[from],span=coords[from+capacity-1]-left
+ return shiftCandles(times,coords,capacity,left,-Math.min(1,fraction)*Math.max(1,span))
+}
+
 // Follow the live edge until the user pans. A historical zoom instead keeps
 // the point under the wheel/pinch fixed, including between observed slots.
 export function zoomChartWindow(times,coordinates,frame,capacity,ratio,pivot,following){

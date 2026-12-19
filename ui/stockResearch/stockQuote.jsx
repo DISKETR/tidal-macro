@@ -3,6 +3,11 @@ import {money} from '../watchlist.js'
 import {chartAmount} from '../watchMarketDetailModel.js'
 import {signed} from './boardModel.js'
 
+// Remember just the pointerdown that dismissed a popover. Native scrolling
+// remains enabled, and a subsequent contact may start a chart gesture.
+const dismissals=new WeakSet()
+export const dismissesQuoteMenu=event=>dismissals.has(event)
+
 export function quoteControls(React){
   const PriceSheet=priceSheet(React)
   // Keep the disclosure in the chart's focus scope, including in expanded mode.
@@ -11,7 +16,11 @@ export function quoteControls(React){
     const box=React.useRef(null),button=React.useRef(null),id=React.useId()
     React.useEffect(()=>{
       if(!opened)return
-      const outside=e=>{if(!box.current?.contains(e.target))setOpen(false)}
+      const outside=e=>{
+        if(box.current?.contains(e.target))return
+        if(e.type==='pointerdown')dismissals.add(e)
+        setOpen(false)
+      }
       function escape(e){
         if(e.key!=='Escape')return
         e.preventDefault()

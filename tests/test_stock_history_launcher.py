@@ -3,6 +3,7 @@ import importlib.util
 import os
 from pathlib import Path
 import plistlib
+import runpy
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -15,7 +16,7 @@ launcher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(launcher)
 LABEL = "io.github.disketr.tidal-macro.history"
 FILES = ("export-stock-feed.py", "publish-stock-feed.py", "export-stock-history.py",
-         "publish-stock-history.py", "gh")
+         "publish-stock-history.py", "weekly_history.py", "publish-stock-extended.py", "venue_model.py", "gh")
 BASE_ENV = {"PATH": "/usr/bin:/bin", "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}
 
 
@@ -39,6 +40,15 @@ class HistoryLauncherTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             launcher.main()
         self.assertFalse(self.target.exists())
+
+    def test_declared_scripts_are_sufficient_in_isolation(self):
+        for name in FILES:
+            if name.endswith(".py"):
+                (self.folder / name).write_bytes((SCRIPT.parent / name).read_bytes())
+        launcher.check_staging(self.folder)
+        package = runpy.run_path(str(self.folder / launcher.PUBLISHER))
+        self.assertEqual(len(package["all_files"]()), 116)
+        self.assertFalse((self.folder / "snapshot").exists())
 
     def test_history_only_plist_and_no_overwrite(self):
         launcher.main()

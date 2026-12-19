@@ -1,6 +1,7 @@
 """Exercise the history publisher using local fixtures, never the service or a remote."""
 import copy
 import datetime as dt
+from email.message import Message
 import importlib.util
 import json
 from pathlib import Path
@@ -37,7 +38,143 @@ def reads(n):
     return rows
 
 
+def failed_window(grain, reason, symbol="AAPL"):
+    row = reads(2)[grain]
+    row.update(symbol=symbol, coverageStatus="cached_on_error", refreshError=reason,
+               isCached=True, isPartial=True)
+    for field in ("regularCalendar", "regularBarEvidence", "dailyObservedAfterNyDay"):
+        row.pop(field, None)
+    return row
+
+
 class Publisher(unittest.TestCase):
+    def test_history_timeout_and_throttle_are_narrowly_scoped(self):
+        for status, error, retry in ((503, "history_timeout", True), (429, "provider_rate_limit", True),
+                                     (503, "provider_auth", False), (503, "feed_not_entitled", False),
+                                     (503, "other", False), (403, "history_timeout", False)):
+            with self.subTest(status=status, error=error), patch.object(pub.feed.http.client, "HTTPConnection") as conn:
+                response = conn.return_value.getresponse.return_value
+                response.status = status
+                response.headers = Message()
+                response.headers["Content-Type"] = "application/json"
+                response.read.return_value = json.dumps(dict(error=error)).encode()
+                for grain in WINDOWS:
+                    self.assertEqual(pub.history.read_window("AAPL", grain), None if retry else {})
+                if error == "history_timeout":
+                    self.assertEqual(pub.feed.read_api("quotes?symbols=AAPL"), {})
+                    self.assertEqual(pub.feed.read_api("stocks/AAPL/bars?range=1D"), {})
+                if status == 503:
+                    response.read.return_value = json.dumps(dict(error=error, displayMaskAll=True)).encode()
+                    item = pub.history.read_window("AAPL", "1W")
+                    self.assertFalse(pub.history.retryable(item, "AAPL", "1W"))
+                    self.assertIsNone(pub.history._notice_days(item))
+                    self.assertIsNone(pub.history.project(item, "AAPL", "1W"))
+
+    def test_failed_cache_refresh_keeps_only_prior_and_never_undoes_withdrawal(self):
+        original = pub.assemble("AAPL", {}, reads(0), at(1))
+        for grain in WINDOWS:
+            for reason in ("history_timeout", "provider_rate_limit", "provider_unavailable", "connection_limit"):
+                cache = failed_window(grain, reason)
+                cache["bars"][0].update(close=10)
+                raw = {**reads(2), grain: cache}
+                mixed = pub.assemble("AAPL", original, raw, at(3))
+                self.assertEqual(mixed["windows"][grain], original["windows"][grain])
+                self.assertNotIn("withdrawnAt", mixed)
+                self.assertIsNone(pub.assemble("AAPL", {}, raw, at(3))["windows"][grain])
+                revoked = pub.assemble("AAPL", original, {**reads(2), grain: {}}, at(3))
+                retry = pub.assemble("AAPL", revoked, raw, at(4))
+                self.assertIsNone(retry["windows"][grain])
+                self.assertEqual(retry["withdrawnAt"], {grain: at(3)})
+
+    def test_calendar_failure_only_preserves_prior_week_and_never_admits_error_payload(self):
+        original = pub.assemble("AAPL", {}, reads(0), at(1))
+        for reason in ("provider_rate_limit", "provider_unavailable", "calendar_unavailable", "calendar_stale"):
+            failed = {**failed_window("1W", reason), "coverageStatus": "stale_calendar"}
+            failed["bars"][0]["close"] = 10
+            raw = {**dict.fromkeys(WINDOWS), "1W": failed}
+            self.assertIs(pub.assemble("AAPL", original, raw, at(3)), original)
+            self.assertIsNone(pub.history.project(failed, "AAPL", "1W"))
+            with patch.object(pub, "FILES", {"AAPL.json": "AAPL"}), patch.object(pub.time, "sleep"), \
+                    patch.object(pub.history, "read_window", side_effect=lambda _, grain: raw[grain]):
+                with self.assertRaises(ValueError):
+                    pub.collect({"AAPL.json": original})
+            for bad in (dict(refreshError="feed_not_entitled"), dict(refreshError="provider_auth"),
+                        dict(refreshError="invalid_calendar"), dict(isPartial=False),
+                        dict(feed="sip"), dict(regularBarEvidence={"conflictingTimes": [fx.SLOTS[0]]})):
+                denied = pub.assemble("AAPL", original, {**raw, "1W": {**failed, **bad}}, at(3))
+                self.assertIsNone(denied["windows"]["1W"])
+            blocked = pub.assemble("AAPL", original, {**raw, "1W": {**failed, "displayMaskAll": True}}, at(3))
+            self.assertFalse(any(blocked["windows"].values()))
+            self.assertIs(pub.assemble("AAPL", blocked, raw, at(4)), blocked)
+        for reason in ("calendar_stale", "calendar_unavailable", "invalid_calendar"):
+            with patch.object(pub.feed.http.client, "HTTPConnection") as conn:
+                response = conn.return_value.getresponse.return_value
+                response.status = 503
+                response.headers = Message()
+                response.headers["Content-Type"] = "application/json"
+                response.read.return_value = json.dumps(dict(error=reason)).encode()
+                self.assertEqual(pub.history.read_window("AAPL", "1W"), {} if reason == "invalid_calendar" else None)
+                self.assertEqual(pub.history.read_window("AAPL", "1Y"), {})
+                self.assertEqual(pub.feed.read_api("stocks/AAPL/bars?range=1D"), {})
+
+    def test_denial_and_notice_take_precedence_over_timeout(self):
+        original = pub.assemble("AAPL", {}, reads(0), at(1))
+        failed = {grain: failed_window(grain, "history_timeout") for grain in WINDOWS}
+        for metadata in (dict(refreshError="provider_auth"), dict(refreshError="feed_not_entitled"),
+                         dict(error="forbidden"), dict(refreshError="unknown"), dict(feed="sip"),
+                         dict(symbol="NVDA"), dict(regularBarEvidence={"conflictingTimes": [fx.SLOTS[0]]})):
+            raw = {**failed, "1W": {**failed["1W"], **metadata}}
+            updated = pub.assemble("AAPL", original, raw, at(3))
+            self.assertIsNone(updated["windows"]["1W"])
+            self.assertEqual(updated["withdrawnAt"], {"1W": at(3)})
+        for signal in (dict(displayMaskAll=True), dict(invalidateQuote=True), dict(historyIntegrityPending=True)):
+            raw = {**failed, "1Y": {**failed["1Y"], **signal}}
+            self.assertFalse(any(pub.assemble("AAPL", original, raw, at(3))["windows"].values()))
+        notice = {**failed["1Y"], "historyIntegrityPending": True, "historyPendingTradingDates": [fx.FRIDAY]}
+        masked = pub.assemble("AAPL", original, {**failed, "1Y": notice}, at(3))
+        self.assertEqual(masked["affectedAt"], {fx.FRIDAY: at(3)})
+        self.assertNotIn(fx.SLOTS[0], masked["windows"]["1W"]["regularBarEvidence"]["verifiedTimes"])
+        self.assertIs(pub.assemble("AAPL", masked, failed, at(4)), masked)
+
+    def test_whole_cached_outage_cannot_push_or_mark_the_slot(self):
+        prior = {}
+        for name, symbol in pub.FILES.items():
+            all_windows = reads(0)
+            for w in all_windows.values():
+                w["symbol"] = symbol
+            prior[name] = pub.assemble(symbol, {}, all_windows, at(1))
+        prior["AAPL.json"]["generatedAt"] = at(2)
+        self.assertEqual(pub.checked_batch(prior, legacy=True), prior)
+        batch = dict(prior)
+        for name, symbol in pub.FILES.items():
+            for n in pub.weekly.PAGES:
+                batch[f"{symbol}.w{n}.json"] = pub.weekly.envelope(prior[name], n, None)
+        with self.assertRaises(ValueError):
+            pub.checked_batch(batch, legacy=True)
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "snapshot/.git").mkdir(parents=True)
+            self.enterContext(patch.object(pub, "ROOT", folder))
+            self.enterContext(patch.object(pub.os, "umask"))
+            self.enterContext(patch.object(pub.sys, "argv", ["publisher", "--once"]))
+            self.enterContext(patch.object(pub.sys, "stderr"))
+            self.enterContext(patch.object(pub, "git", return_value=pub.REF.encode()))
+            self.enterContext(patch.object(pub, "previous", return_value=("old", prior)))
+            self.enterContext(patch.object(pub.time, "sleep"))
+            add = self.enterContext(patch.object(pub, "add_pages"))
+            push = self.enterContext(patch.object(pub, "push"))
+            save = self.enterContext(patch.object(pub.feed, "save"))
+            for reason in ("history_timeout", "provider_rate_limit", "provider_unavailable"):
+                def read(symbol, grain):
+                    return failed_window(grain, reason, symbol)
+                with patch.object(pub.history, "read_window", side_effect=read) as load:
+                    self.assertEqual(pub.main(), 1)
+                    self.assertEqual(load.call_count, 116)
+            add.assert_not_called()
+            push.assert_not_called()
+            save.assert_not_called()
+            self.assertFalse((folder / "last-run.json").exists())
+
     def test_schedule_uses_local_calendar(self):
         def period(t):
             return pub.slot(dt.datetime.fromisoformat(t))
@@ -192,11 +329,17 @@ class Publisher(unittest.TestCase):
     def test_push_checks_staged_blobs_and_uses_fixed_branch(self):
         data = pub.assemble("AAPL", {}, reads(0), at(1))
         with TemporaryDirectory() as folder, patch.object(pub, "FILES", {"AAPL.json": "AAPL"}), patch.object(pub, "git") as git:
-            git.side_effect = [b"", b"", b"tree", b"100644 blob fake 123\tAAPL.json\x00",
-                               json.dumps(data).encode(), b"commit", b"", b""]
-            pub.push(Path(folder), "previous", {"AAPL.json": data})
-            self.assertEqual(git.call_args_list[1].args, ("add", "--", "AAPL.json"))
-            self.assertEqual(git.call_args_list[5].args[:4], ("commit-tree", "tree", "-p", "previous"))
+            batch = {"AAPL.json": data, **{f"AAPL.w{n}.json": pub.weekly.envelope(data, n, None)
+                                         for n in (1, 2, 3)}}
+            listing = b"".join(f"100644 blob fake 123\t{name}\x00".encode() for name in batch)
+            git.side_effect = [b"", b"", b"tree", listing, *(json.dumps(obj).encode() for obj in batch.values()),
+                               b"commit", b"", b""]
+            with self.assertRaises(ValueError):
+                pub.push(Path(folder), "previous", {"AAPL.json": data})
+            git.assert_not_called()
+            pub.push(Path(folder), "previous", batch)
+            self.assertEqual(git.call_args_list[1].args, ("add", "--", *batch))
+            self.assertEqual(git.call_args_list[8].args[:4], ("commit-tree", "tree", "-p", "previous"))
             self.assertEqual(git.call_args.args[-1], "refs/heads/public-history-v1:refs/heads/public-history-v1")
 
     def test_outage_cannot_wipe_the_branch(self):

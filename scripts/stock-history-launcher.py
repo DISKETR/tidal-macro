@@ -9,9 +9,10 @@ import sys
 
 LABEL = "io.github.disketr.tidal-macro.history"
 PUBLISHER = "publish-stock-history.py"
-# The history publisher reuses the feed publisher's git() helper. Both feed
-# scripts must be staged here, but the minute-feed job is never invoked.
-REQUIRED = ("export-stock-feed.py", "publish-stock-feed.py", "export-stock-history.py", PUBLISHER, "gh")
+# Share only the existing Git transport and read-only market client. Neither
+# the minute-feed job nor the extended-hours job is invoked by this agent.
+REQUIRED = ("export-stock-feed.py", "publish-stock-feed.py", "export-stock-history.py", PUBLISHER,
+            "weekly_history.py", "publish-stock-extended.py", "venue_model.py", "gh")
 
 
 def definition(folder, python, label=LABEL):
@@ -40,7 +41,7 @@ def check_staging(folder):
                     or item.st_mode & needed != needed):
                 raise SystemExit(f"Check ownership and permissions of {name}")
     except OSError as exc:
-        raise SystemExit("Stage all four reviewed scripts and gh in public-history") from exc
+        raise SystemExit("Stage all reviewed history dependencies and gh in public-history") from exc
 
 
 def main():

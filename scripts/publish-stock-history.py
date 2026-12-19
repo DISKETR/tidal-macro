@@ -23,11 +23,36 @@ def module(filename):
 
 
 history = module("export-stock-history")
+weekly = module("weekly_history")
+extended = module("publish-stock-extended")
 transport = module("publish-stock-feed")
 feed, git, URL = history.feed, transport.git, transport.URL
 BRANCH = "public-history-v1"
 REF = "refs/heads/" + BRANCH
 FILES = {s + ".json": s for s in history.SYMBOLS}
+
+
+def all_files():
+    return {**FILES, **{f"{s}.w{n}.json": s for s in FILES.values() for n in weekly.PAGES}}
+
+
+def checked_batch(rows, legacy=False):
+    """Accept a complete old tree on migration only, never a mixture of both formats."""
+    paged = rows.keys() == all_files().keys()
+    feed.check(paged or legacy and rows.keys() == FILES.keys())
+    clean = {}
+    for name, symbol in FILES.items():
+        main = clean[name] = history.checked(rows[name], symbol)
+        if paged:
+            previous = main["windows"]["1W"]
+            for n in weekly.PAGES:
+                filename = f"{symbol}.w{n}.json"
+                page = weekly.checked(history, main, n, rows[filename], previous)
+                clean[filename] = page
+                previous = page["window"]
+    if paged:
+        feed.check(len({row["generatedAt"] for row in clean.values()}) == 1)
+    return clean
 
 
 def now():
@@ -47,20 +72,20 @@ def slot(instant):
 
 def read_tree(oid):
     names = {}
+    allowed = all_files()
     for line in filter(None, git("ls-tree", "-l", "-z", oid).decode("ascii").split("\0")):
         meta, name = line.split("\t", 1)
         mode, kind, blob, size = meta.split()
-        feed.check(mode == "100644" and kind == "blob" and name in FILES and name not in names)
+        feed.check(mode == "100644" and kind == "blob" and name in allowed and name not in names)
         feed.check(0 < int(size) <= history.MAX_BYTES)
         names[name] = blob
-    feed.check(names.keys() == FILES.keys())
+    feed.check(names.keys() in (FILES.keys(), allowed.keys()))
     rows = {}
     for name, blob in names.items():
         raw = git("cat-file", "blob", blob)
         feed.check(len(raw) <= history.MAX_BYTES)
-        payload = json.loads(raw.decode("utf8"), object_pairs_hook=feed.unique)
-        rows[name] = history.checked(payload, FILES[name])
-    return rows
+        rows[name] = json.loads(raw.decode("utf8"), object_pairs_hook=feed.unique)
+    return checked_batch(rows, legacy=True)
 
 
 def previous():
@@ -110,7 +135,7 @@ def same_verified_week(raw, prior, symbol):
 
 
 def choose(raw, prior, symbol, grain, withdrawn=None):
-    if raw is None:  # a transport outage alone cannot withdraw a known-good window
+    if history.retryable(raw, symbol, grain):
         return prior
     if grain == "1W" and same_verified_week(raw, prior, symbol):
         return prior
@@ -159,7 +184,7 @@ def assemble(symbol, prior, raw, stamp):
         if value is not None:
             continue
         item = raw[grain]
-        denied = item is not None and history.project(item, symbol, grain) is None
+        denied = not history.retryable(item, symbol, grain) and history.project(item, symbol, grain) is None
         already_empty = grain in before and before[grain] is None
         if already_empty and not (block_all or denied):
             withdrawn[grain] = stops.get(grain, prior["generatedAt"])
@@ -189,7 +214,7 @@ def collect(old):
             readings[grain] = raw
             # A denial/invalid response ({}) is different from an outage
             # (None), even if all the other requests timed out.
-            reads += raw is not None
+            reads += not history.retryable(raw, symbol, grain)
             time.sleep(.4)
         stamp = now().isoformat(timespec="microseconds").replace("+00:00", "Z")
         return name, assemble(symbol, prior, readings, stamp), reads
@@ -203,12 +228,29 @@ def collect(old):
     return fresh
 
 
-def push(repo, head, fresh):
+def add_pages(fresh, old, get=None):
+    """Collect a prospective batch in memory. No repository access or file writes."""
     feed.check(fresh.keys() == FILES.keys())
+    mains = checked_batch(fresh, legacy=True)
+    windows = weekly.sample(history, extended, mains, get, now)
+    generated = weekly.utc(now())
+    batch = {}
     for name, symbol in FILES.items():
-        feed.save(repo / name, history.checked(fresh[name], symbol))
+        if name in old:
+            feed.check(feed.stamp(generated) > feed.stamp(old[name]["generatedAt"]))
+        feed.check(feed.stamp(generated) >= feed.stamp(mains[name]["generatedAt"]))
+        main = batch[name] = {**mains[name], "generatedAt": generated}
+        for n in weekly.PAGES:
+            window = windows.get((symbol, n))
+            batch[f"{symbol}.w{n}.json"] = weekly.envelope(main, n, window)
+    return checked_batch(batch)
+
+
+def push(repo, head, fresh):
+    for name, payload in checked_batch(fresh).items():
+        feed.save(repo / name, payload)
     git("read-tree", "--empty")
-    git("add", "--", *FILES)
+    git("add", "--", *all_files())
     oid = git("write-tree").decode("ascii").strip()
     feed.check(read_tree(oid) == fresh)
     commit = git("commit-tree", oid, *(("-p", head) if head else ()),
@@ -226,10 +268,11 @@ def publish():
         feed.check(not any(repo.iterdir()))
         git("init", "--quiet", "--template=", "--initial-branch", BRANCH)
     feed.check((repo / ".git").is_dir() and git("symbolic-ref", "HEAD").decode().strip() == REF)
-    feed.check(all(p.name == ".git" or p.name in FILES and p.is_file() and not p.is_symlink()
+    allowed = all_files()
+    feed.check(all(p.name == ".git" or p.name in allowed and p.is_file() and not p.is_symlink()
                    for p in repo.iterdir()))
     head, old = previous()
-    fresh = collect(old)
+    fresh = add_pages(collect(old), old)
     if fresh != old:
         push(repo, head, fresh)
     return "unchanged" if fresh == old else "published"

@@ -210,6 +210,44 @@ def _notice_days(raw):
     return days
 
 
+def retryable(raw, symbol, range_id):
+    """Only ignore a failed cache refresh. Never use its bars or advance evidence."""
+    if raw is None:
+        return True
+    try:
+        feed.identity(raw, symbol)
+        temporary = (*feed.TRANSIENT, "history_timeout")
+        if range_id == "1W" and raw.get("coverageStatus") == "stale_calendar" and raw.get("isPartial") is True:
+            temporary += feed.CALENDAR_TRANSIENT
+        elif raw.get("coverageStatus") != "cached_on_error":
+            return False
+        if (raw.get("refreshError") not in temporary
+                or raw.get("error") is not None or _notice_days(raw) != set()):
+            return False
+        # On a timeout the service may have an incomplete cache, no calendar
+        # or no row receipts. This is safe only for retaining a verified prior.
+        expected = dict(symbol=symbol, range=range_id, **feed.BASE, timeframe=FRAMES[range_id],
+                        adjustment="raw", sessionFilter="regular" if range_id == "1W" else "provider_bar")
+        if not all(raw.get(k) == v for k, v in expected.items()):
+            return False
+        if (raw.get("tradeUpdate") or raw.get("displayUnverifiedCalendarWindow")
+                or raw.get("unavailable") or raw.get("denied") or raw.get("invalidateQuote")
+                or raw.get("historyIntegrityPending") is not False):
+            return False
+        proof = raw.get("regularBarEvidence", {})
+        if not isinstance(proof, dict) or proof.get("conflictingTimes"):
+            return False
+        rows = raw.get("bars", [])
+        check(isinstance(rows, list) and len(rows) <= 720)
+        for row in rows:
+            feed.identity(row, symbol)
+            check(not row.get("error") and not row.get("refreshError") and not row.get("tradeUpdate")
+                  and _notice_days(row) == set())
+        return True
+    except BAD_DATA:
+        return False
+
+
 def _in_window(window, days):
     first = feed.ny_day(stamp(window["requestedStart"]))
     last = feed.ny_day(stamp(window["requestedEnd"]))

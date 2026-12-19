@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {observedWindowSlots,chartWindowSlots,chartWindowFrame,panChartWindow,zoomChartWindow} from '../ui/watchChartWindow.js'
+import {observedWindowSlots,chartWindowSlots,chartWindowFrame,panChartWindow,zoomChartWindow,historyPanWindow} from '../ui/watchChartWindow.js'
 const ms=s=>Date.parse(s)
 
 test('compact daily layout keeps exactly the timestamps and normal weekends, with a soft long-weekend divider',()=>{
@@ -46,6 +46,29 @@ test('historic anchors are times, not indexes after prepend, live append, or sam
  assert.deepEqual([newer[updated.left],newer[updated.right]],anchors)
  assert.notDeepEqual([newer[updated.left],newer.at(-1)],anchors)
  assert.deepEqual(chartWindowFrame(t,c,4,anchors),{left:3,right:6})
+})
+
+test('page overrun starts at the prior timestamp even after a concurrent right-edge append',()=>{
+ const t=Array.from({length:30},(_,i)=>ms('2026-12-17T14:30Z')+i*300_000)
+ const c=chartWindowSlots(t,'1W',false,[],new Set()).coordinates
+ const anchor=historyPanWindow(t,c,9,t[12],.375)
+ assert.deepEqual(anchor,[t[9],t[17]])
+ assert.deepEqual(chartWindowFrame(t,c,9,anchor),{left:9,right:17})
+ assert.deepEqual(historyPanWindow(t,c,9,t[3],1),[t[0],t[8]])
+ assert.deepEqual(historyPanWindow(t,c,9,undefined,.375),[t[18],t[26]])
+ assert.equal(historyPanWindow(t,c,9,t[12],0),null)
+ assert.equal(historyPanWindow(t,c,30,t[12],.5),null)
+})
+
+test('a tiny drag beyond a multi-day closure exposes a real older candle without changing count',()=>{
+ const times=['10','11','14','15','16','17','18'].map(day=>ms('2026-12-'+day+'T14:30Z'))
+ const c=chartWindowSlots(times,'1W',false,[],new Set(times.slice(1))).coordinates
+ for(const n of [2,4,5]){
+  const anchor=historyPanWindow(times,c,n,times[2],.01)
+  assert.deepEqual(anchor,[times[1],times[n]])
+  const frame=chartWindowFrame(times,c,n,anchor)
+  assert.deepEqual(c.filter(v=>v>=frame.left&&v<=frame.right),c.slice(1,n+1))
+ }
 })
 
 test('gaps remain observable gaps; a withdrawn bucket cannot be fabricated or pulled in from the next edge',()=>{

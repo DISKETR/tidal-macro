@@ -2,6 +2,7 @@ import {readLongHistory,maskHistoryDates} from './longPeriods.js'
 import {listedUS} from './publicIexModel.js'
 import {onPublicSite} from './boardModel.js'
 import {utcKey} from '../watchHistoryControl.js'
+import {tradingCalendar} from './usTradingDates.js'
 
 const files=new Map()
 const cooldown=15*60000
@@ -116,7 +117,7 @@ export function acceptHistory(symbol,input,previous){
     const seen=utcKey(h.asOf)
     return maskHistoryDates(h,Object.keys(dates).filter(day=>active.has(day)||dates[day]>=seen))
   }
-  const state={generation,dates,daily:{...prior.daily},windows:{}},windows={},withdrawnAt={}
+  const state={generation,dates,daily:{...prior.daily},windows:{},intraday:{...prior.intraday}},windows={},withdrawnAt={}
   let rejected=false,changed=false,merged=false
   for(const [id,h] of Object.entries(data.windows)){
     const old=prior.windows?.[id]
@@ -129,7 +130,7 @@ export function acceptHistory(symbol,input,previous){
         row=!old.empty&&available&&utcKey(available.asOf)===old.asOf&&
           utcKey(available.fetchedThrough)===old.through?available:null
       }else{
-        clock=next
+        clock=old?.withdrawnAt?{...next,withdrawnAt:old.withdrawnAt}:next
         changed||=old?.empty||old?.asOf!==next.asOf||old?.through!==next.through||!previous
       }
     }
@@ -167,9 +168,66 @@ export function acceptHistory(symbol,input,previous){
     if(active.size&&active.size<=720)clean.affectedAt=Object.fromEntries([...active].map(day=>[day,dates[day]]))
     result=readLongHistory(symbol,clean)
   }
+  // A day can migrate from the primary week to w1 on the next trading day.
+  const week=result.windows['1W']
+  if(week){
+    for(const [day,record] of dayRecords(week,generation)){
+      const earlier=state.intraday[day]
+      if(!earlier||record.asOf>earlier.asOf)state.intraday[day]=record
+    }
+  }
+  for(const day of Object.keys(state.intraday).sort().slice(0,-40))delete state.intraday[day]
   clocks.set(symbol,state)
   try{sessionStorage.setItem(clockKey(symbol),JSON.stringify(state))}catch{}
-  return rejected&&!changed?null:result
+  // Keep accepted pages and their viewport across identical polling responses.
+  if(rejected&&!changed)return null
+  if(previous&&generation===utcKey(previous.generatedAt)&&JSON.stringify(previous)===JSON.stringify(result))return previous
+  return result
+}
+
+function dayRecords(h,generation){
+  const groups=new Map(h.regularCalendar.sessions.map(s=>[s.tradingDate,[]]))
+  for(const bar of h.bars)groups.get(bar.time.slice(0,10)).push([bar.time,...values(bar)])
+  return Array.from(groups,([day,rows])=>[day,{asOf:utcKey(h.asOf),generation,hash:checksum(rows)}])
+}
+
+// Both the page number and its ending date move. Compare observations per
+// trading day, committing clocks only after every session on this page passes.
+export function verifyOlderWeek(root,h,lastDay){
+  const state=lastClock(root.symbol),generation=utcKey(root.generatedAt)
+  const main=state.windows?.['1W']
+  if(state.generation!==generation||!main||main.empty||main.generation!==generation)
+    throw Error('Stale history root')
+  const intraday={...state.intraday}
+  if(!h){
+    const first=new Date(Date.parse(lastDay)-6*86400000).toISOString().slice(0,10)
+    for(const day of tradingCalendar.dates){
+      if(day>=first&&day<=lastDay)intraday[day]={asOf:generation,generation,withdrawnAt:generation}
+    }
+  }else{
+    const asOf=utcKey(h.asOf)
+    if(main.withdrawnAt>=asOf)throw Error('Withdrawn primary history')
+    checkWeekDays(root,h,state,asOf)
+    for(const [day,record] of dayRecords(h,generation)){
+      const prev=intraday[day]
+      if(prev&&(prev.withdrawnAt>=asOf||prev.asOf>asOf||
+        (prev.asOf===asOf||prev.generation===generation)&&record.hash!==prev.hash))
+        throw Error('Withdrawn or conflicting earlier day')
+      intraday[day]=record
+    }
+  }
+  state.intraday=intraday
+  try{sessionStorage.setItem(clockKey(root.symbol),JSON.stringify(state))}catch{}
+}
+
+function checkWeekDays(root,h,state,asOf){
+  const excluded=new Set([...Object.keys(root.affectedAt??{}),...h.historyAffectedTradingDates])
+  for(const w of Object.values(root.windows))for(const day of w?.historyAffectedTradingDates??[])excluded.add(day)
+  for(const row of h.bars){
+    // US regular market hours fall on the same UTC and New York date.
+    const day=row.time.slice(0,10)
+    if(excluded.has(day)||state.dates?.[day]>=asOf)throw Error('Withdrawn history day')
+  }
 }
 
 export function useHistoryFeed(React,symbol,enabled){
@@ -195,7 +253,8 @@ export function useHistoryFeed(React,symbol,enabled){
       task.timer=setTimeout(()=>{if(pending===task){cancel();display('offline')}},20000)
       if(!last)display('loading')
       try{
-        const res=await fetch(historyUrl(symbol,Date.now()),{credentials:'omit',redirect:'error',
+        const url=historyUrl(symbol,Date.now())
+        const res=await fetch(force?url.replace(/v=\d+$/,'v='+Date.now()):url,{credentials:'omit',redirect:'error',
           referrerPolicy:'no-referrer',cache:'no-store',signal:task.controller.signal})
         if(!res.ok)throw Error('http')
         const body=await res.text()

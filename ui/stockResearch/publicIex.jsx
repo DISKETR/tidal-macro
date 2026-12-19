@@ -7,6 +7,8 @@ import {regularBreaks,findPeriod} from '../watchPeriodPresentation.js'
 import {deskMeans,deskPeriods} from './deskPeriods.js'
 import {longSeries,longMeans} from './longPeriods.js'
 import {useHistoryFeed} from './historyFeed.js'
+import {useEarlierWeeks,pageSeries} from './historyPages.js'
+import {dismissesQuoteMenu} from './stockQuote.jsx'
 import {useSessionFeed} from './sessionFeed.js'
 import {sessionSeries,sessionWeek,sessionMeans} from './sessionModel.js'
 import {sessionViews} from './sessionViews.jsx'
@@ -93,7 +95,6 @@ export function createIexDisplay(React,Session){
     const selected=useMemo(()=>!multi?null:week?sessionWeek(delayed.days,session,mode):
       sessionSeries(delayed.data,session,mode),[multi,week,delayed.days,delayed.data,session,mode])
     const archive=useHistoryFeed(React,symbol,active&&extended)
-    const source=React.useMemo(()=>extended?longSeries(archive.data,mode,range):null,[extended,archive.data,mode,range])
     const [all,showAll]=useState(multi||extended&&!allowed[mode])
     const [picked,pick]=useState(false)
     const [clear,requestClear]=useState(0)
@@ -109,6 +110,12 @@ export function createIexDisplay(React,Session){
     const [viewport,resetViewport]=React.useReducer(n=>n+1,0)
     const [localSize,limit]=useState(null)
     const [startPan,setStartPan]=useState(0)
+    const paging=active&&extended&&range==='1W'&&onPublicSite()
+    const older=useEarlierWeeks(React,archive.data,mode,paging,pan=>{
+      setStartPan(pan);showAll(false);limit(null);resetViewport()
+    },archive.retry)
+    const source=useMemo(()=>!extended?null:range==='1W'?pageSeries(archive.data,older.pages,mode):
+      longSeries(archive.data,mode,range),[extended,archive.data,mode,range,older.pages])
     const instance=React.useId()
     useEffect(()=>{
       const measure=()=>setNarrow(window.innerWidth<650)
@@ -183,7 +190,9 @@ export function createIexDisplay(React,Session){
       requestClear(n=>n+1)
     }
     const select=(id,windowId)=>{
-      if(id===mode&&(!windowId||windowId===range))return
+      const recent=paging&&windowId==='1W'&&older.pages.length>0
+      if(!recent&&id===mode&&(!windowId||windowId===range))return
+      if(windowId)older.reset()
       setStartPan(0)
       if(multi&&allowed[id])setSession('regular')
       const next=windowId??(range==='1W'&&ranges(id).includes('1W')?'1W':defaultRange(id))
@@ -192,7 +201,12 @@ export function createIexDisplay(React,Session){
       showAll(!allowed[id]&&(multi||next!=='1D'));limit(null)
       requestClear(n=>n+1);reset()
     }
-    const lookback=(multi&&range==='1W')?'近5个交易日':rangeNames[range]
+    const lookback=range!=='1W'?rangeNames[range]:multi?'近5个交易日':older.pages.length?'多周':'近7天'
+    const canLoad=paging&&rows.length>0&&older.state!=='end'
+    function loadEarlier(){
+      const visible=Number(root.current?.querySelector('[data-watch-capacity]')?.dataset.watchCapacity)
+      older.load({time:Date.parse(rows[0].time),capacity:visible||size,fraction:.75})
+    }
     const stale=delayed.state==='offline'||delayed.state==='older'
     const name=modes.find(([id])=>id===mode)[1]
     const failed=archive.state==='offline'||archive.state==='older'
@@ -209,6 +223,7 @@ export function createIexDisplay(React,Session){
     return <section ref={root} className={'watch watch-private-detail iex-public-detail'+(wide?' desk-wide':'')} aria-label={symbol+(multi?' · 分时段互动行情':' · Alpaca IEX 互动行情')}
       role={wide?'dialog':undefined} aria-modal={wide||undefined}
       data-active-session={session} data-session-state={delayed.state}
+      data-history-pages={paging?older.pages.length:undefined} data-page-state={paging?older.state:undefined}
       data-iex-state={state} data-iex-symbol={symbol} data-iex-bars={rows.length} data-iex-generated={multi?delayed.data?.generatedAt:data.generatedAt}
       data-iex-mode={mode} data-iex-range={range} data-history-state={extended?archive.state:undefined}>
       {multi?<Summary {...{symbol,session,wide,week}} data={delayed.data} summary={selected.summary}/>:<>
@@ -243,7 +258,8 @@ export function createIexDisplay(React,Session){
         <button type="button" onClick={archive.retry}>重试</button></div>}
       {rows.length?<Chart terminal sessions={multi} symbol={symbol} bars={rows} range={range} interval={interval} memoryScope={instance+'-'+session+'-'+scope}
         view={kind} rangeLabel={extended||week?lookback:'单交易日'} bucketSpan={findPeriod(interval).span}
-        onBrowseHistory={browse?browseHistory:undefined} onReachStart={appendMinutes?browseHistory:undefined}
+        onBrowseHistory={browse?browseHistory:undefined} onReachStart={appendMinutes?browseHistory:canLoad?older.load:undefined}
+        onViewportIntent={paging?older.intent:undefined} ignorePress={dismissesQuoteMenu}
         startPan={startPan}
         exactBreaks={breaks} derived={['15Min','1Hour','4Hour'].includes(interval)||!extended&&interval==='5Min'} lastBars={all?null:startPan?startPan.capacity??panSize:localSize??size} viewportScope={viewport}
         allExplicit={all} onWindowZoom={showAll} affectedDates={multi?empty:extended?result.affectedDates:history.historyAffectedTradingDates}
@@ -260,15 +276,22 @@ export function createIexDisplay(React,Session){
       <Studies {...{indicators,setIndicators,picked}} clear={()=>requestClear(x=>x+1)}/>
       {ranges(mode).length>1&&<div className="desk-history">
         <div role="group" aria-label="历史回看范围"><span>回看</span>
-          {ranges(mode).map(id=><button key={id} type="button" data-lookback={id} aria-pressed={range===id}
+          {ranges(mode).map(id=><button key={id} type="button" data-lookback={id} aria-pressed={range===id&&!(paging&&older.pages.length)}
             onClick={()=>select(mode,id)}>{multi&&id==='1W'?'近5个交易日':rangeNames[id]}</button>)}
+          {paging&&rows.length>0&&<span className="earlier-weeks" role="status">
+            {canLoad?<button type="button" data-load-older="" disabled={older.state==='loading'} onClick={loadEarlier}>
+              {older.state==='loading'?'加载中…':older.state==='changed'?'版本已更新，刷新历史':
+                older.state==='error'?'加载失败，重试':'加载更早'}</button>:
+              <span>{older.pages.length===3?'已到本次可用起点':'暂无更早数据'}</span>}
+          </span>}
         </div>
         {(extended||week)&&rows.length>0&&<span className="desk-dates">{domain(rows,mode)} · {rows.length} 根</span>}
       </div>}
       <div className="iex-tools desk-window" role="group" aria-label="图表范围">
-          <button type="button" disabled={!rows.length} aria-pressed={all} onClick={()=>{setStartPan(0);showAll(true);limit(null);resetViewport()}}>全图</button>
+          <button type="button" disabled={!rows.length} aria-pressed={all} onClick={()=>{older.intent();setStartPan(0);showAll(true);limit(null);resetViewport()}}>全图</button>
           <button type="button" title={browse?'查看更早的小时线':'最近 '+size+' 根，已全显时放大一级'} disabled={!rows.length||(!browse&&rows.length<=5)}
             onClick={()=>{
+              older.intent()
               if(browse){browseHistory(.25);return}
               setStartPan(0);showAll(false);limit(rows.length<=size?Math.max(5,Math.round(rows.length*.8)):null);resetViewport()
             }}>局部</button>

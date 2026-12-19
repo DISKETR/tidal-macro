@@ -172,6 +172,9 @@ body:has(.stock-paper dialog[open]){overflow:hidden}
 }
 .app .stock-paper .iex-public-detail .quote-trigger:is(:hover,:active,.active){background:#f6f7fa;color:#252a31}
 .stock-paper .desk-history .desk-dates{color:#636e7a}
+.stock-paper .desk-history .earlier-weeks{margin:0 0 0 4px;padding-left:6px;border-left:1px solid var(--wb-rule);line-height:18px}
+.stock-paper .desk-history .earlier-weeks button{color:#755800;font-size:13px;font-weight:600}
+.stock-paper [data-page-state=error] .earlier-weeks button{color:#b33b2f}
 .stock-paper .study-types{padding-inline:12px;gap:4px}
 .stock-paper .study-types button{font-size:14px;font-weight:500;min-height:42px}
 .stock-paper .study-types [data-study-settings]{margin-left:auto;display:grid;place-items:center;color:var(--wb-ink)}

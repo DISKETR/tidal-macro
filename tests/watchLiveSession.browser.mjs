@@ -1,4 +1,4 @@
-// QA-002, QA-007, QA-009, QA-010. No service, provider or key is used.
+// QA-002, QA-007, QA-009, QA-010, QA-013, QA-014. No service, provider or key is used.
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {chromium} from 'playwright'
@@ -26,6 +26,7 @@ try{
   const p=await browser.newPage({viewport:{width,height:mobile?844:960},hasTouch:mobile,isMobile:mobile,serviceWorkers:'block'})
   p.setDefaultTimeout(12000)
   let day=prior,count=185,denied='',delay=null,socket=null,seq=0,connections=0,reads=0,failure='',price=125.23
+  let cached={...quote(day,count-1,price),isCached:true,isStale:false}
   const errors=[]
   p.on('pageerror',e=>errors.push(e.message))
   await p.route('**/*',async route=>{
@@ -40,7 +41,7 @@ try{
     if(endpoint===denied)return route.fulfill({status:403,json:{error:'forbidden'}})
     if(endpoint==='quotes'&&failure)return route.fulfill(failure==='empty'?{json:{items:[]}}:{status:503,json:{error:'unavailable'}})
     const json=endpoint==='watchlist'?{version:1,symbols:['NVDA']}:endpoint==='bars'?history(day,count):
-      endpoint==='quotes'?{items:[quote(day,count-1,delay?141.39:price)]}:{}
+      endpoint==='quotes'?{items:[cached??quote(day,count-1,delay?141.39:price)]}:{}
     if(endpoint==='quotes'&&delay){delay.requested();await delay.held}
     await route.fulfill({json})
   })
@@ -58,6 +59,12 @@ try{
   const waitLast=t=>p.waitForFunction(t=>document.querySelector('[data-watch-last]')?.dataset.watchLast===t,t)
   await waitLast(at(prior,count-1))
   await hero.filter({hasText:'125.23'}).waitFor()
+  const cacheBadge=p.locator('.watch-market-observation').filter({hasText:'缓存成交'})
+  const warning=p.locator('.watch-quote-warning')
+  await cacheBadge.waitFor()
+  assert.equal(await warning.count(),0)
+  assert.equal(await p.locator('.watch-market-forming').count(),0)
+  cached=null
   await svg.focus();await p.keyboard.press('=')
   const zoomed=await windowState()
   assert.equal(zoomed[3],Math.round((mobile?64:120)/1.25))
@@ -137,7 +144,6 @@ try{
       await p.waitForTimeout(250);await blocked()
       await resume()
     }
-    const warning=p.locator('.watch-quote-warning')
     for(const mode of ['503','empty']){
       failure=mode;count++
       send({type:'status',stream:'live'},2)
@@ -149,8 +155,26 @@ try{
       send({type:'status',stream:'live'},2)
       await hero.filter({hasText:String(price)}).waitFor()
       await warning.waitFor({state:'detached'})
+      await waitLast(at(day,count-1))
       console.log(JSON.stringify({mode,recovered:price}))
     }
+    // Reconnect while the five-second cache still contains exactly the
+    // trade we just received. Do not send a later trade to hide a rollback.
+    const live=quote(day,count,176.39)
+    send({type:'trade',...live})
+    await waitLast(live.eventTime)
+    await p.locator('.watch-market-forming').waitFor()
+    const beforeReconnect=await windowState()
+    cached={...live,isCached:true,isStale:false}
+    await p.context().setOffline(true)
+    await p.getByText('连接已暂停',{exact:true}).waitFor()
+    await p.context().setOffline(false)
+    await cacheBadge.waitFor()
+    await hero.filter({hasText:'176.39'}).waitFor()
+    assert.equal(await warning.count(),0)
+    assert.equal(await p.locator('.watch-market-forming').count(),1)
+    assert.deepEqual(await windowState(),beforeReconnect)
+    console.log(JSON.stringify({width,cacheHit:true,retained:beforeReconnect[2],quoteWarning:false}))
     await socket.close({code:4403})
     await blocked()
     console.log(JSON.stringify({width,late200Ignored:true,oldFeedIgnored:true,retryGate:true,wsCodes:[1008,4403],http403:['bars','quotes','watchlist']}))

@@ -68,6 +68,37 @@ test('trades stay ordered at microsecond precision and cannot import a cached ba
   assert.equal(project(history(),[],masked).rows.length,6)
 })
 
+test('QA-014: a fresh cache can retain the same streamed minute but cannot create or extend it',()=>{
+  const h=history(),one=trade(6,115),two=trade(6,116,9000)
+  const cached={...two,type:'snapshot',isCached:true,isStale:false,volume:9999}
+  const q=fold(one,two),repeat=mergeLiveQuote(q,cached)
+  assert.equal(repeat.isCached,true)
+  assert.equal(repeat.observedMinutes,q.observedMinutes)
+  assert.deepEqual(hlc(project(h,[],repeat).rows.at(-1)),[115,116,115,116,null])
+  assert.deepEqual(hlc(project(h,[],fold(one,{...cached,eventTime:one.eventTime,price:115})).rows.at(-1)),[null,null,null,115,null])
+  for(const option of ['intraday','15Min','1Hour','4Hour']){
+    assert.deepEqual(project(h,[],mergeLiveQuote(repeat,cached),option),project(h,[],q,option))
+    assert.deepEqual(project(h,[],fold(cached),option),base(h,option))
+  }
+  // JSON fields cannot masquerade as frontend observations.
+  assert.equal(project(h,[],JSON.parse(JSON.stringify(repeat))).rows.length,6)
+  const checked=project(h,[event(6,114,37)],repeat).rows.at(-1)
+  assert.deepEqual(hlc(checked),[113,116,111,114,37])
+  assert.equal(checked.formingTrade,false)
+  const newer=mergeLiveQuote(repeat,trade(6,114,11000))
+  assert.deepEqual(hlc(project(h,[],newer).rows.at(-1)),[115,116,114,114,null])
+  for(const patch of [{isStale:true},{error:'unavailable'},{unavailable:true},{session:'post'},
+    {tradingDate:'2025-11-27'},{symbol:'TSLA'},{quoteRevision:1,quoteIntegrity:'verified'},
+    {invalidateQuote:true,quoteRevision:1},{eventTime:at(6,9001)},{eventTime:at(7)}]){
+    assert.equal(project(h,[],mergeLiveQuote(q,{...cached,...patch})).rows.length,6,JSON.stringify(patch))
+  }
+  const canceled=mergeLiveQuote(q,{symbol:'NVDA',invalidateQuote:true,quoteRevision:1})
+  assert.equal(project(h,[],mergeLiveQuote(canceled,cached)).rows.length,6)
+  const later=fold(trade(7,117))
+  assert.equal(mergeLiveQuote(later,cached),later)
+  assert.equal(mergeLiveQuote(q,{...cached,price:198}),q)
+})
+
 test('canonical times deduplicate authoritative bars, replace provisional points, keep zero volume and preserve REST proof',()=>{
   const h=history()
   const one=event(6,107,900),replacement=event(6,110,0)

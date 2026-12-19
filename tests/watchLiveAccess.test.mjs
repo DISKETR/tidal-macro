@@ -11,6 +11,8 @@ const source={symbol:id,source:'alpaca',feed:'iex',tradingDate:day}
 const bar=n=>({time:at(n),open:100,high:110,low:99,close:105,volume:123})
 const trade=(price,n=33)=>({...source,type:'trade',venueCode:'V',session:'regular',currency:'USD',
   eventTime:at(n),receivedAt:at(n),price})
+const cached=(price=110,n=33)=>({...source,venueCode:'V',session:'regular',currency:'USD',
+  eventTime:at(n),receivedAt:at(n),price,isCached:true,isStale:false,eventAgeSeconds:3})
 const history={...source,range:'1D',timeframe:'1Min',sessionFilter:'regular',adjustment:'raw',
   requestedStart:at(30),requestedEnd:at(32),fetchedThrough:at(32),asOf:at(32),
   historyIntegrityPending:false,historyAffectedTradingDates:[],historyPendingTradingDates:[],
@@ -199,6 +201,110 @@ test('an empty delayed snapshot cannot mark a newer live trade stale',async t=>{
   assert.equal(q.rows[id].price,137)
   assert.ok(!Object.hasOwn(q.quoteFailures,id))
   assert.equal(h.data,history)
+})
+
+// QA-013 / QA-014: a successful cache hit can answer a quote refresh, but
+// only a real trade can create a provisional minute.
+test('a fresh cached first quote is usable without inventing a live minute',async t=>{
+  const f=fixture(t),{render}=f.mount()
+  await flush()
+  f.quotes[0].resolve({items:[cached()]})
+  f.bars[0].resolve(history)
+  await flush()
+  const {q}=render()
+  assert.equal(q.rows[id].price,110)
+  assert.equal(q.rows[id].eventTime,at(33))
+  assert.equal(q.rows[id].isCached,true)
+  assert.deepEqual(q.rows[id].observedMinutes,[])
+  assert.ok(!Object.hasOwn(q.quoteFailures,id))
+})
+
+test('a fresh cache hit clears a 503 warning without requiring a new trade',async t=>{
+  const f=fixture(t),{render}=f.mount()
+  await flush()
+  f.quotes[0].reject({status:503})
+  f.bars[0].resolve(history)
+  await flush()
+  assert.equal(render().q.quoteFailures[id],true)
+  assert.ok(render().q.syncDetail(id))
+  f.quotes[1].resolve({items:[cached()]})
+  await flush()
+  const {q}=render()
+  assert.equal(q.rows[id].price,110)
+  assert.equal(q.rows[id].isCached,true)
+  assert.deepEqual(q.rows[id].observedMinutes,[])
+  assert.ok(!Object.hasOwn(q.quoteFailures,id))
+})
+
+test('an identical cache hit after a live print preserves the original observed minutes',async t=>{
+  const f=fixture(t),{render,push}=f.mount()
+  await flush()
+  f.quotes[0].resolve({items:[]})
+  f.bars[0].resolve(history)
+  await flush()
+  const verified={quoteRevision:2,quoteIntegrity:'verified'}
+  push(1,{...trade(110),...verified})
+  push(2,{...trade(137,34),...verified})
+  const before=render().q
+  const observed=before.rows[id].observedMinutes.map(b=>({...b}))
+  assert.deepEqual(observed.map(b=>b.close),[110,137])
+  assert.ok(before.syncDetail(id))
+  f.quotes[1].resolve({items:[{...cached(137,34),...verified}]})
+  await flush()
+  const {q}=render()
+  assert.equal(q.rows[id].price,137)
+  assert.equal(q.rows[id].eventTime,at(34))
+  assert.deepEqual(q.rows[id].observedMinutes,observed)
+  assert.ok(!Object.hasOwn(q.quoteFailures,id))
+})
+
+for(const [name,flags] of [['expired',{isStale:true,eventAgeSeconds:125}],
+  ['provider error',{error:'provider_unavailable',isStale:true}]]){
+  test(name+' cache hits do not count as successful refreshes',async t=>{
+    const f=fixture(t),{render}=f.mount()
+    await flush()
+    f.quotes[0].resolve({items:[{...cached(),...flags}]})
+    f.bars[0].resolve(history)
+    await flush()
+    const {q}=render()
+    assert.equal(q.quoteFailures[id],true)
+    assert.deepEqual(q.rows[id].observedMinutes,[])
+  })
+}
+
+for(const [name,item] of [['older print',cached()],
+  ['expired repeat',{...cached(137,34),isStale:true,eventAgeSeconds:125}]]){
+  test('a late '+name+' cannot replace a live print or reintroduce a warning',async t=>{
+    const f=fixture(t),{render,push}=f.mount()
+    await flush()
+    push(1,trade(137,34))
+    f.quotes[0].resolve({items:[item]})
+    f.bars[0].resolve(history)
+    await flush()
+    const {q}=render()
+    assert.equal(q.rows[id].price,137)
+    assert.equal(q.rows[id].eventTime,at(34))
+    assert.equal(q.rows[id].isStale,false)
+    assert.deepEqual(q.rows[id].observedMinutes.map(b=>b.close),[137])
+    assert.ok(!Object.hasOwn(q.quoteFailures,id))
+  })
+}
+
+test('a previously fresh cache hit cannot restore a cancelled trade',async t=>{
+  const f=fixture(t),{render,push}=f.mount()
+  await flush()
+  push(1,trade(110))
+  push(2,{...source,type:'quote',invalidateQuote:true,quoteRevision:1})
+  f.quotes[0].resolve({items:[cached()]})
+  f.bars[0].resolve(history)
+  await flush()
+  f.quotes[1].resolve({items:[cached()]})
+  await flush()
+  const {q}=render()
+  assert.equal(q.rows[id].invalidateQuote,true)
+  assert.equal(q.rows[id].price,undefined)
+  assert.deepEqual(q.rows[id].observedMinutes,[])
+  assert.equal(q.quoteFailures[id],true)
 })
 
 test('a cancelled lookup cannot revoke a different view, but a current list denial cancels sibling panels',async()=>{

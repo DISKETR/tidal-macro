@@ -55,12 +55,15 @@ export function createQuoteHook(React) {
           for(const item of Array.isArray(items)?items:[]){
             const id=item?.symbol
             if(!allowed.has(id)||batch&&!batch.includes(id))continue
-            if(batch&&accepted[id]>started&&item.error)continue
+            if(batch&&accepted[id]>started&&!item.invalidateQuote&&(item.error||item.unavailable||item.isStale))continue
             const q=mergeLiveQuote(rows[id],item)
             if(!q||q===rows[id])continue
             rows[id]=q
+            // The hub reuses its most recent quote for five seconds. A cache
+            // hit is a successful refresh when the hub confirms it is fresh.
             if(q.source==='alpaca'&&q.feed==='iex'&&q.currency==='USD'&&Number.isFinite(q.price)&&q.price>0&&
-              q.eventTime===item.eventTime&&q.price===item.price&&!q.error&&!q.unavailable&&!q.invalidateQuote&&!q.isCached){
+              q.eventTime===item.eventTime&&q.price===item.price&&!q.error&&!q.unavailable&&!q.invalidateQuote&&
+              !item.unavailable&&!q.isStale&&(!q.isCached||item.isStale===false)){
               accepted[id]=version
               delete quoteFailures[id]
             }

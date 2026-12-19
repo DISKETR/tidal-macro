@@ -10,6 +10,9 @@ const ny=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'nume
 const minute=t=>Math.floor(t/MIN)*MIN
 const stamp=t=>new Date(t).toISOString().replace('.000Z','.000000Z')
 const shares=n=>Number.isSafeInteger(n)&&n>=0
+// Only a minute built here from streamed trades carries this marker. A JSON
+// snapshot cannot supply its own observedMinutes to create a live candle.
+const streamed=Symbol('streamed minute')
 const iex=x=>x?.source==='alpaca'&&x.feed==='iex'&&x.session==='regular'&&!x.isMock&&
   iexVenue(x)&&(!x.adjustment||x.adjustment==='raw')
 const tradeKey=x=>{
@@ -26,7 +29,7 @@ const tradeKey=x=>{
 // a trade nor use the day's OHLC values to fill an unconfirmed candle.
 export function mergeLiveQuote(previous,item){
   const prior=utcKey(previous?.eventTime),next=utcKey(item?.eventTime)
-  if(prior&&next&&(prior>next||prior===next&&item.type==='trade'&&item.price!==previous.price)&&(item.quoteRevision??0)===(previous.quoteRevision??0)&&
+  if(prior&&next&&(prior>next||prior===next&&(item.type==='trade'||item.isCached)&&item.price!==previous.price)&&(item.quoteRevision??0)===(previous.quoteRevision??0)&&
      !item.invalidateQuote&&previous.symbol===item.symbol&&previous.feed===item.feed)return previous
   const q=mergeQuote(previous,item)
   if(!q||q===previous)return q
@@ -35,14 +38,21 @@ export function mergeLiveQuote(previous,item){
   const pending=same?previous.observedMinutes||[]:[]
   const key=tradeKey(item)
   if(!key||q.eventTime!==item.eventTime||q.price!==item.price){
-    const keep=same&&q.eventTime===previous.eventTime&&q.price===previous.price&&!q.invalidateQuote&&!q.error
+    // A normal cache hit after reconnect can repeat an already observed
+    // trade. Keep its local OHLC without adding a print or reclassifying
+    // the quote as live. Compare the full microsecond clock and revision.
+    const keep=same&&prior&&utcKey(q.eventTime)===prior&&q.price===previous.price&&!q.invalidateQuote&&!q.error&&
+      !q.unavailable&&!q.isStale&&(!q.isCached||(
+        item.isStale===false&&iex(item)&&item.currency==='USD'&&!item.unavailable&&!item.tradeUpdate&&
+        item.tradingDate===previous.tradingDate&&next===prior&&item.price===previous.price&&
+        pending.at(-1)?.event===prior&&pending.at(-1).close===q.price))
     return {...q,observedMinutes:keep?pending:[]}
   }
   const time=minute(Date.parse(key)),last=pending.at(-1)
   if(last?.event>=key)return {...q,observedMinutes:pending}
   const update=last?.time===time
   const row=update?{...last,event:key,high:Math.max(last.high,q.price),low:Math.min(last.low,q.price),
-    close:q.price,multiple:true}:{time,event:key,open:q.price,high:q.price,low:q.price,close:q.price,multiple:false}
+    close:q.price,multiple:true}:{[streamed]:true,time,event:key,open:q.price,high:q.price,low:q.price,close:q.price,multiple:false}
   return {...q,observedMinutes:[...(update?pending.slice(0,-1):pending.slice(-1)),row]}
 }
 
@@ -87,10 +97,10 @@ export function withLivePeriod({history:h,result,live=[],quote,now=Date.now()}){
     minutes.set(t,{bar:m.bar,forming:false})
   }
   if(quote?.symbol===h.symbol&&quote.tradingDate===day&&iex(quote)&&!quote.error&&!quote.unavailable&&
-     !quote.isCached&&!quote.isStale&&quote.currency==='USD'){
+     !quote.isStale&&quote.currency==='USD'){
     const pending=quote.observedMinutes??mergeLiveQuote(null,quote)?.observedMinutes??[]
     for(const b of pending){
-      if(b.time>=first&&!minutes.has(b.time)&&accepts(b.time)&&Date.parse(b.event)<=now)
+      if(b[streamed]&&b.time>=first&&!minutes.has(b.time)&&accepts(b.time)&&Date.parse(b.event)<=now)
         minutes.set(b.time,{bar:b,forming:true})
     }
   }

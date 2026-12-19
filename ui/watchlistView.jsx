@@ -118,11 +118,15 @@ export function createWatchlist(React){
     const recent=canWindow&&!(viewWindow?.scope===scope&&viewWindow.all)
     const overlays=useMemo(()=>hasLegacyMean?[5,20].filter(n=>indicators[n]).map(n=>{
       const opts={symbol:id,range,history,rows:points,period:n}
-      return {n,...(dayMode?stockDailyMean({...opts,measure:'close'}):stockSma(opts))}
+      // The private model labels the bucket size. The chart's optional
+      // label names a study, and would replace both distinct SMA legends.
+      const {segments,reason}=dayMode?stockDailyMean({...opts,measure:'close'}):stockSma(opts)
+      return {n,segments,reason}
     }):empty,[id,range,history,points,indicators,dayMode,hasLegacyMean])
     const volumeOverlays=useMemo(()=>hasLegacyMean?[5,10].map(n=>{
       const opts={symbol:id,range,history,rows:points,period:n}
-      return {n,...(dayMode?stockDailyMean({...opts,measure:'shares'}):stockVolumeSma(opts))}
+      const {segments,reason}=dayMode?stockDailyMean({...opts,measure:'shares'}):stockVolumeSma(opts)
+      return {n,segments,reason}
     }):empty,[id,range,history,points,dayMode,hasLegacyMean])
     const perf=useMemo(()=>legacyRegular?periodMove({symbol:id,range,history,rows:points}):null,[id,range,history,points,legacyRegular])
     const dayPerf=useMemo(()=>dayMode?[5,20,60].map(n=>({n,result:stockDailyMove({symbol:id,range,history,rows:points,period:n})})):null,[id,range,history,points,dayMode])

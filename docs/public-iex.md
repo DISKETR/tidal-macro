@@ -32,7 +32,7 @@ Mac 复用已有只读客户端，按 Alpaca 日历和 IEX 的未复权 5 分钟
 
 ## 小时图和分时段行情
 
-在[苹果详情](https://disketr.github.io/tidal-macro/#market-stock?symbol=AAPL)的互动图选择 1 小时或 4 小时。普通交易日只有 390 分钟，单日盘中图分别最多 7 根和 2 根。全显时向右拖即可读取多日行情，松手后显示更早的局部窗口。然后左右平移，点「回到最新」回到数据右端。首次横拖需要网络，键盘可用 Shift + ←。点「全图」查看整个已选范围，点「单日」回到当天。
+在[特斯拉详情](https://disketr.github.io/tidal-macro/#market-stock?symbol=TSLA)选择 1 小时或 4 小时，盘中图默认近 7 天。一个完整常规交易日有 390 分钟，分别最多 7 根和 2 根，最后一根分别为 30 分钟和 2 小时 30 分钟。周图只显示已核实结束的柱。单日有更新或多日数据暂不可用时，点「单日」可以查看独立的分钟聚合。全图首次向右拖打开局部，继续拖过左端或按 Shift + ← 加载之前一周，最多三次。点「回到最新」回到已加载范围的右端。
 
 从周期栏的「图表时段与来源」按钮点击「夜盘」「盘前」「盘后」或「全部时段」读取 `public-sessions-v1`。每个代码一份最新交易日文件，选择近 5 个交易日才另读前四日文件。分时和 1 分仅支持单日。5 分至 4 小时的分时段图按每段起点分桶，遇到缺口或换时段不连线。五日图顶部的汇总只对应最新交易日，选中较早的柱时用该交易日的前收。切回「盘中」或选择日、周、月回到 IEX。SIP 历史图片另有入口。
 
@@ -143,6 +143,7 @@ node --test tests/sessionModel.test.mjs tests/sessionFeed.test.mjs
 node --test tests/marketClock.test.mjs tests/chartIndicators.test.mjs tests/watchChartWindow.test.mjs tests/terminalChart.test.mjs
 node tests/marketClock.browser.mjs
 node tests/stockCursor.browser.mjs
+node tests/stockCandleInfo.browser.mjs
 node tests/stockIndicators.browser.mjs
 node tests/stockSessions.browser.mjs
 python3.12 -I -B tests/test_weekly_history.py

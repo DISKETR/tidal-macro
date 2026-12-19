@@ -299,20 +299,22 @@
       gap:clamp(4px,1.7cqi,12px);
       line-height:17px;
     }
-    /* Keep the unpicked strip to two rows. A selection restores the full
-       time, price, change, volume and data-quality readout above the plot. */
+    /* Selection details are in the plot. Keep the regular header two rows
+       high so tapping a candle or a volume bar cannot move the chart. */
+    &:not([data-terminal-sessions]) .watch-market-float {min-height:43px}
     & [data-picked=false][data-point-session] .watch-market-readout-move {display:none}
-    & .watch-market-legends + [data-picked=false], & [data-picked=false]:has(small) {
+    & .watch-market-legends + :is([data-picked=false],[data-picked=true]:not([data-point-session])),
+    & :is([data-picked=false],[data-picked=true]:not([data-point-session])):has(small) {
       display:flex;
       justify-content:space-between;
       gap:0 4px;
     }
-    & .watch-market-legends + [data-picked=false]:not([data-point-session]) :is(.watch-market-readout-clock,.watch-market-readout-move,dl div:last-child),
+    & .watch-market-legends + [data-picked]:not([data-point-session]) :is(.watch-market-readout-clock,.watch-market-readout-move,dl div:last-child),
     & .watch-market-legends + [data-picked=false][data-point-session]:not(:has(small)) dl div:not(:last-child) {display:none}
     /* A short session tail or a gap takes priority over a mean. */
-    & .watch-market-legends:has(+ [data-picked=false] small),
-    & [data-picked=false]:has(small) :is(.watch-market-readout-clock,.watch-market-readout-move,dl div:last-child) {display:none}
-    & [data-picked=false] small {flex-basis:100%;font-size:11px;line-height:17px}
+    & .watch-market-legends:has(+ :is([data-picked=false],[data-picked=true]:not([data-point-session])) small),
+    & :is([data-picked=false],[data-picked=true]:not([data-point-session])):has(small) :is(.watch-market-readout-clock,.watch-market-readout-move,dl div:last-child) {display:none}
+    & :is([data-picked=false],[data-picked=true]:not([data-point-session])) small {flex-basis:100%;font-size:11px;line-height:17px}
     & [data-picked=false]:has(small+small) dl {display:none}
   }
 }

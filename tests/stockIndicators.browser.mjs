@@ -262,7 +262,19 @@ try{
       await ready('NVDA')
       await pressed('MA')
       await verify('MA',custom)
-      await press(grain('4Hour'))
+      // The file is valid but has no 1W bars. Offer the verified day without
+      // treating the entire file as offline or discarding its monthly series.
+      assert.deepEqual(requests,symbols)
+      await Promise.all([
+        page.waitForResponse(res=>res.url().startsWith(historyURL+'?')&&res.ok()),
+        press(grain('4Hour'))
+      ])
+      await page.locator('[data-iex-mode="4Hour"][data-iex-range="1W"][data-history-state="ready"] .iex-gap').waitFor()
+      assert.equal(await chart.count(),0)
+      assert.equal(await action('查看单日4小时').isVisible(),true)
+      await press(panel.locator('[data-lookback="1D"]'))
+      assert.equal(await panel.locator('[data-lookback="1D"]').getAttribute('aria-pressed'),'true')
+      assert.equal(await panel.locator('[data-lookback="1W"]').getAttribute('aria-pressed'),'false')
       assert.equal(await chart.locator('[data-market-candle]').count(),2)
       for(const id of ['MA','EMA','BOLL','VWAP']){
         await select(id)

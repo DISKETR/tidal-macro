@@ -3,6 +3,8 @@ import {compactBars,completeOHLC,lineBasis} from './watchChartModel.js'
 import {chartWindowSlots,chartWindowFrame,panChartWindow,zoomChartWindow,shiftCandles,historyPanWindow} from './watchChartWindow.js'
 import {volumeDirection,volumeAxisTicks,volumeAxisLabel} from './watchVolumeDisplay.js'
 import {chartAmount,chartDatum,chartIndexAt,chartMoment,chartReadout,findChartMoment,marketStamp} from './watchMarketDetailModel.js'
+import {createCandleInfo} from './stockResearch/candleInfo.jsx'
+import {nextListedDay,tradingCalendar} from './stockResearch/usTradingDates.js'
 
 const W=640,P=279,V=73,G=15,T=P+G+V
 // At 320 the plot is at least 346 CSS px high. Zero's label sits fully
@@ -62,6 +64,18 @@ const sessionStyles={
 }
 const sessionMinutes={'1分钟':1,'5分钟':5,'15分钟':15,'1小时':60,'4小时':240}
 const sameSession=(a,b)=>a.tradingDate===b.tradingDate&&a.session===b.session
+// Only collapse a confirmed close-to-open transition. An omitted opening
+// bucket or a missing session is still shown as a gap, including on half days.
+function regularClosures(rows,times){
+  const result=new Set()
+  for(let i=1;i<rows.length;i++){
+    const a=rows[i-1],b=rows[i],close=chartMoment(a.endTime)
+    if(close!=null&&nextListedDay(a.tradingDate,b.tradingDate)&&
+      timeTick.format(close)===(tradingCalendar.short.includes(a.tradingDate)?'13:00':'16:00')&&
+      timeTick.format(times[i])==='09:30')result.add(times[i])
+  }
+  return result
+}
 // A full trading day can contain 1,440 real minutes. Never compact them
 // into mixed-session candles, even when the caller has no explicit gaps.
 function sessionBreaks(rows,times,bucketSpan,provided){
@@ -79,10 +93,9 @@ const plotColor=(b,flat='currentColor')=>{
 }
 
 export function createMarketChart(React){
+  const CandleInfo=createCandleInfo(React)
   return function MarketChart({symbol,range,interval=null,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,onWindowZoom,affectedDates=[],exactBreaks:providedBreaks=null,derived=false,suspend=false,overlays=[],volumeOverlays=[],clearToken,onPicked,terminal=false,memoryScope,viewportScope,sessions=false,onBrowseHistory,onReachStart,onViewportIntent,ignorePress,startPan=0}){
     const {useMemo,useRef,useState}=React
-    // Leave room for both halves of the outermost candles and volume bars.
-    const L=terminal?12:8,R=W-(terminal?12:7)
     const dateBucket=['1日','1周','1月'].includes(bucketSpan)?bucketSpan:null,dayMode=dateBucket==='1日'
     const terminalDate=terminal&&!!dateBucket&&range!=='1D'
     const terminalWeek=terminal&&!dateBucket&&range==='1W'
@@ -106,16 +119,26 @@ export function createMarketChart(React){
     const pane=allExplicit?null:paneMemory.get(paneKey)
     const initialCapacity=terminal&&!allExplicit&&Number.isSafeInteger(startPan?.capacity)&&startPan.capacity>0?startPan.capacity:null
     const total=allTimes.length,capacity=Math.min(pane?.capacity||initialCapacity||lastBars||total,total)
-    const slots=useMemo(()=>total>capacity?chartWindowSlots(allTimes,range,dayMode,affectedDates,exactBreaks):null,[allTimes,total,capacity,range,dayMode,affectedDates,exactBreaks])
+    // Full and zoomed stock candles share one horizontal coordinate system.
+    // Sessions and line charts retain their elapsed-time overview.
+    const tradeAxis=terminal&&!sessionChart&&view==='candles'
+    const needSlots=total>capacity||tradeAxis
+    const slots=useMemo(()=>needSlots?chartWindowSlots(allTimes,range,dayMode,affectedDates,exactBreaks,
+      tradeAxis&&terminalWeek?regularClosures(allRows,allTimes):null):null,
+      [allRows,allTimes,needSlots,range,dayMode,affectedDates,exactBreaks,tradeAxis,terminalWeek])
     // A new 1D session may initially fit on screen. Drop yesterday's time
     // bounds now, before the first full viewport can resurface the old pan.
     const sessionDay=sessionChart?tradeDate:range==='1D'&&total?nyIsoDay(allTimes[0]):null
     const expired=!!(!sessionChart&&sessionDay&&pane?.anchor&&nyIsoDay(pane.anchor[1])!==sessionDay)
-    const anchor=slots&&!expired?pane?.anchor:null
+    const anchor=total>capacity&&!expired?pane?.anchor:null
     React.useLayoutEffect(()=>{
       if(expired&&pane===paneMemory.get(paneKey))savePane(paneKey,null,pane.capacity)
     },[expired,pane,paneKey])
-    const frame=slots?chartWindowFrame(allTimes,slots.coordinates,capacity,anchor):null
+    const frame=total>capacity?chartWindowFrame(allTimes,slots.coordinates,capacity,anchor):null
+    const scale=frame||(tradeAxis&&total>1?{left:0,right:slots.end}:null)
+    // Reserve half a slot at both ends, including when the user zooms in.
+    const inset=tradeAxis&&scale?W/(2*(scale.right-scale.left+1)):12
+    const L=terminal?inset:8,R=W-(terminal?inset:7)
     const browseEnabled=terminal&&typeof onBrowseHistory==='function'
     // An hourly full view first opens a local pane. Only its next edge
     // gesture is a request for more data. Minute charts can page directly.
@@ -127,16 +150,16 @@ export function createMarketChart(React){
     const shortWindow=(browseEnabled||canExtend||initialPan>0)&&capacity<=5
     const panApplied=useRef(null)
     React.useLayoutEffect(()=>{
-      if(!initialPan||allExplicit||suspend||!slots||panApplied.current===paneKey)return
+      if(!initialPan||allExplicit||suspend||total<=capacity||panApplied.current===paneKey)return
       panApplied.current=paneKey
       // A remount can restore the user's viewport, including a deliberate
       // return to the latest candles (capacity retained, anchor cleared).
       if(paneMemory.has(paneKey))return
       savePane(paneKey,historyPanWindow(allTimes,slots.coordinates,capacity,startTime,initialPan),capacity)
       refresh(x=>x+1)
-    },[initialPan,startTime,allExplicit,suspend,slots,paneKey,capacity,allTimes])
+    },[initialPan,startTime,allExplicit,suspend,slots,paneKey,capacity,allTimes,total])
     const leftEdge=frame?.left,rightEdge=frame?.right
-    const indices=useMemo(()=>slots?slots.coordinates.reduce((a,u,i)=>{
+    const indices=useMemo(()=>leftEdge!=null?slots.coordinates.reduce((a,u,i)=>{
       if(u>=leftEdge-1e-7&&u<=rightEdge+1e-7)a.push(i)
       return a
     },[]):null,[slots,leftEdge,rightEdge])
@@ -155,7 +178,7 @@ export function createMarketChart(React){
     function zoomStart(pivot,atPointer=false){
       const coords=slots?.coordinates||chartWindowSlots(allTimes,range,dayMode,affectedDates,exactBreaks).coordinates
       const pointZoom=terminal&&atPointer
-      return {times:allTimes,coords,from:frame||{left:0,right:coords.at(-1),elapsed:pointZoom},capacity,pivot,following:!anchor&&!pointZoom}
+      return {times:allTimes,coords,from:scale||{left:0,right:coords.at(-1),elapsed:pointZoom},capacity,pivot,following:!anchor&&!pointZoom}
     }
     function zoom(ratio,start=zoomStart(.5)){
       if(shortWindow&&start.capacity<5&&ratio>=1)return false
@@ -170,7 +193,7 @@ export function createMarketChart(React){
     // Invalidate a pending page's automatic pan only on a user action.
     function intent(){if(terminal)onViewportIntent?.()}
     // Quote updates and hover events should not replace active touch listeners.
-    React.useLayoutEffect(()=>{gesture.current={zoom,zoomStart,cancel,capacity,intent}})
+    React.useLayoutEffect(()=>{gesture.current={zoom,zoomStart,cancel,capacity,intent,L,R}})
     const canZoom=!suspend&&total>5
     React.useLayoutEffect(()=>{
       const el=plot.current
@@ -178,6 +201,7 @@ export function createMarketChart(React){
       let pinch=null
       const pivot=x=>{
         const box=el.getBoundingClientRect()
+        const {L,R}=gesture.current
         return Math.max(0,Math.min(1,((x-box.left)/box.width*W-L)/(R-L)))
       }
       function wheel(e){
@@ -270,7 +294,7 @@ export function createMarketChart(React){
     if(suspend)return null
     if(!rows.length)return <div className="watch-market-chart-empty">{withdrawn}<p className="watch-muted">此区间暂无可用走势</p></div>
     const first=ts[0],last=ts.at(-1)
-    const x=t=>frame&&frame.right>frame.left?L+(slots.positions.get(t)-frame.left)/(frame.right-frame.left)*(R-L):first===last?W/2:L+(t-first)/(last-first)*(R-L)
+    const x=t=>scale&&scale.right>scale.left?L+(slots.positions.get(t)-scale.left)/(scale.right-scale.left)*(R-L):first===last?W/2:L+(t-first)/(last-first)*(R-L)
     const bands=[]
     if(sessionChart){
       // Use the same coordinates as the actual bars. In the full, elapsed-time
@@ -332,7 +356,7 @@ export function createMarketChart(React){
     const middle=sessionChart&&!frame?chartIndexAt(ts,(first+last)/2):Math.floor((ts.length-1)/2)
     const labels=[...new Set([0,middle,ts.length-1])]
     const temporalGap=draw.reduce((acc,b,i)=>!i?acc:Math.min(acc,Math.abs(x(chartMoment(b.time))-x(chartMoment(draw[i-1].time)))),Infinity)
-    const bw=Math.max(sessionChart?0:1,Math.min(18,temporalGap*.85))
+    const bw=tradeAxis?Math.min(78,scale?2*inset*.86:46):Math.max(sessionChart?0:1,Math.min(18,temporalGap*.85))
     const line=draw.map((b,i)=>(!i||b.gapBefore||slots?.discontinuity.has(chartMoment(b.time))?'M':'L')+x(chartMoment(b.time))+' '+y(b.close)).join(' ')
     const firstClose=allRows[0]?.close,baseline=lineBasis(range,previousClose,firstClose),end=rows.at(-1)?.close
     const lastRow=rows.at(-1),lastY=y(end),selectedY=selected?y(selected.close):null
@@ -365,7 +389,7 @@ export function createMarketChart(React){
     function point(e){
       const box=e.currentTarget.getBoundingClientRect(),v=(e.clientX-box.left)/box.width*W
       const u=Math.max(0,Math.min(1,(v-L)/(R-L)))
-      return ts[frame?chartIndexAt(visibleCoordinates,frame.left+u*(frame.right-frame.left)):chartIndexAt(ts,first+(last-first)*u)]
+      return ts[scale?chartIndexAt(visibleCoordinates,scale.left+u*(scale.right-scale.left)):chartIndexAt(ts,first+(last-first)*u)]
     }
     function pin(t){remember(key,t);preview(null);refresh(x=>x+1)}
     function pan(from,coords,times,delta){
@@ -558,8 +582,8 @@ export function createMarketChart(React){
           onBlur={()=>preview(null)} onKeyDown={keyboard}>
           {bands}
           {labels.map(i=><line key={i} className="watch-market-grid" x1={x(ts[i])} x2={x(ts[i])} y1="0" y2={T}/>)}
-          {slots?.cues.filter(c=>c.at>=frame.left&&c.at<=frame.right).map(c=>{
-            const xx=L+(c.at-frame.left)/(frame.right-frame.left)*(R-L)
+          {slots?.cues.filter(c=>scale&&c.at>=scale.left&&c.at<=scale.right).map(c=>{
+            const xx=L+(c.at-scale.left)/(scale.right-scale.left)*(R-L)
             const gapDate=t=>dayMode?t:marketStamp(new Date(t).toISOString())
             return <line key={c.right} className={'watch-market-gap'+(c.separated?' severe':'')} data-gap-day={c.right}
               x1={xx} x2={xx} y1="0" y2={T}><title>{gapDate(c.left)} 至 {gapDate(c.right)} · {c.revision?'已知存在受影响日期':'观察间隔'}</title></line>
@@ -595,6 +619,7 @@ export function createMarketChart(React){
           {!terminal&&labelLast&&<line className="watch-market-last-guide" x1={x(last)} x2={W} y1={lastY} y2={lastY}/>}
           {selected&&<g className="watch-market-cross" data-crosshair=""><line x1={x(at)} x2={x(at)} y1="0" y2={T}/><line x1={L} x2={R} y1={y(selected.close)} y2={y(selected.close)}/></g>}
         </svg>
+        {terminal&&selected&&<CandleInfo row={shownRow} x={x(at)/W} dateBucket={dateBucket} halfWidth={bw/(2*W)}/>}
         {extremes&&<div className="watch-market-extremes" aria-hidden="true">{extremes}</div>}
         <span className="watch-market-grain-mark" title={bucketLabel} aria-label={bucketLabel}>{grainMark}</span>
         <div className="watch-market-axis" aria-hidden="true">

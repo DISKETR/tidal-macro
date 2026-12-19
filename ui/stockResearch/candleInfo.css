@@ -1,0 +1,69 @@
+/* The SVG fills the first grid track. Position inside that track, leaving
+   the selected candle and its vertical guide clear even at the midpoint. */
+.watch-market-plot [data-candle-info] {
+  --candle-inset:6px;
+  --candle-border:#485161a6;
+  --candle-fill:rgb(32 39 50 / 94%);
+  --candle-label:#bdc6d2;
+  position:absolute;
+  z-index:3;
+  top:var(--candle-inset);
+  left:var(--candle-inset);
+  box-sizing:border-box;
+  width:min(170px,calc((100% - var(--watch-axis-width)) * var(--candle-space) - 2 * var(--candle-inset)));
+  padding:7px 9px;
+  border:1px solid var(--candle-border);
+  border-radius:5px;
+  background:var(--candle-fill);
+  color:var(--candle-label);
+  font-size:12px;
+  font-weight:400;
+  font-variant-numeric:tabular-nums;
+  line-height:1.45;
+  pointer-events:none;
+  user-select:none;
+  -webkit-user-select:none;
+}
+.stock-paper .watch-market-plot [data-candle-info] {
+  --candle-border:rgb(162 174 188 / 36%);
+  --candle-fill:rgb(247 248 250 / 90%);
+  --candle-label:#596474;
+}
+.watch-market-plot [data-candle-info][data-side=right] {
+  left:auto;
+  right:calc(var(--watch-axis-width) + var(--candle-inset));
+}
+[data-candle-info] :is(.candle-stamp,.candle-field) {
+  display:flex;
+  justify-content:space-between;
+  gap:4px;
+  align-items:baseline;
+}
+[data-candle-info] :is(.candle-stamp,.candle-field)>span:first-child {white-space:nowrap}
+[data-candle-info] [data-metric] {
+  min-width:0;
+  color:var(--watch-terminal-ink);
+  font-weight:500;
+  text-align:right;
+  overflow-wrap:anywhere;
+}
+[data-candle-info] .candle-status {color:var(--watch-terminal-focus)}
+[data-candle-info] .candle-units {
+  display:flex;
+  justify-content:space-between;
+  border-bottom:1px solid var(--candle-border);
+  margin-bottom:2px;
+  padding-bottom:2px;
+}
+[data-candle-info] [data-candle-session] {color:var(--watch-terminal-ink);white-space:nowrap}
+[data-candle-info][data-direction=up] :is([data-metric=change],[data-metric=percent]) {color:var(--watch-text-up)}
+[data-candle-info][data-direction=down] :is([data-metric=change],[data-metric=percent]) {color:var(--watch-text-down)}
+@container (max-width:420px) {
+  .watch-market-plot [data-candle-info] {
+    --candle-inset:5px;
+    width:min(137px,calc((100% - var(--watch-axis-width)) * var(--candle-space) - 2 * var(--candle-inset)));
+    padding:5px;
+    font-size:clamp(11px,3.1cqi,12px);
+    line-height:1.36;
+  }
+}

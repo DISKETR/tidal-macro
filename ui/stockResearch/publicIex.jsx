@@ -22,7 +22,8 @@ const modes=[['line','分时'],['intraday','1分'],['5Min','5分'],['15Min','15�
 const rangeNames={'1D':'单日','1W':'近7天','1M':'1个月','3M':'3个月','6M':'6个月',YTD:'今年','1Y':'1年','3Y':'3年','5Y':'5年',ALL:'全部'}
 const allowed={'1Day':['1M','3M','6M','YTD','1Y'],'1Week':['1Y','3Y','5Y'],'1Month':['1Y','3Y','5Y','ALL']}
 const ranges=id=>allowed[id]??(id==='line'||id==='intraday'?['1D']:['1D','1W'])
-const defaultRange=id=>allowed[id]?.at(-1)??'1D'
+const hourly=id=>id==='1Hour'||id==='4Hour'
+const defaultRange=(id,regular)=>allowed[id]?.at(-1)??(regular&&hourly(id)&&onPublicSite()?'1W':'1D')
 const nyDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'})
 function domain(rows,mode){
   if(!rows.length)return ''
@@ -174,7 +175,12 @@ export function createIexDisplay(React,Session){
     const compactView=React.useRef(narrow).current
     const size=allowed[mode]?(compactView?42:110):(compactView?64:120)
     const appendMinutes=onPublicSite()&&range==='1D'&&(mode==='5Min'||mode==='15Min')
-    const hours=mode==='1Hour'||mode==='4Hour'
+    const hours=hourly(mode)
+    const weekHours=hours&&extended&&range==='1W'
+    const dayHour=weekHours&&periods?.[interval]?.rows?.at(-1)
+    // Compare a real minute's start with the end of the last complete
+    // historical candle. Retrieval times alone do not prove a newer trade.
+    const newerDay=dayHour&&Date.parse(dayHour.lastSourceTime)>=Date.parse(rows.at(-1)?.endTime)
     const browse=hours&&onPublicSite()&&(range==='1D'||rows.length>2)
     const panSize=Math.max(2,Math.min(mode==='4Hour'?5:12,Math.floor(rows.length*.6)))
     function browseHistory(fraction){
@@ -185,8 +191,12 @@ export function createIexDisplay(React,Session){
       if(id===session)return
       setStartPan(0)
       setSession(id)
-      if(allowed[mode]){choose('5Min');setRange('1D');setKind('candles')}
-      showAll(id!=='regular'||range==='1W');limit(null);reset()
+      // IEX history and extended-session history are independent feeds.
+      // The regular hourly default must not request five days of BOATS/SIP.
+      const next=allowed[mode]?'1D':hours&&(!multi||id==='regular')?defaultRange(mode,id==='regular'):range
+      if(allowed[mode]){choose('5Min');setKind('candles')}
+      setRange(next)
+      showAll(id!=='regular'||next==='1W');limit(null);reset()
       requestClear(n=>n+1)
     }
     const select=(id,windowId)=>{
@@ -195,7 +205,7 @@ export function createIexDisplay(React,Session){
       if(windowId)older.reset()
       setStartPan(0)
       if(multi&&allowed[id])setSession('regular')
-      const next=windowId??(range==='1W'&&ranges(id).includes('1W')?'1W':defaultRange(id))
+      const next=windowId??(range==='1W'&&ranges(id).includes('1W')?'1W':defaultRange(id,!multi))
       choose(id);setRange(next)
       if(!windowId)setKind(id==='line'?'line':'candles')
       showAll(!allowed[id]&&(multi||next!=='1D'));limit(null)
@@ -269,7 +279,8 @@ export function createIexDisplay(React,Session){
         extended?<div className="iex-gap desk-gap" role="status"><span>{missing}</span>
           {failed&&<button type="button" onClick={archive.retry}>重试</button>}
           {archive.state==='local'&&<a href={'https://disketr.github.io/tidal-macro/#market-stock?symbol='+symbol}>打开公开站</a>}
-          <button type="button" onClick={()=>select('intraday')}>切回 1 分</button></div>:
+          {dayHour?<button type="button" onClick={()=>select(mode,'1D')}>查看单日{name}</button>:
+            <button type="button" onClick={()=>select('intraday')}>切回 1 分</button>}</div>:
         <p className="iex-gap">{symbol} 暂无可核实的{modes.find(([id])=>id===mode)?.[1]}数据，可切换周期或查看 SIP 快照。</p>}
       {rows.length>0&&means.price.length>0&&!means.price.some(line=>line.segments.length)&&
         <p className="study-gap">连续完整的 K 线不足，暂不绘制指标</p>}
@@ -278,6 +289,7 @@ export function createIexDisplay(React,Session){
         <div role="group" aria-label="历史回看范围"><span>回看</span>
           {ranges(mode).map(id=><button key={id} type="button" data-lookback={id} aria-pressed={range===id&&!(paging&&older.pages.length)}
             onClick={()=>select(mode,id)}>{multi&&id==='1W'?'近5个交易日':rangeNames[id]}</button>)}
+          {newerDay&&<span role="status">单日有更新，可切换到单日查看</span>}
           {paging&&rows.length>0&&<span className="earlier-weeks" role="status">
             {canLoad?<button type="button" data-load-older="" disabled={older.state==='loading'} onClick={loadEarlier}>
               {older.state==='loading'?'加载中…':older.state==='changed'?'版本已更新，刷新历史':

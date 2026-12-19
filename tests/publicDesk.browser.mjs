@@ -9,6 +9,7 @@ const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
 const html=read('public/index.html'),seed=JSON.parse(read('content/stock-iex-start.json'))
 const site='https://disketr.github.io/tidal-macro/'
 const feed='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-iex-v1/'
+const appleHistory='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-history-v1/AAPL.json'
 const previous=STOCK_CODES[STOCK_CODES.indexOf('NVDA')-1]
 const prices={NVDA:190.25,[previous]:210.75,AAPL:332.25,MU:801.25,SKHY:101.25}
 function sample(code){
@@ -34,6 +35,8 @@ try{
     const mobile=width<650,size=mobile?64:120,requests=[],blocked=[],errors=[]
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,
       hasTouch:mobile,reducedMotion:'reduce',serviceWorkers:'block',locale:'zh-CN'})
+    const dayChosen=Promise.withResolvers()
+    let weekRequests=0
     await ctx.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url()),url=u.origin+u.pathname
       if(req.method()==='GET'){
@@ -42,6 +45,14 @@ try{
         if(url===site+'store/'+name&&/^(market|news|calendar|report|version)\.json$/.test(name))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+name)})
         const code=name.replace(/\.json$/,'')
+        if(url===appleHistory&&/^\?v=\d+$/.test(u.search)){
+          const headers=await req.allHeaders()
+          if(headers.cookie||headers.authorization||headers.referer)blocked.push('Unexpected history headers')
+          weekRequests++
+          // Keep the initial week pending while the reader switches to a day.
+          await dayChosen.promise
+          return route.abort('failed')
+        }
         if(Object.hasOwn(prices,code)&&url===feed+code+'.json'&&/^\?v=\d+$/.test(u.search)){
           const headers=await req.allHeaders()
           if(headers.cookie||headers.authorization||headers.referer)blocked.push('Unexpected feed headers')
@@ -58,7 +69,8 @@ try{
     p.setDefaultTimeout(5000)
     p.on('pageerror',e=>errors.push(e.message))
     const panel=p.locator('.iex-public-detail'),chart=panel.locator('.watch-market-chart')
-    const svg=chart.getByRole('img'),action=name=>panel.getByRole('button',{name,exact:true})
+    const svg=chart.getByRole('img'),info=chart.locator('[data-candle-info]')
+    const action=name=>panel.getByRole('button',{name,exact:true})
     const navigation=name=>p.locator('.desk-step').getByRole('button',{name,exact:true})
     const center=loc=>loc.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
     const settle=()=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
@@ -89,15 +101,29 @@ try{
     }
     async function pick(){
       await center(svg)
-      if(mobile)await svg.tap()
-      else await svg.click()
+      // The middle of a two-candle chart is between the two buckets.
+      // Tap a rendered body, not a fraction of elapsed wall-clock time.
+      const mark=await svg.evaluate(el=>{
+        const candles=el.querySelectorAll('[data-market-candle]')
+        const candle=candles[Math.floor(candles.length/2)]
+        const box=(candle?.querySelector('rect')??el).getBoundingClientRect()
+        return {time:candle?.dataset.bucketTime,x:box.x+box.width/2,y:box.y+box.height/2}
+      })
+      if(mobile)await p.touchscreen.tap(mark.x,mark.y)
+      else{await p.mouse.click(mark.x,mark.y);await p.mouse.move(0,0)}
       await chart.locator('[data-crosshair]').waitFor()
-      await chart.locator('[data-picked="true"]').waitFor()
+      const picked=chart.locator('[data-picked="true"]')
+      await picked.waitFor()
+      await info.waitFor()
+      const time=await picked.getAttribute('data-point-time')
+      if(mark.time)assert.equal(time,mark.time)
+      assert.equal(await info.getAttribute('data-bucket-time'),time)
       await action('清除选点').waitFor()
     }
     async function cleared(){
       await chart.locator('[data-picked="false"]').waitFor()
       assert.equal(await chart.locator('[data-crosshair]').count(),0)
+      assert.equal(await info.count(),0)
       assert.equal(await action('清除选点').count(),0)
     }
     async function checkSmallChart(count){
@@ -231,8 +257,10 @@ try{
         await press(action(label))
         await chart.locator('[data-picked="outside"]').waitFor()
         assert.equal(await chart.locator('[data-crosshair]').count(),0)
+        assert.equal(await info.count(),0)
         await press(action('全图'))
         assert.equal(await picked.getAttribute('data-point-time'),fifth)
+        assert.equal(await info.getAttribute('data-bucket-time'),fifth)
         assert.equal(await ma5.innerText(),mean)
         assert.equal(await chart.locator('[data-crosshair]').count(),1)
       }
@@ -242,8 +270,15 @@ try{
       assert.equal((await windowState()).bars,26)
       await press(action('局部'))
       assert.equal((await windowState()).bars,21)
+      assert.equal(weekRequests,0)
       await press(action('4小时'))
+      await p.locator('[data-iex-mode="4Hour"][data-iex-range="1W"][data-history-state="loading"]').waitFor()
+      assert.equal(await action('近7天').getAttribute('aria-pressed'),'true')
+      await press(action('单日'))
+      dayChosen.resolve()
+      await p.locator('[data-iex-mode="4Hour"][data-iex-range="1D"][data-iex-bars="2"]').waitFor()
       await checkSmallChart(2)
+      assert.equal(weekRequests,1)
       await p.goto(site+'#market-stock?symbol=MU')
       await ready('MU')
       await press(action('1分'))
@@ -256,6 +291,6 @@ try{
     }catch(error){
       console.error({width,requests,blocked,errors,window:await windowState().catch(()=>null)})
       throw error
-    }finally{await ctx.close()}
+    }finally{dayChosen.resolve();await ctx.close()}
   }
 }finally{await browser.close()}

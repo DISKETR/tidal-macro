@@ -151,20 +151,40 @@ try{
       }
       await settle()
     }
+    async function hourDefault(mode,count){
+      const stride=(mode==='1Hour'?60:240)*minute
+      const times=fixtures.NVDA.windows['1W'].regularCalendar.sessions.flatMap(day=>
+        Array.from({length:count},(_,i)=>Date.parse(day.opensAt)+i*stride))
+      await press(grain(mode))
+      await shown(mode,'1W',times.length)
+      assert.equal(await span('1W').getAttribute('aria-pressed'),'true')
+      assert.equal(await span('1D').getAttribute('aria-pressed'),'false')
+      assert.deepEqual((await viewport('all')).times,times)
+      // All five sessions in the fixture are complete. The distance from
+      // the closing stub to the next open should be one trading column.
+      const centers=await chart.locator('[data-market-candle] line').evaluateAll(lines=>
+        lines.map(line=>line.getBoundingClientRect().x))
+      const pitch=centers[1]-centers[0]
+      assert.equal(centers.length,times.length)
+      assert(pitch>0&&centers.every((x,i)=>Math.abs(x-centers[0]-i*pitch)<.1),
+        JSON.stringify({width,mode,centers}))
+      await press(span('1D'))
+      await shown(mode,'1D',count)
+      assert.equal(await span('1D').getAttribute('aria-pressed'),'true')
+      assert.deepEqual((await viewport('all')).times,times.slice(-count))
+      return times
+    }
     async function hourPan(mode,count,direction){
-      // A cold page must work with no zoom, range or local-window button.
+      // A cold hourly selection loads the week before the user chooses one day.
       const before=long.length
       await p.goto('about:blank')
       await p.goto(entry('NVDA'))
       await ready('NVDA')
       await shown('intraday','1D',390)
-      await press(grain(mode))
-      await shown(mode,'1D',count)
-      assert.equal(await candleCount(),count)
       assert.equal(long.length,before)
-      const stride=(mode==='1Hour'?60:240)*minute
-      const times=fixtures.NVDA.windows['1W'].regularCalendar.sessions.flatMap(day=>
-        Array.from({length:count},(_,i)=>Date.parse(day.opensAt)+i*stride))
+      const times=await hourDefault(mode,count)
+      assert.equal(await candleCount(),count)
+      assert.deepEqual(long.slice(before),['NVDA'])
       const view=async state=>{
         const frame=await viewport(state)
         assert.deepEqual(frame.times,times.filter(t=>t>=frame.first&&t<=frame.last))
@@ -176,7 +196,7 @@ try{
         await drag(-1)
         await shown(mode,'1D',count)
         assert.deepEqual(await view('all'),day)
-        assert.equal(long.length,before,'Dragging left at the latest edge must not fetch history')
+        assert.equal(long.length,before+1,'Dragging left at the latest edge must not fetch more history')
       }
       await drag(1)
       await shown(mode,'1W',times.length)
@@ -310,9 +330,9 @@ try{
       await shown('intraday','1D',390)
       await press(grain('5Min'))
       await shown('5Min','1D',78)
-      await press(grain('4Hour'))
-      await shown('4Hour','1D',2)
-      assert.deepEqual(long,[],'Short intervals should not need the long-history branch')
+      assert.deepEqual(long,[],'Minute intervals should not need the long-history branch')
+      await hourDefault('4Hour',2)
+      assert.deepEqual(long,['NVDA'],'Hourly candles should load the week on selection')
 
       const dateWindows=[await datePan('1Day')]
       const daily=await series('NVDA','1Day','1Y')

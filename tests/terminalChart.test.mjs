@@ -218,7 +218,9 @@ test('minute charts page twice in one selection scope and preserve the old time,
       assert.deepEqual(events,['intent','intent','page'])
       // Five slots reach the old edge. Only the remaining two slots
       // should be replayed when a second page is installed.
-      drag(changed,'mouse',10,10+385*7/8)
+      // Nine equal candle slots across the 400px plot, with half a slot
+      // reserved on each side of the first and last center.
+      drag(changed,'mouse',10,10+400*7/9)
       assert.deepEqual(requests[1],{time:Date.parse(series[8].time),capacity:9,fraction:.25})
       assert.deepEqual(stampsOf(view(first)),timesOf(series.slice(8,17)))
       const second={...first,bars:series,viewportScope:2,startPan:requests[1]}
@@ -250,7 +252,7 @@ test('hourly full panes browse locally first, then only extend past the first lo
       for(let i=0;i<2;i++)view(local).key('ArrowLeft',true)
       assert.deepEqual(stampsOf(view(local)),timesOf(bars.slice(0,5)))
       assert.deepEqual(extend,[])
-      if(method==='mouse')drag(view(local),'mouse',50,50+385/4)
+      if(method==='mouse')drag(view(local),'mouse',50,50+400/5)
       else view(local).key('ArrowLeft',true)
       assert.deepEqual(extend,[{time:Date.parse(bars[0].time),capacity:5,fraction:.25}])
       svgEvents(view(local)).onKeyDown({key:'ArrowLeft',shiftKey:true,repeat:true,preventDefault(){}})
@@ -381,6 +383,26 @@ test('private date ticks and terminal intraday times retain their existing forma
   const series=bars.map((b,i)=>({...b,time:new Date(Date.UTC(2025,11,28+i,5)).toISOString()}))
   assert.deepEqual(axisLabels(render({range:'1Y',bucketSpan:'1日',bars:series})),['12-28','12-31','01-04'])
   assert.deepEqual(axisLabels(render({terminal:true,bucketSpan:'1分钟'})),['09:30','09:33','09:37'])
+})
+
+test('only calendar-confirmed close-to-open gaps use the ordinary candle pitch',()=>{
+  const make=(day,start,end)=>({...bars[0],tradingDate:'2026-'+day,
+    time:'2026-'+day+'T'+start+':00Z',endTime:'2026-'+day+'T'+end+':00Z'})
+  // Friday's early close is followed by Monday's open. One hour is
+  // unobserved within Monday, and the next available day skips Tuesday.
+  const series=[make('11-27','17:30','18:00'),make('11-30','14:30','15:30'),
+    make('11-30','15:30','16:30'),make('11-30','17:30','18:30'),
+    make('11-30','20:30','21:00'),make('12-02','14:30','15:30')]
+  const chart=render({terminal:true,range:'1W',bucketSpan:'1小时',bars:series,
+    exactBreaks:new Set([1,3,4,5].map(i=>Date.parse(series[i].time)))})
+  const marks=chart.nodes.filter(n=>'data-market-volume' in n.props).map(n=>n.props)
+  const pitch=marks[2].x-marks[1].x
+  assert(Math.abs(marks[1].x-marks[0].x-pitch)<1e-8)
+  assert(marks[3].x-marks[2].x>2*pitch)
+  assert(marks[5].x-marks[4].x>2*pitch)
+  assert(marks[0].x>=0&&marks.at(-1).x+marks.at(-1).width<=640)
+  assert(marks.every(n=>Math.abs(n.width/pitch-.86)<1e-8))
+  assert.deepEqual(stampsOf(chart),timesOf(series))
 })
 
 test('seven-day intraday charts show the minute at each tick and distinguish days',()=>{

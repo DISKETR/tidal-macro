@@ -16,6 +16,7 @@
 @import "./stockResearch/desk.css";
 @import "./stockResearch/stockHeading.css";
 @import "./stockResearch/stockPaper.css";
+@import "./stockResearch/candleInfo.css";
 
 /* Touch targets shared by the shell, comparison and report. */
 .top :is(.icon,.searchBtn,.status),.side nav button,.daily-report .rp-tools button,

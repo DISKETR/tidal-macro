@@ -10,6 +10,7 @@ const stocks=STOCK_CODES.filter(code=>code!=='000660.KS')
 assert.deepEqual(Object.keys(seed).sort(),[...stocks].sort())
 const origin='https://disketr.github.io',folder='/tidal-macro/'
 const feed='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-iex-v1/'
+const historyURL='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-history-v1/NVDA.json'
 const entry=symbol=>origin+folder+'#market-stock?symbol='+symbol
 const stamp=t=>new Date(t).toISOString().replace('.000Z','.000000Z')
 const minute=60000
@@ -41,7 +42,7 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||p
   args:['--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND']})
 try{
   for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'1440,390,320').split(',').map(Number)){
-    const mobile=width<650,blocked=[],errors=[],requests=[]
+    const mobile=width<650,blocked=[],errors=[],requests=[],historyRequests=[]
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},hasTouch:mobile,isMobile:mobile,
       reducedMotion:'reduce',serviceWorkers:'block',locale:'zh-CN'})
     let reply=null
@@ -52,6 +53,12 @@ try{
         if(u.origin===origin&&/^\/tidal-macro\/store\/(market|news|calendar|report|version)\.json$/.test(u.pathname))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+u.pathname.split('/').at(-1))})
         const code=u.pathname.split('/').at(-1).replace(/\.json$/,'')
+        if(u.origin+u.pathname===historyURL&&/^\?v=\d+$/.test(u.search)){
+          const headers=await req.allHeaders()
+          if(headers.referer||headers.cookie||headers.authorization)blocked.push('Unexpected metadata on history request')
+          historyRequests.push(code)
+          return route.abort('failed')
+        }
         if(stocks.includes(code)&&u.origin+u.pathname===feed+code+'.json'&&/^\?v=\d+$/.test(u.search)){
           const headers=await req.allHeaders()
           if(headers.referer||headers.cookie||headers.authorization)blocked.push('Unexpected metadata on feed request')
@@ -114,9 +121,24 @@ try{
       await press(action('分时'))
       await chart.locator('[data-watch-price-line]').waitFor()
       assert.equal(await count(),0)
-      for(const [label,size] of [['5分',78],['15分',26],['1小时',7],['4小时',2]]){
+      for(const [label,size,hourly] of [['5分',78],['15分',26],['1小时',7,'1Hour'],['4小时',2,'4Hour']]){
         if(label==='5分'&&mobile)await press(panel.locator('[data-more-periods]'))
-        await press(action(label))
+        if(hourly){
+          // Neither feed is available. Only the verified embedded day can be shown.
+          await Promise.all([
+            p.waitForRequest(req=>req.url().startsWith(historyURL+'?')),
+            press(action(label))
+          ])
+          await p.locator('[data-iex-mode="'+hourly+'"][data-iex-range="1W"][data-history-state="offline"] .iex-gap').waitFor()
+          assert.equal(await action('近7天').getAttribute('aria-pressed'),'true')
+          assert.equal(await chart.count(),0,'The embedded day must not be presented as a week')
+          await press(action('查看单日'+label))
+          assert.equal(await action('单日').getAttribute('aria-pressed'),'true')
+          assert.equal(await action('近7天').getAttribute('aria-pressed'),'false')
+        }else{
+          await press(action(label))
+          assert.equal(historyRequests.length,0)
+        }
         assert.equal(await panel.getAttribute('data-iex-bars'),String(size))
         if(mobile&&size>64){
           assert.equal(await count(),64)
@@ -244,6 +266,7 @@ try{
       assert.equal(await last(),open+252*minute)
       await poll({...sample(254),quote:null,history:sample(251).history},'synced')
       assert.equal(await last(),open+252*minute)
+      assert.deepEqual(historyRequests,['NVDA','NVDA'])
       assert.deepEqual(errors,[])
       assert.deepEqual(blocked,[])
       console.log(JSON.stringify({width,seed:390,periods:[78,26,7,2],zoom:mobile?'pinch':'wheel',poll:[246,247,248,249,null,251],historyStable:true,

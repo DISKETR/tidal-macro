@@ -9,10 +9,14 @@ const path = new URL('../public/index.html',import.meta.url)
 const source = await readFile(path,'utf8')
 // Use only the bytes that passed validation, even if the file changes mid-build.
 const study=publicStudy(await readFile(new URL('../content/study-cases.json',import.meta.url),'utf8'))
+const {publicDisplaySettings,buildPublicDisplayBridge}=await import('./public-display-build.mjs')
+const settings=await publicDisplaySettings()
+const bridge64=await buildPublicDisplayBridge(settings,{check:process.argv.includes('--check')})
+const publicDisplay=bridge64?Object.freeze({...settings,bridge64}):settings
 let html = source
 for (const [name, entry] of [['UI','ui/index.jsx'], ['CSS','ui/styles.css']]) {
   const options = name==='UI' ? {format:'iife',globalName:'TidalUI',
-    define:{__TIDAL_PUBLIC_STUDY__:JSON.stringify(study)}} : {}
+    define:{__TIDAL_PUBLIC_STUDY__:JSON.stringify(study),__TIDAL_PUBLIC_DISPLAY__:JSON.stringify(publicDisplay)}} : {}
   const output = await build({entryPoints:[entry], write:false, minify:true,
     bundle:true, target:'es2022', charset:'utf8', ...options})
   const start = '/* TIDAL_'+name+'_START */'

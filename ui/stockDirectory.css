@@ -16,3 +16,243 @@
   .stock-dir-source { font-size:.78rem; white-space:nowrap }
   .stock-dir-meta,.stock-dir-identity span { font-size:.82rem }
 }
+.stock-dir-open:is(button) { grid-column:1/span 2; display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1.6fr); column-gap:16px; text-align:left; min-width:0; min-height:44px; padding-inline:0; scroll-margin-top:84px; justify-content:stretch; align-items:center }
+.stock-dir-open:is(button):is(:hover,:focus-visible) .stock-dir-identity b { text-decoration:underline }
+.stock-dir-back { min-height:44px; scroll-margin-top:84px }
+.stock-dir-detail h2 { overflow-wrap:anywhere }
+.stock-dir-detail-facts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 20px; margin-block:12px }
+.stock-dir-detail-facts>div { border-bottom:1px solid var(--line); padding-block:4px; min-width:0 }
+.stock-dir-detail-facts dt { color:var(--muted,#b7c0cd) }
+.stock-dir-detail-facts dd { margin:4px 0 0; overflow-wrap:anywhere }
+.stock-dir-detail-notice { padding-block:8px }
+.stock-dir-detail-notice h3 { margin:8px 0 }
+@media(max-width:520px){.stock-dir-open:is(button){grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);column-gap:8px}}
+
+.stock-dir-issuer-links :is(a) { margin-inline-end:10px; white-space:normal; }
+
+.stock-display-fixture {
+  --display-surface:#202630; --display-ink:#eaecef; --display-muted:#929aa5; --display-grid:#333b47;
+  color:var(--display-ink); background:var(--display-surface); margin-block:8px 14px; min-width:0;
+  border-block:1px solid var(--display-grid);
+  font-family:-apple-system,BlinkMacSystemFont,Inter,"PingFang SC","Noto Sans CJK SC",system-ui,sans-serif;
+  font-variant-numeric:tabular-nums
+}
+.stock-display-fixture h3,.stock-display-fixture p { margin:0 }
+.stock-display-fixture p { color:var(--display-muted); font-size:.78rem; padding:4px 8px }
+.stock-display-fixture-top,.stock-display-fixture-note { display:flex; align-items:center; gap:3px 9px; flex-wrap:wrap; padding-inline:8px }
+.stock-display-fixture-top { justify-content:space-between }
+.stock-display-fixture-top h3 { font-size:.85rem; letter-spacing:.01em }
+.stock-display-fixture-toggle,.stock-display-periods button,.stock-display-window button { min-height:44px; min-width:44px; scroll-margin-top:84px }
+.stock-display-periods { display:flex; gap:4px; border-block:1px solid var(--display-grid); padding-inline:4px; overflow-x:auto }
+.stock-display-periods button,.stock-display-window button { background:transparent; border:0; color:var(--display-muted); font-size:.8rem; flex:none }
+.stock-display-periods button { border-radius:0; border-bottom:3px solid transparent }
+.stock-display-periods button[aria-pressed=true] { color:var(--display-ink); border-bottom-color:#fcd535; font-weight:600 }
+.stock-display-window { display:flex; flex-wrap:wrap; justify-content:flex-start; align-items:center; gap:0 8px; min-height:44px; padding-inline:8px }
+.stock-display-window [role=status] { font-size:.77rem; color:var(--display-ink); white-space:nowrap }
+.stock-display-window [aria-disabled=true] { opacity:.64; cursor:default }
+.stock-display-fixture-plot { display:grid; position:relative; min-width:0; border-bottom:1px solid var(--display-grid); container-type:inline-size }
+.stock-display-fixture iframe { display:block; width:100%; height:clamp(360px,104vw,456px); border:0; background:var(--display-surface) }
+.stock-display-fixture-gesture { position:absolute; inset:138px 0 0; touch-action:pan-y; cursor:grab }
+.stock-display-fixture-gesture:active { cursor:grabbing }
+.stock-display-fixture :is(button,[tabindex]):focus-visible { outline:2px solid #fcd535; outline-offset:-2px }
+.stock-display-fixture-plot[data-intraday=true] iframe { height:clamp(444px,132vw,680px) }
+@media(min-width:900px){
+  .stock-display-fixture iframe {height:615px}
+  .stock-display-fixture-plot[data-intraday=true] iframe {height:866px}
+}
+@supports (width:1cqw){
+  .stock-display-fixture iframe {height:calc(184px + min(652px,100cqw - 28px) * .66)}
+  /* The synthetic intraday renderer uses a 320×334 plot; the
+     legacy daily example retains its shorter 320×212 aspect. */
+  .stock-display-fixture-plot[data-intraday=true] iframe {height:calc(184px + min(652px,100cqw - 28px) * 1.045)}
+}
+@media(forced-colors:active){.stock-display-fixture :is(button,[tabindex]):focus-visible{outline-color:Highlight}}
+
+/* Scoped workbench chrome; outside the opt-in detail it cannot affect Pages. */
+.stock-workbench {
+  --wb-bg:#202630; --wb-ink:#eaecef; --wb-muted:#929aa5; --wb-rule:#333b47; --wb-accent:#fcd535;
+  border:0; padding:0; color:var(--wb-ink); background:var(--wb-bg); font-variant-numeric:tabular-nums;
+}
+.stock-workbench [hidden] { display:none!important }
+.stock-workbench button { font:inherit; min-width:44px; min-height:44px; color:inherit }
+.stock-workbench :is(button,[tabindex]):focus-visible { outline:2px solid var(--wb-accent); outline-offset:-2px }
+.stock-workbench-symbol { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:6px; padding:6px }
+.stock-workbench-symbol :is(h2,p) { margin:0 }
+.stock-workbench-symbol h2 { font-size:1.24rem; line-height:1.17; letter-spacing:.01em; font-weight:650 }
+.stock-workbench-symbol p { color:var(--wb-muted); display:flex; align-items:center; min-width:0; gap:7px; font-size:.77rem }
+.stock-workbench-name { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.stock-workbench-label { flex:none; padding-inline:4px; border:1px solid var(--wb-rule); border-radius:3px; white-space:nowrap }
+.stock-workbench-symbol button,.stock-workbench-foot button,.stock-workbench-tabs button,
+.stock-workbench-chart-actions button,.stock-workbench-toolbox button,.stock-workbench-details button {
+  border:0; background:transparent; border-radius:0; padding-inline:8px
+}
+.stock-workbench-tabs { display:flex; gap:4px 12px; align-items:center; border-bottom:1px solid var(--wb-rule); padding-inline:8px; overflow:auto }
+.stock-workbench-tabs button { border-bottom:3px solid transparent; color:var(--wb-muted); flex:none }
+.stock-workbench-tabs button[aria-selected=true] { color:var(--wb-ink); border-bottom-color:var(--wb-accent); font-weight:600 }
+.stock-workbench-pane { min-width:0 }
+.stock-workbench-payload,.stock-workbench-details { padding:10px 12px }
+.stock-workbench-payload>h3 { margin:2px 0 6px }
+.stock-workbench .stock-display-fixture { margin:0; border-top:0 }
+.stock-workbench .stock-display-fixture-plot { border-bottom:0 }
+.stock-workbench-controls { display:flex; position:relative; min-height:44px; min-width:0; background:var(--wb-bg); border-block:1px solid var(--wb-rule) }
+.stock-workbench-controls .stock-display-periods { flex:1; min-width:0; align-items:center; border:0; gap:0; scrollbar-width:none }
+.stock-workbench-controls .stock-display-periods button { padding-inline:6px; font-size:.76rem }
+.stock-workbench-chart-actions { display:flex; flex:none; align-items:center }
+.stock-workbench-chart-actions button { display:inline-grid; align-content:center; justify-items:center; font-size:.76rem; padding-inline:6px }
+.stock-workbench-chart-actions button:first-child { display:inline-flex; align-items:center; gap:2px }
+.stock-workbench-toolbox {
+  position:absolute; inset:100% 4px auto auto; min-width:176px; max-width:calc(100% - 8px); padding:5px;
+  z-index:3; border:1px solid var(--wb-rule); background:#222b37; box-shadow:0 4px 12px #0006
+}
+.stock-workbench-zoom { display:flex; flex-wrap:wrap }
+.stock-workbench-zoom button[aria-pressed=true] { color:var(--wb-accent) }
+.stock-workbench .stock-display-fixture-plot[data-workbench-day=true] .stock-workbench-controls {
+  position:absolute; inset:120px 0 auto; z-index:2; height:44px; box-sizing:border-box
+}
+.stock-workbench .stock-display-fixture-plot[data-workbench-day=true] iframe {height:1170px}
+@supports(height:1cqw){
+  .stock-workbench .stock-display-fixture-plot[data-workbench-day=true] iframe {height:calc(385px + min(652px,100cqw - 28px) * 1.2)}
+}
+.stock-workbench-performance { border-block:1px solid var(--wb-rule); padding:6px 7px; color:var(--wb-muted) }
+.stock-workbench-performance h3,.stock-workbench-performance p { margin:0; font-size:.76rem }
+.stock-workbench-performance dl { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); margin:4px 0; gap:2px; font-size:.72rem; text-align:center }
+.stock-workbench-performance dd { margin:2px 0; color:var(--wb-ink) }
+.stock-workbench-foot,.stock-workbench-details { display:flex; flex-wrap:wrap; gap:4px 12px; padding-inline:7px }
+.stock-workbench-foot button,.stock-workbench-details button { color:var(--wb-ink) }
+.stock-display-fixture[data-stock-chart-expanded=true] {
+  position:fixed; inset:0; z-index:1000; overflow-y:auto; background:var(--display-surface);
+  padding-inline:env(safe-area-inset-left) env(safe-area-inset-right); scrollbar-gutter:stable
+}
+@media(forced-colors:active) {
+  .stock-workbench :is(button,[tabindex]):focus-visible { outline-color:Highlight }
+  .stock-workbench-tabs button[aria-selected=true] {border-bottom-color:Highlight}
+}
+
+.public-market-display {min-width:0}
+.public-market-display button {min-width:44px;min-height:44px}
+.public-market-intro,.public-market-status {padding:3px 7px;display:flex;gap:3px 8px;flex-wrap:wrap;align-items:center}
+.public-market-intro button,.public-market-status button {background:transparent;color:var(--wb-ink);border:1px solid var(--wb-rule);border-radius:3px}
+.public-market-status p {flex:1 1 70%;min-width:0}
+.public-market-status strong,.public-market-intro strong {font-size:.78rem;color:var(--wb-accent)}
+.public-market-display .stock-display-fixture-plot {overflow:hidden}
+/* Interactive signed child adds native tools after the same plot; leave
+   their full touch target available without an inner scrolling document. */
+.public-market-display .stock-display-fixture-plot[data-interactive=true] iframe[data-verified=true] {height:calc(clamp(444px,132vw,680px) + 44px)}
+@media(min-width:900px){.public-market-display .stock-display-fixture-plot[data-interactive=true] iframe[data-verified=true]{height:910px}}
+@supports (width:1cqw){.public-market-display .stock-display-fixture-plot[data-interactive=true] iframe[data-verified=true] {height:calc(228px + min(652px,100cqw - 28px) * 1.045)}}
+/* Narrow locale/date lines wrap inside the child. This extra budget keeps
+   trusted vertical swipes on the document, not in an iframe scroll trap. */
+@media(max-width:350px){
+  .public-market-display .stock-display-fixture-plot[data-interactive=true] iframe[data-verified=true] {height:calc(clamp(444px,132vw,680px) + 88px)}
+  @supports (width:1cqw){.public-market-display .stock-display-fixture-plot[data-interactive=true] iframe[data-verified=true] {height:calc(272px + min(652px,100cqw - 28px) * 1.045)}}
+}
+.public-market-display .stock-display-fixture-plot iframe[data-verified=false] {height:55px;opacity:0}
+.public-market-placeholder {position:absolute;inset:12px auto auto 7px}
+.public-market-display[data-stock-chart-expanded=true] {inset:0;display:block;overflow-y:auto}
+.public-market-display .stock-display-fixture-gesture {inset:94px 0 0}
+.public-market-display .stock-display-window span {font-size:.77rem}
+
+/* A visible retry remains touchable even if More was open during a failure. */
+.public-market-display .stock-workbench-controls {flex-wrap:wrap}
+.public-market-display .stock-workbench-toolbox {position:static;flex:0 0 100%;width:100%;max-width:none;box-shadow:none}
+
+/* First-fold study. Nothing in this section applies to the closed directory,
+   desktop, private workbench, or public detail without a verified child. */
+.public-market-status-short,.public-stock-compact-macro {display:none}
+@media(max-width:520px) {
+  .work:has(.stock-workbench iframe[data-verified=true]) > .top h1 {
+    position:absolute;inline-size:1px;block-size:1px;padding:0;margin:0;overflow:hidden;clip-path:inset(50%);
+    white-space:nowrap
+  }
+  .work:has(.stock-workbench iframe[data-verified=true]) > .top h1:focus {
+    position:static;inline-size:auto;block-size:auto;padding:0;margin:revert;overflow:visible;clip-path:none
+  }
+  .viewport:has(.stock-workbench iframe[data-verified=true]) > .store-notice {display:none}
+  .stock-workbench:has(iframe[data-verified=true]) .public-stock-compact-macro {display:block;margin:8px 0 0}
+  .stock-workbench:has(iframe[data-verified=true]) .public-stock-compact-macro summary {display:list-item;min-height:44px;padding-block:10px;cursor:pointer;box-sizing:border-box}
+  .stock-workbench:has(iframe[data-verified=true]) .stock-workbench-symbol {padding:0 4px;min-height:48px}
+  .stock-workbench:has(iframe[data-verified=true]) .stock-workbench-symbol h1 {margin:0;font-size:1.2rem;line-height:1.17}
+  .stock-workbench:has(iframe[data-verified=true]) .stock-workbench-label {display:none}
+  .public-market-status[data-mobile-status=true] {padding:2px 6px;min-height:23px;gap:0 7px}
+  .public-market-status[data-mobile-status=true] > p {padding:0;min-width:0;flex:1 1 10rem;font-size:.74rem;line-height:1.3}
+  .public-market-status[data-mobile-status=true] .public-market-fixture-tag {font-size:.72rem;line-height:1.3;white-space:nowrap}
+  .public-market-status[data-mobile-status=true] :is(p,strong) > span:first-child {display:none}
+  .public-market-status[data-mobile-status=true] .public-market-status-short {display:inline}
+}
+
+/* Directory batch owns its finite scroll panel. The same iframe survives
+   list↔detail history in memory; the inactive route cannot interact. */
+.public-stock-directory-persistent[hidden]{display:none!important}
+.public-dir-quotes{min-width:0;position:relative;color:#eaecef}
+.public-dir-quotes-bar{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.public-dir-quotes-bar p{flex:1 1 190px;font-size:.8rem;margin:0;color:#b1b9c5}
+.public-dir-quotes-bar button{min-width:44px;min-height:44px;padding:0 8px;color:#eaecef;background:#252d39;
+ border:1px solid #4c5663;border-radius:4px;cursor:pointer}
+.public-dir-quotes-bar button[aria-disabled=true]{opacity:.68;cursor:default}
+.public-dir-quote-status{margin:5px 0;color:#c1c8d1;font-size:.8rem}
+.public-dir-quote-status strong{color:#fcd535}
+.public-dir-quote-frame{display:block;width:100%;height:clamp(440px,74vh,730px);
+ border:1px solid #424b59;border-radius:5px;background:#202630}
+.public-dir-quote-frame[data-directory-masking=true]{opacity:0;pointer-events:none}
+.public-dir-quote-frame[aria-hidden=true]{position:absolute;visibility:hidden;max-height:1px;width:100%;pointer-events:none}
+.public-dir-quote-frame:focus-visible,.public-dir-quotes-bar button:focus-visible{outline:2px solid #fcd535;outline-offset:2px}
+@media(forced-colors:active){.public-dir-quote-frame:focus-visible,.public-dir-quotes-bar button:focus-visible{outline-color:Highlight}}
+
+/* Team 01: tighter list chrome only, never change the detail/workbench. */
+.stock-directory-list-page .stock-dir-head p {margin-block:4px 8px}
+.stock-directory-list-page .stock-dir-head p strong {color:#eaecef}
+.stock-directory-list-page .stock-dir-list[hidden] {display:none!important}
+.stock-directory-list-page .public-dir-quotes-bar {gap:4px 6px}
+.stock-directory-list-page .public-dir-quote-status{line-height:1.35}
+@media (max-width:440px) {
+ .stock-directory-list-page .stock-dir-head p {font-size:.83rem;line-height:1.4}
+ .stock-directory-list-page .public-dir-quotes-bar p {flex-basis:100%;line-height:1.35}
+ .stock-directory-list-page .stock-dir-tools {margin-top:9px}
+}
+
+/* The static catalogue has no trade-time sort until quotes are available. */
+.stock-directory-list-page .stock-dir-order select {min-height:44px;min-width:44px;max-width:100%;font:inherit;font-size:16px}
+
+/* Mac Workbench–style list: thin separators and identity/market in a
+   single touch surface. Official URLs live in the individual detail only. */
+.stock-directory-list-page .stock-dir-list li {
+  display:block; padding:0; border-bottom:1px solid var(--line);
+}
+.stock-directory-list-page .stock-dir-open:is(button) {
+  display:grid; width:100%; min-height:44px; min-width:0; padding:8px 2px;
+  grid-template-columns:minmax(0,1.48fr) minmax(0,1fr) 20px;
+  gap:12px; border:0; border-radius:0; color:inherit; background:transparent;
+  text-decoration:none; touch-action:manipulation;
+}
+.stock-directory-list-page .stock-dir-open:is(button):hover {background:var(--hover,#293341)}
+.stock-directory-list-page .stock-dir-open:is(button):focus-visible {outline:2px solid #fcd535; outline-offset:-2px}
+.stock-directory-list-page .stock-dir-identity strong,.stock-directory-list-page .stock-dir-identity b {line-height:1.27}
+.stock-directory-list-page .stock-dir-identity span,.stock-directory-list-page .stock-dir-meta {line-height:1.35}
+.stock-directory-list-page .stock-dir-row-next {justify-self:end; color:var(--muted,#b7c0cd); font-size:20px; line-height:1}
+@media (max-width:520px) {
+  .stock-directory-list-page .stock-dir-open:is(button) {grid-template-columns:minmax(0,1.47fr) minmax(0,1fr) 16px; gap:9px}
+}
+@media (forced-colors:active) {
+  .stock-directory-list-page .stock-dir-open:is(button):focus-visible {outline-color:Highlight}
+}
+
+@media (max-width:520px) {
+  .stock-directory-list-page.panel {padding:9px 3px 10px; border-radius:5px}
+  .stock-directory-list-page .stock-dir-head {display:grid; grid-template-columns:max-content minmax(0,1fr); align-items:center; gap:2px 8px}
+  .stock-directory-list-page .stock-dir-head h2 {grid-row:1;grid-column:1;font-size:22px;line-height:1.2;margin:0}
+  .stock-directory-list-page .stock-dir-head small {grid-row:1;grid-column:2;color:var(--muted,#b7c0cd)}
+  .stock-directory-list-page .stock-dir-head p {grid-column:1/-1;margin-block:2px 5px}
+  .stock-directory-list-page .public-dir-quotes-bar p {flex:1 1 126px;min-width:0}
+  .stock-directory-list-page .stock-dir-tools {
+    margin:7px 0 4px; gap:3px 6px; grid-template-columns:minmax(0,1fr) max-content;
+    grid-template-areas:"searchLabel searchLabel" "search order" "result result";
+  }
+  .stock-directory-list-page .stock-dir-tools>label {grid-area:searchLabel}
+  .stock-directory-list-page .stock-dir-search-controls {grid-area:search}
+  .stock-directory-list-page .stock-dir-order {grid-area:order;position:relative}
+  .stock-directory-list-page .stock-dir-order label {
+    position:absolute; overflow:hidden; width:1px; height:1px; clip-path:inset(50%); white-space:nowrap
+  }
+  .stock-directory-list-page .stock-dir-order select {max-width:116px}
+  .stock-directory-list-page .stock-dir-tools>p {grid-area:result}
+}

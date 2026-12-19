@@ -187,7 +187,12 @@ test('actual Home and professional areas use the first painted trace; custom Can
     ResizeObserver:class {observe(){} disconnect(){}},
   })
   const {renderer}=inlineRealm()
-  const exactLegacy='function Xg('+between(html,'function Xg(','function h3(')
+  // Z9 lives in the original shell; generated TidalUI may independently
+  // reuse a minified identifier such as Xg without changing the shell.
+  const start='/* TIDAL_UI_START */'
+  assert.equal(html.split(start).length,2)
+  const shell=html.slice(0,html.indexOf(start))
+  const exactLegacy='function Xg('+between(shell,'function Xg(','function h3(')
   const Z9=runInNewContext(exactLegacy+'\nZ9',{
     r2:{jsx:(_component,properties)=>properties}, Zg:'Zg', tidalGetChartRuntime:()=>renderer.get(),
   })

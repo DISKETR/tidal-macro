@@ -1,4 +1,5 @@
 import {symbolOK} from './watchlist.js'
+import {stockDirectoryRecord} from './stockDirectory.js'
 import {atlasEntryAnchor,cancelStudyVisit,completeStudyVisit,focusRouteHeading,mayRestore,prepareStudyVisit,pushVisit,rememberVisit,restoreVisit,saveVisit,studyReturn,syncVisit,useRestoreGuard,visitIdentity,writingNativeFragment} from './visit.js'
 import {hypothesis} from './replayTraining.js'
 import {sectorOptions} from './sectors.js'
@@ -16,6 +17,11 @@ export function readRoute(hash) {
   const query=rest.join('?')
   const [page, encoded] = path.split('/')
   try {
+    if (page==='market-stock') {
+      const params=new URLSearchParams(query)
+      const symbol=params.get('symbol')
+      return [page,!path.includes('/') && params.size===1 && stockDirectoryRecord(symbol) ? symbol : '','']
+    }
     if (page==='stock') {
       const symbol=(new URLSearchParams(query).get('symbol')??decodeURIComponent(encoded||'')).toUpperCase()
       return [page,symbolOK(symbol)?symbol:'','']
@@ -90,6 +96,7 @@ export function routeHash(page, focus, state) {
   if (page==='stock') return '#stock'+(symbolOK(focus)?'?symbol='+encodeURIComponent(focus):'')
   if (page==='watchlist') return '#watchlist'
   if (page==='stocks') return '#stocks'
+  if (page==='market-stock') return '#market-stock'+(stockDirectoryRecord(focus)?'?symbol='+encodeURIComponent(focus):'')
   const q = new URLSearchParams()
   if (state) {
     q.set('days', state.days)

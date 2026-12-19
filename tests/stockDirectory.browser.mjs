@@ -126,8 +126,58 @@ try{
     await popup.close()
     permittedIntent=false
     await p.reload({waitUntil:'domcontentloaded'})
-    assert.equal(await search.inputValue(),'')
-    assert.equal(await section.locator('[data-stock-code]').count(),30)
+    assert.equal(await search.inputValue(),'海力士')
+    assert.equal(await section.locator('[data-stock-code]').count(),2)
+    const stock=section.getByRole('button',{name:'查看 000660.KS 站内资料',exact:true})
+    const detail=p.locator('.stock-dir-detail')
+    const back=p.getByRole('button',{name:'← 返回股市目录',exact:true})
+    async function assertDetails(){
+      await detail.waitFor()
+      assert.equal(new URL(p.url()).hash,'#market-stock?symbol=000660.KS')
+      assert.match(await detail.getByRole('heading',{level:2}).innerText(),/000660\.KS.*海力士/)
+      assert.match(await detail.locator('dl').innerText(),/KRX.*KOSPI/s)
+      assert.match(await detail.innerText(),/价格、成交量和 K 线暂不可用/)
+      assert.equal(await detail.locator('iframe,canvas').count(),0)
+      assert.equal(await detail.getByRole('link',{name:'查看 000660.KS 官方资料（新标签页）',exact:true}).getAttribute('href'),official)
+      assert.equal(await detail.getByRole('link',{name:'发行人收盘资料（新标签页）'}).getAttribute('href'),'https://www.skhynix.com/ir/UI-FR-IR01/')
+      assert.equal(await detail.getByRole('link',{name:'发行人股价走势（新标签页）'}).getAttribute('href'),'https://www.skhynix.com/ir/UI-FR-IR02/')
+      assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
+    }
+    async function assertReturned(){
+      await section.waitFor()
+      assert.equal(new URL(p.url()).hash,'#stocks')
+      assert.equal(await search.inputValue(),'海力士')
+      assert.deepEqual(await section.locator('[data-stock-code]').evaluateAll(xs=>xs.map(x=>x.dataset.stockCode)),['000660.KS','SKHY'])
+      await p.waitForFunction(()=>document.activeElement?.dataset.return==='public-stock-directory:000660.KS')
+      assert.ok(await stock.evaluate(e=>{
+        const r=e.getBoundingClientRect(), bar=document.querySelector('header.top').getBoundingClientRect()
+        return r.top>=bar.bottom&&r.bottom<=innerHeight
+      }))
+    }
+    const pathLog=log.length
+    if(touch)await stock.tap();else{await stock.focus();await p.keyboard.press('Enter')}
+    await assertDetails()
+    if(process.env.STOCKS_PROOF_DIR&&[390,1440].includes(width))
+      await detail.screenshot({path:process.env.STOCKS_PROOF_DIR+'/static-stock-detail-'+width+'.png',animations:'disabled'})
+    await p.goBack()
+    await assertReturned()
+    await p.goForward()
+    await assertDetails()
+    if(touch)await back.tap();else await back.click()
+    await assertReturned()
+    assert.ok(log.slice(pathLog).every(x=>!x.external&&!x.socket&&firstParty.has(x.path)))
+    await p.goto(origin+folder+'#market-stock?symbol=000660.KS')
+    await assertDetails()
+    await p.goto(origin+folder+'#market-stock?symbol=SKHY')
+    await detail.getByRole('heading',{name:/SKHY/}).waitFor()
+    assert.equal(await detail.getByRole('link',{name:/发行人收盘资料|发行人股价走势/}).count(),0)
+    assert.match(await detail.locator('dl').innerText(),/Nasdaq.*ADS/s)
+    await p.goto(origin+folder+'#market-stock?symbol=__proto__')
+    await detail.getByRole('heading',{name:'目录未收录该代码'}).waitFor()
+    assert.equal(await detail.getByRole('link').count(),0)
+    if(touch)await back.tap();else await back.click()
+    await section.waitFor()
+    assert.equal(new URL(p.url()).hash,'#stocks')
 
     await p.goto(origin+folder+home)
     assert.equal(new URL(p.url()).hash,home)
@@ -148,7 +198,7 @@ try{
     assert.equal(await section.locator('[data-stock-code]').count(),30)
     assert.deepEqual(errors,[])
     records.push({width,rows:30,sameOriginShell:[...newNetwork],thirdPartyOnDirect:0,apiOnDirect:0,nativeBack:home,
-      nativeForward:'#stocks',officialIntent:'000660.KS fulfilled inside the test; no referrer or outbound network'})
+      nativeForward:'#stocks',details:'000660.KS, native Back/Forward, explicit return and result focus',officialIntent:'000660.KS fulfilled inside the test; no referrer or outbound network'})
     await ctx.close()
   }
   const checked=await browser.newContext({viewport:{width:1440,height:844},serviceWorkers:'block'})

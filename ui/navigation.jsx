@@ -3,7 +3,7 @@
 export function createNavigation({React,links,Clock,ClockIcon,Modal,CloseIcon}) {
   const groups=new Map([['home','市场'],['btc','分析'],['atlas','研究与学习'],['sources','系统']])
   return function Navigation({page,go,open,close}) {
-    const selected=page==='stock' ? 'watchlist' : page==='story' ? 'news' : page==='asset' ? 'home' : page
+    const selected=page==='market-stock' ? 'stocks' : page==='stock' ? 'watchlist' : page==='story' ? 'news' : page==='asset' ? 'home' : page
     React.useEffect(()=>{
       if (!open) return
       const wide=matchMedia('(min-width: 1131px)')

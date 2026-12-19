@@ -59,6 +59,23 @@ export const STOCK_DIRECTORY=Object.freeze(STOCK_CODES.map(symbol=>{
     : {symbol,name:null,market:null,type:null,url:null})
 }))
 
+export function stockDirectoryRecord(symbol){
+  return typeof symbol==='string'?STOCK_DIRECTORY.find(row=>row.symbol===symbol)||null:null
+}
+export function stockDirectoryAnchor(symbol){
+  return stockDirectoryRecord(symbol)?'public-stock-directory:'+symbol:null
+}
+
+// The issuer publishes KRW history for the Korean ordinary share only.
+const koreanIssuerLinks=Object.freeze([
+  Object.freeze({label:'发行人收盘资料',url:'https://www.skhynix.com/ir/UI-FR-IR01/'}),
+  Object.freeze({label:'发行人股价走势',url:'https://www.skhynix.com/ir/UI-FR-IR02/'}),
+])
+const noIssuerLinks=Object.freeze([])
+export function stockIssuerMarketLinks(symbol){
+  return symbol==='000660.KS'?koreanIssuerLinks:noIssuerLinks
+}
+
 const canonical=v=>v.normalize('NFKC').toLowerCase().trim()
 export function filterStockDirectory(query){
   const terms=typeof query==='string'?canonical(query.slice(0,80)).split(/\s+/).filter(Boolean):[]

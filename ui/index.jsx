@@ -1,5 +1,5 @@
 import {createWatchlist} from './watchlistView.jsx'
-import {createStockDirectory} from './stockDirectoryView.jsx'
+import {createStockViews} from './stockDirectoryView.jsx'
 import {privateMode,symbolOK} from './watchlist.js'
 import {hasStudyDeparture,createVisitControls,backTo,factorReturnReceipt} from './visit.js'
 import {createAtlas} from './atlas.jsx'
@@ -129,15 +129,16 @@ export function createViews(api) {
   const Watchlist=createWatchlist(React)
   if (!privateMode()) {
     pages.stocks='股市'
+    pages['market-stock']='公开个股资料'
     if (Array.isArray(api.links) && !api.links.some(([page])=>page==='stocks')) {
       const start=api.links.findIndex(([page])=>page==='btc')
       api.links.splice(start<0?api.links.length:start,0,['stocks','股市',api.CompareIcon])
     }
   }
-  const StockDirectory=createStockDirectory(React)
   const useRoute = createRouter(React, pages)
   const {Search,ChartDialog,Modal,useSearchLanding,useSearchSession,isSearchShortcut} = createDialogs(api)
   const visits=createVisitControls(React)
+  const {StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory}=createStockViews(React,visits.useValue)
   const Atlas=createAtlas({...api,useValue:visits.useValue})
   const Comparison = createComparison({...api,ChartDialog})
   const Calendar = createCalendar(api)
@@ -210,7 +211,7 @@ export function createViews(api) {
   const findSearch=(series,stories,query)=>searchGroups({
     links:api.links,series,indicators:api.indicators,stories,headlineTerms,
   },query)
-  return {Watchlist,StockDirectory,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
+  return {Watchlist,StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),
     ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}

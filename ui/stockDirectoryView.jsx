@@ -1,34 +1,123 @@
-import {STOCK_DIRECTORY,filterStockDirectory} from './stockDirectory.js'
+import {STOCK_DIRECTORY,filterStockDirectory,stockDirectoryAnchor,stockDirectoryRecord,stockIssuerMarketLinks} from './stockDirectory.js'
+import {backTo,saveVisit,useCollectionReturn,visitIdentity} from './visit.js'
+import {createDirectorySearchMemory} from './directory/visitSearch.js'
+import {createPublicStockDisplay,hasPublicStockDisplay} from './publicStockDisplay.jsx'
+import {createPublicStockWorkbench} from './publicStockWorkbench.jsx'
+import {createPublicStockDirectoryQuotes,keepPublicStockDirectory} from './publicStockDirectoryQuotes.jsx'
 
-export function createStockDirectory(React) {
-  return function StockDirectory(){
-    const [query,setQuery]=React.useState('')
+export function createStockViews(React) {
+  const directorySearch=createDirectorySearchMemory()
+  function Official({row}) {
+    return row.url?<a className="textlink stock-dir-source" href={row.url} target="_blank" rel="noopener noreferrer"
+      referrerPolicy="no-referrer" aria-label={'查看 '+row.symbol+' 官方资料（新标签页）'}>官方资料 <span aria-hidden="true">↗</span></a>
+      :<small className="stock-dir-source">官方资料待核实</small>
+  }
+
+  const Display=createPublicStockDisplay(React)
+  function Issuer({row}) {
+    const links=stockIssuerMarketLinks(row.symbol)
+    return <><Official row={row}/>{links.length>0&&<div className="stock-dir-issuer-links">
+      <p>发行人页面是韩国 000660 普通股的韩元资料，不适用于美国挂牌的 SKHY。</p>
+      {links.map(link=><a key={link.url} className="textlink stock-dir-source" href={link.url} target="_blank"
+        rel="noopener noreferrer" referrerPolicy="no-referrer">{link.label} ↗</a>)}
+    </div>}</>
+  }
+  const Workbench=createPublicStockWorkbench(React,Display,Issuer)
+  const DirectoryQuotes=createPublicStockDirectoryQuotes(React)
+
+  function StockDirectory({go,active=true}){
+    const entry=visitIdentity()
+    const [local,setLocal]=React.useState({query:'',sort:'original'})
+    const query=entry?directorySearch.get(entry):local.query
+    const sort=entry?directorySearch.getSort(entry):local.sort
+    function setQuery(value){
+      if(visitIdentity()!==entry)return
+      const next=value.slice(0,80)
+      if(entry){
+        directorySearch.set(entry,next)
+        // Retire stale focus metadata; never write search text to history.
+        saveVisit({tidalSpot:null})
+      }
+      setLocal({...local,query:next})
+    }
+    function setSort(next){
+      if(visitIdentity()!==entry||(next!=='original'&&next!=='code'))return
+      if(entry)directorySearch.setSort(entry,next)
+      setLocal({...local,sort:next})
+    }
     const search=React.useRef(null)
+    const [admitted,setAdmitted]=React.useState(false)
     const rows=filterStockDirectory(query)
-    return <section className="panel stock-directory" aria-labelledby="stock-directory-title">
+    if(sort==='code')rows.sort((a,b)=>a.symbol<b.symbol?-1:a.symbol>b.symbol?1:0)
+    const catalogueKeys=STOCK_DIRECTORY.map(row=>stockDirectoryAnchor(row.symbol))
+    const landing=useCollectionReturn(React,active?'stocks':null,
+      admitted?catalogueKeys:rows.map(row=>stockDirectoryAnchor(row.symbol)),catalogueKeys,false)
+    function resetSearch(){
+      setQuery('')
+      search.current?.focus({preventScroll:true})
+    }
+    return <section className="panel stock-directory stock-directory-list-page" aria-labelledby="stock-directory-title" ref={landing.ref}>
       <header className="stock-dir-head">
         <small>市场目录 · 固定 {STOCK_DIRECTORY.length} 个标的</small>
-        <h2 id="stock-directory-title" data-page-title="" tabIndex={-1}>股市</h2>
-        <p><strong>暂无站内行情。</strong>这里提供股票及基金代码和官方资料，不连接行情接口。官方资料链接在新标签页打开。</p>
+        <h2 id="stock-directory-title" data-page-title="" {...landing.heading}>股市</h2>
+        <p>{!keepPublicStockDirectory('stocks')&&!hasPublicStockDisplay()&&<strong>暂无站内行情。 </strong>}点任一行查看详情及官方资料。</p>
+        {landing.message&&<p id={landing.messageId} role="status">{landing.message}</p>}
       </header>
+      {keepPublicStockDirectory('stocks')&&<DirectoryQuotes active={active} go={go} setAdmitted={setAdmitted}/>}
+      {!admitted&&<>
       <div className="stock-dir-tools">
         <label htmlFor="stock-directory-filter">搜索代码或名称</label>
-        <div><input id="stock-directory-filter" ref={search} type="search" value={query} autoComplete="off" spellCheck={false}
-          placeholder="例如 NVDA、海力士" maxLength={80} onChange={e=>setQuery(e.target.value)}/>
-          {query&&<button type="button" className="textlink" onClick={()=>{
-            search.current?.focus({preventScroll:true});setQuery('')
-          }}>清空</button>}</div>
-        <p role="status" aria-live="polite">{rows.length?'显示 '+rows.length+' / '+STOCK_DIRECTORY.length+' 个标的':'未找到匹配的标的。可以换一个代码或名称。'}</p>
+        <div className="stock-dir-search-controls"><input id="stock-directory-filter" ref={search} type="search" value={query} autoComplete="off" spellCheck={false}
+          placeholder="例如 NVDA、英伟达、海力士" maxLength={80} aria-controls="fixed-stock-directory"
+          aria-describedby="stock-directory-filter-status" onChange={e=>setQuery(e.target.value)}
+          onKeyDown={e=>{if(e.key==='Escape'&&!e.nativeEvent?.isComposing&&query){e.preventDefault();e.stopPropagation();resetSearch()}}}/>
+          {query&&<button type="button" className="textlink" onClick={resetSearch}>清空</button>}</div>
+        <div className="stock-dir-order"><label htmlFor="stock-directory-order">排序</label>
+          <select id="stock-directory-order" value={sort} autoComplete="off" aria-controls="fixed-stock-directory" onChange={e=>setSort(e.target.value)}>
+            <option value="original">原始顺序</option><option value="code">按代码</option>
+          </select></div>
+        <p id="stock-directory-filter-status" role="status" aria-live="polite">{rows.length?'显示 '+rows.length+' / '+STOCK_DIRECTORY.length+' 个标的':'未找到匹配的标的。请换用代码或中文名称。'}</p>
       </div>
-      {rows.length>0&&<ul className="stock-dir-list" role="list" aria-label="固定标的">
-        {rows.map(({symbol,name,market,type,url})=><li key={symbol} data-stock-code={symbol}>
-          <div className="stock-dir-identity"><b>{symbol}</b><span>{name||'身份待核实'}</span></div>
-          <div className="stock-dir-meta"><span>{market||'市场待核实'}</span><span>{type||'类型待核实'}</span></div>
-          {url?<a className="textlink stock-dir-source" href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
-            aria-label={'查看 '+symbol+' 官方资料（新标签页）'}>官方资料 <span aria-hidden="true">↗</span></a>
-            :<small className="stock-dir-source">官方资料待核实</small>}
+      <ul className="stock-dir-list" id="fixed-stock-directory" role="list" aria-label="固定标的" hidden={!rows.length}>
+        {rows.map(row=><li key={row.symbol} data-stock-code={row.symbol}>
+          <button type="button" className="textlink stock-dir-open" data-return={stockDirectoryAnchor(row.symbol)}
+            aria-label={'查看 '+row.symbol+' 站内资料'} onClick={()=>go('market-stock',row.symbol,undefined,stockDirectoryAnchor(row.symbol))}>
+            <span className="stock-dir-identity"><b>{row.symbol}</b><span>{row.name||'身份待核实'}</span></span>
+            <span className="stock-dir-meta"><span>{row.market||'市场待核实'}</span><span>{row.type||'类型待核实'}</span></span>
+            <span className="stock-dir-row-next" aria-hidden="true">›</span>
+          </button>
         </li>)}
-      </ul>}
+      </ul>
+      </>}
     </section>
   }
+
+  function StockDetails({focus,go,macroNotice}){
+    const row=stockDirectoryRecord(focus)
+    const heading=React.useRef(null)
+    React.useLayoutEffect(()=>{
+      if(document.activeElement===document.body)heading.current?.focus({preventScroll:true})
+    },[focus])
+    if(row)return <Workbench key={row.symbol} row={row} heading={heading} macroNotice={macroNotice} onBack={()=>backTo('stocks')||go('stocks')}/>
+    return <section className="panel stock-directory stock-dir-detail"  aria-labelledby="stock-directory-detail-title">
+      <button type="button" className="textlink stock-dir-back" onClick={()=>backTo('stocks')||go('stocks')}>← 返回股市目录</button>
+      <header className="stock-dir-head">
+        <small>公开资料 · 非行情</small>
+        <h2 id="stock-directory-detail-title" ref={heading} data-page-title="" tabIndex={-1}>
+          目录未收录该代码
+        </h2>
+      </header>
+      <p>仅提供固定市场目录内的标的资料。请返回目录选择代码。</p>
+    </section>
+  }
+  function PublicStockPages({page,focus,go,macroNotice}){
+    const onList=page==='stocks'
+    return <>
+      <div className="public-stock-directory-persistent" hidden={!onList}>
+        <StockDirectory go={go} active={onList}/>
+      </div>
+      {!onList&&<StockDetails focus={focus} go={go} macroNotice={macroNotice}/>}
+    </>
+  }
+  return {StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory}
 }

@@ -138,9 +138,11 @@ export function createViews(api) {
     }
   }
   const useRoute = createRouter(React, pages)
-  const {Search,ChartDialog,Modal,useSearchLanding,useSearchSession,isSearchShortcut} = createDialogs(api)
+  // Only a mounted stock list can offer its in-memory filter to the site search.
+  const stockFilter={current:null}
+  const {Search,ChartDialog,Modal,useSearchLanding,useSearchSession,isSearchShortcut} = createDialogs({...api,stockFilter})
   const visits=createVisitControls(React)
-  const {StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory}=createStockViews(React,visits.useValue)
+  const {StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory}=createStockViews(React,stockFilter)
   const Atlas=createAtlas({...api,useValue:visits.useValue})
   const Comparison = createComparison({...api,ChartDialog})
   const Calendar = createCalendar(api)

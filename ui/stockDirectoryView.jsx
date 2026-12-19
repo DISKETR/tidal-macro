@@ -12,11 +12,11 @@ import {createPublicStockDisplay,hasPublicStockDisplay} from './publicStockDispl
 import {createPublicStockWorkbench} from './publicStockWorkbench.jsx'
 import {createPublicStockDirectoryQuotes,keepPublicStockDirectory} from './publicStockDirectoryQuotes.jsx'
 
-export function createStockViews(React) {
+export function createStockViews(React,stockFilter) {
   const directorySearch=createDirectorySearchMemory()
   const boardState=createBoardState(React)
   const {Star}=boardIcons(React)
-  const MarketBoard=createMarketBoard(React,boardState)
+  const MarketBoard=createMarketBoard(React,boardState,stockFilter)
   const DeskNavigation=createDeskNavigation(React,boardState)
   function Official({row}) {
     return row.url?<a className="textlink stock-dir-source" href={row.url} target="_blank" rel="noopener noreferrer"
@@ -81,7 +81,6 @@ export function createStockViews(React) {
       if(entry)directorySearch.setSort(entry,next)
       setLocal({...local,sort:next})
     }
-    const search=React.useRef(null)
     const [admitted,setAdmitted]=React.useState(false)
     const history=!!archive&&!hasPublicStockDisplay()&&!keepPublicStockDirectory('stocks')
     const rows=filterStockDirectory(query)
@@ -89,9 +88,10 @@ export function createStockViews(React) {
     const catalogueKeys=STOCK_DIRECTORY.map(row=>stockDirectoryAnchor(row.symbol))
     const landing=useCollectionReturn(React,active?'stocks':null,
       admitted?catalogueKeys:rows.map(row=>stockDirectoryAnchor(row.symbol)),catalogueKeys,false)
+    React.useImperativeHandle(stockFilter,()=>active&&!admitted?setQuery:null)
     function resetSearch(){
       setQuery('')
-      search.current?.focus({preventScroll:true})
+      document.getElementById('global-search')?.focus({preventScroll:true})
     }
     return <section className={'panel stock-directory stock-directory-list-page'+(history?' sip-list':'')} aria-labelledby="stock-directory-title" ref={landing.ref}>
       <header className="stock-dir-head">
@@ -99,11 +99,10 @@ export function createStockViews(React) {
           <button type="button" aria-pressed="false" onClick={showBoard}>IEX 行情</button>
           <button type="button" aria-pressed="true">SIP 快照</button>
         </div>}
-        <small>市场目录 · 固定 {STOCK_DIRECTORY.length} 个标的</small>
+        {!showBoard&&<small>市场目录 · 固定 {STOCK_DIRECTORY.length} 个标的</small>}
         <h2 id="stock-directory-title" data-page-title="" {...landing.heading}>股市</h2>
         {history?<p className="sip-caption"><strong>{archive.complete?'历史快照':'延迟快照'}</strong><span>Alpaca · {archive.date} 美东 · 美元</span>
           <span>延迟 SIP · 非实时 · {archive.priced} 个标的有价格</span>
-          <span>点美股查看 IEX 互动分时与 K 线</span>
           <span className="sip-source-meta">{archive.synced?'Mac 同步':'存档'} · {archive.retrieved} 北京时间</span></p>:
           <p>{!keepPublicStockDirectory('stocks')&&!hasPublicStockDisplay()&&<strong>暂无站内行情。 </strong>}点任一行查看详情及官方资料。</p>}
         {landing.message&&<p id={landing.messageId} role="status">{landing.message}</p>}
@@ -111,12 +110,8 @@ export function createStockViews(React) {
       {keepPublicStockDirectory('stocks')&&<DirectoryQuotes active={active} go={go} setAdmitted={setAdmitted}/>}
       {!admitted&&<>
       <div className="stock-dir-tools">
-        <label htmlFor="stock-directory-filter">搜索代码或名称</label>
-        <div className="stock-dir-search-controls"><input id="stock-directory-filter" ref={search} type="search" value={query} autoComplete="off" spellCheck={false}
-          placeholder="例如 NVDA、英伟达、海力士" maxLength={80} aria-controls="fixed-stock-directory"
-          aria-describedby="stock-directory-filter-status" onChange={e=>setQuery(e.target.value)}
-          onKeyDown={e=>{if(e.key==='Escape'&&!e.nativeEvent?.isComposing&&query){e.preventDefault();e.stopPropagation();resetSearch()}}}/>
-          {query&&<button type="button" className="textlink" onClick={resetSearch}>清空</button>}</div>
+        {query&&<button type="button" className="stock-query" aria-label={'清除筛选 '+query} onClick={resetSearch}>
+          <span>{query}</span><span aria-hidden="true">×</span></button>}
         <div className="stock-dir-order"><label htmlFor="stock-directory-order">排序</label>
           <select id="stock-directory-order" value={sort} autoComplete="off" aria-controls="fixed-stock-directory" onChange={e=>setSort(e.target.value)}>
             <option value="original">原始顺序</option><option value="code">按代码</option>

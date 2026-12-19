@@ -1,9 +1,37 @@
 .stock-directory { width:100%; max-width:1120px; margin-inline:auto; min-width:0 }
 .stock-dir-head h2 { margin:6px 0 }
 .stock-dir-head p,.stock-dir-tools p,.stock-dir-meta,.stock-dir-identity span,.stock-dir-list small { color:var(--muted,#b7c0cd) }
-.stock-dir-tools { display:grid; gap:5px; margin:14px 0 8px; max-width:490px }
+.stock-dir-tools { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; margin:10px 0 6px }
+.stock-dir-order { margin-left:auto; order:2; color:var(--muted,#b7c0cd); font-size:13px }
+.stock-dir-tools>p { font-size:13px }
+.stock-directory-list-page #stock-directory-title {
+  position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden;
+  white-space:nowrap; clip-path:inset(50%)
+}
+.stock-directory-list-page .stock-query {
+  display:inline-flex; align-items:center; max-width:calc(100% - 24px); min-height:44px;
+  gap:10px; border:0; background:transparent; color:#fbd451; font-size:13px; cursor:pointer; padding:0 10px
+}
+.market-board .stock-query { margin:0 10px }
+.stock-query span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.stock-query span:last-child { font-size:18px }
+.searchDialog .stock-search-summary {
+  display:flex; align-items:center; justify-content:space-between; gap:6px
+}
+.stock-search-summary .searchStatus {margin:0; font-size:13px}
+.searchDialog .stock-search-summary .stock-apply-filter {
+  flex:none; font-size:13px; padding:0 8px; min-height:44px; border:0;
+  background:transparent; color:#fbd451; cursor:pointer
+}
+.searchDialog .stock-apply-filter:hover { text-decoration:underline }
+.searchDialog .stock-search-results .searchResult {grid-template-columns:80px minmax(0,1fr) max-content; min-height:52px}
+.stock-search-results .searchResult small:first-child {font-size:13px; font-weight:600}
+@media (max-width:520px) {
+  .searchDialog .stock-search-results .searchResult {grid-template-columns:74px minmax(0,1fr); gap:2px 8px}
+  .stock-search-results .searchResult small:first-child {grid-row:1/3}
+  .stock-search-results .searchResult .searchIdentity {grid-column:2}
+}
 .stock-dir-tools>div { display:flex; gap:5px; align-items:center; min-width:0 }
-.stock-dir-tools input { min-width:0; flex:1; min-height:44px; font-size:16px; padding-inline:10px }
 .stock-dir-tools button,.stock-dir-source:is(a) { min-height:44px; min-width:44px; scroll-margin-top:84px }
 .stock-dir-tools p { min-height:1.25em; margin:0 }
 .stock-dir-list { list-style:none; padding:0; margin:0 }
@@ -207,7 +235,6 @@
 @media (max-width:440px) {
  .stock-directory-list-page .stock-dir-head p {font-size:.83rem;line-height:1.4}
  .stock-directory-list-page .public-dir-quotes-bar p {flex-basis:100%;line-height:1.35}
- .stock-directory-list-page .stock-dir-tools {margin-top:9px}
 }
 
 /* The static catalogue has no trade-time sort until quotes are available. */
@@ -239,35 +266,21 @@
 @media (max-width:520px) {
   .stock-directory-list-page.panel {padding:9px 3px 10px; border-radius:5px}
   .stock-directory-list-page .stock-dir-head {display:grid; grid-template-columns:max-content minmax(0,1fr); align-items:center; gap:2px 8px}
-  .stock-directory-list-page .stock-dir-head h2 {grid-row:1;grid-column:1;font-size:22px;line-height:1.2;margin:0}
   .stock-directory-list-page .stock-dir-head small {grid-row:1;grid-column:2;color:var(--muted,#b7c0cd)}
   .stock-directory-list-page .stock-dir-head p {grid-column:1/-1;margin-block:2px 5px}
   .stock-directory-list-page .public-dir-quotes-bar p {flex:1 1 126px;min-width:0}
-  .stock-directory-list-page .stock-dir-tools {
-    margin:7px 0 4px; gap:3px 6px; grid-template-columns:minmax(0,1fr) max-content;
-    grid-template-areas:"searchLabel searchLabel" "search order" "result result";
-  }
-  .stock-directory-list-page .stock-dir-tools>label {grid-area:searchLabel}
-  .stock-directory-list-page .stock-dir-search-controls {grid-area:search}
-  .stock-directory-list-page .stock-dir-order {grid-area:order;position:relative}
+  .stock-directory-list-page .stock-dir-tools {margin:4px 0}
   .stock-directory-list-page .stock-dir-order label {
     position:absolute; overflow:hidden; width:1px; height:1px; clip-path:inset(50%); white-space:nowrap
   }
   .stock-directory-list-page .stock-dir-order select {max-width:116px}
-  .stock-directory-list-page .stock-dir-tools>p {grid-area:result}
 }
 
 /* Historical graphics produced by the Mac. No access to any remote feed. */
 .sip-list .sip-caption {display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap;font-size:.86rem;line-height:1.45}
 .sip-caption strong,.sip-date strong {display:inline-block;color:#fcd535;background:#fcd53514;padding:3px 7px;border-radius:4px;font-size:.79rem}
-.sip-list .stock-dir-tools {max-width:none;display:grid;grid-template-columns:minmax(135px,330px) auto 1fr;grid-template-areas:"searchLabel orderLabel result" "search order result";align-items:center;gap:4px 12px}
-.sip-list .stock-dir-tools>label {grid-area:searchLabel;font-size:.84rem}
-.sip-list .stock-dir-search-controls {grid-area:search}
-.sip-list .stock-dir-order {grid-area:order;position:relative}
-.sip-list .stock-dir-order label {position:absolute;bottom:calc(100% + 4px);font-size:.84rem}
-.sip-list .stock-dir-order select,.sip-list .stock-dir-search-controls input {box-sizing:border-box;height:44px;min-width:0}
+.sip-list .stock-dir-order select {box-sizing:border-box;height:44px;min-width:0}
 .sip-list .stock-dir-order select {width:122px}
-.sip-list .stock-dir-tools>p {grid-area:result;text-align:right;font-size:.84rem}
 .sip-list .stock-dir-open:is(button),.sip-columns {display:grid;align-items:center;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(168px,.85fr) 15px;gap:14px;padding:10px 6px}
 .sip-columns {font-size:.78rem;color:var(--muted,#b7c0cd);border-bottom:1px solid var(--line);margin-top:10px}
 .sip-columns span:nth-child(3) {text-align:right}
@@ -307,13 +320,10 @@
 .sip-explain {border-top:1px solid #363f4d;padding-top:10px}
 .sip-asof {display:block}
 @media (max-width:800px) {
-  .sip-list .stock-dir-tools {grid-template-columns:minmax(0,1fr) max-content;grid-template-areas:"searchLabel orderLabel" "search order" "result result";gap:4px 9px}
-  .sip-list .stock-dir-tools>p {text-align:left;margin-top:4px}
   .sip-list .stock-dir-open:is(button),.sip-columns {grid-template-columns:minmax(0,1fr) minmax(114px,auto) 12px;gap:7px}
   .sip-list .stock-dir-meta,.sip-columns span:nth-child(2) {display:none}
   .sip-list .stock-dir-identity span {font-size:.8rem}
   .sip-list .stock-dir-order select {width:108px;max-width:100%}
-  .sip-list .stock-dir-search-controls input {width:70px}
 }
 @media (max-width:520px) {
   .sip-list .sip-caption {font-size:.74rem;gap:4px 6px}

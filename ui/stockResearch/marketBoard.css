@@ -10,12 +10,14 @@
 }
 .market-board button:is(:hover,:focus-visible),.stock-workbench .desk-nav button:not(:disabled):hover{color:#fff;background:#272d37}
 .market-board :is(button,input):focus-visible{outline:2px solid var(--accent-board);outline-offset:-2px}
-.mb-title,.mb-tools,.mb-context,.mb-overview,.mb-sources,.mb-status,.mb-filters,.mb-search,.mb-filters button,.mb-id,.mb-item{
+.mb-title,.mb-tools,.mb-context,.mb-overview,.mb-sources,.mb-status,.mb-filters,.mb-filters button,.mb-id,.mb-item{
  display:flex;align-items:center;min-width:0
 }
-.mb-title,.mb-tools,.mb-context,.mb-overview,.mb-disclaimer,.mb-notice{padding-inline:20px}
-.mb-title{padding-block:13px 3px;gap:20px}
-.app .market-board .mb-title h2{font-size:25px;line-height:1.18;letter-spacing:-.04em;color:var(--board-text);margin:0}
+.mb-title,.mb-tools,.mb-disclaimer,.mb-notice{padding-inline:20px}
+.mb-title{padding-block:8px 0;gap:0 18px;flex-wrap:wrap}
+.mb-context{order:1}
+.mb-status{order:2}
+.mb-status,.mb-sources{flex-shrink:0}
 .mb-sources{gap:4px}
 .mb-sources button{position:relative;font-size:13px;color:var(--board-muted);padding-inline:11px;z-index:0}
 .mb-sources button[aria-pressed=true]{color:var(--accent-board);font-weight:600}
@@ -23,24 +25,18 @@
 .mb-status{color:var(--board-muted);gap:6px;font-size:12px;margin-left:auto}
 .mb-status span::before{content:"";display:inline-block;vertical-align:2px;width:6px;height:6px;border-radius:50%;background:#f4b741;margin-right:7px}
 [data-feed-state=synced] .mb-status span::before{background:#20bf86}
-.mb-status button,.mb-search button,.mb-star{display:inline-grid;place-items:center;width:44px;flex:none}
+.mb-status button,.mb-star{display:inline-grid;place-items:center;width:44px;flex:none}
 .mb-status button{margin-right:-10px}
 .mb-status button[aria-busy=true] svg{animation:board-turn .8s linear}
 @keyframes board-turn{to{transform:rotate(360deg)}}
 .mb-context{color:var(--board-muted);font-size:12px;line-height:1.6;gap:2px 15px;flex-wrap:wrap}
-.mb-tools{justify-content:space-between;gap:14px;padding-block:10px 0}
+.mb-tools{justify-content:space-between;gap:0 18px;flex-wrap:wrap;padding-block:3px 0}
 .mb-filters{gap:18px}
 .mb-filters button{font-size:14px;gap:5px;position:relative;color:#a7b1c1;font-weight:500;border-radius:0}
 .mb-filters button[aria-pressed=true]{color:white;font-weight:600}
 .mb-filters button[aria-pressed=true]::after{content:"";position:absolute;height:3px;background:var(--accent-board);inset:auto 10% 0;border-radius:4px}
 .mb-filters small{font:inherit;font-size:12px;color:var(--accent-board)}
 .mb-filters button[aria-pressed=true] svg{color:var(--accent-board)}
-.mb-search{background:#1e242c;width:clamp(200px,31%,310px);padding-left:13px;gap:8px;color:var(--board-muted);border-radius:8px;border:1px solid #333b45}
-.mb-search:focus-within{border-color:var(--accent-board)}
-.market-board .mb-search input{font-size:14px;width:100%;min-width:0;color:var(--board-text);cursor:text;outline:none;box-shadow:none}
-.market-board .mb-search input::-webkit-search-cancel-button{display:none}
-.market-board .mb-search input::placeholder{color:#909baa}
-.mb-search svg{flex:none}
 .mb-overview{gap:13px;color:var(--board-muted);font-size:12px;min-height:44px;flex-wrap:wrap}
 .mb-overview button{margin-left:auto;font-size:12px;color:var(--accent-board)}
 .mb-breadth{position:relative;width:90px;height:5px;background:#46505d;display:flex;justify-content:space-between;transform:skew(-15deg)}
@@ -87,26 +83,24 @@
 @container market (max-width:710px){
  .market-board .mb-cells,.market-board .mb-cells.stock-dir-open:is(button){grid-template-columns:minmax(116px,1.42fr) 1fr 1fr .95fr}
  .mb-cells .mb-open,.mb-cells .mb-trend{display:none}
- .mb-title,.mb-tools,.mb-context,.mb-overview,.mb-disclaimer{padding-inline:12px}
+ .mb-title,.mb-tools,.mb-disclaimer{padding-inline:12px}
  .mb-title{gap:10px}.mb-filters{gap:14px}
  .mb-badge{display:none}
- .mb-tools{flex-wrap:wrap;gap:4px}
- .mb-search{order:-1;width:100%}
- .market-board .mb-search input{font-size:16px}
+ .mb-context{order:3;flex-basis:100%}
+ .mb-tools{gap:0}
+ .mb-overview{min-height:34px}
 }
 @container market (max-width:495px){
- .app .market-board .mb-title h2{font-size:21px}
- .mb-title{gap:6px;flex-wrap:wrap;padding-block:5px}
+ .mb-title{gap:0 6px;padding-block:3px 0}
  .mb-sources button{padding-inline:7px;font-size:12px}
  .mb-status{gap:0;font-size:11px}
  .mb-status span::before{margin-right:4px}
  .mb-status button{margin-right:-9px}
- .mb-context,.mb-overview{font-size:11px}
- .mb-context{gap:0 7px}
- .mb-overview{gap:4px 8px}
+ .mb-context{font-size:11px;gap:0 7px}
+ .mb-overview{gap:0 8px;flex-basis:100%;font-size:12px}
  .mb-filters{gap:0;justify-content:space-between;width:100%}
  .mb-filters button{font-size:13px;min-width:44px;justify-content:center}
- .mb-breadth{width:40px}
+ .mb-breadth{width:clamp(35px,16cqw,68px)}
  .mb-item,.mb-head{--mb-star:44px;padding-right:7px;padding-left:0}
  .mb-cells.mb-head{padding-left:var(--mb-star)}
  .market-board .mb-cells,.market-board .mb-cells.stock-dir-open:is(button){grid-template-columns:minmax(0,1.14fr) minmax(0,1fr) minmax(0,.91fr) minmax(0,.88fr);gap:4px}
@@ -122,15 +116,12 @@
  .mb-last small{letter-spacing:-.04em}
 }
 @media(prefers-reduced-motion:reduce){.mb-status button[aria-busy=true] svg{animation:none}}
-.mb-file{margin-left:auto}
-.market-board .mb-search input{background:transparent;border:none}
 .mb-cells .mb-earlier{color:#f3c478}
 .stock-directory-list-page .desk-archive-list li{display:flex;gap:0;align-items:center}
 .desk-archive-list .mb-star{min-height:44px;cursor:pointer;background:none;border:0;color:#9ba6b7}
 .desk-archive-list .mb-star[aria-pressed=true]{color:#fbd451}
 .sip-list:has(.desk-archive-list) .sip-columns{margin-left:44px}
 @container market (max-width:780px){
- .mb-file{margin-left:0}
  .mb-item:is([data-stock-code="SKHY"],[data-stock-code="000660.KS"]) .mb-id small{white-space:normal;overflow-wrap:anywhere}
 }
 @container market (max-width:355px){
@@ -140,7 +131,6 @@
 }
 
 @container market (min-width:650px){
- .mb-title{padding-top:14px}
  .mb-context,.mb-status,.mb-overview,.mb-head,.mb-head button,.mb-item .mb-cells small{font-size:13px}
  .mb-filters button{font-size:15px}
  .mb-item .mb-id b,.mb-last b,.mb-move b{font-size:16px;font-weight:600;line-height:1.4}
@@ -150,7 +140,8 @@
 @container market (min-width:355px) and (max-width:495px){
  .mb-item .mb-cells small{font-size:11px}
  .mb-head button{font-size:12px}
- .mb-last b,.mb-move b,.mb-item .mb-id b{font-size:14px;line-height:1.45;font-weight:600}
+ .mb-last b,.mb-move b,.mb-item .mb-id b{font-size:clamp(14px,4cqw,15px);line-height:1.4;font-weight:600}
+ .mb-item[data-stock-code="000660.KS"] .mb-id b{font-size:13px;letter-spacing:0}
  .mb-vol{font-size:12px}
  .mb-filters button{font-size:14px}
 }

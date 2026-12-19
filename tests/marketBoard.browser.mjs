@@ -9,6 +9,7 @@ const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
 const html=read('public/index.html'),seed=JSON.parse(read('content/stock-iex-start.json'))
 const origin='https://disketr.github.io',folder='/tidal-macro/',entry=origin+folder+'#stocks'
 const feed='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-iex-v1/'
+const historyFeed='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-history-v1/'
 const stocks=STOCK_CODES.filter(s=>s!=='000660.KS')
 const etfs=STOCK_DIRECTORY.filter(r=>r.type.startsWith('ETF')).map(r=>r.symbol)
 const epoch=Math.max(...stocks.map(s=>Date.parse(seed[s].generatedAt)))
@@ -42,7 +43,7 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||p
   args:['--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND']})
 try{
   for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'1440,390,320').split(',').map(Number)){
-    const mobile=width<650,errors=[],blocked=[],requests=[]
+    const mobile=width<650,errors=[],blocked=[],requests=[],historyRequests=[]
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       reducedMotion:'reduce',serviceWorkers:'block',locale:'zh-CN'})
     let data=snapshot(1),offline=false
@@ -54,6 +55,14 @@ try{
         if(u.origin===origin&&/^\/tidal-macro\/store\/(market|news|calendar|report|version)\.json$/.test(u.pathname))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+u.pathname.split('/').at(-1))})
         const key=u.pathname.split('/').at(-1).replace(/\.json$/,'')
+        // 15-minute candles now open a week. Verify the two expected
+        // requests and use the existing single-day fallback in this test.
+        if(['AAPL','TSLA'].includes(key)&&u.origin+u.pathname===historyFeed+key+'.json'&&/^\?v=\d+$/.test(u.search)){
+          const headers=await req.allHeaders()
+          if(headers.referer||headers.cookie||headers.authorization)blocked.push('Private metadata in history request')
+          historyRequests.push(key)
+          return route.abort('failed')
+        }
         if((key==='directory'||stocks.includes(key))&&u.origin+u.pathname===feed+key+'.json'&&/^\?v=\d+$/.test(u.search)){
           const headers=await req.allHeaders()
           if(headers.cookie||headers.authorization||headers.referer)blocked.push('Private metadata in '+key+' request')
@@ -75,7 +84,17 @@ try{
     p.on('pageerror',e=>errors.push(e.message))
     await p.clock.install({time:new Date(at(30))})
     const board=p.locator('.market-board'),detail=p.locator('.stock-dir-detail')
-    const search=board.locator('#stock-directory-filter')
+    const launcher=p.locator('#global-search')
+    const modal=p.getByRole('dialog',{name:'站内搜索'})
+    const input=modal.getByRole('textbox')
+    async function searchBoard(value,apply=true){
+      await press(launcher)
+      await input.fill(value)
+      if(apply){
+        await press(modal.getByRole('button',{name:'筛选股市列表'}))
+        await modal.waitFor({state:'hidden'})
+      }
+    }
     const codes=()=>board.locator('[data-stock-code]').evaluateAll(els=>els.map(e=>e.dataset.stockCode))
     const row=s=>board.locator('[data-stock-code="'+s+'"]')
     const favorite=(section,s)=>section.locator('button[data-favorite="'+s+'"]')
@@ -106,7 +125,7 @@ try{
     }
     async function open(symbol,behavior='click'){
       const before=requests.length
-      if(behavior==='enter')await search.press('Enter')
+      if(behavior==='enter')await row(symbol).locator('.stock-dir-open').press('Enter')
       else await press(row(symbol).locator('.stock-dir-open'))
       const state=['MU','RAM'].includes(symbol)?'older':'synced'
       await detail.locator('[data-iex-symbol="'+symbol+'"][data-iex-state="'+state+'"]').waitFor()
@@ -195,12 +214,22 @@ try{
       await filter('all')
       await overflow()
       const marker='搜索内容不应保存'
-      await search.fill(marker)
-      assert.deepEqual(await codes(),[])
+      assert.equal(await board.locator('input[type="search"]').count(),0)
+      assert.match(await launcher.textContent(),/搜索股票/)
+      assert.match(await p.locator('header.top .status').textContent(),/宏观/)
+      await searchBoard(marker,false)
+      assert.match(await modal.getByRole('status').textContent(),/没有匹配/)
+      assert.equal(await modal.locator('.stock-apply-filter').count(),0)
+      await input.fill('BTC')
+      assert.equal(await modal.locator('[data-search-target]').first().getAttribute('data-search-target'),'asset/btc')
+      assert.equal(await modal.locator('.stock-apply-filter').count(),0)
+      await input.press('Escape')
+      await modal.waitFor({state:'hidden'})
+      assert.deepEqual(await codes(),[...STOCK_CODES].sort())
       assert.equal(await p.evaluate(m=>JSON.stringify([location.href,history.state,localStorage,sessionStorage]).includes(m),marker),false)
-      await search.fill('海力士')
+      await searchBoard('海力士')
       assert.deepEqual(await codes(),['000660.KS','SKHY'])
-      await search.fill('ｎｖｄａ')
+      await searchBoard('ｎｖｄａ')
       assert.deepEqual(await codes(),['NVDA'])
       await press(favorite(board,'NVDA'))
       assert.equal(await favorite(board,'NVDA').getAttribute('aria-pressed'),'true')
@@ -218,10 +247,21 @@ try{
       await back()
       await board.waitFor()
       assert.equal(p.url(),entry)
-      assert.equal(await search.inputValue(),'ｎｖｄａ')
+      assert.equal(await board.locator('.stock-query span').first().textContent(),'ｎｖｄａ')
       assert.equal(await favorite(board,'NVDA').getAttribute('aria-pressed'),'false')
       await p.waitForFunction(()=>document.activeElement?.dataset.return==='public-stock-directory:NVDA')
-      await search.fill('')
+      await press(board.getByRole('button',{name:'清除筛选 ｎｖｄａ'}))
+      await searchBoard('特斯拉',false)
+      for(const [term,symbol] of [['特斯拉','TSLA'],['苹果','AAPL'],['ｎｖｄａ','NVDA'],['海力士','000660.KS'],['BTC','btc']]){
+        await input.fill(term)
+        assert.equal(await modal.locator('[data-search-target]').first().getAttribute('data-search-target'),
+          (symbol==='btc'?'asset/':'market-stock/')+symbol)
+      }
+      await input.fill('TSLA')
+      await input.press('Enter')
+      await detail.locator('[data-iex-symbol="TSLA"]').waitFor()
+      await back()
+      await board.waitFor()
       assert.deepEqual(await codes(),[...STOCK_CODES].sort())
       await press(favorite(board,'AAPL'))
       await filter('favorites')
@@ -233,9 +273,10 @@ try{
       assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('tidal.public.favorites.v1'))),['AAPL','TSLA'])
       await open('AAPL')
       const fifteen=detail.getByRole('button',{name:'15分',exact:true})
-      await press(fifteen)
+      assert.deepEqual(historyRequests,[])
+      await Promise.all([p.waitForRequest(r=>r.url().startsWith(historyFeed+'AAPL.json?')),press(fifteen)])
       assert.equal(await fifteen.getAttribute('aria-pressed'),'true')
-      await nextStock('TSLA')
+      await Promise.all([p.waitForRequest(r=>r.url().startsWith(historyFeed+'TSLA.json?')),nextStock('TSLA')])
       assert.equal(await fifteen.getAttribute('aria-pressed'),'true')
       await back()
       await board.waitFor()
@@ -277,6 +318,7 @@ try{
       await board.waitFor()
       await press(board.getByRole('button',{name:'SIP 快照',exact:true}))
       await p.locator('.sip-caption').waitFor()
+      assert.equal(await p.locator('.stock-directory-list-page input[type="search"]').count(),0)
       const archived=requests.length
       await p.clock.fastForward(130000)
       await p.waitForTimeout(100)
@@ -301,6 +343,7 @@ try{
         assert.equal(await favorite(board,'NVDA').getAttribute('aria-pressed'),'false')
       }
       assert.deepEqual(errors,[])
+      assert.deepEqual(historyRequests,['AAPL','TSLA'])
       assert.deepEqual(blocked,[])
       console.log(JSON.stringify({width,rows:30,us:29,etfs:etfs.length,sorts:10,poll:true,localFavorites:true,
         restored:true,withdrawals:['MU','RAM'],next:['TSLA','SPCX'],switchTo:'NVDA',requests:feedSince(0)}))

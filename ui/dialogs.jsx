@@ -1,5 +1,6 @@
 import {dialogOrigin,observeVisitChanges,focusTrigger,mayRestore,visitIdentity,watchRestore} from './visit.js'
 import {searchLimit} from './search.js'
+import {filterStockDirectory} from './stockDirectory.js'
 import {fmt,pct,signed} from '../lib/research.ts'
 import {createChartRange} from './chartRange.jsx'
 import {detailAxes} from './chartWindow.js'
@@ -123,7 +124,17 @@ function visibleSearchLauncher(doc,hit=false) {
   if (!hit || launcher.contains(doc.elementFromPoint((left+right)/2,(top+bottom)/2))) return launcher
 }
 
-export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
+function directoryResults(query,groups) {
+  const term=query.normalize('NFKC').trim().toUpperCase()
+  if(!term||query.length>80)return groups
+  const matches=filterStockDirectory(query)
+    .sort((a,b)=>Number(b.symbol===term)-Number(a.symbol===term))
+    .map(row=>({page:'market-stock',id:row.symbol,name:row.name?.split('（')[0]||row.symbol,
+      label:row.symbol,identity:row.market}))
+  return matches.length?[{kind:'directory',label:'股票与 ETF',matches},...groups]:groups
+}
+
+export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
   const {useRange,RangeButtons,RangeInputs}=createChartRange(React)
   let closingSearch
   const searchEdits=new WeakMap()
@@ -310,7 +321,9 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
     }
   }
 
-  function Search({query,setQuery,results,choose,close}) {
+  function Search({query,setQuery,results:siteResults,choose,close}) {
+    const [inDirectory]=React.useState(()=>Boolean(stockFilter?.current))
+    const results=inDirectory?directoryResults(query,siteResults):siteResults
     const choosing=React.useRef(false), box=React.useRef(null), pendingMore=React.useRef(null)
     const revealed=React.useRef(null)
     const [more,setMore]=React.useState(null)
@@ -359,11 +372,15 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
       choosing.current=true
       choose(item.page,item.id)
     }
+    const status=<p className="searchStatus" role="status">{count
+      ? (query.trim() ? '匹配 ' : '可搜索 ') + count + ' 项' + (count>limit?' · 已显示 '+limit+' 项':'')
+      : '没有匹配的记录。试试名称、代码或其他关键词。'}</p>
     return <Modal name="站内搜索" kind="searchDialog" close={close}>
       <section className="panel searchBox" ref={box}>
         <div className="row">
           <SearchIcon size={18} aria-hidden="true"/>
-          <input aria-label="搜索资产、指标、新闻" value={query} placeholder="输入 BTC、通胀、黄金…"
+          <input aria-label={inDirectory?"搜索股票或站内内容":"搜索资产、指标、新闻"} value={query}
+            placeholder={inDirectory?"股票代码、名称或站内内容":"输入 BTC、通胀、黄金…"}
             onChange={e=>{
               if (!canInteract()) return
               const input=e.currentTarget, edit=searchEdits.get(input)
@@ -380,10 +397,16 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon}) {
             }}/>
           <button type="button" className="icon" aria-label="关闭搜索" onClick={close}><CloseIcon size={18}/></button>
         </div>
-        <p className="searchStatus" role="status">{count
-          ? (query.trim() ? '匹配 ' : '可搜索 ') + count + ' 项' + (count>limit?' · 已显示 '+limit+' 项':'')
-          : '没有匹配的记录。试试名称、代码或其他关键词。'}</p>
-        {searchLimit(results,limit).map(group=><div className="searchGroup" key={group.kind} role="group" aria-label={group.label}>
+        {results[0]?.kind==='directory'?<div className="stock-search-summary">
+          {status}
+          <button type="button" className="stock-apply-filter"
+            onKeyDown={ignoreRepeatedEnter} onClick={()=>{
+              if(!canInteract()||!stockFilter.current)return
+              stockFilter.current(query.trim())
+              close()
+            }}>筛选股市列表</button>
+        </div>:status}
+        {searchLimit(results,limit).map(group=><div className={group.kind==='directory'?'searchGroup stock-search-results':'searchGroup'} key={group.kind} role="group" aria-label={group.label}>
           <h3 aria-hidden="true">{group.label}</h3>
           {group.matches.map(item=><button type="button" className="searchResult" key={item.id||item.page}
             data-search-target={searchTarget(item)} onKeyDown={ignoreRepeatedEnter} onClick={()=>pick(item)}>

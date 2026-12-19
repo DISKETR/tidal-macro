@@ -15,7 +15,7 @@ const time=new Intl.DateTimeFormat('en-GB',{timeZone:'America/New_York',hour:'2-
 const compact=new Intl.NumberFormat('zh-CN',{notation:'compact',maximumFractionDigits:1})
 const vol=n=>Number.isFinite(n)?compact.format(n):'—'
 const shortName=row=>row.name?.split('（')[0]||row.market||'资料待核'
-export function createMarketBoard(React,store){
+export function createMarketBoard(React,store,stockFilter){
   const {Icon,Badge,Star}=boardIcons(React)
   function Spark({history}){
     const points=history?.points
@@ -68,7 +68,7 @@ export function createMarketBoard(React,store){
     const entry=visitIdentity()
     const [settings,set]=React.useState(()=>store.get(entry)?.settings||initialBoard)
     const [refreshing,busy]=React.useState(false)
-    const search=React.useRef(null),timer=React.useRef(null),viewAll=React.useRef(null)
+    const timer=React.useRef(null),viewAll=React.useRef(null)
     React.useEffect(()=>()=>clearTimeout(timer.current),[])
     const favorites=store.useFavorites()
     function toggle(symbol){
@@ -102,9 +102,10 @@ export function createMarketBoard(React,store){
       store.save(entry,settings,rows.map(r=>r.symbol))
       go('market-stock',row.symbol,undefined,stockDirectoryAnchor(row.symbol))
     }
+    React.useImperativeHandle(stockFilter,()=>active?query=>update({...settings,query}):null)
     function clear(){
       update({...settings,query:''})
-      search.current?.focus({preventScroll:true})
+      document.getElementById('global-search')?.focus({preventScroll:true})
     }
     const date=latestDay||'—'
     return <section ref={landing.ref} className="panel market-board stock-directory-list-page" aria-labelledby="stock-directory-title" data-feed-state={feed.state}>
@@ -116,12 +117,11 @@ export function createMarketBoard(React,store){
         </div>
         <div className="mb-status"><span>{labels[feed.state]}</span>{onPublicSite()&&<button type="button" aria-label="刷新行情" aria-busy={refreshing}
           onClick={()=>{feed.refresh();busy(true);clearTimeout(timer.current);timer.current=setTimeout(()=>busy(false),900)}}><Icon name="refresh" size={16}/></button>}</div>
+        <div className="mb-context">
+          <span>美东 {date} · 美元 · 较前收</span>
+          <span>单一交易场所 · 非逐笔</span>
+        </div>
       </header>
-      <div className="mb-context">
-        <span>Alpaca IEX · 美东 {date} · 美元</span>
-        <span>单一交易场所 · 非逐笔 · 较前收 · 成交量（股）</span>
-        {feed.latestGeneratedAt&&<span className="mb-file">最新文件 {marketStamp(feed.latestGeneratedAt)}</span>}
-      </div>
       <div className="mb-tools">
         <div className="mb-filters" role="group" aria-label="股票范围">
           {filters.map(([id,label])=><button key={id} type="button" data-market-filter={id} aria-pressed={settings.filter===id}
@@ -129,23 +129,18 @@ export function createMarketBoard(React,store){
             onClick={()=>update({...settings,filter:id})}>{id==='favorites'&&<Icon name="star" size={14} solid/>}{label}
             {id==='favorites'&&favorites.items.length>0&&<small>{favorites.items.length}</small>}</button>)}
         </div>
-        <div className="mb-search"><Icon name="search"/><input type="search" id="stock-directory-filter" ref={search} autoComplete="off"
-          placeholder="搜索股票代码或名称" aria-label="搜索代码或名称" aria-controls="fixed-stock-directory" maxLength={80}
-          value={settings.query} onKeyDown={e=>{if(e.key==='Escape'&&!e.nativeEvent?.isComposing){e.preventDefault();clear()}
-            else if(e.key==='Enter'&&rows.length===1&&!e.nativeEvent?.isComposing)open(rows[0])}}
-          onChange={e=>update({...settings,query:e.target.value})}/>
-          {settings.query&&<button type="button" aria-label="清空搜索" onClick={clear}><Icon name="close" size={16}/></button>}
+        <div className="mb-overview">
+          <span role="status">{rows.length} 个标的</span>
+          {valid.length>0&&<><span className="positive">涨 {up}</span>
+            <span className="mb-breadth" aria-hidden="true"><i style={{width:100*up/valid.length+'%'}}/><i style={{width:100*down/valid.length+'%'}}/></span>
+            <span className="negative">跌 {down}</span><span>平 {valid.length-up-down}</span></>}
+          {prior>0&&<span>较早 {prior}</span>}
+          {missing>0&&<span>缺值 {missing}</span>}
+          {settings.sort!=='original'&&<button type="button" onClick={()=>update({...settings,sort:'original',direction:1})}>还原顺序</button>}
         </div>
       </div>
-      <div className="mb-overview">
-        <span role="status">{rows.length} 个标的</span>
-        {valid.length>0&&<><span className="positive">涨 {up}</span>
-          <span className="mb-breadth" aria-hidden="true"><i style={{width:100*up/valid.length+'%'}}/><i style={{width:100*down/valid.length+'%'}}/></span>
-          <span className="negative">跌 {down}</span><span>平 {valid.length-up-down}</span></>}
-        {prior>0&&<span>较早 {prior}</span>}
-        {missing>0&&<span>缺值 {missing}</span>}
-        {settings.sort!=='original'&&<button type="button" onClick={()=>update({...settings,sort:'original',direction:1})}>还原顺序</button>}
-      </div>
+      {settings.query&&<button type="button" className="stock-query" aria-label={'清除筛选 '+settings.query} onClick={clear}>
+        <span>{settings.query}</span><span aria-hidden="true">×</span></button>}
       {favorites.temporary&&<p className="mb-notice">浏览器存储不可用，关注仅在本页有效。</p>}
       {landing.message&&<p className="mb-notice" id={landing.messageId} role="status">{landing.message}</p>}
       <div className="mb-head mb-cells">
@@ -157,8 +152,9 @@ export function createMarketBoard(React,store){
         {rows.map(row=><Ticker key={row.symbol} row={row} latestDay={latestDay} favorites={{...favorites,toggle}} open={()=>open(row)}/>)}
       </ul>
       {!rows.length&&<div className="mb-empty">{settings.filter==='favorites'&&!favorites.items.length?'点击股票旁的星标加入关注，仅保存在此浏览器。':'未找到匹配的标的。'}
-        <button ref={viewAll} type="button" onClick={()=>{update(initialBoard);search.current?.focus()}}>查看全部</button></div>}
-      <footer className="mb-disclaimer">报价包含盘前和盘后成交。缩略线为常规时段采样，颜色按首末点比较。星标仅保存在当前浏览器。</footer>
+        <button ref={viewAll} type="button" onClick={()=>{update(initialBoard);landing.ref.current?.querySelector('[data-market-filter="all"]')?.focus()}}>查看全部</button></div>}
+      <footer className="mb-disclaimer">Alpaca IEX · 成交量（股）{feed.latestGeneratedAt&&<span> · 最新文件 {marketStamp(feed.latestGeneratedAt)} 美东</span>}
+        <br/>报价包含盘前和盘后成交。缩略线为常规时段采样，颜色按首末点比较。星标仅保存在当前浏览器。</footer>
     </section>
   }
 }

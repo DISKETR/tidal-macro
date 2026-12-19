@@ -6,7 +6,7 @@
 
 预览使用确定性合成数据。临时 SQLite、前端、FastAPI 和浏览器 WebSocket 按本机私有版真实路径工作。行情上游由本地测试提供，页面仅允许本机数据连接，不会读已有账户、覆盖已安装版本或发布。模拟股票只有 NVDA、AAPL、TSLA，演示聚焦盘中分钟线，未提供公司资料与长期历史。
 
-如在新工作副本中复现，可使用 Node 22.22.2、Python 3.12 和 Chromium。当前 Mac 的隔离开发目录已备好依赖。
+新工作副本可使用 Node 22.22.2 和 Python 3.12。从项目根目录执行以下命令。仅预览时可使用系统默认浏览器。
 
 ```sh
 npm ci
@@ -25,17 +25,29 @@ PYTHONPATH=. .runtime/venv/bin/python3 -B tests/rolling_preview.py --open
 
 ## 开发验收
 
+首次运行浏览器测试前执行 `npx playwright install chromium --only-shell`。如本机已安装其他版本的 Playwright Chromium，可将 `CHROMIUM_PATH` 设为对应无头浏览器绝对路径。
+
 ```sh
 export PATH="$PWD/.runtime/venv/bin:$PATH"
 node scripts/build-ui.mjs --check
 python3 -B -m unittest discover -s backend/tests
 node --experimental-strip-types --test tests/watch*.test.mjs
 node tests/rollingPreview.browser.mjs
+node tests/watchMultiSymbol.browser.mjs
 node --experimental-strip-types tests/watchLiveSession.browser.mjs
 node --experimental-strip-types tests/watchChartPan.browser.mjs
 node --experimental-strip-types tests/stockDirectory.browser.mjs
 ```
 
-如本机已安装其他版本的 Playwright Chromium，可将 CHROMIUM_PATH 设为对应无头浏览器绝对路径。设置 ROLLING_PROOF 为输出目录可保存回放截图。
+设置 `ROLLING_PROOF` 为输出目录可保存回放截图。多标的测试默认在 1440 像素下运行 12 轮，结果写入 `.runtime/` 下的新目录。窄屏示例可运行 `node tests/watchMultiSymbol.browser.mjs .runtime/mobile-$(date +%s) 12 390`。测试用合成值核对开高低收和股数，交替注入迟到响应、重复分钟、断线、前后台切换与重新进入。
+
+## 验收边界
+
+| 场景 | 必须核对的现象 |
+| --- | --- |
+| 盘中合成回放 | 临时点形成 K 线，跨分钟后价格与股数对齐，同一分钟只计一次 |
+| 回看与恢复 | 历史视窗原位不动，回到最新后继续跟随。断网恢复后重新核对历史和报价 |
+| 公开页面 | 离线检查公开路由，不访问私有接口或 WebSocket |
+| 真实盘中与手机 | 独立记录真实成交、跨分钟核对和 iPhone Safari 真机手势。自动回放与触控模拟只验证合成场景 |
 
 开市实测须使用经确认的私有服务与授权行情。核对同一交易日的标的、IEX 来源和交易场所，记录成交源端、后端接收、浏览器绘制三个时刻，观察至少一次新分钟及其权威分钟线到达。不要把回放时间写成实盘延迟。真实行情仅覆盖所订阅的市场。部署与凭证管理另见[私有服务说明](watchlist-mac.md)。

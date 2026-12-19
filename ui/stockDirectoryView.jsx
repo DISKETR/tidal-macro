@@ -149,14 +149,15 @@ export function createStockViews(React) {
     // this detail visit, never the old symbol's quote, crosshair or viewport.
     const entry=visitIdentity(),view=boardState.view(entry)
     const [period,setPeriod]=React.useState(()=>view?.period??'intraday')
+    const [range,setRange]=React.useState(()=>view?.range??'1D')
     const [kind,setKind]=React.useState(()=>view?.kind??'candles')
     const [interactive,selectSource]=React.useState(()=>view?.interactive??source?.source??onPublicSite())
     const [indicators,setIndicators]=React.useState(()=>view?.indicators??{5:true,10:true,20:true})
     React.useLayoutEffect(()=>{
-      boardState.rememberView(entry,{period,kind,indicators,interactive})
+      boardState.rememberView(entry,{period,range,kind,indicators,interactive})
       if(source?.source&&row)source.returnKey=stockDirectoryAnchor(row.symbol)
-    },[entry,period,kind,indicators,source,row,interactive])
-    const preferences={period,setPeriod,kind,setKind,indicators,setIndicators,interactive,selectSource}
+    },[entry,period,range,kind,indicators,source,row,interactive])
+    const preferences={period,setPeriod,range,setRange,kind,setKind,indicators,setIndicators,interactive,selectSource}
     const heading=React.useRef(null)
     React.useLayoutEffect(()=>{
       if(document.activeElement===document.body)heading.current?.focus({preventScroll:true})

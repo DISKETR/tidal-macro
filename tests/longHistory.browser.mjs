@@ -1,0 +1,246 @@
+// Real chart, synthetic history. The release host and both public data branches
+// are intercepted in Chromium. No dependency on a Mac, credentials or a provider.
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {chromium} from 'playwright'
+
+const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
+const html=read('public/index.html'),seed=JSON.parse(read('content/stock-iex-start.json'))
+const site='https://disketr.github.io/tidal-macro/'
+const repo='https://raw.githubusercontent.com/DISKETR/tidal-macro/'
+const feed=repo+'public-iex-v1/',historyFeed=repo+'public-history-v1/'
+const day=86400000,minute=60000
+const stamp=t=>new Date(t).toISOString().replace('.000Z','.000000Z')
+const nyHour=new Intl.DateTimeFormat('en-GB',{timeZone:'America/New_York',hourCycle:'h23',hour:'2-digit'})
+function midnight(isoDate){
+  const utc=Date.parse(isoDate+'T05:00:00Z')
+  return stamp(utc-Number(nyHour.format(utc))*60*minute)
+}
+const asOf='2026-12-19T10:53:00.000000Z'
+const windows={'1Day':'1Y','1Week':'5Y','1Month':'ALL'}
+const start={'1Y':'2025-12-18','5Y':'2021-12-18',ALL:'2016-01-01','1W':'2026-12-12'}
+const from={'1M':'2026-11-18','3M':'2026-09-17','6M':'2026-06-16',YTD:'2026-01-01','1Y':start['1Y'],
+  '3Y':'2023-12-19','5Y':start['5Y'],ALL:start.ALL}
+function history(symbol){
+  const result={version:1,symbol,generatedAt:'2026-12-19T10:54:00.000000Z',windows:{}}
+  for(const [timeframe,range] of Object.entries({...windows,'5Min':'1W'})){
+    const week=range==='1W',end=week?'2026-12-18T21:00:00.000000Z':asOf
+    const bars=[],sessions=[]
+    function add(time){
+      // Distinct price bands expose an accidentally retained chart after symbol changes.
+      const open=({NVDA:200,SKHY:400,MU:600})[symbol]+bars.length/4
+      bars.push({time,open,high:open+2,low:open-1,close:open+1,volume:1000+bars.length})
+    }
+    for(let t=Date.parse(start[range]);t<Date.parse('2026-12-19');t+=day){
+      const iso=stamp(t).slice(0,10),dow=new Date(t).getUTCDay()
+      if(week){
+        if(dow===0||dow===6)continue
+        const open=t+870*minute
+        sessions.push({tradingDate:iso,opensAt:stamp(open),closesAt:stamp(open+390*minute)})
+        for(let i=0;i<78;i++)add(stamp(open+i*5*minute))
+      }else if(timeframe==='1Day'?dow>0&&dow<6:
+        timeframe==='1Week'?dow===1&&iso<'2026-12-14':iso.endsWith('-01')&&iso<'2026-12-01')add(midnight(iso))
+    }
+    const h={symbol,range,source:'alpaca',feed:'iex',adjustment:'raw',timeframe,sessionFilter:week?'regular':'provider_bar',
+      requestedStart:midnight(start[range]),requestedEnd:end,fetchedThrough:end,asOf,tradingDate:week?'2026-12-18':null,
+      coverageStatus:'provider',refreshError:null,isCached:false,isPartial:false,historyIntegrityPending:false,
+      historyIntegrityAt:null,historyAffectedTradingDates:[],historyPendingTradingDates:[],sparse:false,
+      postCloseReconciled:false,bars}
+    if(week){
+      h.regularCalendar={timeZone:'America/New_York',sessions}
+      h.regularBarEvidence={asOf,verifiedTimes:bars.map(b=>b.time),conflictingTimes:[]}
+    }
+    if(timeframe==='1Day')h.dailyObservedAfterNyDay=Object.fromEntries(bars.map(b=>[b.time,asOf]))
+    result.windows[range]=h
+  }
+  return result
+}
+const fixtures={NVDA:history('NVDA'),SKHY:history('SKHY'),MU:history('MU')}
+const entry=code=>site+'#market-stock?symbol='+code
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||process.env.CHROMIUM_EXECUTABLE,
+  args:['--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND']})
+try{
+  for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'320,390,1440').split(',').map(Number)){
+    const mobile=width<650,errors=[],blocked=[],quotes=[],long=[]
+    const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,
+      hasTouch:mobile,serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN'})
+    let release
+    const pending=new Promise(resolve=>{release=resolve})
+    await ctx.route('**/*',async route=>{
+      const req=route.request(),u=new URL(req.url()),url=u.origin+u.pathname
+      const name=u.pathname.split('/').at(-1),code=name.replace(/\.json$/,'')
+      if(req.method()==='GET'&&!req.postData()){
+        if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
+        if(url===site+'store/'+name&&/^(market|news|calendar|report|version)\.json$/.test(name))
+          return route.fulfill({contentType:'application/json',body:read('public/store/'+name)})
+        if(Object.hasOwn(seed,code)&&/^\?v=\d+$/.test(u.search)&&[feed,historyFeed].some(base=>url===base+code+'.json')){
+          const headers=await req.allHeaders()
+          if(headers.cookie||headers.authorization||headers.referer)blocked.push('Unexpected data headers')
+          const send=value=>route.fulfill({contentType:'text/plain; charset=utf-8',
+            headers:{'access-control-allow-origin':'*'},body:JSON.stringify(value)})
+          if(url===feed+name){
+            quotes.push(code)
+            return send(seed[code])
+          }
+          long.push(code)
+          if(code==='SKHY')await pending
+          if(code==='MU'&&long.indexOf('MU')===long.length-1)return route.abort('failed')
+          if(code==='AAPL')return send(fixtures.NVDA)
+          if(fixtures[code])return send(fixtures[code])
+        }
+      }
+      blocked.push(req.method()+' '+url)
+      return route.abort('blockedbyclient')
+    })
+    await ctx.routeWebSocket('**/*',ws=>{blocked.push('WebSocket');ws.close()})
+    const p=await ctx.newPage()
+    p.setDefaultTimeout(6000)
+    p.on('pageerror',e=>errors.push(e.message))
+    const panel=p.locator('.iex-public-detail'),chart=panel.locator('.watch-market-chart')
+    const svg=chart.getByRole('img'),action=name=>panel.getByRole('button',{name,exact:true})
+    const grain=mode=>panel.locator('button[data-grain="'+mode+'"]')
+    const span=range=>panel.locator('button[data-lookback="'+range+'"]')
+    const settle=()=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+    async function press(el){
+      await el.evaluate(e=>e.scrollIntoView({block:'center',inline:'center',behavior:'instant'}))
+      if(mobile)await el.tap()
+      else{await el.click();await p.mouse.move(0,0)}
+      await settle()
+    }
+    async function fits(){
+      const dims=await panel.evaluate(el=>[document.documentElement.scrollWidth-innerWidth,el.scrollWidth-el.clientWidth])
+      assert(dims.every(n=>n<=1),JSON.stringify({width,dims}))
+    }
+    async function ready(symbol){
+      await p.locator('[data-iex-symbol="'+symbol+'"][data-iex-state="synced"]').waitFor()
+      assert.equal(await panel.locator('.iex-price strong').innerText(),seed[symbol].quote.price.toFixed(2))
+      await fits()
+    }
+    const candleCount=()=>chart.locator('[data-market-candle]').count()
+    async function shown(mode,range,n){
+      await p.locator('[data-iex-mode="'+mode+'"][data-iex-range="'+range+'"][data-iex-bars="'+n+'"]').waitFor()
+      await svg.waitFor()
+      assert.equal(await chart.getAttribute('data-watch-interval'),mode)
+      assert.equal(await grain(mode).getAttribute('aria-pressed'),'true')
+      assert.equal(await chart.getAttribute('data-watch-renderer'),'candles')
+      await fits()
+    }
+    async function series(symbol,mode,range){
+      const cutoff=mode==='1Month'?from[range].slice(0,7):from[range]
+      const bars=fixtures[symbol].windows[windows[mode]].bars.filter(b=>b.time.slice(0,10)>=cutoff)
+      await shown(mode,range,bars.length)
+      assert.equal(await span(range).getAttribute('aria-pressed'),'true')
+      await press(action('全图'))
+      assert.equal(await chart.getAttribute('data-watch-window'),'all')
+      const painted=await chart.evaluate(el=>{
+        const marks=selector=>[...el.querySelectorAll(selector)].map(node=>({
+          at:Date.parse(node.dataset.bucketTime),box:node.getBoundingClientRect()
+        }))
+        const candles=marks('[data-market-candle]'),volumes=marks('[data-market-volume]')
+        return {times:candles.map(c=>c.at),volumes:volumes.map(c=>c.at),
+          finite:[...candles,...volumes].every(c=>c.box.width>0&&c.box.height>0&&Number.isFinite(c.box.x))}
+      })
+      assert(painted.finite)
+      assert.deepEqual(painted.times,bars.map(b=>Date.parse(b.time)))
+      assert.deepEqual(painted.volumes,painted.times)
+      await svg.press('End')
+      const readout=chart.locator('[data-picked="true"]')
+      assert.equal(Date.parse(await readout.getAttribute('data-point-time')),painted.times.at(-1))
+      assert.equal(await readout.locator('dd').nth(3).innerText(),bars.at(-1).close.toFixed(2))
+      assert.equal(await readout.locator('time').getAttribute('datetime'),bars.at(-1).time.slice(0,10))
+      const ticks=await chart.locator('.watch-market-time-band').evaluate(el=>
+        [...el.querySelectorAll('.watch-market-axis-date,.watch-market-picked-time')].map(node=>node.getBoundingClientRect())
+          .filter(b=>b.width).sort((a,b)=>a.left-b.left).map(b=>[b.left,b.right]))
+      assert(ticks.length&&ticks.every(([left],i)=>!i||left>=ticks[i-1][1]-1),JSON.stringify({width,mode,range,ticks}))
+      await svg.press('Escape')
+      await fits()
+      return bars.length
+    }
+    try{
+      await p.goto(entry('NVDA'))
+      await ready('NVDA')
+      await shown('intraday','1D',390)
+      await press(grain('5Min'))
+      await shown('5Min','1D',78)
+      await press(grain('4Hour'))
+      await shown('4Hour','1D',2)
+      assert.deepEqual(long,[],'Short intervals should not need the long-history branch')
+
+      await press(grain('1Day'))
+      const daily=await series('NVDA','1Day','1Y')
+      await press(action('放大图表'))
+      const zoomed=await candleCount()
+      assert(zoomed>5&&zoomed<daily)
+      await svg.press('Shift+ArrowLeft')
+      assert.equal(await chart.getAttribute('data-watch-window'),'history')
+      await press(action('回到最新'))
+      assert.equal(await chart.getAttribute('data-watch-window'),'latest')
+      assert.equal(await candleCount(),zoomed)
+      for(const range of ['1M','3M','6M','YTD','1Y']){
+        await press(span(range))
+        await series('NVDA','1Day',range)
+      }
+      await press(grain('1Week'))
+      const weekly=await series('NVDA','1Week','5Y')
+      for(const range of ['1Y','3Y']){
+        await press(span(range))
+        await series('NVDA','1Week',range)
+      }
+      await press(grain('1Month'))
+      const monthly=await series('NVDA','1Month','ALL')
+      for(const range of ['1Y','3Y','5Y','ALL']){
+        await press(span(range))
+        await series('NVDA','1Month',range)
+      }
+      for(const [mode,n] of [['5Min',390],['15Min',130],['1Hour',35],['4Hour',10]]){
+        await press(grain(mode))
+        await press(span('1W'))
+        await shown(mode,'1W',n)
+        await press(action('全图'))
+        assert.equal(await candleCount(),n)
+      }
+      assert.deepEqual(long,['NVDA'],'One symbol file should serve every available lookback')
+      await press(grain('intraday'))
+      await shown('intraday','1D',390)
+      await press(grain('1Day'))
+      await shown('1Day','1Y',daily)
+      // Hold the next symbol's response. A stale NVDA chart must not appear under SKHY.
+      const requested=p.waitForRequest(req=>req.url().startsWith(historyFeed+'SKHY.json?'))
+      await press(p.getByRole('button',{name:'下一只',exact:true}))
+      await requested
+      await ready('SKHY')
+      assert.equal(await panel.getAttribute('data-history-state'),'loading')
+      assert.equal(await candleCount(),0)
+      release()
+      await series('SKHY','1Day','1Y')
+      for(const symbol of ['MU','AAPL']){
+        await p.goto('about:blank')
+        await p.goto(entry(symbol))
+        await ready(symbol)
+        await shown('intraday','1D',seed[symbol].history.bars.length)
+        const attempted=p.waitForRequest(req=>req.url().startsWith(historyFeed+symbol+'.json?'))
+        await press(grain('1Day'))
+        await attempted
+        await p.locator('[data-history-state="offline"] .iex-gap').waitFor()
+        assert.equal(await panel.getAttribute('data-iex-mode'),'1Day')
+        assert.equal(await panel.getAttribute('data-iex-bars'),'0')
+        assert.equal(await chart.count(),0)
+        if(symbol==='MU'){
+          await press(action('重试'))
+          await series(symbol,'1Day','1Y')
+          await press(grain('intraday'))
+        }else await press(action('切回 1 分'))
+        await shown('intraday','1D',seed[symbol].history.bars.length)
+      }
+      assert.deepEqual(quotes,['NVDA','SKHY','MU','AAPL'])
+      assert.deepEqual(long,['NVDA','SKHY','MU','MU','AAPL'])
+      assert.deepEqual(errors,[])
+      assert.deepEqual(blocked,[])
+      console.log(JSON.stringify({width,daily,weekly,monthly,zoomed,quotes,long,offline:true,crossSymbolRejected:true}))
+    }catch(error){
+      console.error({width,quotes,long,blocked,errors,panel:await panel.evaluate(el=>({...el.dataset})).catch(()=>null),
+        text:(await panel.innerText({timeout:500}).catch(()=>'' )).slice(0,370)})
+      throw error
+    }finally{release();await ctx.close()}
+  }
+}finally{await browser.close()}

@@ -65,6 +65,9 @@ export function createMarketChart(React){
     // Leave room for both halves of the outermost candles and volume bars.
     const L=terminal?12:8,R=W-(terminal?12:7)
     const dateBucket=['1日','1周','1月'].includes(bucketSpan)?bucketSpan:null,dayMode=dateBucket==='1日'
+    const terminalDate=terminal&&!!dateBucket&&range!=='1D'
+    const terminalWeek=terminal&&!dateBucket&&range==='1W'
+    const measureTicks=terminalDate||terminalWeek
     const grainMark=bucketSpan?(view==='line'?'每点'+bucketSpan:dateBucket==='1日'?'日K':dateBucket==='1周'?'周K':dateBucket==='1月'?'月K':bucketSpan+'K'):'粒度待核'
     const bucketLabel=rangeLabel+' · '+(bucketSpan?(view==='line'?'每点':'每根')+bucketSpan:'采样粒度待核')
     const key=symbol+'|'+range+(interval?'|'+interval:'')+(terminal&&memoryScope!=null?'|'+memoryScope:'')
@@ -180,20 +183,25 @@ export function createMarketChart(React){
       const ticks=[...band.querySelectorAll('.watch-market-axis-date')]
       function arrange(){
         for(const tick of ticks)tick.hidden=false
-        if(!chip)return
-        const box=chip.getBoundingClientRect()
-        const blocked=ticks.filter(tick=>{
-          const rect=tick.getBoundingClientRect()
-          return rect.left<box.right+4&&rect.right>box.left-4
+        if(!chip&&!measureTicks)return
+        const box=chip?.getBoundingClientRect()
+        const bounds=ticks.map(tick=>tick.getBoundingClientRect())
+        // With a fractional pan the middle sample need not be centered.
+        // Keep both year endpoints unless covered by the selected date.
+        ticks.forEach((tick,i)=>{
+          const rect=bounds[i]
+          const crowded=measureTicks&&i===1&&bounds.length===3&&
+            (rect.left<bounds[0].right+4||rect.right>bounds[2].left-4)
+          if(crowded||(box&&rect.left<box.right+4&&rect.right>box.left-4))tick.hidden=true
         })
-        for(const tick of blocked)tick.hidden=true
       }
       arrange()
-      if(!chip||!globalThis.ResizeObserver)return
+      if((!chip&&!measureTicks)||!globalThis.ResizeObserver)return
       const resize=new ResizeObserver(arrange)
-      resize.observe(band);resize.observe(chip)
+      resize.observe(band)
+      if(chip)resize.observe(chip)
       return ()=>resize.disconnect()
-    },[selected,allTimes,leftEdge,rightEdge,suspend])
+    },[selected,allTimes,leftEdge,rightEdge,suspend,measureTicks])
     const shownRow=missing?null:selected||rows.at(-1)
     const shown=chartDatum(shownRow),at=chartMoment(selected?.time)
     const bucketEnd=terminal?chartMoment(shownRow?.endTime):null
@@ -263,15 +271,17 @@ export function createMarketChart(React){
     const observed=chartMoment(shown?.time)
     const samples=atBucket(overlays,observed),volumeSamples=atBucket(volumeOverlays,observed)
     const rangeYears=range==='5Y'||range==='ALL'||nyIsoDay(chartMoment(allRows[0].time)).slice(0,4)!==nyIsoDay(chartMoment(allRows.at(-1).time)).slice(0,4)
-    const abbreviatedClock=dayMode&&!rangeYears&&!!selected
-    const dateLabel=dateBucket==='1日'?(view==='line'?'日桶':'日K'):dateBucket==='1周'?'周桶':'月桶'
+    const abbreviatedClock=!terminalDate&&dayMode&&!rangeYears&&!!selected
+    const dateLabel=terminalDate?dateBucket.slice(1)+'K':dateBucket==='1日'?(view==='line'?'日桶':'日K'):dateBucket==='1周'?'周桶':'月桶'
     const fullObserved=observed==null?'':dateBucket?nyIsoDay(observed)+' '+dateLabel+' · 美东日期':marketStamp(shown.time)
     const inBarDelta=shown?.complete&&shown.open>0&&!(derived&&partial)?shown.close-shown.open:null
     const inBarMove=num(inBarDelta)?inBarDelta/shown.open*100:null
     const perBarText=num(inBarMove)?(inBarMove>0?'+':'')+inBarMove.toFixed(2)+'%':'—'
     const deltaText=num(inBarDelta)?inBarDelta.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4,signDisplay:'exceptZero'}):'—'
     const deltaClass='watch-change '+(inBarMove>0?'up':inBarMove<0?'down':'flat')
-    const labelTime=t=>range==='1D'?timeTick.format(t):datePart(t)
+    const severalDays=terminalWeek&&nyIsoDay(first)!==nyIsoDay(last)
+    const labelTime=t=>terminalWeek?(severalDays?datePart(t)+' ':'')+timeTick.format(t):
+      range==='1D'?timeTick.format(t):terminalDate&&rangeYears?nyIsoDay(t):datePart(t)
     function point(e){
       const box=e.currentTarget.getBoundingClientRect(),v=(e.clientX-box.left)/box.width*W
       const u=Math.max(0,Math.min(1,(v-L)/(R-L)))
@@ -367,7 +377,7 @@ export function createMarketChart(React){
         <strong className="watch-market-sr-only">{selected?'选中':'最新图点'} · {fullObserved}</strong>
         <span aria-hidden="true">{dateBucket&&!abbreviatedClock?'日期':'时间'}</span>
         <time dateTime={dateBucket?nyIsoDay(observed):shown.time} aria-hidden="true" title={fullObserved}>
-          {dateBucket?(abbreviatedClock?datePart(observed):<>{nyIsoDay(observed)} <span>{dateLabel}</span></>):
+          {dateBucket?(abbreviatedClock?datePart(observed):<>{nyIsoDay(observed)} <span>{terminalDate&&'美东 '}{dateLabel}</span></>):
             <>{rangeYears?nyIsoDay(observed):datePart(observed)} {timeTick.format(observed)} <span>美东</span></>}
         </time>
       </div>
@@ -384,7 +394,7 @@ export function createMarketChart(React){
       {!shown.provisional&&!shown.complete&&<small>缺少完整 OHLC，未绘制蜡烛。{shown.volume>0&&'股数仍可核对，这根量柱未判方向。'}</small>}
     </div>
     const readout=<div className="watch-market-float">
-      {samples.length>0&&<div className="watch-market-legends" aria-label="所示桶的收盘均线">{samples.map(({n,point:p})=><span key={n} data-average={n}>SMA({n}{dayMode?'日K':''}): {axisAmount(p?.value)}</span>)}</div>}
+      {samples.length>0&&<div className="watch-market-legends" aria-label="所示桶的收盘均线">{samples.map(({n,point:p})=><span key={n} data-average={n}>SMA({n}{dayMode&&!terminalDate?'日K':''}): {axisAmount(p?.value)}</span>)}</div>}
       {withdrawn||picker}
     </div>
     const dragging=press.current?.phase==='drag'
@@ -395,7 +405,7 @@ export function createMarketChart(React){
     </div>
     return <div className="watch-chart watch-market-chart" aria-label="价格与成交量" data-terminal={terminal||undefined}
       data-watch-window={frame?(anchor?'history':'latest'):'all'} data-watch-first={rows[0].time} data-watch-last={rows.at(-1).time}
-      data-watch-interval={interval||undefined} data-watch-renderer={view}
+      data-watch-interval={interval||undefined} data-watch-renderer={view} data-terminal-period={terminalDate?dateBucket:undefined}
       data-watch-dragging={dragging||undefined}>
       <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选点，Home 和 End 跳首尾，Escape 清除。时刻、开高低收与股数显示在图内。末图点与上方最新成交分开计算，与选点重叠时优先显示选点。{total>5&&'滚轮、双指捏合或加减键可缩放。'}{volumeTicks.length>0&&'成交量以股计，刻度从零起。对开高低收完整的桶，收盘高于或等于开盘用上涨色，低于开盘用下跌色；这不表示买卖成交方向。股数有效但价格不完整的量柱为空心，未判方向。'}{frame&&'轻触或长按可选点。拖动或按 Shift 和左右方向键可查看已加载的较早或较新走势，不会加载更多数据。局部图窗按实际已观察桶排布，间距不表示连续时间。'}</span>
       {terminal&&readout}
@@ -453,7 +463,7 @@ export function createMarketChart(React){
             return <span key={i} data-price-tick="" style={{top:(100*y(v)/T)+'%'}}>{tickPrice.format(v)}</span>
           })}
           {volumeTicks.map(v=><span key={v} className={'watch-market-volaxis'+(v===0?' at-zero':'')}
-            data-volume-tick={v} style={{top:(100*volY(v)/T)+'%'}} title={chartAmount(v)+' 股'}>{volumeAxisLabel(v)}</span>)}
+            data-volume-tick={v} style={{top:(100*volY(v)/T)+'%'}} title={chartAmount(v)+' 股'}>{volumeAxisLabel(v,{terminal})}</span>)}
           {labelLast&&<span className="watch-market-last-chip" style={{top:(100*lastY/T)+'%',backgroundColor:terminal?lastColor:undefined}} title="末图点的桶价不是上方最新成交">{terminal?priceText(end):<><small>末图点</small>{axisAmount(end)}</>}</span>}
           {selected&&<span className="watch-market-price-chip" style={{top:(100*selectedY/T)+'%'}}>{terminal?priceText(selected.close):axisAmount(selected.close)}</span>}
         </div>
@@ -466,12 +476,14 @@ export function createMarketChart(React){
         </div>
         <div ref={timeBand} className="watch-market-time-band" aria-hidden="true" style={{top:(100*P/T)+'%',height:(100*G/T)+'%'}}>
           {labels.map((i,k)=><span key={i} className={'watch-market-axis-date pos-'+k} style={{left:(100*x(ts[i])/W)+'%'}}>{labelTime(ts[i])}</span>)}
-          {selected&&<span className="watch-market-picked-time" style={{'--picked-x':(100*x(at)/W)+'%','--picked-span':dateBucket?'83px':'64px'}}>{dateBucket?nyIsoDay(at):labelTime(at)+' 美东'}</span>}
+          {selected&&<span className="watch-market-picked-time" style={{'--picked-x':(100*x(at)/W)+'%','--picked-span':dateBucket?'83px':severalDays?'116px':'72px'}}>{dateBucket?nyIsoDay(at):labelTime(at)+' 美东'}</span>}
         </div>
       </div>
       {unclassified&&<small className="watch-volume-unclassified">空心量柱：股数有效，开高低收不完整，未判方向。</small>}
       {frame?<div className="watch-market-pan-tools">
-        <small aria-live={dragging?'off':'polite'}>{anchor?'历史图窗':'最新图窗'} · {labelTime(first)} 至 {labelTime(last)}{terminal&&' · 可横拖'}{pendingLabel}</small>
+        <small aria-live={dragging?'off':'polite'}>{anchor?'历史图窗':'最新图窗'} · {terminalDate?
+          <>可横拖 <span>{labelTime(first)} 至 {labelTime(last)}</span></>:
+          <>{labelTime(first)} 至 {labelTime(last)}{terminal&&' · 可横拖'}</>}{pendingLabel}</small>
         {zoomTools}
         <button type="button" aria-disabled={!anchor} onClick={()=>{if(anchor)latest()}}>回到最新</button>
       </div>:<div className="watch-market-chart-foot"><small>{terminal?

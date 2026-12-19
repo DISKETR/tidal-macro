@@ -134,6 +134,23 @@
  .mb-item:is([data-stock-code="SKHY"],[data-stock-code="000660.KS"]) .mb-id small{white-space:normal;overflow-wrap:anywhere}
 }
 @container market (max-width:355px){
+ .mb-last b,.mb-move b,.mb-item .mb-id b{font-size:12px;line-height:1.45;font-weight:600}
  .mb-item[data-stock-code="000660.KS"] .mb-id b{font-size:10px;letter-spacing:-.025em}
  .mb-cells .mb-last .mb-earlier{font-size:9px;letter-spacing:-.06em}
+}
+
+@container market (min-width:650px){
+ .mb-title{padding-top:14px}
+ .mb-context,.mb-status,.mb-overview,.mb-head,.mb-head button,.mb-item .mb-cells small{font-size:13px}
+ .mb-filters button{font-size:15px}
+ .mb-item .mb-id b,.mb-last b,.mb-move b{font-size:16px;font-weight:600;line-height:1.4}
+ .mb-item .mb-range{font-size:12px}
+ .mb-item .mb-badge{font-weight:600}
+}
+@container market (min-width:355px) and (max-width:495px){
+ .mb-item .mb-cells small{font-size:11px}
+ .mb-head button{font-size:12px}
+ .mb-last b,.mb-move b,.mb-item .mb-id b{font-size:14px;line-height:1.45;font-weight:600}
+ .mb-vol{font-size:12px}
+ .mb-filters button{font-size:14px}
 }

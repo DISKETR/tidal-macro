@@ -30,6 +30,11 @@ test('integer volume guides never replace the real maximum or crowd the zero bas
  }
 })
 
+test('the terminal uses a consistent scale for fractional millions without rounding',()=>{
+ assert.deepEqual([25e6,12.5e6,2.5e6,1.25e6,1500,1234,0].map(n=>volumeAxisLabel(n,{terminal:true})),
+   ['25M','12.5M','2.5M','1.25M','1.5K','1,234','0'])
+})
+
 test('volume tick text is compact only at exact integer units, with a bounded large-number label',()=>{
  assert.deepEqual([0,1,1000,2500,7500000,300000,150000,1.5e307,1.75e307].map(volumeAxisLabel),
    ['0','1','1K','2,500','7,500K','300K','150K','15e306','175e305'])

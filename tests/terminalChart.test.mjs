@@ -80,3 +80,51 @@ test('terminal scopes isolate pan, zoom and pin while the legacy key stays uncha
     assert.equal(scoped().readout.props['data-picked'],'true')
   }finally{clearPrivateChartMemory()}
 })
+
+const axisLabels=chart=>chart.nodes.filter(n=>n.props.className?.startsWith('watch-market-axis-date ')).map(n=>n.children[0])
+const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node?.children?textOf(node.children):typeof node==='string'?node:''
+test('terminal daily, weekly and monthly candles keep New York years, volume and selected date aligned',()=>{
+  for(const [bucketSpan,range,label] of [['1日','1Y','日K'],['1周','5Y','周K'],['1月','ALL','月K']]){
+    // The first instant still falls in December in New York.
+    const series=bars.map((b,i)=>({...b,time:new Date(Date.UTC(2026,i,1,1)).toISOString()}))
+    const view=()=>render({terminal:true,range,bucketSpan,bars:series})
+    try{
+      const full=view()
+      assert.deepEqual(axisLabels(full),['2025-12-31','2026-03-31','2026-07-31'])
+      const stamps=attr=>full.nodes.filter(n=>attr in n.props).map(n=>n.props['data-bucket-time'])
+      assert.deepEqual(stamps('data-market-candle'),series.map(b=>b.time))
+      assert.deepEqual(stamps('data-market-volume'),stamps('data-market-candle'))
+      full.key('Home')
+      const picked=view(),time=picked.nodes.find(n=>n.type==='time')
+      assert.equal(time.props.dateTime,'2025-12-31')
+      assert.equal(textOf(time),'2025-12-31 美东 '+label)
+      assert.equal(textOf(picked.find('watch-market-picked-time')),'2025-12-31')
+      picked.key('Escape')
+      view().key('+')
+      assert.equal(view().nodes[0].props['data-watch-window'],'latest')
+      view().key('ArrowLeft',true)
+      assert.equal(view().nodes[0].props['data-watch-window'],'history')
+    }finally{clearPrivateChartMemory()}
+  }
+})
+
+test('private date ticks and terminal intraday times retain their existing formats',()=>{
+  const series=bars.map((b,i)=>({...b,time:new Date(Date.UTC(2025,11,28+i,5)).toISOString()}))
+  assert.deepEqual(axisLabels(render({range:'1Y',bucketSpan:'1日',bars:series})),['12-28','12-31','01-04'])
+  assert.deepEqual(axisLabels(render({terminal:true,bucketSpan:'1分钟'})),['09:30','09:33','09:37'])
+})
+
+test('seven-day intraday charts show the minute at each tick and distinguish days',()=>{
+  const view=series=>render({terminal:true,range:'1W',bucketSpan:'5分钟',bars:series})
+  const series=bars.map((b,i)=>({...b,time:new Date(Date.UTC(2026,11,18,14,30+5*i)).toISOString()}))
+  try{
+    assert.deepEqual(axisLabels(view(series)),['09:30','09:45','10:05'])
+    view(series).key('End')
+    assert.equal(textOf(view(series).find('watch-market-picked-time')),'10:05 美东')
+    view(series).key('ArrowLeft')
+    assert.equal(textOf(view(series).find('watch-market-picked-time')),'10:00 美东')
+    const across=series.map((b,i)=>i>=4?b:{...b,time:b.time.replace('12-18','12-17')})
+    assert.deepEqual(axisLabels(view(across)),['12-17 09:30','12-17 09:45','12-18 10:05'])
+    assert.equal(textOf(view(across).find('watch-market-picked-time')),'12-18 10:00 美东')
+  }finally{clearPrivateChartMemory()}
+})

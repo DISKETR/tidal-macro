@@ -1,0 +1,228 @@
+// Public history consists of four independent, optional IEX snapshots.
+// Calendar labels below are New York dates. Never infer a local midnight by
+// adding a fixed 24 hours to an exchange timestamp across a DST change.
+import {classifyPeriods,regularBreaks} from '../watchPeriodPresentation.js'
+import {utcKey} from '../watchHistoryControl.js'
+import {completeOHLC} from '../watchChartModel.js'
+import {listedUS} from './publicIexModel.js'
+
+const frames={'1W':'5Min','1Y':'1Day','5Y':'1Week',ALL:'1Month'}
+const daysBack={'1W':6,'1Y':366,'5Y':1827}
+const minutes={'5Min':5,'15Min':15,'1Hour':60,'4Hour':240}
+const daily={'1M':31,'3M':93,'6M':186,YTD:0,'1Y':366}
+const years={'1Y':1,'3Y':3,'5Y':5}
+const calendar=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',
+  day:'2-digit',hour:'2-digit',hourCycle:'h23'})
+const fields=['symbol','range','source','feed','adjustment','timeframe','sessionFilter','requestedStart',
+  'requestedEnd','tradingDate','bars','coverageStatus','refreshError','fetchedThrough','asOf','isCached',
+  'isPartial','historyIntegrityPending','historyIntegrityAt','historyAffectedTradingDates',
+  'historyPendingTradingDates','sparse','postCloseReconciled']
+const projections=new WeakMap()
+const check=ok=>{if(!ok)throw Error('Invalid public IEX history')}
+function shape(row,keys){
+  check(row&&typeof row==='object'&&!Array.isArray(row)&&Object.keys(row).length===keys.length&&
+    keys.every(key=>Object.hasOwn(row,key)))
+}
+function ny(t,midnight=false){
+  const parts=Object.fromEntries(calendar.formatToParts(Date.parse(t)).map(p=>[p.type,p.value]))
+  if(midnight)check(parts.hour==='00'&&utcKey(t)?.endsWith(':00:00.000000Z'))
+  return [parts.year,parts.month,parts.day].join('-')
+}
+const moveDay=(d,n)=>new Date(Date.parse(d)+86400000*n).toISOString().slice(0,10)
+const weekday=d=>new Date(d).getUTCDay()
+const moveMonth=(d,n)=>{
+  const t=new Date(d.slice(0,7)+'-01')
+  t.setUTCMonth(t.getUTCMonth()+n)
+  return t.toISOString().slice(0,10)
+}
+const nextDate=(day,mode)=>mode==='1Month'?moveMonth(day,1):moveDay(day,mode==='1Week'?7:1)
+const bucket=(day,mode)=>mode==='1Month'?day.slice(0,7)+'-01':
+  mode==='1Week'?moveDay(day,-((weekday(day)+6)%7)):day
+
+function project(symbol,range,h,generated){
+  const regular=range==='1W',mode=frames[range]
+  shape(h,fields.concat(regular?['regularCalendar','regularBarEvidence']:range==='1Y'?['dailyObservedAfterNyDay']:[]))
+  const asOf=utcKey(h.asOf),through=utcKey(h.fetchedThrough)
+  const start=utcKey(h.requestedStart),end=utcKey(h.requestedEnd)
+  check(h.symbol===symbol&&h.range===range&&h.timeframe===mode&&start&&end&&end<=generated&&
+    asOf&&asOf<=generated&&through&&through<=end&&Array.isArray(h.bars)&&h.bars.length>0&&h.bars.length<=720&&
+    h.refreshError===null&&h.isCached===(h.coverageStatus==='cached')&&typeof h.sparse==='boolean'&&
+    typeof h.postCloseReconciled==='boolean'&&Array.isArray(h.historyAffectedTradingDates)&&
+    h.historyAffectedTradingDates.length<=720)
+  const first=ny(start,true),last=ny(end)
+  check(h.tradingDate===(regular?last:null)&&first===(range==='ALL'?'2016-01-01':moveDay(last,-daysBack[range])))
+  check(h.historyAffectedTradingDates.every((d,i,a)=>d>=first&&d<=last&&(!i||a[i-1]<d)))
+  if(h.historyIntegrityAt!==null){
+    const integrity=utcKey(h.historyIntegrityAt)
+    check(integrity&&integrity<=asOf)
+  }
+  for(const bar of h.bars)shape(bar,['time','open','high','low','close','volume'])
+  if(regular){
+    shape(h.regularCalendar,['timeZone','sessions'])
+    check(Array.isArray(h.regularCalendar.sessions)&&h.regularCalendar.sessions.length<=7)
+    for(const day of h.regularCalendar.sessions){
+      shape(day,['tradingDate','opensAt','closesAt'])
+      const {tradingDate,opensAt,closesAt}=day
+      check(weekday(tradingDate)>0&&weekday(tradingDate)<6&&utcKey(opensAt)&&utcKey(closesAt)&&
+        calendar.formatToParts(Date.parse(opensAt)).find(p=>p.type==='hour').value==='09'&&
+        utcKey(opensAt).endsWith(':30:00.000000Z')&&[210,390].includes((Date.parse(closesAt)-Date.parse(opensAt))/60000))
+    }
+    const proof=h.regularBarEvidence
+    shape(proof,['asOf','verifiedTimes','conflictingTimes'])
+    check(Array.isArray(proof.conflictingTimes)&&!proof.conflictingTimes.length&&
+      Array.isArray(proof.verifiedTimes)&&proof.verifiedTimes.length===h.bars.length)
+  }else if(mode==='1Day')shape(h.dailyObservedAfterNyDay,h.bars.map(b=>b.time))
+
+  // Reuse the private model for UTC ordering, identity, raw OHLCV checks,
+  // regular session anchors and the exact per-source verification records.
+  const periods=classifyPeriods(symbol,range,h),base=periods[mode]
+  check(base?.status==='available'&&base.rows.length===h.bars.length)
+  if(regular)return periods
+  const limit=ny(asOf<through?asOf:through)
+  const affected=new Set(h.historyAffectedTradingDates.map(day=>bucket(day,mode)))
+  const rows=[]
+  for(const row of base.rows){
+    const date=ny(row.time,true)
+    check(bucket(date,mode)===date)
+    if(mode==='1Day')check(row.providerObservation==='observed_after_ny_day')
+    // Native weekly/monthly timestamps identify their opening date. The
+    // latest provider row can still belong to the week/month in progress.
+    if(nextDate(date,mode)>limit||affected.has(date))continue
+    rows.push({...row,tradingDate:date,intervalEnded:true})
+  }
+  return {[mode]:{...base,rows}}
+}
+
+export function readLongHistory(symbol,payload){
+  const optional=['withdrawnAt','affectedAt'].filter(k=>Object.hasOwn(payload??{},k))
+  shape(payload,['version','symbol','generatedAt','windows',...optional])
+  const generated=utcKey(payload.generatedAt)
+  check(listedUS(symbol)&&payload.symbol===symbol&&payload.version===1&&generated)
+  shape(payload.windows,Object.keys(frames))
+  if(optional.includes('withdrawnAt')){
+    shape(payload.withdrawnAt,Object.keys(frames).filter(k=>payload.windows[k]===null))
+    for(const t of Object.values(payload.withdrawnAt))check(utcKey(t)&&utcKey(t)<=generated)
+  }
+  const affected=[]
+  if(optional.includes('affectedAt')){
+    const notices=payload.affectedAt
+    check(notices&&typeof notices==='object'&&!Array.isArray(notices))
+    const keys=Object.keys(notices)
+    check(keys.length>0&&keys.length<=720)
+    for(const day of keys){
+      const stamp=notices[day]
+      check(/^(?!0000)\d{4}-\d\d-\d\d$/.test(day)&&utcKey(day+'T00:00:00Z')&&
+        typeof stamp==='string'&&utcKey(stamp)===stamp&&stamp<=generated)
+      affected.push(day)
+    }
+  }
+  const result={}
+  for(const range of Object.keys(frames)){
+    const h=payload.windows[range]
+    if(h===null)continue
+    result[range]=project(symbol,range,h,generated)
+    if(affected.length){
+      const first=ny(h.requestedStart),last=ny(h.requestedEnd)
+      const overlap=affected.filter(day=>day>=first&&day<=last)
+      check(overlap.every(day=>h.historyAffectedTradingDates.includes(day)))
+      const denied=new Set(overlap.map(day=>bucket(day,h.timeframe)))
+      check(!denied.size||h.bars.every(bar=>!denied.has(ny(bar.time))))
+    }
+  }
+  projections.set(payload,result)
+  return payload
+}
+
+// A correction on any of the four feeds also affects the corresponding
+// native day, week or month in a retained window. Trim its evidence in lockstep.
+export function maskHistoryDates(h,dates){
+  if(!h||!dates.length)return h
+  const first=ny(h.requestedStart),last=ny(h.requestedEnd)
+  const affected=[...new Set([...h.historyAffectedTradingDates,...dates.filter(d=>d>=first&&d<=last)])].sort()
+  if(affected.length===h.historyAffectedTradingDates.length)return h
+  const deny=new Set(affected.map(day=>bucket(day,h.timeframe)))
+  const bars=h.bars.filter(b=>!deny.has(ny(b.time)))
+  if(!bars.length)return null
+  const result={...h,historyAffectedTradingDates:affected,bars,sparse:h.sparse||bars.length<h.bars.length}
+  if(h.regularBarEvidence)result.regularBarEvidence={...h.regularBarEvidence,verifiedTimes:bars.map(b=>b.time)}
+  if(h.dailyObservedAfterNyDay)result.dailyObservedAfterNyDay=Object.fromEntries(
+    bars.map(b=>[b.time,h.dailyObservedAfterNyDay[b.time]]))
+  return result
+}
+
+function source(mode,range){
+  if(Object.hasOwn(minutes,mode)&&range==='1W')return '1W'
+  if(mode==='1Day'&&Object.hasOwn(daily,range))return '1Y'
+  if(mode==='1Week'&&Object.hasOwn(years,range))return '5Y'
+  if(mode==='1Month'&&(range==='ALL'||Object.hasOwn(years,range)))return 'ALL'
+  return null
+}
+function cutoff(mode,range,day){
+  if(range==='ALL')return ''
+  if(mode==='1Month')return moveMonth(day,-12*years[range])
+  if(mode==='1Week')return moveDay(day,-Math.ceil(years[range]*365.25))
+  return range==='YTD'?day.slice(0,4)+'-01-01':moveDay(day,-daily[range])
+}
+function contiguous(a,b){
+  if(a.timeframe!==b.timeframe)return false
+  if(Object.hasOwn(minutes,b.timeframe))return a.tradingDate===b.tradingDate&&a.endTime===b.time
+  // Without a complete holiday calendar skip weekends only. An unexplained
+  // missing trading day or native week/month restarts a rolling average.
+  if(b.timeframe==='1Day'&&weekday(a.tradingDate)===5)return moveDay(a.tradingDate,3)===b.tradingDate
+  return nextDate(a.tradingDate,b.timeframe)===b.tradingDate
+}
+
+export function longSeries(payload,mode,range){
+  const key=source(mode,range)
+  const empty={rows:[],asOf:null,affectedDates:[],breaks:null}
+  if(!key||!payload?.windows?.[key])return empty
+  if(!projections.has(payload))readLongHistory(payload.symbol,payload)
+  const result=projections.get(payload)[key]?.[mode]
+  if(!result)return empty
+  const common={asOf:result.asOf,affectedDates:payload.windows[key].historyAffectedTradingDates}
+  if(key==='1W'){
+    const rows=result.rows.filter(b=>b.intervalEnded&&!b.inProgress&&!b.coverageLag)
+    return {...common,rows,breaks:regularBreaks(rows,result.withheldBuckets)}
+  }
+  const first=cutoff(mode,range,ny(result.asOf))
+  const rows=result.rows.filter(b=>b.tradingDate>=first),breaks=new Set()
+  for(let i=1;i<rows.length;i++)if(!contiguous(rows[i-1],rows[i]))breaks.add(Date.parse(rows[i].time))
+  return {...common,rows,breaks}
+}
+
+function eligible(b){
+  if(!b?.intervalEnded||!b.tradingDate||!utcKey(b.time)||b.provisional||b.formingTrade||b.inProgress||
+     b.shortSessionTail||b.coverageLag||b.slotsMissing||!completeOHLC(b)||
+     !Number.isSafeInteger(b.volume)||b.volume<0)return false
+  if(Object.hasOwn(minutes,b.timeframe)){
+    const slots=minutes[b.timeframe]/5
+    return b.origin==='regular_aggregation'&&b.baseSlotsExpected===slots&&b.baseSlotsObserved===slots&&
+      b.baseSlotsElapsed===slots&&Date.parse(b.endTime)-Date.parse(b.time)===slots*300000
+  }
+  return b.origin==='provider_bar'&&(b.timeframe==='1Day'?b.providerObservation==='observed_after_ny_day':
+    b.timeframe==='1Week'||b.timeframe==='1Month')
+}
+
+export function longMeans(rows,n,measure='close'){
+  const segments=[]
+  if(!Array.isArray(rows)||!(measure==='close'?[5,10,20]:measure==='volume'?[5,10]:[]).includes(n))return {n,segments}
+  let last=null,samples=[],line=[]
+  function reset(){
+    if(line.length)segments.push(line)
+    last=null;samples=[];line=[]
+  }
+  for(const row of rows){
+    if(!eligible(row)){reset();continue}
+    if(last&&!contiguous(last,row))reset()
+    last=row
+    samples.push(row[measure])
+    if(samples.length>n)samples.shift()
+    if(samples.length===n){
+      const sum=samples.reduce((a,b)=>a+b,0)
+      if(!Number.isFinite(sum)||measure==='volume'&&!Number.isSafeInteger(sum)){reset();continue}
+      line.push({time:Date.parse(row.time),value:sum/n})
+    }
+  }
+  reset()
+  return {n,segments}
+}

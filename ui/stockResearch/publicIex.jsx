@@ -3,13 +3,27 @@ import {createIexCache,publicIexUrl} from './publicIexModel.js'
 import {createMarketChart} from '../watchMarketChart.jsx'
 import {regularBreaks,findPeriod} from '../watchPeriodPresentation.js'
 import {deskMeans,deskPeriods} from './deskPeriods.js'
+import {longSeries,longMeans} from './longPeriods.js'
+import {useHistoryFeed} from './historyFeed.js'
 import {onPublicSite,signed} from './boardModel.js'
 import {boardIcons} from './boardIcons.jsx'
 import {money,sessionName} from '../watchlist.js'
 import {marketStamp,chartAmount} from '../watchMarketDetailModel.js'
 import {quoteChartBaseline} from '../watchChartModel.js'
 
-const modes=[['line','分时'],['intraday','1分'],['5Min','5分'],['15Min','15分'],['1Hour','1小时'],['4Hour','4小时']]
+const modes=[['line','分时'],['intraday','1分'],['5Min','5分'],['15Min','15分'],['1Hour','1小时'],['4Hour','4小时'],
+  ['1Day','日K'],['1Week','周K'],['1Month','月K']]
+const rangeNames={'1D':'单日','1W':'近7天','1M':'1个月','3M':'3个月','6M':'6个月',YTD:'今年','1Y':'1年','3Y':'3年','5Y':'5年',ALL:'全部'}
+const allowed={'1Day':['1M','3M','6M','YTD','1Y'],'1Week':['1Y','3Y','5Y'],'1Month':['1Y','3Y','5Y','ALL']}
+const ranges=id=>allowed[id]??(id==='line'||id==='intraday'?['1D']:['1D','1W'])
+const defaultRange=id=>allowed[id]?.at(-1)??'1D'
+const nyDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'})
+function domain(rows,mode){
+  if(!rows.length)return ''
+  const format=row=>nyDay.format(Date.parse(row.time)).slice(0,mode==='1Month'?7:10)
+  const start=format(rows[0]),end=format(rows.at(-1))
+  return start===end?start:start+' — '+end
+}
 
 const empty=[]
 const {startingPoint,receive}=createIexCache(initial)
@@ -64,8 +78,11 @@ export function createIexDisplay(React,Session){
   }
   function Interactive({symbol,data,state,preferences,active}){
     const {history,q,quote}=data
-    const {period:mode,setPeriod:choose,kind,setKind,indicators,setIndicators}=preferences
-    const [all,showAll]=useState(false)
+    const {period:mode,setPeriod:choose,range,setRange,kind,setKind,indicators,setIndicators}=preferences
+    const extended=range!=='1D'
+    const archive=useHistoryFeed(React,symbol,active&&extended)
+    const source=React.useMemo(()=>extended?longSeries(archive.data,mode,range):null,[extended,archive.data,mode,range])
+    const [all,showAll]=useState(extended)
     const [picked,pick]=useState(false)
     const [clear,requestClear]=useState(0)
     const [wide,expand]=useState(false)
@@ -119,25 +136,34 @@ export function createIexDisplay(React,Session){
     },[wide,active,picked])
     const interval=mode==='line'?'intraday':mode
     const periods=useMemo(()=>history?deskPeriods(data):null,[data,history])
-    const result=periods?.[interval],rows=result?.rows||empty
+    const result=extended?source:periods?.[interval],rows=result?.rows||empty
     const emptyRange=!rows.length
     React.useLayoutEffect(()=>{
-      if(emptyRange){reset();limit(null);showAll(false)}
-    },[emptyRange])
-    const breaks=useMemo(()=>regularBreaks(rows,result?.withheldBuckets),[rows,result])
+      if(emptyRange){reset();limit(null);showAll(extended)}
+    },[emptyRange,extended])
+    const breaks=useMemo(()=>extended?result.breaks:regularBreaks(rows,result?.withheldBuckets),[extended,rows,result])
+    const mean=extended?longMeans:deskMeans
     const means=useMemo(()=>({
-      price:[5,10,20].filter(n=>indicators[n]).map(n=>deskMeans(rows,n)),
-      volume:[5,10].map(n=>deskMeans(rows,n,'volume'))
-    }),[rows,indicators])
+      price:[5,10,20].filter(n=>indicators[n]).map(n=>mean(rows,n)),
+      volume:[5,10].map(n=>mean(rows,n,'volume'))
+    }),[rows,indicators,mean])
     const status={initial:'内置快照',offline:'同步失败，保留上次快照',older:'已拦截旧数据',synced:'分钟同步'}[state]
     const size=narrow?64:120
-    const select=id=>{
-      choose(id);setKind(id==='line'?'line':'candles');showAll(false);limit(null)
+    const select=(id,windowId)=>{
+      const next=windowId??(range==='1W'&&ranges(id).includes('1W')?'1W':defaultRange(id))
+      choose(id);setRange(next)
+      if(!windowId)setKind(id==='line'?'line':'candles')
+      showAll(next!=='1D');limit(null)
       requestClear(n=>n+1);reset()
     }
+    const name=modes.find(([id])=>id===mode)[1]
+    const failed=archive.state==='offline'||archive.state==='older'
+    const missing=archive.state==='local'?'长周期请在公开站查看':
+      archive.state==='loading'?'正在读取历史行情…':failed?'未能取得可核实的历史行情':symbol+' 暂无该时段的完整'+name
     return <section ref={root} className={'watch watch-private-detail iex-public-detail'+(wide?' desk-wide':'')} aria-label={symbol+' · Alpaca IEX 互动行情'}
       role={wide?'dialog':undefined} aria-modal={wide||undefined}
-      data-iex-state={state} data-iex-symbol={symbol} data-iex-bars={rows.length} data-iex-generated={data.generatedAt}>
+      data-iex-state={state} data-iex-symbol={symbol} data-iex-bars={rows.length} data-iex-generated={data.generatedAt}
+      data-iex-mode={mode} data-iex-range={range} data-history-state={extended?archive.state:undefined}>
       <div className="iex-summary">
         <div className="iex-price">
           <div>{wide&&<b className="desk-wide-id">{symbol}</b>}<strong>{money(quote.price)}</strong> USD
@@ -149,12 +175,13 @@ export function createIexDisplay(React,Session){
           <div key={name}><dt>{name}</dt><dd>{money(value)}</dd></div>)}
           <div><dt>日量（股）</dt><dd>{chartAmount(quote.volume)}</dd></div></dl>}
       </div>
-      <div className="iex-meta"><span>Alpaca IEX · 美东常规时段 {history?.tradingDate||'待核验'}</span>
-        <span role="status">{data.quoteFromDirectory?'报价来自行情榜 · ':''}{status} · 非逐笔</span></div>
-      {data.chartBehind&&<div className="iex-meta" role="status">{history?'图表待更新 · 已核实至 '+marketStamp(history.asOf):'正在等待对应的完整分钟数据'}</div>}
+      <div className="iex-meta"><span>Alpaca IEX · {extended?'美东时间 · 未复权'+(allowed[mode]?'，拆股前后价格可能跳变':''):'美东常规时段 '+(history?.tradingDate||'待核验')}</span>
+        <span role="status">{data.quoteFromDirectory?'报价来自行情榜 · ':extended?'报价 ':''}{status} · 非逐笔</span></div>
+      {!extended&&data.chartBehind&&<div className="iex-meta" role="status">{history?'图表待更新 · 已核实至 '+marketStamp(history.asOf):'正在等待对应的完整分钟数据'}</div>}
       <div className="desk-strip">
         <div className="iex-tools desk-grain" role="group" aria-label="互动行情周期">
-          {modes.map(([id,label])=><button key={id} type="button" aria-pressed={mode===id} onClick={()=>select(id)}>{label}</button>)}
+          {modes.map(([id,label])=><button key={id} type="button" data-grain={id} aria-pressed={mode===id}
+            title={id==='line'?'分时走势':'每根 '+findPeriod(id).span} onClick={()=>select(id)}>{label}</button>)}
         </div>
         <div className="iex-tools desk-controls" role="group" aria-label="图窗与样式">
           <button type="button" title="切换图形" aria-label={kind==='line'?'切换为K线':'切换为折线'}
@@ -166,22 +193,35 @@ export function createIexDisplay(React,Session){
           <button type="button" ref={expandButton} aria-label={wide?'退出展开':'展开图表'} title={wide?'退出展开 (Esc)':'展开图表'} onClick={toggleWide}>
             <Icon name={wide?'collapse':'expand'}/></button>
         </div>
-        <small>{kind==='candles'?'点 K 线看明细':'点折线看明细'}</small>
       </div>
-      {rows.length?<Chart terminal symbol={symbol} bars={rows} range="1D" interval={interval} memoryScope={instance+'-'+scope}
-        view={kind} rangeLabel="单交易日" bucketSpan={findPeriod(interval).span}
-        exactBreaks={breaks} derived={interval!=='intraday'} lastBars={all?null:localSize??size} viewportScope={viewport}
-        allExplicit={all} onWindowZoom={showAll} affectedDates={history.historyAffectedTradingDates}
+      {ranges(mode).length>1&&<div className="desk-history">
+        <div role="group" aria-label="历史回看范围"><span>回看</span>
+          {ranges(mode).map(id=><button key={id} type="button" data-lookback={id} aria-pressed={range===id}
+            onClick={()=>select(mode,id)}>{rangeNames[id]}</button>)}
+        </div>
+        {extended&&rows.length>0&&<span className="desk-dates">{domain(rows,mode)} · {rows.length} 根</span>}
+      </div>}
+      {extended&&failed&&rows.length>0&&<div className="desk-retry" role="status">
+        {archive.state==='older'?'已拦截旧文件':'历史同步失败'}，保留上次核实的数据
+        <button type="button" onClick={archive.retry}>重试</button></div>}
+      {rows.length?<Chart terminal symbol={symbol} bars={rows} range={range} interval={interval} memoryScope={instance+'-'+scope}
+        view={kind} rangeLabel={extended?rangeNames[range]:'单交易日'} bucketSpan={findPeriod(interval).span}
+        exactBreaks={breaks} derived={['15Min','1Hour','4Hour'].includes(interval)||range==='1D'&&interval==='5Min'} lastBars={all?null:localSize??size} viewportScope={viewport}
+        allExplicit={all} onWindowZoom={showAll} affectedDates={extended?result.affectedDates:history.historyAffectedTradingDates}
         overlays={means.price} volumeOverlays={means.volume} clearToken={clear} onPicked={pick}
-        previousClose={q?quoteChartBaseline(history,q):null}/>:
+        previousClose={!extended&&q?quoteChartBaseline(history,q):null}/>:
+        extended?<div className="iex-gap desk-gap" role="status"><span>{missing}</span>
+          {failed&&<button type="button" onClick={archive.retry}>重试</button>}
+          {archive.state==='local'&&<a href={'https://disketr.github.io/tidal-macro/#market-stock?symbol='+symbol}>打开公开站</a>}
+          <button type="button" onClick={()=>select('intraday')}>切回 1 分</button></div>:
         <p className="iex-gap">{symbol} 暂无可核实的{modes.find(([id])=>id===mode)?.[1]}数据，可切换周期或查看 SIP 快照。</p>}
       <div className="iex-tools iex-ma" role="group" aria-label="图表指标">
         {[5,10,20].map(n=><button type="button" key={n} data-ma={n} aria-pressed={indicators[n]}
           onClick={()=>setIndicators(old=>({...old,[n]:!old[n]}))}>SMA {n}</button>)}
         {picked&&<button type="button" onClick={()=>requestClear(x=>x+1)}>清除选点</button>}
-        <small>{rows.length} 根 · 成交量（股）</small>
+        <small>{extended?'只含已结束周期':rows.length+' 根'} · 成交量（股）</small>
       </div>
-      <div className="iex-meta iex-note"><span>行情文件生成于 {marketStamp(data.generatedAt)}</span>
+      <div className="iex-meta iex-note"><span>{extended?'历史核验至 '+marketStamp(result.asOf):'行情文件生成于 '+marketStamp(data.generatedAt)}</span>
         <span>滚轮或双指缩放 · 方向键选点 · Esc 退出</span></div>
     </section>
   }

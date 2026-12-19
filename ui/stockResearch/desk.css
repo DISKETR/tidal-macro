@@ -85,3 +85,89 @@
  .stock-workbench .stock-workbench-pane:has(.iex-switch){position:relative}
  .stock-workbench .iex-sources{position:absolute;bottom:100%;right:0;border:none}
 }
+
+/* Keep candle duration, historical coverage and viewport controls separate. */
+.app :is(.market-board,.stock-workbench){
+ font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+ font-variant-numeric:lining-nums tabular-nums;--board-muted:#aab6c6;--wb-ink:#f2f5fa
+}
+.app :is(.market-board,.stock-workbench) :is(button,input,.iex-public-detail){font-family:inherit;font-variant-numeric:inherit}
+.app .stock-workbench .desk-id h1{letter-spacing:-.025em}
+.stock-workbench .desk-id small{font-size:13px;line-height:1.4}
+.stock-workbench .iex-summary{gap:12px;padding:12px 18px 10px}
+.stock-workbench .iex-price strong{letter-spacing:-.025em;font-size:clamp(29px,2.5vw,36px);font-weight:650}
+.stock-workbench .iex-price b{font-size:16px}
+.stock-workbench .iex-price small{display:block;margin-top:4px}
+.stock-workbench .iex-summary :is(dt,small),.stock-workbench .iex-meta,.stock-workbench .desk-step small{font-size:13px}
+.stock-workbench .iex-summary dd{font-size:16px;font-weight:550;line-height:1.45}
+.stock-workbench .stock-workbench-tabs{gap:18px}
+.stock-workbench .stock-workbench-tabs button{font-size:15px}
+.stock-workbench .iex-meta{padding-inline:18px}
+.stock-workbench .iex-price>div{flex-wrap:wrap}
+.desk-strip{justify-content:space-between;padding:4px 12px;gap:0 6px}
+.desk-strip .iex-tools button{font-size:15px;padding:0 11px;font-weight:500}
+.desk-strip .iex-tools button[aria-pressed=true]{background:#353324;color:#ffda5b;font-weight:650}
+.desk-strip .desk-controls{margin-left:auto}
+.desk-strip .desk-controls button{padding:0 9px;font-size:14px;min-width:44px}
+.desk-strip .desk-grain button[data-grain="1Day"]{margin-left:9px;position:relative}
+.desk-strip .desk-grain button[data-grain="1Day"]::before{content:"";position:absolute;left:-6px;top:13px;height:18px;border-left:1px solid #455160}
+.desk-history,.desk-history>div,.desk-retry,.desk-gap{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.desk-history{border-bottom:1px solid var(--wb-rule);font-size:13px;line-height:1.45;color:var(--board-muted);justify-content:space-between;padding:0 16px;gap:0 10px}
+.desk-history>div>span{margin-right:10px}
+.desk-history .desk-dates{font-size:13px;padding-block:5px;color:#c1cad6;font-variant-numeric:tabular-nums}
+.iex-public-detail .desk-history button{position:relative;padding:0 9px;font-size:14px;font-weight:500;min-width:44px;border:none;background:none}
+.iex-public-detail .desk-history button[aria-pressed=true]{color:var(--wb-accent)}
+.iex-public-detail .desk-history button[aria-pressed=true]::after{position:absolute;content:"";bottom:0;inset-inline:9px;height:2px;background:currentColor}
+.desk-retry,.desk-gap{gap:12px;justify-content:center;color:#dce4ee;font-size:14px}
+.desk-gap{min-height:210px;align-content:center}
+.desk-gap>span{width:100%;text-align:center}
+.iex-public-detail .desk-gap :is(button,a),.iex-public-detail .desk-retry button{color:var(--wb-accent)}
+.stock-workbench .iex-ma button{font-size:14px;font-weight:550}
+@media(max-width:1130px){
+ .desk-strip .iex-tools button{font-size:14px;padding:0 7px}
+ .stock-workbench .iex-summary dl{max-width:none}
+}
+@media(max-width:960px){
+ .desk-strip{padding-inline:8px}
+ .desk-strip .iex-tools button{font-size:13px;padding:0 6px}
+ .desk-strip .desk-controls{padding-left:5px}
+ .stock-workbench .iex-summary dd{font-size:14px}
+ .stock-workbench .iex-summary :is(dt,small),.stock-workbench .iex-meta{font-size:12px}
+}
+@media(max-width:720px){
+ .desk-strip .desk-grain{width:100%;justify-content:space-between}
+ .desk-strip .desk-controls{padding-left:0;border-left:0}
+}
+@media(max-width:540px){
+ .stock-workbench .desk-nav{min-height:59px;padding-inline:2px}
+ .stock-workbench .desk-id small{font-size:12px}
+ .stock-workbench .stock-workbench-tabs{padding:0 8px;gap:14px}
+ .stock-workbench .stock-workbench-tabs button{font-size:14px}
+ .stock-workbench .iex-summary{padding:8px 10px;gap:7px}
+ .stock-workbench .iex-price strong{font-size:27px}
+ .stock-workbench .iex-price b{font-size:14px}
+ .stock-workbench .iex-summary dd{font-size:clamp(11px,3.45vw,14px)}
+ .stock-workbench .iex-summary dl{min-width:100%;gap:6px 4px;flex-wrap:wrap}
+ .stock-workbench .iex-meta{padding-inline:10px;font-size:11px}
+ .desk-strip{padding:1px 5px;gap:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) repeat(3,minmax(0,1.22fr))}
+ .desk-strip .desk-grain{display:contents}
+ .desk-strip .desk-grain button{min-width:0;padding:0 2px;font-size:14px}
+ .desk-strip .desk-grain button[data-grain="1Day"]{margin-left:0}
+ .desk-strip .desk-grain button[data-grain="1Day"]::before{display:none}
+ .desk-strip .desk-controls{grid-column:4/-1;justify-content:space-between;gap:0;padding-left:4px;margin:0}
+ .desk-strip .desk-controls button{font-size:13px;min-width:40px;padding:0 3px}
+ .desk-history{padding:0 9px;font-size:12px}
+ .desk-history>div{gap:0}
+ .desk-history>div>span{margin-right:5px}
+ .iex-public-detail .desk-history button{font-size:13px;padding:0 7px}
+ .desk-history .desk-dates{padding:0 0 6px;font-size:12px}
+ .stock-workbench .iex-ma button{padding-inline:7px;font-size:13px}
+}
+@media(max-width:360px){
+ .desk-strip .desk-grain button{font-size:13px;padding:0 3px}
+ .desk-strip .desk-controls button{min-width:37px;padding:0 3px}
+ .stock-workbench .iex-price b{font-size:13px}
+ .stock-workbench .iex-summary :is(dt,small){font-size:11px}
+ .stock-workbench .iex-summary{padding-inline:7px}
+ .stock-workbench .iex-meta{padding-inline:7px}
+}

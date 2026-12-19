@@ -19,7 +19,7 @@ export function volumeAxisTicks(max,observed,minHalfRatio=0){
 }
 
 const intFmt=new Intl.NumberFormat('en-US',{maximumFractionDigits:0})
-export function volumeAxisLabel(value){
+export function volumeAxisLabel(value,options){
   // Unusually large input still has bounded label width. Nice ticks have up
   // to two meaningful digits; report an integer mantissa, not fractional shares.
   if(value>=1e15){
@@ -27,7 +27,10 @@ export function volumeAxisLabel(value){
     const digits=mantissa.replace('.','').replace(/0+$/,'')
     return digits+'e'+(Number(power)+1-digits.length)
   }
-  for(const [scale,unit] of [[1e12,'T'],[1e9,'B'],[1e6,'M'],[1e3,'K']])
+  for(const [scale,unit] of [[1e12,'T'],[1e9,'B'],[1e6,'M'],[1e3,'K']]){
+    // A terminal tick can use e.g. 12.5M without rounding away any shares.
+    if(options?.terminal&&value>=scale&&value%(scale/100)===0)return (value/scale)+unit
     if(value>=scale&&value%scale===0)return intFmt.format(value/scale)+unit
+  }
   return intFmt.format(value)
 }

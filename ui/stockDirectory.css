@@ -256,3 +256,83 @@
   .stock-directory-list-page .stock-dir-order select {max-width:116px}
   .stock-directory-list-page .stock-dir-tools>p {grid-area:result}
 }
+
+/* Historical graphics produced by the Mac. No access to any remote feed. */
+.sip-list .sip-caption {display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap;font-size:.86rem;line-height:1.45}
+.sip-caption strong,.sip-date strong {display:inline-block;color:#fcd535;background:#fcd53514;padding:3px 7px;border-radius:4px;font-size:.79rem}
+.sip-list .stock-dir-tools {max-width:none;display:grid;grid-template-columns:minmax(135px,330px) auto 1fr;grid-template-areas:"searchLabel orderLabel result" "search order result";align-items:center;gap:4px 12px}
+.sip-list .stock-dir-tools>label {grid-area:searchLabel;font-size:.84rem}
+.sip-list .stock-dir-search-controls {grid-area:search}
+.sip-list .stock-dir-order {grid-area:order;position:relative}
+.sip-list .stock-dir-order label {position:absolute;bottom:calc(100% + 4px);font-size:.84rem}
+.sip-list .stock-dir-order select,.sip-list .stock-dir-search-controls input {box-sizing:border-box;height:44px;min-width:0}
+.sip-list .stock-dir-order select {width:122px}
+.sip-list .stock-dir-tools>p {grid-area:result;text-align:right;font-size:.84rem}
+.sip-list .stock-dir-open:is(button),.sip-columns {display:grid;align-items:center;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(168px,.85fr) 15px;gap:14px;padding:10px 6px}
+.sip-columns {font-size:.78rem;color:var(--muted,#b7c0cd);border-bottom:1px solid var(--line);margin-top:10px}
+.sip-columns span:nth-child(3) {text-align:right}
+.sip-list .stock-dir-identity {gap:3px}
+.sip-list .stock-dir-identity b {font-size:1rem;color:#f2f4f7}
+.sip-list .stock-dir-identity span,.sip-list .stock-dir-meta span {font-size:.85rem;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sip-list .stock-dir-meta {gap:3px}
+.sip-amount {min-width:0;display:flex;flex-direction:column;gap:4px;align-items:flex-end;justify-content:center}
+.sip-number {display:flex;align-items:baseline;gap:5px}
+.sip-quote,.sip-volume {display:block;width:auto;max-width:100%;object-fit:contain}
+.sip-list .sip-quote {height:20px;object-position:100% 50%}
+.sip-when,.sip-unavailable,.sip-asof {font-size:.76rem;line-height:1.4;color:#abb5c4;font-variant-numeric:tabular-nums}
+.sip-when time {white-space:nowrap}
+.sip-workbench .sip-unavailable,.sip-detail>.sip-unavailable {padding:14px}
+.sip-detail {max-width:900px;padding:12px 16px 17px;margin-inline:auto;color:#eaecef}
+.sip-date {display:flex;gap:8px;align-items:center;color:#bcc5d2;font-size:.83rem;flex-wrap:wrap}
+.sip-metrics {display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:16px 0 13px}
+.sip-amount-detail {align-items:start;gap:7px}
+.sip-amount-detail .sip-quote {height:33px;max-width:225px;object-position:0 50%}
+.sip-total {display:grid;justify-items:end;gap:8px;min-width:0}
+.sip-total small,.sip-number small {font-size:.77rem;color:#abb5c4}
+.sip-volume {height:20px;object-position:right}
+.sip-figure {margin:0;min-width:0}
+.sip-periods {display:flex;gap:8px;border-block:1px solid #363f4d}
+.sip-periods button {display:inline-block;position:relative;font-size:.875rem;background:transparent;border:none;border-radius:0;padding:0 10px;color:#b7c0cd;white-space:nowrap}
+.sip-periods button[aria-pressed=true] {color:#fcd535;background:transparent;font-weight:600}
+.sip-periods button[aria-pressed=true]:after {position:absolute;content:"";height:2px;background:#fcd535;inset:auto 20% 0}
+.sip-periods .sip-wide {margin-left:auto;color:#eaecef}
+.sip-periods button:disabled {opacity:.45}
+.sip-chart-window {overflow-x:auto;overflow-y:hidden;scrollbar-color:#637187 #202630;max-width:100%;overscroll-behavior-inline:contain}
+.sip-chart-size {width:100%;max-width:780px;margin-inline:auto}
+.sip-chart-size.is-minute {min-width:1110px}
+.sip-chart-size.is-zoomed {min-width:1000px;max-width:none}
+.sip-chart-size.is-minute.is-zoomed {min-width:1950px}
+.sip-chart {display:block;width:100%;height:auto}
+.sip-figure figcaption,.sip-explain {font-size:.81rem;line-height:1.55;color:#b2bccb;margin:7px 0}
+.sip-explain {border-top:1px solid #363f4d;padding-top:10px}
+.sip-asof {display:block}
+@media (max-width:800px) {
+  .sip-list .stock-dir-tools {grid-template-columns:minmax(0,1fr) max-content;grid-template-areas:"searchLabel orderLabel" "search order" "result result";gap:4px 9px}
+  .sip-list .stock-dir-tools>p {text-align:left;margin-top:4px}
+  .sip-list .stock-dir-open:is(button),.sip-columns {grid-template-columns:minmax(0,1fr) minmax(114px,auto) 12px;gap:7px}
+  .sip-list .stock-dir-meta,.sip-columns span:nth-child(2) {display:none}
+  .sip-list .stock-dir-identity span {font-size:.8rem}
+  .sip-list .stock-dir-order select {width:108px;max-width:100%}
+  .sip-list .stock-dir-search-controls input {width:70px}
+}
+@media (max-width:520px) {
+  .sip-list .sip-caption {font-size:.74rem;gap:4px 6px}
+  .sip-list .sip-caption strong {font-size:.71rem}
+  .sip-list .sip-caption span:last-child {width:100%}
+  .sip-list .stock-dir-open:is(button),.sip-columns {grid-template-columns:minmax(0,1fr) 133px 10px;gap:5px;padding:10px 3px}
+  .sip-list .stock-dir-open:is(button) {min-height:61px}
+  .sip-columns {font-size:.68rem;margin-top:2px}
+  .sip-list .sip-quote {height:18px}
+  .sip-list .sip-when {font-size:.69rem}
+  .sip-detail {padding:10px 7px}
+  .sip-metrics {padding:13px 0 10px;gap:6px;flex-wrap:wrap}
+  .sip-periods {gap:0;justify-content:space-between}
+  .sip-periods button {padding:0 5px;font-size:.78rem}
+  .sip-periods .sip-wide {margin-left:0}
+  .sip-date,.sip-date strong {font-size:.74rem}
+  .sip-amount-detail .sip-quote {height:27px;max-width:128px}
+  .sip-amount-detail .sip-number small,.sip-total small,.sip-asof {font-size:.69rem}
+  .sip-volume {height:17px}
+  .sip-chart-size.is-minute {min-width:1040px}
+  .sip-figure figcaption,.sip-explain {font-size:.73rem}
+}

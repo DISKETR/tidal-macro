@@ -1,3 +1,4 @@
+import {archive,createMarketPanels} from './stockResearch/marketPanels.jsx'
 import {STOCK_DIRECTORY,filterStockDirectory,stockDirectoryAnchor,stockDirectoryRecord,stockIssuerMarketLinks} from './stockDirectory.js'
 import {backTo,saveVisit,useCollectionReturn,visitIdentity} from './visit.js'
 import {createDirectorySearchMemory} from './directory/visitSearch.js'
@@ -13,7 +14,12 @@ export function createStockViews(React) {
       :<small className="stock-dir-source">官方资料待核实</small>
   }
 
-  const Display=createPublicStockDisplay(React)
+  const {Price,Session}=createMarketPanels(React)
+  const RemoteDisplay=createPublicStockDisplay(React)
+  function Display(props){
+    if(!hasPublicStockDisplay()&&archive?.find(props.symbol))return <Session symbol={props.symbol}/>
+    return <RemoteDisplay {...props}/>
+  }
   function Issuer({row}) {
     const links=stockIssuerMarketLinks(row.symbol)
     return <><Official row={row}/>{links.length>0&&<div className="stock-dir-issuer-links">
@@ -47,6 +53,7 @@ export function createStockViews(React) {
     }
     const search=React.useRef(null)
     const [admitted,setAdmitted]=React.useState(false)
+    const history=!!archive&&!hasPublicStockDisplay()&&!keepPublicStockDirectory('stocks')
     const rows=filterStockDirectory(query)
     if(sort==='code')rows.sort((a,b)=>a.symbol<b.symbol?-1:a.symbol>b.symbol?1:0)
     const catalogueKeys=STOCK_DIRECTORY.map(row=>stockDirectoryAnchor(row.symbol))
@@ -56,11 +63,13 @@ export function createStockViews(React) {
       setQuery('')
       search.current?.focus({preventScroll:true})
     }
-    return <section className="panel stock-directory stock-directory-list-page" aria-labelledby="stock-directory-title" ref={landing.ref}>
+    return <section className={'panel stock-directory stock-directory-list-page'+(history?' sip-list':'')} aria-labelledby="stock-directory-title" ref={landing.ref}>
       <header className="stock-dir-head">
         <small>市场目录 · 固定 {STOCK_DIRECTORY.length} 个标的</small>
         <h2 id="stock-directory-title" data-page-title="" {...landing.heading}>股市</h2>
-        <p>{!keepPublicStockDirectory('stocks')&&!hasPublicStockDisplay()&&<strong>暂无站内行情。 </strong>}点任一行查看详情及官方资料。</p>
+        {history?<p className="sip-caption"><strong>历史快照</strong><span>Alpaca · {archive.date} 美东 · 美元</span>
+          <span>延迟 SIP · 非实时 · {archive.priced} 个标的有价格</span></p>:
+          <p>{!keepPublicStockDirectory('stocks')&&!hasPublicStockDisplay()&&<strong>暂无站内行情。 </strong>}点任一行查看详情及官方资料。</p>}
         {landing.message&&<p id={landing.messageId} role="status">{landing.message}</p>}
       </header>
       {keepPublicStockDirectory('stocks')&&<DirectoryQuotes active={active} go={go} setAdmitted={setAdmitted}/>}
@@ -78,12 +87,14 @@ export function createStockViews(React) {
           </select></div>
         <p id="stock-directory-filter-status" role="status" aria-live="polite">{rows.length?'显示 '+rows.length+' / '+STOCK_DIRECTORY.length+' 个标的':'未找到匹配的标的。请换用代码或中文名称。'}</p>
       </div>
+      {history&&<div className="sip-columns" aria-hidden="true"><span>代码 / 名称</span><span>市场 / 类型</span><span>历史价 (USD) · 美东时间</span></div>}
       <ul className="stock-dir-list" id="fixed-stock-directory" role="list" aria-label="固定标的" hidden={!rows.length}>
         {rows.map(row=><li key={row.symbol} data-stock-code={row.symbol}>
           <button type="button" className="textlink stock-dir-open" data-return={stockDirectoryAnchor(row.symbol)}
             aria-label={'查看 '+row.symbol+' 站内资料'} onClick={()=>go('market-stock',row.symbol,undefined,stockDirectoryAnchor(row.symbol))}>
             <span className="stock-dir-identity"><b>{row.symbol}</b><span>{row.name||'身份待核实'}</span></span>
             <span className="stock-dir-meta"><span>{row.market||'市场待核实'}</span><span>{row.type||'类型待核实'}</span></span>
+            {history&&<Price symbol={row.symbol}/>}
             <span className="stock-dir-row-next" aria-hidden="true">›</span>
           </button>
         </li>)}

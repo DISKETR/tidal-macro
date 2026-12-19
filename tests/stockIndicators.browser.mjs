@@ -5,7 +5,8 @@ import {readFileSync} from 'node:fs'
 import {chromium} from 'playwright'
 
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
-const html=read('public/index.html'),seed=JSON.parse(read('content/stock-iex-start.json'))
+const html=readFileSync(process.env.TIDAL_INDICATORS_HTML||new URL('../public/index.html',import.meta.url),'utf8')
+const seed=JSON.parse(read('content/stock-iex-start.json'))
 const site='https://disketr.github.io/tidal-macro/'
 const feed='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-iex-v1/'
 const historyURL='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-history-v1/NVDA.json'
@@ -96,7 +97,7 @@ try{
     const grain=id=>panel.locator('button[data-grain="'+id+'"]')
     const action=name=>panel.getByRole('button',{name,exact:true})
     const settings=panel.locator('button[data-study-settings]')
-    const modal=page.getByRole('dialog').filter({has:page.locator('input[type=number]')})
+    const modal=panel.locator('dialog.study-dialog')
     const inputs=modal.locator('input[type=number]')
     const apply=modal.getByRole('button',{name:/应用/})
     const paint=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
@@ -111,9 +112,10 @@ try{
     async function fits(){
       const layout=await panel.evaluate(el=>{
         const outside=[]
-        for(const item of document.querySelectorAll('[data-study-readout],dialog[open],dialog[open] input[type=number]')){
+        for(const item of document.querySelectorAll('[data-study-readout],dialog[open],dialog[open] input[type=number],.study-types button')){
           const rect=item.getBoundingClientRect()
-          if(rect.width>0&&(rect.left<-1||rect.right>innerWidth+1))outside.push(item.outerHTML.slice(0,100))
+          const small=item.matches('.study-types button')&&(rect.width<44||rect.height<44)
+          if(rect.width>0&&(small||rect.left<-1||rect.right>innerWidth+1))outside.push(item.outerHTML.slice(0,100))
         }
         return {outside,overflow:Math.max(document.documentElement.scrollWidth-innerWidth,el.scrollWidth-el.clientWidth)}
       })
@@ -195,12 +197,96 @@ try{
       await readout(lines,candles.at(-1).t)
       return lines
     }
-    async function openSettings(){
+    async function openSettings(count=3){
       await press(settings)
       await modal.waitFor()
-      assert.equal(await inputs.count(),3)
+      assert.equal(await inputs.count(),count)
       await fits()
       return inputs.evaluateAll(list=>list.map(el=>Number(el.value)))
+    }
+    const fixed=[5,10,20]
+    const emaNote='按已加载的连续行情起算，补入更早数据后可能重算。'
+    const lineToggle=n=>modal.getByRole('button',{name:'SMA '+n,exact:true})
+    async function checkToggle(button,pressed){
+      // Keep touch's sticky hover, or place the mouse on the same control.
+      if(!mobile)await button.hover()
+      const style=await button.evaluate(el=>{
+        const line=getComputedStyle(el,'::after'),rect=el.getBoundingClientRect()
+        let paper
+        for(let node=el;node;node=node.parentElement){
+          paper=getComputedStyle(node).backgroundColor
+          if(paper!=='rgba(0, 0, 0, 0)')break
+        }
+        return {paper,ink:getComputedStyle(el).color,pressed:el.getAttribute('aria-pressed'),
+          underline:line.content!=='none'&&parseFloat(line.height)>0,width:rect.width,height:rect.height}
+      })
+      const luminance=color=>color.match(/\d+/g).slice(0,3).reduce((sum,channel,i)=>{
+        const c=Number(channel)/255
+        return sum+[.2126,.7152,.0722][i]*(c<=.04045?c/12.92:((c+.055)/1.055)**2.4)
+      },0)
+      assert((luminance(style.paper)+.05)/(luminance(style.ink)+.05)>=4.5,JSON.stringify({width,style}))
+      assert.equal(style.pressed,String(pressed))
+      assert.equal(style.underline,pressed)
+      assert(style.width>=44&&style.height>=44,JSON.stringify(style))
+    }
+    async function checkSma(visible){
+      await pressed('SMA')
+      for(const n of fixed)assert.equal(await panel.locator('button[data-ma="'+n+'"]').getAttribute('aria-pressed'),
+        String(visible.includes(n)))
+      assert.deepEqual(await chart.locator('[data-market-sma]').evaluateAll(els=>els.map(el=>+el.dataset.marketSma)),visible)
+      assert.deepEqual(await chart.locator('.watch-market-legends [data-average]').evaluateAll(els=>els.map(el=>+el.dataset.average)),visible)
+      assert.equal(await chart.locator('[data-study-line],[data-study-readout]').count(),0)
+    }
+    async function openSma(visible){
+      await openSettings(0)
+      assert.match(await modal.getByRole('heading').innerText(),/^SMA/)
+      assert(!(await modal.innerText()).includes(emaNote))
+      for(const n of fixed){
+        const toggle=lineToggle(n),box=await toggle.boundingBox()
+        assert(box&&box.width>=44&&box.height>=44&&box.x>=0&&box.x+box.width<=width)
+        assert.equal(await toggle.getAttribute('aria-pressed'),String(visible.includes(n)))
+      }
+    }
+    async function fixedSettings(){
+      // Applying unchanged must preserve both the indicator and hidden lines.
+      await press(settings)
+      await press(apply)
+      await checkSma(fixed)
+      const toolbar=panel.locator('button[data-ma="10"]')
+      await press(toolbar)
+      await checkToggle(toolbar,false)
+      await openSma([5,20])
+      await press(apply)
+      await checkSma([5,20])
+      await openSma([5,20])
+      if(!mobile){
+        await page.keyboard.press('Tab')
+        assert(await modal.evaluate(el=>el.contains(document.activeElement)&&
+          document.activeElement.matches(':focus-visible')&&parseFloat(getComputedStyle(document.activeElement).outlineWidth)>=2))
+      }
+      await press(lineToggle(10))
+      await checkToggle(lineToggle(10),true)
+      await press(lineToggle(10))
+      await checkToggle(lineToggle(10),false)
+      await press(lineToggle(5))
+      await checkSma([5,20])
+      await press(modal.getByRole('button',{name:'取消'}))
+      await checkSma([5,20])
+      await openSma([5,20])
+      await press(lineToggle(5))
+      await press(lineToggle(20))
+      await press(apply)
+      await checkSma([])
+      const restore=modal.getByRole('button',{name:'恢复默认'})
+      await openSma([])
+      await press(restore)
+      await page.keyboard.press('Escape')
+      await modal.waitFor({state:'hidden'})
+      await checkSma([])
+      await openSma([])
+      await press(restore)
+      await press(apply)
+      await checkSma(fixed)
     }
     try{
       await page.goto(site+'#market-stock?symbol=AAPL')
@@ -212,9 +298,15 @@ try{
       await pressed('MA')
       for(const id of ['MA','EMA','BOLL','VWAP']){
         await select(id)
+        const defaults=id==='BOLL'?[20]:id==='VWAP'?[14]:[7,25,99]
+        assert.deepEqual(await openSettings(defaults.length),defaults)
+        assert.equal((await modal.innerText()).includes(emaNote),id==='EMA')
+        await press(apply)
+        await pressed(id)
         const lines=await verify(id)
         await svg.press('Home')
         await paint()
+        await fits()
         await readout(lines,Date.parse(seed.AAPL.history.bars[0].time))
         await svg.press('End')
         await svg.press('ArrowLeft')
@@ -230,8 +322,10 @@ try{
         const toggle=panel.locator('button[data-ma="'+n+'"]'),line=chart.locator('[data-market-sma="'+n+'"]')
         assert.equal(await line.count(),1)
         await press(toggle)
+        await checkToggle(toggle,false)
         assert.equal(await line.count(),0)
         await press(toggle)
+        await checkToggle(toggle,true)
         assert.equal(await line.count(),1)
       }
       await press(study('SMA'))
@@ -239,8 +333,13 @@ try{
       assert.equal(await chart.locator('[data-market-sma]').count(),0)
       await select('SMA')
       assert.equal(await chart.locator('[data-market-sma]').count(),3)
+      await fixedSettings()
       await select('MA')
       assert.deepEqual(await openSettings(),[7,25,99])
+      for(const value of ['','1','251','7.5','25','26']){
+        await inputs.first().fill(value)
+        assert(await apply.isDisabled(),'Invalid MA period '+value)
+      }
       await inputs.first().fill('0')
       if(await apply.isEnabled())await press(apply)
       assert(await modal.isVisible(),'Invalid periods must not be applied')
@@ -253,6 +352,13 @@ try{
       await press(apply)
       await modal.waitFor({state:'hidden'})
       await verify('MA',custom)
+      await select('SMA')
+      await openSma(fixed)
+      await press(lineToggle(10))
+      await press(apply)
+      await checkSma([5,20])
+      await select('MA')
+      await verify('MA',custom)
       await press(action('局部'))
       await verify('MA',custom)
       await press(page.getByRole('button',{name:'选择股票',exact:true}))
@@ -262,6 +368,9 @@ try{
       await ready('NVDA')
       await pressed('MA')
       await verify('MA',custom)
+      await select('SMA')
+      await checkSma([5,20])
+      await select('MA')
       // The file is valid but has no 1W bars. Offer the verified day without
       // treating the entire file as offline or discarding its monthly series.
       assert.deepEqual(requests,symbols)
@@ -300,7 +409,7 @@ try{
       assert.deepEqual(requests,[...symbols,'NVDA-monthly'])
       assert.deepEqual(errors,[])
       assert.deepEqual(blocked,[])
-      console.log(JSON.stringify({width,checked,requests,custom,groups,shortTail:true,negativeSamples}))
+      console.log(JSON.stringify({width,checked,requests,custom,groups,fixedSettings:true,shortTail:true,negativeSamples}))
     }catch(error){
       console.error({width,symbol,requests,errors,blocked,checked,
         labels:await chart.locator('[data-study-readout]').allInnerTexts(),toolbar:await panel.locator('[data-study]').allInnerTexts()})

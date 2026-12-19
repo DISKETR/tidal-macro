@@ -103,6 +103,7 @@ export function createIexDisplay(React,Session){
     const [all,showAll]=useState(multi||extended&&!allowed[mode]&&!regularViewport(mode,range))
     const [autoFill,fill]=useState(true)
     const [picked,pick]=useState(false)
+    const reviewRef=React.useRef(null)
     const [clear,requestClear]=useState(0)
     const [wide,expand]=useState(false)
     const expandButton=React.useRef(null),root=React.useRef(null)
@@ -117,6 +118,11 @@ export function createIexDisplay(React,Session){
     const [localSize,limit]=useState(null)
     const [manualSize,rememberSize]=useState(null)
     const [startPan,setStartPan]=useState(0)
+    // A transfer belongs to the first render of the new period only. Never
+    // replay a cleared selection when the feed or the chart later remounts.
+    React.useLayoutEffect(()=>{
+      if(startPan?.review)setStartPan({capacity:startPan.capacity})
+    },[startPan])
     const [archived,setArchived]=useState(false)
     const online=active&&extended&&onPublicSite()
     const pageView=online&&range==='1W'
@@ -189,11 +195,13 @@ export function createIexDisplay(React,Session){
     const mean=multi?sessionMeans:extended?longMeans:deskMeans
     const hours=hourly(mode)
     const weekHours=hours&&extended&&range==='1W'
+    const weekMinutes=extended&&range==='1W'&&(mode==='5Min'||mode==='15Min')
     const means=useMemo(()=>weekHours?hourlyStudies(rows,indicators):({
       price:indicators.kind==='SMA'?[5,10,20].filter(n=>indicators[n]).map(n=>mean(rows,n)):
-        chartIndicators(rows,indicators.kind,{periods:indicators[indicators.kind],breaks}),
+        chartIndicators(rows,indicators.kind,{periods:indicators[indicators.kind],breaks,
+          regularMinutes:weekMinutes?{symbol,mode,affectedDates:result?.affectedDates}:null}),
       volume:[5,10].map(n=>mean(rows,n,'volume'))
-    }),[rows,indicators,mean,breaks,weekHours])
+    }),[rows,indicators,mean,breaks,weekHours,weekMinutes,symbol,mode,result?.affectedDates])
     const status={initial:'内置快照',offline:'同步失败，保留上次快照',older:'已拦截旧数据',synced:'分钟同步'}[state]
     // Preserve the initial bar count while rotating or entering expanded mode.
     const compactView=React.useRef(narrow).current
@@ -238,14 +246,16 @@ export function createIexDisplay(React,Session){
       if(!recent&&id===mode&&(!windowId||windowId===range&&!historical))return
       if(windowId||!ranges(id).includes('1W')){past.reset();setArchived(false);rememberSize(null)}
       if(windowId)older.reset()
-      fill(!windowId||returnRecent)
-      setStartPan(0)
+      const review=!windowId&&pageView&&ranges(id).includes('1W')?reviewRef.current:null
+      fill(!review&&(!windowId||returnRecent))
+      setStartPan(review?{review,capacity:review.capacity}:0)
       if(multi&&allowed[id])setSession('regular')
       const next=windowId??(range==='1W'&&ranges(id).includes('1W')?'1W':defaultRange(id,!multi))
       choose(id);setRange(next)
       if(!windowId)setKind(id==='line'?'line':'candles')
-      showAll(!allowed[id]&&(multi||next!=='1D'&&(!!windowId&&!returnRecent||!regularViewport(id,next))));limit(null)
-      requestClear(n=>n+1);reset()
+      showAll(!review&&!allowed[id]&&(multi||next!=='1D'&&(!!windowId&&!returnRecent||!regularViewport(id,next))));limit(null)
+      if(!review)requestClear(n=>n+1)
+      reset()
     }
     const lookback=historical?(past.current.daily?'5年':quarterText(past.current.quarter)):
       range!=='1W'?rangeNames[range]:multi?'近5个交易日':older.pages.length?'多周':'近7天'
@@ -326,7 +336,7 @@ export function createIexDisplay(React,Session){
         onBarCountChange={!multi&&regularViewport(mode,range)?rememberSize:undefined}
         onBrowseHistory={browse?browseHistory:undefined} onReachStart={appendMinutes||browse&&range==='1D'?browseHistory:canLoad?older.load:previousQuarter||endOfWeeks||extendDay?goBack:undefined}
         onViewportIntent={historic?viewportIntent:undefined} ignorePress={dismissesQuoteMenu}
-        startPan={startPan}
+        startPan={startPan} reviewRef={pageView?reviewRef:null} archived={historical}
         exactBreaks={breaks} derived={['15Min','1Hour','4Hour'].includes(interval)||!extended&&interval==='5Min'} lastBars={all?null:startPan?startPan.capacity??panSize:localSize??size} viewportScope={viewport}
         allExplicit={all} onWindowZoom={showAll} affectedDates={multi?empty:extended?result.affectedDates:history.historyAffectedTradingDates}
         overlays={means.price} volumeOverlays={means.volume} clearToken={clear} onPicked={pick}

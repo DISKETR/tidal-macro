@@ -42,7 +42,7 @@ function snapshot(n){
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||process.env.CHROMIUM_EXECUTABLE,
   args:['--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND']})
 try{
-  for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'1440,390,320').split(',').map(Number)){
+  for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'1440,768,390,320').split(',').map(Number)){
     const mobile=width<650,errors=[],blocked=[],requests=[],historyRequests=[]
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       reducedMotion:'reduce',serviceWorkers:'block',locale:'zh-CN'})
@@ -126,6 +126,7 @@ try{
     async function open(symbol,behavior='click'){
       const before=requests.length
       if(behavior==='enter')await row(symbol).locator('.stock-dir-open').press('Enter')
+      else if(behavior==='trend')await press(row(symbol).locator('.mb-spark'))
       else await press(row(symbol).locator('.stock-dir-open'))
       const state=['MU','RAM'].includes(symbol)?'older':'synced'
       await detail.locator('[data-iex-symbol="'+symbol+'"][data-iex-state="'+state+'"]').waitFor()
@@ -158,6 +159,30 @@ try{
       assert.deepEqual(await codes(),STOCK_CODES)
       assert.match(await board.innerText(),/IEX/)
       assert.deepEqual(feedSince(0),['directory'])
+      assert.equal(await board.locator('.mb-open,.stock-dir-open svg:not(.mb-spark)').count(),0)
+      const layout=await board.evaluate(el=>{
+        const head=el.querySelector('.mb-head')
+        const visible=grid=>[...grid.children].filter(cell=>cell.getClientRects().length)
+        const tracks=grid=>getComputedStyle(grid).gridTemplateColumns.split(' ').length
+        const cells=visible(head),bounds=cells.map(c=>c.getBoundingClientRect())
+        const misaligned=[...el.querySelectorAll('.mb-item')].filter(item=>{
+          const row=item.querySelector('button.stock-dir-open'),fields=visible(row)
+          if(!item.querySelector(':scope > button[data-favorite]')||row.children.length!==6||
+            fields.length!==cells.length||tracks(row)!==fields.length||row.scrollWidth>row.clientWidth+1)return true
+          return fields.some((field,i)=>{
+            const box=field.getBoundingClientRect()
+            return Math.abs(box.left-bounds[i].left)>1||Math.abs(box.right-bounds[i].right)>1
+          })
+        }).map(item=>item.dataset.stockCode)
+        return {width:el.clientWidth,labels:[...head.children].map(c=>c.textContent),
+          visible:cells.map(c=>c.textContent),tracks:tracks(head),misaligned}
+      })
+      const labels=['名称','价格','涨跌幅','成交量','日内区间','分时走势']
+      const columns=labels.filter(label=>label==='日内区间'?layout.width>920:label!=='分时走势'||layout.width>710)
+      assert.deepEqual(layout.labels,labels)
+      assert.deepEqual(layout.visible,columns)
+      assert.equal(layout.tracks,columns.length,'No trailing empty grid track')
+      assert.deepEqual(layout.misaligned,[],JSON.stringify(layout))
       assert.equal(await board.locator('.mb-spark').count(),28)
       assert.equal(await row('NVDA').locator('.mb-spark path[stroke]').evaluate(el=>el.getAttribute('d').split('L').length),40)
       assert.equal(await row('MU').locator('.mb-last b').textContent(),'—')
@@ -271,7 +296,7 @@ try{
       await filter('favorites')
       assert.deepEqual(await codes(),['AAPL','TSLA'])
       assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('tidal.public.favorites.v1'))),['AAPL','TSLA'])
-      await open('AAPL')
+      await open('AAPL',columns.includes('分时走势')?'trend':'click')
       const fifteen=detail.getByRole('button',{name:'15分',exact:true})
       assert.deepEqual(historyRequests,[])
       await Promise.all([p.waitForRequest(r=>r.url().startsWith(historyFeed+'AAPL.json?')),press(fifteen)])

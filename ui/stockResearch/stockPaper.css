@@ -184,8 +184,15 @@ body:has(.stock-paper dialog[open]){overflow:hidden}
  .stock-paper .quarter-picker select{font-size:16px}
 }
 .stock-paper [data-page-state=error] .earlier-weeks button{color:#b33b2f}
+/* Keep the shared watch button hover light, even when touch retains :hover. */
+.stock-paper :is(.study-types,.iex-ma,.study-dialog[data-study-kind=SMA]){--selected:#fff}
+@media(hover:hover){
+ .stock-paper :is(.study-types,.iex-ma,.study-dialog[data-study-kind=SMA]){--selected:#f5f6f8}
+}
+.stock-paper .study-dialog[data-study-kind=SMA] .iex-tools button{flex:1}
+.stock-paper :is(.study-types,.iex-ma,.study-dialog[data-study-kind=SMA]) button{min-width:44px;min-height:44px}
 .stock-paper .study-types{padding-inline:12px;gap:4px}
-.stock-paper .study-types button{font-size:14px;font-weight:500;min-height:42px}
+.stock-paper .study-types button{font-size:14px;font-weight:500}
 .stock-paper .study-types [data-study-settings]{margin-left:auto;display:grid;place-items:center;color:var(--wb-ink)}
 .stock-paper .study-types [data-clear-pick]{color:#876300}
 @media(max-width:370px){
@@ -206,8 +213,8 @@ body:has(.stock-paper dialog[open]){overflow:hidden}
 .stock-paper .watch-market-chart [data-study-line] path{stroke:inherit}
 .stock-paper .watch-market-chart [data-study-line] circle{fill:currentColor}
 @media(max-width:440px){
- .stock-paper .study-types{justify-content:space-between;gap:0;padding-inline:8px}
- .stock-paper .study-types button{padding-inline:5px;min-width:35px;font-size:13px}
+ .stock-paper .study-types{justify-content:space-between;gap:0;padding-inline:4px}
+ .stock-paper .study-types button{padding-inline:2px;font-size:13px}
  .stock-paper .study-types [data-study-settings]{margin-left:0}
 }
 

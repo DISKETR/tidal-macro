@@ -38,11 +38,17 @@ function savePane(key,anchor,capacity){
   paneMemory.set(key,{anchor,capacity})
   if(paneMemory.size>48)paneMemory.delete(paneMemory.keys().next().value)
 }
-function remember(key,t,withdrawn=false){
+function remember(key,t,withdrawn=false,review=null){
   cursorMemory.delete(key)
   if(t==null)return
-  cursorMemory.set(key,{at:t,withdrawn})
+  cursorMemory.set(key,{at:t,withdrawn,review})
   if(cursorMemory.size>64)cursorMemory.delete(cursorMemory.keys().next().value)
+}
+// Only a complete exchange interval can carry a selection. Its true end
+// matters on shortened trading days and for the final 30-minute hourly bar.
+function reviewable(row){
+  return row?.tradingDate&&row.intervalEnded&&completeOHLC(row)&&!row.provisional&&!row.formingTrade&&
+    !row.inProgress&&!row.coverageLag&&!row.slotsMissing&&!row.unusableCloseFraction&&Date.parse(row.endTime)>Date.parse(row.time)
 }
 function tailLength(row){
   const minutes=(chartMoment(row.endTime)-chartMoment(row.time))/60000
@@ -129,7 +135,7 @@ const plotColor=(b,flat='currentColor')=>{
 
 export function createMarketChart(React){
   const CandleInfo=createCandleInfo(React)
-  return function MarketChart({symbol,range,interval=null,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,onWindowZoom,onBarCountChange,affectedDates=empty,exactBreaks:providedBreaks=null,derived=false,suspend=false,overlays=empty,volumeOverlays=empty,clearToken,onPicked,terminal=false,memoryScope,viewportScope,sessions=false,onBrowseHistory,onReachStart,onViewportIntent,ignorePress,startPan=0,moreHistory=false}){
+  return function MarketChart({symbol,range,interval=null,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,onWindowZoom,onBarCountChange,affectedDates=empty,exactBreaks:providedBreaks=null,derived=false,suspend=false,overlays=empty,volumeOverlays=empty,clearToken,onPicked,terminal=false,memoryScope,viewportScope,sessions=false,onBrowseHistory,onReachStart,onViewportIntent,ignorePress,startPan=0,moreHistory=false,reviewRef,archived=false}){
     const {useMemo,useRef,useState}=React
     const dateBucket=['1日','1周','1月'].includes(bucketSpan)?bucketSpan:null,dayMode=dateBucket==='1日'
     const terminalDate=terminal&&!!dateBucket&&range!=='1D'
@@ -155,8 +161,9 @@ export function createMarketChart(React){
     const initialCapacity=terminal&&!allExplicit&&Number.isSafeInteger(startPan?.capacity)&&startPan.capacity>0?startPan.capacity:null
     const total=allTimes.length,capacity=Math.min(pane?.capacity||initialCapacity||lastBars||total,total)
     // Full and zoomed stock candles share one horizontal coordinate system.
-    // Sessions and line charts retain their elapsed-time overview.
-    const tradeAxis=terminal&&!sessionChart&&view==='candles'
+    // A zoomed line view of the same candles keeps their slot boundaries.
+    // Full line overviews and session charts keep elapsed-time spacing.
+    const tradeAxis=terminal&&!sessionChart&&(view==='candles'||total>capacity)
     const needSlots=total>capacity||tradeAxis
     const slots=useMemo(()=>needSlots?chartWindowSlots(allTimes,range,dayMode,affectedDates,exactBreaks,
       tradeAxis&&terminalWeek?regularClosures(allRows,allTimes):null):null,
@@ -170,7 +177,8 @@ export function createMarketChart(React){
       if(expired&&pane===paneMemory.get(paneKey))savePane(paneKey,null,pane.capacity)
     },[expired,pane,paneKey])
     const frame=total>capacity?chartWindowFrame(allTimes,slots.coordinates,capacity,anchor):null
-    const continuous=terminalWeek&&tradeAxis&&capacity>=5
+    const continuous=tradeAxis&&capacity>=5
+    const hourlyEdge=terminalWeek&&!sessions&&(interval==='1Hour'||interval==='4Hour')
     const scale=frame||(tradeAxis&&total>1?{left:0,right:slots.end}:null)
     // Reserve half a slot at both ends, including when the user zooms in.
     // While panning, move all price/volume marks together. Their relative
@@ -198,6 +206,28 @@ export function createMarketChart(React){
       savePane(paneKey,historyPanWindow(allTimes,slots.coordinates,capacity,startTime,initialPan,continuous),capacity)
       refresh(x=>x+1)
     },[initialPan,startTime,allExplicit,suspend,slots,paneKey,capacity,allTimes,total])
+    const review=startPan?.review
+    React.useLayoutEffect(()=>{
+      if(!reviewRef||!review||suspend||panApplied.current===paneKey)return
+      panApplied.current=paneKey
+      // Never snap to an adjacent candle across a closure or missing bucket.
+      const i=allRows.findIndex((b,n)=>allTimes[n]<=review.time&&b.tradingDate===review.day&&
+        review.time<Date.parse(b.endTime)&&reviewable(b))
+      if(i<0)return
+      let next=null
+      if(frame){
+        const start=Math.max(0,Math.min(total-capacity,Math.round(i+.5-review.fraction*capacity)))
+        const c=slots.coordinates,span=c[start+capacity-1]-c[start]
+        const left=c[i]+.5-review.fraction*(span+1)
+        next=continuous?panChartWindow(allTimes,c,{left:0,right:span},left):
+          [allTimes[start],allTimes[start+capacity-1]]
+        savePane(paneKey,next,capacity)
+      }
+      // Remember the requested position even if an edge forced this
+      // interval to clamp it. A later manual pan chooses a fresh position.
+      remember(key,allTimes[i],false,{...review,anchor:next})
+      refresh(x=>x+1)
+    },[reviewRef,review,suspend,paneKey,key,allRows,allTimes,slots,frame,continuous,capacity,total])
     const [firstIndex,afterLast]=frame?visibleWindow(slots.coordinates,frame,continuous):[0,total]
     const rows=useMemo(()=>allRows.slice(firstIndex,afterLast),[allRows,firstIndex,afterLast])
     const ts=useMemo(()=>allTimes.slice(firstIndex,afterLast),[allTimes,firstIndex,afterLast])
@@ -214,10 +244,12 @@ export function createMarketChart(React){
     },[paneKey,sessionDay,suspend,total===0])
     // Freeze the starting frame of a pinch. A live append during the gesture
     // must not change the reference distance or drop a historical time anchor.
-    function zoomStart(pivot,atPointer=false){
+    function zoomStart(pivot,atPointer=false,plotWidth=0){
       const coords=slots?.coordinates||chartWindowSlots(allTimes,range,dayMode,affectedDates,exactBreaks).coordinates
       const pointZoom=terminal&&atPointer
-      return {times:allTimes,coords,from:scale||{left:0,right:coords.at(-1),elapsed:pointZoom},capacity,pivot,following:!anchor&&!pointZoom}
+      const from=pointZoom&&tradeAxis?{...scale,padded:true,plotWidth}:
+        scale||{left:0,right:coords.at(-1),elapsed:pointZoom}
+      return {times:allTimes,coords,from,capacity,pivot,following:!anchor&&!pointZoom}
     }
     function zoom(ratio,start=zoomStart(.5)){
       if(shortWindow&&start.capacity<5&&ratio>=1)return false
@@ -236,17 +268,21 @@ export function createMarketChart(React){
       if(terminal)onViewportIntent?.()
     }
     // Quote updates and hover events should not replace active touch listeners.
-    React.useLayoutEffect(()=>{gesture.current={zoom,zoomStart,cancel,capacity,intent,L,R,begin,move,finish}})
+    React.useLayoutEffect(()=>{gesture.current={zoom,zoomStart,cancel,capacity,intent,L,R,tradeAxis,begin,move,finish}})
     const canZoom=!suspend&&total>5
-    const carryPinch=terminal&&!sessions&&(interval==='1Hour'||interval==='4Hour')
+    const carryPinch=terminal
     React.useLayoutEffect(()=>{
       const el=plot.current
       if(!el||!canZoom)return
       let pinch=null,remaining=null
-      const pivot=x=>{
+      const pointerStart=(x,wheel=false)=>{
         const box=el.getBoundingClientRect()
-        const {L,R}=gesture.current
-        return Math.max(0,Math.min(1,((x-box.left)/box.width*W-L)/(R-L)))
+        const {L,R,tradeAxis,zoomStart}=gesture.current
+        const unit=(x-box.left)/box.width
+        // A candle's half-slot inset changes with its pitch. Use the full
+        // plot for that axis, retaining the fixed inset on time-based lines.
+        const pivot=tradeAxis?unit:(unit*W-L)/(R-L)
+        return zoomStart(Math.max(0,Math.min(1,pivot)),true,wheel?box.width:0)
       }
       function wheel(e){
         // Let browser zoom and horizontal trackpad navigation pass through.
@@ -254,7 +290,7 @@ export function createMarketChart(React){
         const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?el.clientHeight:1)
         const current=gesture.current
         current.intent()
-        if(current.zoom(Math.exp(Math.max(-.5,Math.min(.5,-delta/500))),current.zoomStart(pivot(e.clientX),true)))e.preventDefault()
+        if(current.zoom(Math.exp(Math.max(-.5,Math.min(.5,-delta/500))),pointerStart(e.clientX,true)))e.preventDefault()
       }
       const distance=(a,b)=>Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)
       function start(e){
@@ -265,7 +301,7 @@ export function createMarketChart(React){
         if(press.current)gesture.current.cancel({pointerId:press.current.id})
         else gesture.current.intent()
         skipClick.current=true
-        pinch={span,base:gesture.current.zoomStart(pivot((a.clientX+b.clientX)/2),true)}
+        pinch={span,base:pointerStart((a.clientX+b.clientX)/2)}
       }
       function continuation(){
         // Rebase only after the final zoom has taken effect. Touch IDs
@@ -382,6 +418,22 @@ export function createMarketChart(React){
     const edge=pull?.edge?.key===paneKey&&pull.times[0]===allTimes[0]?pull.offset||0:0
     const offset=edge+(origin===scale?0:(origin.left-scale.left)/span*(R-L))
     const x=t=>markX(t)+offset
+    React.useLayoutEffect(()=>{
+      if(!reviewRef)return
+      // Export a pinned candle, never a hover, an offscreen/withdrawn pin
+      // or the automatic latest readout. Keep the original instant when a
+      // coarser interval encompasses it, even if that chart fits in full.
+      const i=saved==null||pinned.withdrawn?-1:ts.indexOf(saved)
+      const row=rows[i]
+      const prior=pinned?.review
+      const retained=prior&&prior.anchor===anchor
+      reviewRef.current=(anchor||archived||retained)&&reviewable(row)?{
+        day:row.tradingDate,time:prior?.time??saved,
+        fraction:retained?prior.fraction:Math.max(0,Math.min(.999999,x(saved)/W)),
+        capacity:retained?prior.capacity:capacity
+      }:null
+      return ()=>{reviewRef.current=null}
+    })
     const bands=[]
     if(sessionChart){
       // Use the same coordinates as the actual bars. In the full, elapsed-time
@@ -536,6 +588,7 @@ export function createMarketChart(React){
     }
     function latest(){
       intent()
+      if(pinned?.review)remember(key,saved,pinned.withdrawn)
       savePane(paneKey,null,pane?.capacity);preview(null);refresh(x=>x+1)
     }
     function oldest(){
@@ -573,7 +626,7 @@ export function createMarketChart(React){
     }
     function begin(e,touch,continued=false){
       const width=e.currentTarget.getBoundingClientRect().width
-      const pull=carryPinch&&continuous&&canExtend&&width>0
+      const pull=hourlyEdge&&continuous&&canExtend&&width>0
       const g={id:e.pointerId,touch,continued,x:e.clientX,y:e.clientY,frame,slots,times:allTimes,browse:canBrowse,
         width:canBrowse&&!pull?width:width*(R-L)/W,phase:'waiting',offset:0}
       if(pull)g.edge={key:paneKey,width,start:frame?g.width*frame.left/(frame.right-frame.left):0}

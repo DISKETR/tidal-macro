@@ -29,10 +29,11 @@ function mount(ctx,capacity){
   const touch=(type,touches,changedTouches=[])=>listeners.get('touch'+type)(
     {touches,changedTouches,cancelable:true,preventDefault(){}})
   // Touch identifiers deliberately do not match primary/secondary pointer IDs.
-  function pinch(keep=0){
+  function pinch(keep=0,shrink=false){
     const point=(identifier,clientX)=>({target:el,identifier,clientX,clientY:80})
-    const ends=[point(17,width/2-80),point(91,width/2+80)]
-    touch('start',[point(17,width/2-40),point(91,width/2+40)])
+    const pair=d=>[point(17,width/2-d),point(91,width/2+d)]
+    const ends=pair(shrink?40:80)
+    touch('start',pair(shrink?80:40))
     touch('move',ends)
     touch('end',[ends[keep]],[ends[1-keep]])
     return dx=>point(ends[keep].identifier,ends[keep].clientX+dx)
@@ -77,13 +78,52 @@ function mount(ctx,capacity){
       close(x,v.shift+v.props.x+v.props.width/2)
       return x*width/640
     }
-    return {svg,position,count:price.length,
+    const chart=nodes.find(n=>'data-watch-window' in n.props)?.props
+    return {svg,position,count:price.length,first:chart?.['data-watch-first'],last:chart?.['data-watch-last'],
+      point:nodes.find(n=>n.props['data-picked']==='true')?.props['data-point-time'],
       picked:nodes.some(n=>n.props['data-picked']==='true'),
       oldest:()=>nodes.find(n=>'data-watch-oldest' in n.props).props.onClick()}
   }
   const flush=()=>{for(const [k,f] of pending){pending.delete(k);f()}}
-  return {render,pending,requests,flush,pinch,touch,outside:()=>external.get('touchstart')({target:{}})}
+  const wheel=(clientX,deltaY)=>listeners.get('wheel')({clientX,deltaX:0,deltaY,deltaMode:0,preventDefault(){}})
+  return {render,pending,requests,flush,pinch,touch,wheel,outside:()=>external.get('touchstart')({target:{}})}
 }
+
+for(const [interval,range,bucketSpan] of [
+  ['5Min','1D','5分钟'],['15Min','1W','15分钟'],['1Day','1Y','1日'],['1Week','5Y','1周'],['1Month','ALL','1月']
+])for(const shrink of [false,true])for(const keep of [0,1])
+test(interval+' pinch '+(shrink?'in':'out')+' continues on finger '+keep,ctx=>{
+  const {render,flush,pinch,touch,requests}=mount(ctx,16)
+  const samples=bars.slice(-70).map((bar,i)=>({...bar,time:new Date(
+    interval==='1Month'?Date.UTC(2021,i,1,5):
+    Date.UTC(2026,0,2,14,30)+i*({'5Min':5,'15Min':15,'1Day':1440,'1Week':10080}[interval])*60000
+  ).toISOString()}))
+  const options={interval,range,bucketSpan,bars:samples}
+  render(options)
+  const finger=pinch(keep,shrink),zoom=render(options),time=samples.at(-8).time,x=zoom.position(time)
+  assert.equal(zoom.count,shrink?32:8)
+  for(const dx of [12,24,36]){
+    touch('move',[finger(dx)])
+    flush()
+    close(render(options).position(time)-x,dx)
+  }
+  touch('end',[],[finger(36)])
+  close(render(options).position(time)-x,36)
+  assert.equal(render(options).picked,false)
+  assert.deepEqual(requests,[])
+})
+
+for(const index of [8,34,35,61])test('wheel preserves candle and volume centres at slot '+index,ctx=>{
+  const {render,wheel,requests}=mount(ctx,70)
+  const options={interval:'15Min',bucketSpan:'15分钟'}
+  const time=bars.at(index-70).time,x=render(options).position(time)
+  for(const delta of [-250,250])for(let i=0;i<7;i++){
+    wheel(Math.floor(x),delta)
+    close(render(options).position(time),x)
+  }
+  assert.equal(render(options).count,70)
+  assert.deepEqual(requests,[])
+})
 
 for(const capacity of [5,40])test(capacity+' candles track both directions without snapping or losing pointerup',ctx=>{
   const {render,pending,requests,flush}=mount(ctx,capacity)
@@ -261,4 +301,110 @@ for(const capacity of [40,70])test('bounded '+capacity+'-bar edge preview follow
   await result
   close(render(loaded).position(time)-x,36)
   assert.equal(requests.length,1)
+})
+
+// FE-020. Select a real minute inside an exchange-anchored bucket, then
+// change intervals using the same one-render transfer as the public desk.
+const intraday=(interval,minutes)=>[16,17,18,19,20,23,24,25].flatMap(day=>{
+  const open=Date.UTC(2026,10,day,14,30)
+  const at=m=>new Date(open+m*60000).toISOString()
+  return Array.from({length:Math.ceil(390/minutes)},(_,i)=>({
+    time:at(minutes*i),endTime:at(Math.min(390,minutes*(i+1))),tradingDate:at(0).slice(0,10),
+    timeframe:interval,intervalEnded:true,shortSessionTail:minutes*(i+1)>390,
+    open:110,high:120,low:109,close:111,volume:2000
+  }))
+})
+const periods={'5Min':intraday('5Min',5),'15Min':intraday('15Min',15),
+  '1Hour':intraday('1Hour',60),'4Hour':intraday('4Hour',240)}
+function reviewed(ctx,index=11){
+  const {render}=mount(ctx,40),reviewRef={current:null}
+  let scope=0,props={interval:'15Min',bars:periods['15Min'],reviewRef,memoryScope:scope}
+  const show=(extra={})=>render({...props,...extra})
+  function key(key,shiftKey=false){show().svg.onKeyDown({key,shiftKey,preventDefault(){}})}
+  function transfer(interval,bars=periods[interval]){
+    const review=reviewRef.current
+    assert.ok(review)
+    props={reviewRef,interval,bars,memoryScope:++scope}
+    render({...props,startPan:{review,capacity:review.capacity}})
+    return show()
+  }
+  key('Home')
+  show()
+  assert.equal(reviewRef.current,null,'latest-following viewport does not transfer')
+  show().oldest()
+  key('Home')
+  for(let i=0;i<index;i++)key('ArrowRight')
+  const first=show(),time=periods['15Min'][index].time
+  assert.equal(first.point,time)
+  assert.equal(reviewRef.current.time,Date.parse(time))
+  return {show,key,transfer,reviewRef,time,x:first.position(time)}
+}
+test('a visible historical pin keeps the original minute and x through clamped and full coarser views',ctx=>{
+  const {transfer,reviewRef,time,x,key,show}=reviewed(ctx)
+  assert.equal(transfer('1Hour').point,periods['1Hour'][2].time)
+  const full=transfer('4Hour')
+  assert.equal(full.point,periods['4Hour'][0].time)
+  assert.equal(full.count,16)
+  assert.equal(reviewRef.current.time,Date.parse(time))
+  for(const mode of ['5Min','15Min']){
+    const next=transfer(mode)
+    assert.equal(next.point,time)
+    assert.equal(next.count,40)
+    close(next.position(time),x)
+  }
+  key('Escape')
+  assert.equal(show().picked,false)
+  assert.equal(reviewRef.current,null)
+})
+test('an exact bucket boundary belongs to the next bar, including the short closing hour',ctx=>{
+  const {transfer,time}=reviewed(ctx,24)
+  assert.equal(transfer('1Hour').point,time)
+  assert.equal(transfer('4Hour').point,periods['4Hour'][1].time)
+  assert.equal(transfer('5Min').point,time)
+})
+test('panning a fixed pin offscreen removes the transfer until its real candle returns',ctx=>{
+  const {key,show,reviewRef,time}=reviewed(ctx,1)
+  key('ArrowRight',true)
+  assert.equal(show().picked,false)
+  assert.equal(reviewRef.current,null)
+  key('ArrowLeft',true)
+  assert.equal(show().point,time)
+  assert.equal(reviewRef.current.time,Date.parse(time))
+})
+test('a withdrawn source pin cannot be transferred even if that time later returns',ctx=>{
+  const {show,reviewRef,time}=reviewed(ctx)
+  show({bars:periods['15Min'].filter(b=>b.time!==time)})
+  assert.equal(reviewRef.current,null)
+  assert.equal(show().picked,false)
+  assert.equal(reviewRef.current,null)
+})
+test('an explicit new pin replaces the original fine-grained review instant',ctx=>{
+  const {key,transfer,show}=reviewed(ctx)
+  transfer('1Hour')
+  key('ArrowRight')
+  assert.equal(show().point,periods['1Hour'][3].time)
+  assert.equal(transfer('5Min').point,periods['1Hour'][3].time)
+})
+for(const flag of ['removed','slotsMissing','inProgress','coverageLag','provisional','wrongDay']){
+  test('interval transfer rejects '+flag+' without snapping to neighbors',ctx=>{
+    const {transfer,reviewRef}=reviewed(ctx)
+    const source=periods['1Hour']
+    const bars=flag==='removed'?source.filter((_,i)=>i!==2):source.map((b,i)=>i!==2?b:
+      {...b,...(flag==='wrongDay'?{tradingDate:'2026-11-17'}:{[flag]:true})})
+    assert.equal(transfer('1Hour',bars).picked,false)
+    assert.equal(reviewRef.current,null)
+  })
+}
+
+
+for(const interval of ['intraday','5Min'])test('a panned '+interval+' line and candlesticks retain the same half-slot edges',ctx=>{
+  const {render}=mount(ctx,64)
+  const props={range:'1D',interval,bars:intraday(interval,interval==='intraday'?1:5).slice(0,78)}
+  for(const key of ['=','ArrowLeft']){
+    render(props).svg.onKeyDown({key,shiftKey:key==='ArrowLeft',preventDefault(){}})
+  }
+  const candles=render(props),line=render({...props,view:'line'})
+  assert.equal(candles.count,51)
+  assert.ok(candles.first&&candles.last)
+  assert.deepEqual([line.first,line.last],[candles.first,candles.last])
 })

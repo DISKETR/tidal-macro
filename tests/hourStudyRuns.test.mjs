@@ -42,6 +42,98 @@ function history(dates,omit=[]){
 }
 const week=history(december)
 const rows=(frame,data=week)=>longSeries(data,frame,'1W').rows
+const minutes=['5Min','15Min']
+function minuteLines(series,mode,kind,periods){
+  const {rows,breaks,affectedDates}=series
+  return chartIndicators(rows,kind,{periods,breaks,regularMinutes:{symbol:'TSLA',mode,affectedDates}})
+}
+
+test('regular 5m and 15m MA and EMA seed once from completed prices across five sessions',()=>{
+  for(const mode of minutes){
+    const series=longSeries(week,mode,'1W')
+    const {rows,breaks}=series
+    assert.equal(rows.length,mode==='5Min'?390:130)
+    assert.equal(breaks.size,4,'the plot still separates trading dates')
+    for(const kind of ['MA','EMA']){
+      const lines=minuteLines(series,mode,kind)
+      assert.deepEqual(lines.map(l=>l.segments.map(s=>s.length)),mode==='5Min'?[[384],[366],[292]]:[[124],[106],[32]])
+      for(const {n,segments} of lines){
+        let prior
+        for(const [i,point] of segments[0].entries()){
+          const bar=rows[i+n-1]
+          const expected=i&&kind==='EMA'?(prior*(n-1)+2*bar.close)/(n+1):
+            rows.slice(i,i+n).reduce((s,r)=>s+r.close,0)/n
+          assert.equal(point.time,Date.parse(bar.time))
+          assert(Math.abs(point.value-expected)<1e-9)
+          prior=expected
+        }
+      }
+      assert.equal(chartIndicators(rows,kind,{breaks})[2].segments.length,0,'there is no implicit cross-session mode')
+    }
+    for(const kind of ['VWAP','BOLL']){
+      const lines=minuteLines(series,mode,kind)
+      assert.deepEqual(lines,chartIndicators(rows,kind,{breaks}))
+      assert.equal(lines[0].segments.length,5)
+    }
+  }
+})
+
+test('minute MA and EMA join adjacent listed opens after both DST changes and a short Friday across pages',()=>{
+  const root=acceptHistory('TSLA',history(['11-30','12-01','12-02','12-03','12-04']))
+  const page=readEarlierWeek(root,[],{version:1,symbol:root.symbol,generatedAt:root.generatedAt,
+    page:1,baseDate:root.windows['1W'].tradingDate,window:history(['11-23','11-24','11-25','11-27']).windows['1W']})
+  for(const mode of minutes){
+    const n=mode==='5Min'?78:26
+    const full=pageSeries(root,[page],mode)
+    assert.equal(full.rows.length,8*n+(mode==='5Min'?42:14))
+    for(const kind of ['MA','EMA']){
+      const [line]=minuteLines(full,mode,kind,[99])
+      assert.deepEqual(line.segments.map(s=>s.length),[full.rows.length-98])
+      for(const dates of [['03-06','03-09'],['10-30','11-02']]){
+        const series=longSeries(history(dates),mode,'1W')
+        assert.deepEqual(minuteLines(series,mode,kind,[25])[0].segments.map(s=>s.length),[2*n-24])
+      }
+    }
+  }
+})
+
+test('actual missing opens, closes, days and partial 15-minute buckets restart both minute studies',()=>{
+  for(const mode of minutes){
+    const n=mode==='5Min'?78:26
+    for(const kind of ['MA','EMA']){
+      const groups=series=>minuteLines(series,mode,kind,[25])[0].segments.map(s=>s.length)
+      for(const missing of [155,156,157]){
+        const series=longSeries(history(december,[missing]),mode,'1W')
+        const gap=Math.floor(missing/(mode==='5Min'?1:3))
+        assert.deepEqual(groups(series),[gap-24,5*n-gap-1-24])
+      }
+      const complete=longSeries(week,mode,'1W')
+      const skip=complete.rows.filter(r=>r.tradingDate!=='2026-12-16')
+      const expected=[2*n-24,2*n-24]
+      assert.deepEqual(groups({...complete,rows:skip}),expected)
+      assert.deepEqual(groups({...complete,affectedDates:['2026-12-16']}),expected)
+      const marked=new Set(complete.breaks).add(Date.parse(complete.rows[2*n+1].time))
+      assert.deepEqual(groups({...complete,breaks:marked}),[2*n+1-24,3*n-1-24])
+    }
+  }
+})
+
+test('minute averages exclude revoked, unfinished, wrong-source or incomplete samples at a session boundary',()=>{
+  for(const mode of minutes){
+    const series=longSeries(week,mode,'1W'),n=series.rows.length/5
+    const [last,opening,second]=series.rows.slice(n-1,n+2)
+    for(const change of [{withdrawn:true},{historyIntegrityPending:true},{invalidateQuote:true},{tradeUpdate:true},
+      {inProgress:true},{intervalEnded:false},{formingTrade:true},{provisional:true},{coverageLag:true},
+      {slotsMissing:true},{baseSlotsObserved:0},{baseSlotsExpected:0},{baseSlotsElapsed:0},
+      {firstSourceTime:second.time},{lastSourceTime:last.time},{nominalEndTime:opening.time},
+      {symbol:'NVDA'},{session:'post'},{feed:'sip'},{source:'other'},{adjustment:'split'},
+      {baseTimeframe:'1Min'},{range:'1D'},{timeframe:'1Hour'},{isMock:true}]){
+      const invalid={...series,rows:[last,{...opening,...change},second]}
+      for(const kind of ['MA','EMA'])assert.deepEqual(minuteLines(invalid,mode,kind,[2])[0].segments,[],JSON.stringify(change))
+    }
+  }
+})
+
 test('disabling price studies preserves volume and switching presets keeps the same verified bars',()=>{
   for(const frame of hours){
     const series=rows(frame)

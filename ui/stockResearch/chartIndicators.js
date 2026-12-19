@@ -1,5 +1,5 @@
 import {nextListedDay} from './usTradingDates.js'
-import {hourStudyRuns} from './hourStudyRuns.js'
+import {hourStudyRuns,minuteStudyRuns} from './hourStudyRuns.js'
 import {completeOHLC} from '../watchChartModel.js'
 import {utcKey} from '../watchHistoryControl.js'
 
@@ -93,7 +93,11 @@ function values(run,i,kind,n,ema){
 
 export function chartIndicators(rows,kind,options={}){
   if(!Array.isArray(rows)||!Object.hasOwn(studyDefaults,kind))return []
-  return studyLines(uninterrupted(rows,options?.breaks instanceof Set?options.breaks:null),kind,options?.periods)
+  const breaks=options?.breaks instanceof Set?options.breaks:null
+  const runs=options?.regularMinutes&&(kind==='MA'||kind==='EMA')
+    ? minuteStudyRuns(rows,options.regularMinutes,breaks)
+    : uninterrupted(rows,breaks)
+  return studyLines(runs,kind,options?.periods)
 }
 
 function studyLines(runs,kind,custom){

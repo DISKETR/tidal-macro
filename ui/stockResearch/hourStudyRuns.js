@@ -18,14 +18,16 @@ function minuteTime(value){
 // The enclosing readLongHistory/pageSeries call verifies the symbol, source
 // and individual five-minute receipts. Projected candles normally omit the
 // envelope, but conflicting identity metadata cannot extend a study.
-function sample(row){
+function sample(row,minutes){
   if(row?.origin!=='regular_aggregation'||row.intervalEnded!==true||row.inProgress||row.coverageLag||
      row.slotsMissing||row.unusableCloseFraction||row.provisional||row.formingTrade||row.isMock||
      row.historyIntegrityPending||row.withdrawn||row.invalidateQuote||row.tradeUpdate||
      !completeOHLC(row)||!Number.isSafeInteger(row.volume)||row.volume<0)return null
   if(row.symbol!==undefined&&!listedUS(row.symbol))return null
   for(const key in source)if(row[key]!==undefined&&row[key]!==source[key])return null
-  const span=row.timeframe==='1Hour'?60:row.timeframe==='4Hour'?240:0
+  const span=minutes?minutes.span:row.timeframe==='1Hour'?60:row.timeframe==='4Hour'?240:0
+  if(minutes&&(row.timeframe!==minutes.mode||row.symbol!==undefined&&row.symbol!==minutes.symbol||
+     minutes.blocked.has(row.tradingDate)))return null
   const day=row.tradingDate,time=minuteTime(row.time)
   // New York's regular session always falls within the same UTC date.
   if(!span||!dates.has(day)||!Number.isFinite(time)||row.time.slice(0,10)!==day)return null
@@ -41,24 +43,36 @@ function sample(row){
   return {row,time,end,opens:start===open,closes:start+duration===close}
 }
 
-function adjacent(a,b){
+function adjacent(a,b,minutes){
   if(a.row.timeframe!==b.row.timeframe||a.row.symbol!==b.row.symbol||a.row.feed!==b.row.feed)return false
-  if(a.row.tradingDate===b.row.tradingDate)return !b.row.gapBefore&&a.end===b.time
+  if(a.row.tradingDate===b.row.tradingDate)return !b.row.gapBefore&&a.end===b.time&&!minutes?.breaks?.has(b.time)
   // regularBreaks marks every overnight boundary for rendering. Only a
   // verified closing candle followed by the next listed open crosses it.
-  return a.closes&&b.opens&&nextListedDay(a.row.tradingDate,b.row.tradingDate)
+  return !(minutes&&b.row.gapBefore)&&a.closes&&b.opens&&nextListedDay(a.row.tradingDate,b.row.tradingDate)
 }
 
-export function hourStudyRuns(rows){
+function verifiedRuns(rows,minutes){
   const runs=[]
   if(!Array.isArray(rows))return runs
   let previous=null
   for(const row of rows){
-    const current=sample(row)
+    const current=sample(row,minutes)
     if(!current){previous=null;continue}
-    if(!previous||!adjacent(previous,current))runs.push([])
+    if(!previous||!adjacent(previous,current,minutes))runs.push([])
     runs.at(-1).push({row,time:current.time})
     previous=current
   }
   return runs
+}
+
+export function hourStudyRuns(rows){
+  return verifiedRuns(rows)
+}
+
+// Opt in only for the verified, regular IEX five-minute source. A one-day
+// chart uses one-minute slots even when the selected interval is identical.
+export function minuteStudyRuns(rows,{symbol,mode,affectedDates},breaks){
+  const span=mode==='5Min'?5:mode==='15Min'?15:0
+  if(!span||!listedUS(symbol)||!Array.isArray(affectedDates))return []
+  return verifiedRuns(rows,{symbol,mode,span,breaks,blocked:new Set(affectedDates)})
 }

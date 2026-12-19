@@ -60,7 +60,6 @@ export function createMarketBoard(React,store,stockFilter){
           <span className="mb-track">{position!=null&&<i style={{left:position+'%'}}/>}</span></>:'—'}</span>
         <span className="mb-trend" title={feed?.history?feed.history.tradingDate+' 美东常规时段 · 采样收盘价':'暂无常规时段走势'}><Spark history={feed?.history}/>
           {feed?.history&&feed.history.tradingDate!==latestDay&&<small>{feed.history.tradingDate}</small>}</span>
-        <span className="mb-open" aria-hidden="true"><Icon name={feed?'candle':'right'} size={17}/></span>
       </button>
     </li>
   }
@@ -146,7 +145,6 @@ export function createMarketBoard(React,store,stockFilter){
       <div className="mb-head mb-cells">
         {columns.map(([field,label],i)=>i<4?<Sort key={field} {...{field,label,settings,update}}/>:
           <span key={field} className={i===4?'mb-range':'mb-trend'}>{label}</span>)}
-        <span className="mb-open">看图</span>
       </div>
       <ul className="mb-list" role="list" aria-label="固定标的" id="fixed-stock-directory">
         {rows.map(row=><Ticker key={row.symbol} row={row} latestDay={latestDay} favorites={{...favorites,toggle}} open={()=>open(row)}/>)}

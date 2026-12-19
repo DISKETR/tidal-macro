@@ -147,6 +147,14 @@ test('full regular days produce 78/26/7/2 buckets, including verified short clos
     if(mode.endsWith('Min')){
       assert.equal(tail.shortSessionTail,false)
       assert.equal(chartIndicators(rows,'MA',{periods:[2]})[0].segments.length,5)
+      const regularMinutes={mode,symbol:m.symbol,affectedDates:[]}
+      for(const kind of ['MA','EMA']){
+        const lines=chartIndicators(rows,kind,{breaks:regularBreaks(rows),regularMinutes})
+        assert.deepEqual(lines[2].segments.map(s=>s.length),[5*n-98])
+        const cut=archiveRows(m,[q],mode,before,new Set([days[2]]))
+        const [line]=chartIndicators(cut,kind,{breaks:regularBreaks(cut),regularMinutes,periods:[25]})
+        assert.deepEqual(line.segments.map(s=>s.length),[2*n-24,2*n-24])
+      }
       continue
     }
     assert.equal(tail.shortSessionTail,true)

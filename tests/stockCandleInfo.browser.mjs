@@ -155,6 +155,7 @@ try{
     async function pick(mode,mark,part){
       const row=expected[mode].find(b=>Date.parse(b.time)===mark.time)
       const {x,y}=mark[part]
+      const before=await svg.boundingBox()
       if(mobile)await p.touchscreen.tap(x,y)
       else{await p.mouse.click(x,y);await p.mouse.move(0,0)}
       await settle()
@@ -163,6 +164,11 @@ try{
       assert.equal(Date.parse(await info.getAttribute('data-bucket-time')),mark.time)
       assert.equal(Date.parse(await picked.getAttribute('data-point-time')),mark.time)
       const area=await svg.boundingBox()
+      if(mobile){
+        assert(Math.abs(area.y-before.y)<1,'Selecting a bar moved the chart')
+        const zoom=await chart.getByRole('button',{name:'放大图表',exact:true}).boundingBox()
+        assert(zoom.y>=area.y+area.height+10,'Zoom button too close to volume bars')
+      }
       const side=await info.getAttribute('data-side')
       const direction=x-(area.x+area.width/2)
       assert(['right','left'].includes(side))

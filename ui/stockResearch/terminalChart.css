@@ -299,23 +299,25 @@
       gap:clamp(4px,1.7cqi,12px);
       line-height:17px;
     }
-    /* Selection details are in the plot. Keep the regular header two rows
-       high so tapping a candle or a volume bar cannot move the chart. */
-    &:not([data-terminal-sessions]) .watch-market-float {min-height:43px}
-    & [data-picked=false][data-point-session] .watch-market-readout-move {display:none}
-    & .watch-market-legends + :is([data-picked=false],[data-picked=true]:not([data-point-session])),
-    & :is([data-picked=false],[data-picked=true]:not([data-point-session])):has(small) {
-      display:flex;
-      justify-content:space-between;
-      gap:0 4px;
+    /* A tap on the base of a short volume bar must stay out of the
+       touch target of the zoom and navigation buttons below it. */
+    & .watch-market-plot {margin-bottom:12px}
+    /* Use the same rows before and after a selection. Extended sessions
+       also need the session name, volume and move relative to prior close. */
+    & .watch-market-float {min-height:43px}
+    &[data-terminal-sessions] .watch-market-float {min-height:79px}
+    & .watch-market-readout small {font-size:11px;line-height:17px}
+    & .watch-market-legends:has(+ .watch-market-readout small) {display:none}
+    &:not([data-terminal-sessions]) {
+      & .watch-market-legends + [data-tone], & [data-tone]:has(small) {
+        display:flex;
+        justify-content:space-between;
+        gap:0 4px;
+        & :is(.watch-market-readout-clock,.watch-market-readout-move,dl div:last-child) {display:none}
+        & small {flex-basis:100%}
+      }
+      & [data-picked=false]:has(small+small) dl {display:none}
     }
-    & .watch-market-legends + [data-picked]:not([data-point-session]) :is(.watch-market-readout-clock,.watch-market-readout-move,dl div:last-child),
-    & .watch-market-legends + [data-picked=false][data-point-session]:not(:has(small)) dl div:not(:last-child) {display:none}
-    /* A short session tail or a gap takes priority over a mean. */
-    & .watch-market-legends:has(+ :is([data-picked=false],[data-picked=true]:not([data-point-session])) small),
-    & :is([data-picked=false],[data-picked=true]:not([data-point-session])):has(small) :is(.watch-market-readout-clock,.watch-market-readout-move,dl div:last-child) {display:none}
-    & :is([data-picked=false],[data-picked=true]:not([data-point-session])) small {flex-basis:100%;font-size:11px;line-height:17px}
-    & [data-picked=false]:has(small+small) dl {display:none}
   }
 }
 @container (max-width:355px) {

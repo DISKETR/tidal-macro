@@ -24,17 +24,17 @@ export function studyPicker(React){
         {['MA','EMA','BOLL','VWAP','SMA'].map(key=><button key={key} type="button" data-study={key}
           title={names[key]??'经典均线 5、10、20'} aria-pressed={kind===key}
           onClick={()=>update(old=>({...old,kind:kind===key?null:key}))}>{key}</button>)}
+        {picked&&<button type="button" data-clear-pick="" aria-label="清除选点" onClick={clear}>清除<span>选点</span></button>}
         <button type="button" data-study-settings="" aria-label="指标设置" title="指标设置" aria-haspopup="dialog" onClick={open}>
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
             <path d="M3 3v18h18M6 14l4-5 4 3 7-8m-4 12h5m-4 3 4-5"/>
           </svg>
         </button>
       </div>
-      {(kind==='SMA'||picked||kind==='VWAP')&&<div className="iex-tools iex-ma" role="group" aria-label="图表指标">
+      {(kind==='SMA'||kind==='VWAP')&&<div className="iex-tools iex-ma" role="group" aria-label="图表指标">
         {kind==='SMA'&&[5,10,20].map(n=><button type="button" key={n} data-ma={n} aria-pressed={state[n]}
           onClick={()=>update(old=>({...old,[n]:!old[n]}))}>SMA {n}</button>)}
         {kind==='VWAP'&&<small>按每根高、低、收盘均价和成交股数滚动估算</small>}
-        {picked&&<button type="button" onClick={clear}>清除选点</button>}
       </div>}
       <dialog className="study-dialog" ref={dialog} aria-labelledby={id}>
         <form onSubmit={submit}>

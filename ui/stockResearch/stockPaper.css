@@ -178,6 +178,10 @@ body:has(.stock-paper dialog[open]){overflow:hidden}
 .stock-paper .study-types{padding-inline:12px;gap:4px}
 .stock-paper .study-types button{font-size:14px;font-weight:500;min-height:42px}
 .stock-paper .study-types [data-study-settings]{margin-left:auto;display:grid;place-items:center;color:var(--wb-ink)}
+.stock-paper .study-types [data-clear-pick]{color:#876300}
+@media(max-width:370px){
+ .stock-paper .study-types [data-clear-pick] span{display:none}
+}
 .stock-paper .study-dialog{padding:20px;border:none;max-width:min(374px,94vw);background:#fff;color:var(--wb-ink);border-radius:16px}
 .stock-paper .study-dialog::backdrop{background:#0007}
 .stock-paper .study-dialog h3{font-size:18px;color:#16191f;margin:0}

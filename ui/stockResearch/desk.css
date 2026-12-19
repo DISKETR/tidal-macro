@@ -1,0 +1,87 @@
+.stock-workbench.panel{--wb-rule:#2b313a;--wb-bg:#15191f;--wb-muted:#a9b4c5;--wb-accent:#fbd451}
+.stock-workbench .desk-nav{display:flex;align-items:center;gap:6px;min-height:72px;padding-inline:6px;border-bottom:1px solid var(--wb-rule)}
+.desk-nav button,.desk-step,.desk-find,.desk-id h1 button,.mb-sources.board-archive{display:flex;align-items:center;justify-content:center;gap:6px}
+.desk-step{margin-left:auto;gap:2px}
+.desk-step small{white-space:nowrap;font-size:12px}
+.app .stock-workbench .desk-id h1{font-family:inherit;font-weight:650;font-size:23px;line-height:1.15;letter-spacing:-.02em;margin:0;color:var(--board-text)}
+.desk-id{min-width:0;margin-left:3px;padding-bottom:5px}
+.desk-id small{display:block;line-height:1.35;margin-top:-3px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:var(--board-muted);font-size:12px}
+.desk-step small,.desk-nav .desk-id svg{color:var(--board-muted)}
+.desk-nav button:disabled{opacity:.3;cursor:default}
+.desk-choose{min-width:0;color:var(--board-text);padding:0;border-radius:12px;width:min(420px,94vw);background:#1b212a;border:1px solid #3b4452;overflow:hidden}
+.desk-choose::backdrop{background:#06090dc7}
+.desk-find{padding:7px 10px 7px 15px;border-bottom:1px solid #343e4a}
+.desk-find input{height:44px;min-width:0;background:none;border:none;flex:1;font-size:16px;color:inherit}
+.desk-choices{overflow:auto;max-height:58vh;padding:4px 8px;overscroll-behavior:contain}
+.stock-workbench .desk-nav .desk-choices button{padding:8px;gap:10px;text-align:left;justify-content:start;width:100%;font-size:14px}
+.desk-choices button[aria-current=true]{color:var(--wb-accent);background:#343124}
+.desk-choices button span:not(.mb-badge){font-size:12px;color:var(--board-muted);text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.desk-choices svg{flex:none;color:var(--wb-accent);margin-left:auto}
+.stock-workbench .stock-workbench-tabs{gap:14px;padding:0 14px}
+.stock-workbench .stock-workbench-tabs button{font-size:14px}
+.stock-workbench .stock-workbench-tabs button[aria-selected=true]{color:white}
+.stock-workbench .iex-switch{max-width:none}
+.stock-workbench .iex-sources{min-height:46px;gap:10px;padding-inline:12px}
+.stock-workbench .iex-sources button{font-size:13px;z-index:0}
+.stock-workbench .iex-sources button[aria-pressed=true]::after{z-index:-1;inset:6px 0;height:auto;background:#383322;border-radius:5px}
+.stock-workbench .iex-summary{padding:10px 17px;gap:10px 24px}
+.stock-workbench .iex-price strong{font-size:29px;font-weight:620}
+.stock-workbench .iex-price b{font-size:15px}
+.stock-workbench .iex-price .desk-wide-id{margin:0;color:#fff;font-size:20px}
+.stock-workbench .iex-summary dl{flex:1;justify-content:space-between;max-width:660px;gap:7px 12px;min-width:min(100%,360px)}
+.stock-workbench .iex-summary dd{font-size:14px;font-weight:550}
+.stock-workbench .iex-meta{padding:0 17px 8px}
+.stock-workbench .iex-note{padding-block:10px}
+.desk-strip{display:flex;align-items:center;flex-wrap:wrap;gap:0 14px;min-width:0;border-block:1px solid var(--wb-rule);padding:3px 8px}
+.desk-strip .iex-tools{border:0;gap:2px;flex-wrap:nowrap;padding:0}
+.desk-strip .iex-tools button{display:flex;align-items:center;justify-content:center;padding:0 10px;border-radius:6px;color:#bdc6d3;font-weight:550}
+.desk-strip .iex-tools button[aria-pressed=true]{background:#303844;color:#fff}
+.desk-strip .iex-tools button[aria-pressed=true]::after{display:none}
+.desk-strip .desk-controls{padding-left:10px;border-left:1px solid var(--wb-rule)}
+.desk-strip small{margin-left:auto;padding-right:8px}
+.iex-public-detail .iex-ma [data-ma="5"][aria-pressed=true]{color:#ffb729}
+.iex-public-detail .iex-ma [data-ma="10"][aria-pressed=true]{color:#ff5298}
+.iex-public-detail .iex-ma [data-ma="20"][aria-pressed=true]{color:#24d5ed}
+.iex-public-detail.desk-wide{position:fixed;inset:0;overflow:auto;overscroll-behavior:contain;background:#15191f;z-index:10000;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+.iex-public-detail.desk-wide [data-terminal] .watch-market-plot{--plot-height:max(370px,calc(100dvh - 387px))}
+.mb-sources.board-archive{justify-content:start;grid-column:1/-1;margin-bottom:6px;--accent-board:#fbd451;--board-muted:#b7c0cd}
+.board-archive button{border:0;min-height:44px;background:transparent;cursor:pointer}
+@media(max-width:910px){
+ .desk-strip{gap:0 5px}
+ .desk-strip small{font-size:11px}
+ .desk-strip .iex-tools button{padding:0 7px}
+}
+@media(max-width:650px){
+ .app .stock-workbench.panel,.app .market-board.panel{border-radius:6px}
+ .stock-workbench .desk-nav{padding:0;gap:0;min-height:62px}
+ .desk-nav>.mb-badge{display:none}
+ .app .stock-workbench .desk-id h1{font-size:18px}
+ .desk-id small{font-size:11px}
+ .desk-step{gap:0}
+ .desk-step small{font-size:10px}
+ .stock-workbench .iex-summary{padding:8px;gap:8px}
+ .stock-workbench .iex-price strong{font-size:25px}
+ .stock-workbench .iex-price b{font-size:13px}
+ .stock-workbench .iex-price>div{flex-wrap:wrap}
+ .stock-workbench .iex-summary dl{min-width:100%;gap:4px 7px}
+ .stock-workbench .iex-summary dd{font-size:12px}
+ .stock-workbench .iex-meta{padding-inline:8px}
+ .stock-workbench .iex-sources{padding:0 4px;gap:4px}
+ .desk-strip{padding:2px 5px;gap:0}
+ .desk-strip .desk-grain{width:100%;justify-content:space-between}
+ .desk-strip .desk-controls{padding-left:0;border:0}
+ .desk-strip .iex-tools button{font-size:12px;padding:0 4px}
+ .desk-strip small{padding:0 3px;white-space:nowrap}
+ .stock-workbench .stock-workbench-tabs{padding-inline:6px;gap:9px}
+ .iex-public-detail.desk-wide [data-terminal] .watch-market-plot{--plot-height:max(335px,calc(100dvh - 456px))}
+}
+@media(max-width:360px){
+ .desk-step small{display:none}
+ .stock-workbench .desk-id h1 button{font-size:15px}
+ .stock-workbench .iex-summary dd{font-size:11px}
+ .stock-workbench .iex-price b{font-size:12px}
+}
+@media(min-width:850px){
+ .stock-workbench .stock-workbench-pane:has(.iex-switch){position:relative}
+ .stock-workbench .iex-sources{position:absolute;bottom:100%;right:0;border:none}
+}

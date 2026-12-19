@@ -696,9 +696,10 @@ const notices={
 
 // News and analogs can change after Back, including during the first sync.
 // Reconcile by stable record ID on each data commit, never by an old row index.
-export function useCollectionReturn(React,scope,visible,all,pending) {
+export function useCollectionReturn(React,scope,visible,all,pending,returnKey) {
   const root=React.useRef(null)
-  const spot=history.state?.tidalSpot
+  const prior=history.state?.tidalSpot
+  const spot=returnKey&&prior?.collection===scope ? {...prior,key:returnKey} : prior
   const outcome=collectionOutcome(spot,scope,visible,all,pending)
   const key=outcome ? spot.key : null
   const message=notices[scope]?.[outcome?.status]

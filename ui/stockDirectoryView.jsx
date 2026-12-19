@@ -1,3 +1,7 @@
+import {createMarketBoard} from './stockResearch/marketBoard.jsx'
+import {createBoardState,onPublicSite,initialBoard} from './stockResearch/boardModel.js'
+import {boardIcons} from './stockResearch/boardIcons.jsx'
+import {createDeskNavigation} from './stockResearch/deskNavigation.jsx'
 import {useStockArchive,createMarketPanels} from './stockResearch/marketPanels.jsx'
 import {createIexDisplay} from './stockResearch/publicIex.jsx'
 import {listedUS} from './stockResearch/publicIexModel.js'
@@ -10,6 +14,10 @@ import {createPublicStockDirectoryQuotes,keepPublicStockDirectory} from './publi
 
 export function createStockViews(React) {
   const directorySearch=createDirectorySearchMemory()
+  const boardState=createBoardState(React)
+  const {Star}=boardIcons(React)
+  const MarketBoard=createMarketBoard(React,boardState)
+  const DeskNavigation=createDeskNavigation(React,boardState)
   function Official({row}) {
     return row.url?<a className="textlink stock-dir-source" href={row.url} target="_blank" rel="noopener noreferrer"
       referrerPolicy="no-referrer" aria-label={'查看 '+row.symbol+' 官方资料（新标签页）'}>官方资料 <span aria-hidden="true">↗</span></a>
@@ -33,10 +41,26 @@ export function createStockViews(React) {
         rel="noopener noreferrer" referrerPolicy="no-referrer">{link.label} ↗</a>)}
     </div>}</>
   }
-  const Workbench=createPublicStockWorkbench(React,Display,Issuer)
+  const Workbench=createPublicStockWorkbench(React,Display,Issuer,DeskNavigation)
   const DirectoryQuotes=createPublicStockDirectoryQuotes(React)
 
-  function StockDirectory({go,active=true}){
+  function StockDirectory(props){
+    const entry=visitIdentity(),available=!hasPublicStockDisplay()&&!keepPublicStockDirectory('stocks')
+    const [iex,select]=React.useState(()=>boardState.get(entry)?.source??onPublicSite())
+    const change=source=>{
+      const current=boardState.get(entry)
+      const settings=current?.settings||initialBoard
+      if(!source&&entry)directorySearch.set(entry,settings.query)
+      boardState.save(entry,source&&entry?{...settings,query:directorySearch.get(entry)}:settings,current?.order,source)
+      saveVisit({tidalSpot:null})
+      select(source)
+    }
+    if(available&&iex)return <MarketBoard {...props} active={props.active!==false} onArchive={()=>change(false)}/>
+    return <ArchiveDirectory {...props} showBoard={available?()=>change(true):null}/>
+  }
+  function ArchiveDirectory({go,active=true,showBoard}){
+    const favorites=boardState.useFavorites()
+    const stars=!!showBoard&&onPublicSite()
     const archive=useStockArchive(React)
     const entry=visitIdentity()
     const [local,setLocal]=React.useState({query:'',sort:'original'})
@@ -71,6 +95,10 @@ export function createStockViews(React) {
     }
     return <section className={'panel stock-directory stock-directory-list-page'+(history?' sip-list':'')} aria-labelledby="stock-directory-title" ref={landing.ref}>
       <header className="stock-dir-head">
+        {showBoard&&<div className="mb-sources board-archive" role="group" aria-label="列表行情来源">
+          <button type="button" aria-pressed="false" onClick={showBoard}>IEX 行情</button>
+          <button type="button" aria-pressed="true">SIP 快照</button>
+        </div>}
         <small>市场目录 · 固定 {STOCK_DIRECTORY.length} 个标的</small>
         <h2 id="stock-directory-title" data-page-title="" {...landing.heading}>股市</h2>
         {history?<p className="sip-caption"><strong>{archive.complete?'历史快照':'延迟快照'}</strong><span>Alpaca · {archive.date} 美东 · 美元</span>
@@ -96,8 +124,9 @@ export function createStockViews(React) {
         <p id="stock-directory-filter-status" role="status" aria-live="polite">{rows.length?'显示 '+rows.length+' / '+STOCK_DIRECTORY.length+' 个标的':'未找到匹配的标的。请换用代码或中文名称。'}</p>
       </div>
       {history&&<div className="sip-columns" aria-hidden="true"><span>代码 / 名称</span><span>市场 / 类型</span><span>价格 (USD) · 美东时间</span></div>}
-      <ul className="stock-dir-list" id="fixed-stock-directory" role="list" aria-label="固定标的" hidden={!rows.length}>
+      <ul className={'stock-dir-list'+(stars?' desk-archive-list':'')} id="fixed-stock-directory" role="list" aria-label="固定标的" hidden={!rows.length}>
         {rows.map(row=><li key={row.symbol} data-stock-code={row.symbol}>
+          {stars&&<Star store={favorites} symbol={row.symbol}/>}
           <button type="button" className="textlink stock-dir-open" data-return={stockDirectoryAnchor(row.symbol)}
             aria-label={'查看 '+row.symbol+' 站内资料'} onClick={()=>go('market-stock',row.symbol,undefined,stockDirectoryAnchor(row.symbol))}>
             <span className="stock-dir-identity"><b>{row.symbol}</b><span>{row.name||'身份待核实'}</span></span>
@@ -113,11 +142,28 @@ export function createStockViews(React) {
 
   function StockDetails({focus,go,macroNotice}){
     const row=stockDirectoryRecord(focus)
+    const from=history.state?.tidalFrom
+    const source=from?.page==='stocks'?boardState.get(from.entry):null
+    const order=source?.source&&source.order?.includes(focus)?source.order:undefined
+    // The route shell remounts by symbol. Share display choices only within
+    // this detail visit, never the old symbol's quote, crosshair or viewport.
+    const entry=visitIdentity(),view=boardState.view(entry)
+    const [period,setPeriod]=React.useState(()=>view?.period??'intraday')
+    const [kind,setKind]=React.useState(()=>view?.kind??'candles')
+    const [interactive,selectSource]=React.useState(()=>view?.interactive??source?.source??onPublicSite())
+    const [indicators,setIndicators]=React.useState(()=>view?.indicators??{5:true,10:true,20:true})
+    React.useLayoutEffect(()=>{
+      boardState.rememberView(entry,{period,kind,indicators,interactive})
+      if(source?.source&&row)source.returnKey=stockDirectoryAnchor(row.symbol)
+    },[entry,period,kind,indicators,source,row,interactive])
+    const preferences={period,setPeriod,kind,setKind,indicators,setIndicators,interactive,selectSource}
     const heading=React.useRef(null)
     React.useLayoutEffect(()=>{
       if(document.activeElement===document.body)heading.current?.focus({preventScroll:true})
     },[focus])
-    if(row)return <Workbench key={row.symbol} row={row} heading={heading} macroNotice={macroNotice} onBack={()=>backTo('stocks')||go('stocks')}/>
+    if(row)return <Workbench key={row.symbol} row={row} heading={heading} macroNotice={macroNotice}
+      desk={!hasPublicStockDisplay()} order={order} onSymbol={symbol=>go('market-stock',symbol,undefined,'change-public-symbol')}
+      preferences={preferences} onBack={()=>backTo('stocks')||go('stocks')}/>
     return <section className="panel stock-directory stock-dir-detail"  aria-labelledby="stock-directory-detail-title">
       <button type="button" className="textlink stock-dir-back" onClick={()=>backTo('stocks')||go('stocks')}>← 返回股市目录</button>
       <header className="stock-dir-head">

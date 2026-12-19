@@ -1,0 +1,174 @@
+/* Public IEX charts opt in. Leave the shared private chart styles intact. */
+.iex-public-detail .watch-market-chart[data-terminal] {
+  --watch-terminal:#15191f;
+  --watch-terminal-surface:var(--watch-terminal);
+  --watch-terminal-ink:#fff;
+  --watch-terminal-muted:#b1bac7;
+  --watch-terminal-line:#2c333d;
+  --watch-terminal-cross:#c2c9d3;
+  --watch-terminal-selected:#fcd535;
+  --watch-up:#20bf86;
+  --watch-down:#f45065;
+  --watch-text-up:#36d69b;
+  --watch-text-down:#ff6679;
+  --sma5:#ffb729;
+  --sma10:#ff5298;
+  --sma20:#24d5ed;
+  container-type:inline-size;
+  background:var(--watch-terminal);
+  color:var(--watch-terminal-ink);
+  font-variant-numeric:tabular-nums;
+}
+.iex-public-detail [data-terminal] .watch-market-plot {
+  --plot-height:clamp(365px,48vh,510px);
+  --watch-axis-width:clamp(60px,7vw,78px);
+}
+.iex-public-detail [data-terminal] .watch-market-float {
+  position:static;
+  max-width:none;
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  padding:8px 12px 0;
+  font-size:13px;
+  line-height:18px;
+  color:var(--watch-terminal-muted);
+  pointer-events:auto;
+}
+/* Keep the last visible bucket in the same row used for the crosshair. */
+.iex-public-detail [data-terminal] .watch-market-readout {
+  position:static;
+  width:auto;
+  height:auto;
+  margin:0;
+  padding:0;
+  background:none;
+  border:0;
+  clip-path:none;
+  overflow:visible;
+  white-space:normal;
+  font:inherit;
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  gap:2px 14px;
+}
+.iex-public-detail [data-terminal] .watch-market-readout :is(.watch-market-readout-clock,.watch-market-readout-move,dl div) {
+  display:flex;
+  align-items:baseline;
+  gap:4px;
+  font:inherit;
+  white-space:nowrap;
+}
+.iex-public-detail [data-terminal] .watch-market-readout-clock>span {display:none}
+.iex-public-detail [data-terminal] .watch-market-readout-clock time {color:var(--watch-terminal-ink)}
+.iex-public-detail [data-terminal] .watch-market-readout-clock time span {font-size:.9em}
+.iex-public-detail [data-terminal] .watch-market-readout dl {display:contents}
+.iex-public-detail [data-terminal] .watch-market-readout dl div {justify-content:flex-start}
+.iex-public-detail [data-terminal] .watch-market-readout dl :is(dt,dd) {font:inherit;color:inherit}
+.iex-public-detail [data-terminal] .watch-market-readout dl dd {color:var(--watch-terminal-ink)}
+.iex-public-detail [data-terminal] [data-tone=up] dl div:not(:last-child) dd {color:var(--watch-text-up)}
+.iex-public-detail [data-terminal] [data-tone=down] dl div:not(:last-child) dd {color:var(--watch-text-down)}
+.iex-public-detail [data-terminal] .watch-market-readout dl div:last-child {order:1}
+.iex-public-detail [data-terminal] .watch-market-readout .watch-market-readout-move {gap:12px}
+.iex-public-detail [data-terminal] .watch-market-readout small,
+.iex-public-detail [data-terminal] .watch-market-readout strong:not(.watch-market-sr-only) {
+  order:2;
+  grid-column:1/-1;
+  color:var(--watch-terminal-focus);
+  overflow-wrap:anywhere;
+}
+.iex-public-detail [data-terminal] .watch-market-legends {
+  order:1;
+  flex-wrap:wrap;
+  gap:2px 16px;
+  font-size:12px;
+  line-height:16px;
+}
+.iex-public-detail [data-terminal] [data-average] {white-space:nowrap}
+.iex-public-detail [data-terminal] [data-average="5"] {color:var(--sma5)}
+.iex-public-detail [data-terminal] [data-average="10"] {color:var(--sma10)}
+.iex-public-detail [data-terminal] [data-average="20"] {color:var(--sma20)}
+.iex-public-detail [data-terminal] .watch-market-sma-5 {stroke:var(--sma5)}
+.iex-public-detail [data-terminal] .watch-market-sma-10 {stroke:var(--sma10)}
+.iex-public-detail [data-terminal] .watch-market-sma-20 {stroke:var(--sma20)}
+.iex-public-detail [data-terminal] .watch-market-axis,
+.iex-public-detail [data-terminal] .watch-market-axis-date,
+.iex-public-detail [data-terminal] .watch-market-grain-mark {font-size:11px}
+.iex-public-detail [data-terminal] .watch-market-axis [data-price-tick] {transform:translateY(-50%)}
+.iex-public-detail [data-terminal] .watch-market-axis :is(.watch-market-last-chip,.watch-market-price-chip) {
+  display:block;
+  inset-inline:1px 3px;
+  border:none;
+  border-radius:2px;
+  color:#101419;
+  font-size:12px;
+  font-weight:600;
+  line-height:18px;
+  text-align:center;
+  padding:1px 0;
+}
+.iex-public-detail [data-terminal] .watch-market-last-guide {opacity:.85;stroke-dasharray:3 3}
+.iex-public-detail [data-terminal] .watch-market-extremes {
+  position:absolute;
+  inset:0 var(--watch-axis-width) 0 0;
+  pointer-events:none;
+  font-size:11px;
+  line-height:14px;
+}
+.iex-public-detail [data-terminal] [data-extreme] {
+  position:absolute;
+  left:clamp(30px,var(--bar-x),100% - 30px);
+  transform:translate(-50%,4px);
+}
+.iex-public-detail [data-terminal] [data-extreme=high] {transform:translate(-50%,calc(-100% - 4px))}
+.iex-public-detail [data-terminal] .watch-market-volume-key {
+  font-size:11px;
+  line-height:14px;
+  margin-top:2px;
+  gap:0 12px;
+}
+.iex-public-detail [data-terminal] [data-market-volume]:not([data-volume-direction=unclassified]) {opacity:.72}
+.iex-public-detail [data-terminal] :is(.watch-market-chart-foot,.watch-market-pan-tools) {
+  color:var(--watch-terminal-muted);
+  min-height:44px;
+}
+.iex-public-detail [data-terminal] :is(.watch-market-chart-foot,.watch-market-pan-tools) button {
+  color:var(--watch-terminal-ink);
+  background:transparent;
+  border:0;
+  border-radius:0;
+}
+.iex-public-detail [data-terminal] .watch-market-pan-tools button[aria-disabled=true] {color:var(--watch-terminal-muted)}
+.iex-public-detail [data-terminal] :is(.watch-market-chart-foot,.watch-market-pan-tools) button:enabled:not([aria-disabled=true]):is(:hover,:focus-visible) {
+  color:var(--watch-terminal-focus);
+}
+.iex-public-detail [data-terminal] :is(button,svg):focus-visible {outline:2px solid var(--watch-terminal-focus);outline-offset:-2px}
+
+/* Two stable rows keep the cursor and the plot aligned on narrow screens. */
+@container (max-width:760px) {
+  .iex-public-detail [data-terminal] .watch-market-float {padding:6px 8px 0;font-size:12px;gap:2px}
+  .iex-public-detail [data-terminal] .watch-market-readout:not(.watch-market-withdrawn) {
+    display:grid;
+    grid-template-columns:repeat(12,minmax(0,1fr));
+    gap:1px 0;
+  }
+  .iex-public-detail [data-terminal] .watch-market-readout-clock {grid-column:1/6}
+  .iex-public-detail [data-terminal] .watch-market-readout-move {grid-area:1/6/2/9;justify-self:center}
+  .iex-public-detail [data-terminal] .watch-market-readout-move>div:first-child {display:none}
+  .iex-public-detail [data-terminal] .watch-market-readout dl div {grid-row:2;grid-column:span 3}
+  .iex-public-detail [data-terminal] .watch-market-readout dl div:last-child {grid-area:1/9/2/-1;justify-self:end}
+  .iex-public-detail [data-terminal] .watch-market-legends {font-size:11px;gap:2px 10px}
+}
+@container (max-width:420px) {
+  .iex-public-detail [data-terminal] .watch-market-float {font-size:11px}
+  .iex-public-detail [data-terminal] .watch-market-readout dl div {gap:2px}
+  .iex-public-detail [data-terminal] .watch-market-readout-move>div {gap:2px}
+  .iex-public-detail [data-terminal] .watch-market-legends {font-size:10px;gap:2px 6px}
+  .iex-public-detail [data-terminal] .watch-market-volume-key {font-size:10px;gap:0 5px;inset-inline-start:5px}
+  .iex-public-detail [data-terminal] .watch-market-axis :is(.watch-market-last-chip,.watch-market-price-chip) {font-size:11px}
+  .iex-public-detail [data-terminal] :is(.watch-market-chart-foot,.watch-market-pan-tools) {padding-inline:5px;gap:2px}
+}
+@container (max-width:355px) {
+  .iex-public-detail [data-terminal] .watch-market-volume-key .watch-volume-label span {display:none}
+}

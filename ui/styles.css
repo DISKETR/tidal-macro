@@ -11,6 +11,9 @@
 @import "./stockDirectory.css";
 @import "./stockResearch/archiveGestures.css";
 @import "./stockResearch/publicIex.css";
+@import "./stockResearch/marketBoard.css";
+@import "./stockResearch/terminalChart.css";
+@import "./stockResearch/desk.css";
 
 /* Touch targets shared by the shell, comparison and report. */
 .top :is(.icon,.searchBtn,.status),.side nav button,.daily-report .rp-tools button,

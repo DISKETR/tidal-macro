@@ -7,9 +7,9 @@ import {createStockResearchPanels} from './stockResearch/panels.jsx'
 const TABS=Object.freeze([['price','价格'],['info','信息'],['data','数据'],['issuer','公司']])
 const detailsId='stock-directory-detail-title'
 
-export function createPublicStockWorkbench(React,PublicStockDisplay,Official){
+export function createPublicStockWorkbench(React,PublicStockDisplay,Official,DeskNavigation){
   const {RelatedNews,IssuerResearch}=createStockResearchPanels(React)
-  function PublicStockWorkbench({row,heading,onBack,macroNotice,research}){
+  function PublicStockWorkbench({row,heading,onBack,macroNotice,research,desk,order,onSymbol,preferences}){
     const archive=useStockArchive(React)
     const [tab,setTab]=React.useState('price')
     const [more,setMore]=React.useState(false)
@@ -30,21 +30,21 @@ export function createPublicStockWorkbench(React,PublicStockDisplay,Official){
     const verifiedResearch=deriveStockResearch(row,research)
     const fullName=row.symbol+' · '+(row.name||'身份待核实')
     return <section className="panel stock-directory stock-dir-detail stock-workbench" aria-labelledby={detailsId}>
-      <header className="stock-workbench-symbol">
+      {desk?<DeskNavigation {...{row,heading,onBack,order,onSymbol}}/>:<header className="stock-workbench-symbol">
         <button type="button" aria-label="返回股市目录" onClick={onBack}>←</button>
         <div>
           <h1 id={detailsId} aria-label={fullName} ref={heading} data-page-title="" tabIndex={-1}>{row.symbol}</h1>
           <p><span className="stock-workbench-label">公开证券</span><span className="stock-workbench-name">{row.name}</span></p>
         </div>
         <button type="button" onClick={()=>change('issuer',true)}>资料</button>
-      </header>
+      </header>}
       <div className="stock-workbench-tabs" role="tablist" aria-label="个股详情页面" ref={tablist} onKeyDown={onTabKey}>
         {TABS.map(([id,label])=><button type="button" role="tab" id={'work-tab-'+id} data-stock-tab={id}
           aria-controls={'work-panel-'+id} aria-selected={tab===id} tabIndex={tab===id?0:-1}
           key={id} onClick={()=>change(id)}>{label}</button>)}
       </div>
       <div className="stock-workbench-pane" id="work-panel-price" role="tabpanel" aria-labelledby="work-tab-price" hidden={tab!=='price'}>
-        <PublicStockDisplay key={row.symbol} symbol={row.symbol} active={tab==='price'}/>
+        <PublicStockDisplay key={row.symbol} symbol={row.symbol} active={tab==='price'} preferences={preferences}/>
 
       </div>
       <div className="stock-workbench-pane stock-workbench-payload" id="work-panel-info" role="tabpanel" aria-labelledby="work-tab-info" hidden={tab!=='info'} tabIndex={0}>
@@ -63,14 +63,14 @@ export function createPublicStockWorkbench(React,PublicStockDisplay,Official){
         <h3>图表口径</h3>
         {listedUS(row.symbol)&&<>
           <h4>IEX 互动图</h4>
-          <p>成交和分钟线仅来自 Alpaca 的 IEX 数据，价格、股数可能与列表中的 SIP 不同。涨跌幅以 IEX 前收为基准。最新成交可能来自盘前或盘后，图中仅展示美东常规时段已核实的未复权数据。</p>
+          <p>成交和分钟线仅来自 Alpaca 的 IEX 数据，价格、股数可能与 SIP 快照不同。涨跌幅以 IEX 前收为基准。最新成交可能来自盘前或盘后，图中仅展示美东常规时段已核实的未复权数据。</p>
           <p>Mac 在美股交易时段约每两分钟检查一次更新。官网在价格页可见时每分钟从 GitHub 读取当前代码的公开文件。网络、缓存或 Mac 休眠会增加延迟，请以图中标注的交易日及成交时间为准。</p>
           <p>分时、1 分钟 K 线和均线使用同一批分钟数据。较长周期从常规开盘起聚合，最后一段可能较短。均线按已核实的连续记录计算。</p>
         </>}
         {archive?.find(row.symbol)&&<>
           <h4>SIP 快照</h4>
           <p>个股快照来自 Alpaca，数据日期为美东 {archive.date}。采集时间为北京时间 {archive.retrieved}，独立于页面右上角的宏观更新时间。</p>
-          <p>列表按延迟 15 分钟的 SIP 接口原始记录展示。盘中、盘后成交与交易中心收盘记录分开标注，时间按美东显示到秒。快照价不代表当前可成交价格。Mac 约每 15 分钟尝试更新一次，网络和发布耗时会增加实际延迟。</p>
+          <p>SIP 列表按延迟 15 分钟的接口原始记录展示。盘中、盘后成交与交易中心收盘记录分开标注，时间按美东显示到秒。快照价不代表当前可成交价格。Mac 约每 15 分钟尝试更新一次，网络和发布耗时会增加实际延迟。</p>
           <p>常规时段 {archive.open}–{archive.end} 的未复权分钟线按开盘时刻聚合。本次图表截至 {archive.through}。成交量以股计，最后一个周期可能短于所选时长，缺量不补零。</p>
           <p><a className="textlink" href="https://docs.alpaca.markets/us/reference/stocklatesttrades-1" rel="noopener noreferrer" referrerPolicy="no-referrer" target="_blank">成交数据说明 ↗</a>　<a className="textlink" href="https://docs.alpaca.markets/us/reference/stockbars" rel="noopener noreferrer" referrerPolicy="no-referrer" target="_blank">K 线数据说明 ↗</a></p>
         </>}

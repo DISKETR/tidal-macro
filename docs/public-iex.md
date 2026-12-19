@@ -1,12 +1,18 @@
 # Mac 行情服务与 GitHub Pages 个股图
 
-[股市目录](https://disketr.github.io/tidal-macro/#stocks)展示延迟 SIP 价格。进入 [NVDA 详情](https://disketr.github.io/tidal-macro/#market-stock?symbol=NVDA)后，价格页默认使用 IEX 互动图。可切回 SIP 图片，图片也支持放大、横拖和恢复到右端。000660.KS 只有资料，不能用美国挂牌的 SKHY 替代。
+[股市目录](https://disketr.github.io/tidal-macro/#stocks)默认打开 IEX 行情榜，支持名称搜索、分类、关注与排序。在详情内按列表顺序换股，保留周期、图形和均线设置。星标保存在当前浏览器。进入 [NVDA 详情](https://disketr.github.io/tidal-macro/#market-stock?symbol=NVDA)后，价格页默认使用 IEX 互动图。可切回 SIP 图片，图片也支持放大、横拖和恢复到右端。000660.KS 只有资料，不能用美国挂牌的 SKHY 替代。
 
-- 本地 Mac 是行情服务器。它通过已有的回环服务读取报价和历史。账户、自选股、上游密钥与写入接口留在 Mac。线上页面只会读取固定目录 29 只美股中当前标的的公开行情文件。
-- IEX 只覆盖一个交易场所。最新成交可能在盘前或盘后，涨跌幅以同源前收为基准。图表使用一个交易日的常规时段未复权分钟数据。15 分、1 小时和 4 小时从常规开盘起算，末段可较短。股数和收盘均线按可核实的连续分钟计算。分时与 1 分 K 线共享数据。
-- Mac 登录且唤醒时，LaunchAgent 每 120 秒启动一次。美东周一至周五 04:00 至 20:15 内尝试采集。行情无变化时跳过提交。GitHub Pages 个股价格页每分钟尝试读取一次新文件。传输和缓存会增加延迟。私有版的逐笔推送只在[本机服务](watchlist-mac.md)可用。
+- 本地 Mac 是行情服务器。它通过已有的回环服务读取报价和历史。账户、自选股、上游密钥与写入接口留在 Mac。线上列表只读取一份精简目录，详情只读取当前标的的公开文件。
+- IEX 只覆盖一个交易场所。最新成交可能在盘前或盘后，涨跌幅以同源前收为基准。图表使用一个交易日的常规时段未复权分钟数据。5 分、15 分、1 小时和 4 小时从常规开盘起算，末段可较短。股数和收盘均线按可核实的连续分钟计算。分时与 1 分 K 线共享数据。
+- Mac 登录且唤醒时，LaunchAgent 每 120 秒启动一次。美东周一至周五 04:00 至 20:15 内尝试采集。行情无变化时跳过提交。GitHub Pages 的可见行情榜或个股价格页每分钟尝试读取一次新文件。传输和缓存会增加延迟。私有版的逐笔推送只在[本机服务](watchlist-mac.md)可用。
 - 公开分支 `public-iex-v1` 独立于 `main` 和宏观快照分支 `mac-snapshots`。页面以 `content/stock-iex-start.json` 的带时间快照启动。文件读取失败时保留上次图表并提示，明确撤销时清空对应通道。以标注的成交时间、交易日为准。离线 HTML 默认打开 SIP，切到 IEX 可查看内置记录。
 - 切换标的、离开价格页、页面隐藏或切到 SIP 时停止相关请求。公开页面无需连接 Mac 或登录。逐笔交互的本机回放见[滚动图说明](rolling-chart.md)。
+
+## 从独立个股文件升级
+
+首次使用新版发布器时，程序先逐份核对原分支的 29 个个股文件。验证通过后，即使行情未变，也会在同一个新提交中补齐 `directory.json`。以后的提交固定含 30 个文件。每行的报价与对应个股文件一致，图形最多取 40 个已核实的收盘样本，首末点保留。缩略线显示常规时段的首末差异，颜色可与基于前收的涨幅不同。切换页面时共用已核实的报价与撤销记录，图表只读完整分钟文件。
+
+先部署新版发布器，确认公开目录可读后再部署网页。回退网页时保留兼容 30 个文件的发布器。旧发布器只接受 29 个文件。不要直接删除目录文件或覆盖远端历史。详见[工作台需求与验收](market-workbench.md)。
 
 ## 部署与维护
 
@@ -37,6 +43,8 @@ launchctl print "gui/$(id -u)/$LABEL"
 python3.12 -I -B tests/test_export_stock_feed.py
 python3.12 -I -B tests/test_publish_stock_feed.py
 node scripts/build-ui.mjs --check
+node tests/marketBoard.browser.mjs
+node tests/publicDesk.browser.mjs
 node tests/publicIex.browser.mjs
 node tests/stockArchiveGestures.browser.mjs
 ```

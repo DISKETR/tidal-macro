@@ -242,6 +242,13 @@ export function createRouter(React, pages) {
       if (next && !carryHypothesis(page,focus,target,id,key)) next={...next,hypothesis:null,lower:false}
       if (target === 'cross' && !sectors) id = visibleAssets(next)[1] || ''
       const hash = routeHash(target, id, next)
+      // In-place symbol changes keep the original list's return entry and
+      // never create a chain of charts to traverse on the way back.
+      if(page==='market-stock'&&target===page&&key==='change-public-symbol'&&stockDirectoryRecord(id)){
+        if(!saveVisit({tidalSpot:null},hash))location.hash=hash
+        setRoute(syncVisit('replace'))
+        return
+      }
       // Freeze an implicit latest analog date only when inspecting a case.
       const source=key?.startsWith('match:') && !selection.matchDate
         ? routeHash(page,focus,{...selection,matchDate:key.split(':')[1]}) : undefined

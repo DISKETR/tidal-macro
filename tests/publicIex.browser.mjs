@@ -114,13 +114,18 @@ try{
       await press(action('分时'))
       await chart.locator('[data-watch-price-line]').waitFor()
       assert.equal(await count(),0)
-      for(const [label,size] of [['15分',26],['1小时',7],['4小时',2]]){
+      for(const [label,size] of [['5分',78],['15分',26],['1小时',7],['4小时',2]]){
         await press(action(label))
+        assert.equal(await panel.getAttribute('data-iex-bars'),String(size))
+        if(mobile&&size>64){
+          assert.equal(await count(),64)
+          await press(action('全图'))
+        }
         assert.equal(await count(),size,label)
         assert.equal(await chart.locator('[data-market-volume]').count(),size)
       }
       await press(action('1分'))
-      for(const n of [5,20]){
+      for(const n of [5,10,20]){
         const b=action('SMA '+n),line=chart.locator('[data-market-sma="'+n+'"]')
         if(await b.getAttribute('aria-pressed')==='true')await press(b)
         assert.equal(await line.count(),0)
@@ -237,7 +242,7 @@ try{
       assert.equal(await last(),open+252*minute)
       assert.deepEqual(errors,[])
       assert.deepEqual(blocked,[])
-      console.log(JSON.stringify({width,seed:390,periods:[26,7,2],zoom:mobile?'pinch':'wheel',poll:[246,247,248,249,null,251],historyStable:true,
+      console.log(JSON.stringify({width,seed:390,periods:[78,26,7,2],zoom:mobile?'pinch':'wheel',poll:[246,247,248,249,null,251],historyStable:true,
         stoppedWhenHidden:true,symbols:new Set(requests.map(r=>r.code)).size,blocked:blocked.length}))
     }catch(error){
       console.error({width,requests:requests.slice(-4),blocked,errors,visible:(await p.locator('#work-panel-price').innerText({timeout:800}).catch(()=>'' )).slice(0,650)})

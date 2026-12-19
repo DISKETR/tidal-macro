@@ -1,0 +1,312 @@
+// Exercise the public host in Chromium. Route every request to an in-memory
+// response, with a dead proxy, disabled DNS and no network fallback.
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {chromium} from 'playwright'
+import {STOCK_CODES,STOCK_DIRECTORY} from '../ui/stockDirectory.js'
+
+const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
+const html=read('public/index.html'),seed=JSON.parse(read('content/stock-iex-start.json'))
+const origin='https://disketr.github.io',folder='/tidal-macro/',entry=origin+folder+'#stocks'
+const feed='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-iex-v1/'
+const stocks=STOCK_CODES.filter(s=>s!=='000660.KS')
+const etfs=STOCK_DIRECTORY.filter(r=>r.type.startsWith('ETF')).map(r=>r.symbol)
+const epoch=Math.max(...stocks.map(s=>Date.parse(seed[s].generatedAt)))
+const at=minutes=>new Date(epoch+minutes*60000).toISOString()
+function snapshot(n){
+  const rows={}
+  for(const symbol of stocks){
+    const {history:h,quote:base}=seed[symbol],quote={...base,receivedAt:at(n)}
+    if(symbol==='NVDA'){
+      quote.price=151.25+n
+      quote.change=quote.price-quote.previousClose
+      quote.changePercent=quote.change/quote.previousClose*100
+      quote.high=Math.max(quote.high,quote.price)
+    }
+    // Missing and zero have different sort semantics. Missing channels are
+    // explicit withdrawals, never an excuse to redisplay the bundled seed.
+    if(symbol==='NOK')quote.volume=null
+    if(symbol==='TSM')quote.volume=0
+    if(symbol==='AMD')quote.previousClose=quote.baselineDate=quote.change=quote.changePercent=null
+    const points=Array.from({length:40},(_,i)=>{
+      const b=h.bars[Math.floor(i*(h.bars.length-1)/39)]
+      return [b.time,b.close]
+    })
+    rows[symbol]={generatedAt:at(n),quote:symbol==='MU'?null:quote,
+      history:symbol==='RAM'?null:{tradingDate:h.tradingDate,asOf:h.asOf,points}}
+  }
+  return {version:1,rows}
+}
+
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||process.env.CHROMIUM_EXECUTABLE,
+  args:['--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND']})
+try{
+  for(const width of (process.env.TIDAL_VISUAL_WIDTHS||'1440,390,320').split(',').map(Number)){
+    const mobile=width<650,errors=[],blocked=[],requests=[]
+    const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
+      reducedMotion:'reduce',serviceWorkers:'block',locale:'zh-CN'})
+    let data=snapshot(1),offline=false
+    await ctx.route('**/*',async route=>{
+      const req=route.request(),u=new URL(req.url())
+      if(req.method()==='GET'&&!req.postData()){
+        if(u.origin===origin&&u.pathname===folder&&!u.search)
+          return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
+        if(u.origin===origin&&/^\/tidal-macro\/store\/(market|news|calendar|report|version)\.json$/.test(u.pathname))
+          return route.fulfill({contentType:'application/json',body:read('public/store/'+u.pathname.split('/').at(-1))})
+        const key=u.pathname.split('/').at(-1).replace(/\.json$/,'')
+        if((key==='directory'||stocks.includes(key))&&u.origin+u.pathname===feed+key+'.json'&&/^\?v=\d+$/.test(u.search)){
+          const headers=await req.allHeaders()
+          if(headers.cookie||headers.authorization||headers.referer)blocked.push('Private metadata in '+key+' request')
+          requests.push({key,v:u.search})
+          if(offline)return route.abort('failed')
+          // The simulated CDN serves stale detail files after two directory withdrawals.
+          const body=key==='directory'?data:['MU','RAM'].includes(key)?seed[key]:
+            {...seed[key],generatedAt:data.rows[key].generatedAt,quote:data.rows[key].quote}
+          return route.fulfill({contentType:'text/plain; charset=utf-8',headers:{'access-control-allow-origin':'*'},
+            body:JSON.stringify(body)})
+        }
+      }
+      blocked.push(req.method()+' '+u.origin+u.pathname)
+      return route.abort('blockedbyclient')
+    })
+    await ctx.routeWebSocket('**/*',ws=>{blocked.push('WebSocket');ws.close()})
+    const p=await ctx.newPage()
+    p.setDefaultTimeout(5000)
+    p.on('pageerror',e=>errors.push(e.message))
+    await p.clock.install({time:new Date(at(30))})
+    const board=p.locator('.market-board'),detail=p.locator('.stock-dir-detail')
+    const search=board.locator('#stock-directory-filter')
+    const codes=()=>board.locator('[data-stock-code]').evaluateAll(els=>els.map(e=>e.dataset.stockCode))
+    const row=s=>board.locator('[data-stock-code="'+s+'"]')
+    const favorite=(section,s)=>section.locator('button[data-favorite="'+s+'"]')
+    const feedSince=index=>requests.slice(index).map(r=>r.key)
+    async function press(el){
+      await el.evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}))
+      if(mobile)await el.tap()
+      else await el.click()
+    }
+    const sort=key=>press(board.locator('button[data-sort="'+key+'"]'))
+    const filter=key=>press(board.locator('button[data-market-filter="'+key+'"]'))
+    const overflow=async()=>assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Overflow '+width)
+    async function waitPrice(){
+      await row('NVDA').locator('.mb-last b').filter({hasText:data.rows.NVDA.quote.price.toFixed(2)}).waitFor()
+    }
+    async function visibility(hidden){
+      // A background-tab simulation in headless Chromium, independent of navigation.
+      await p.evaluate(hidden=>{
+        if(hidden)Object.defineProperties(document,{hidden:{configurable:true,value:true},
+          visibilityState:{configurable:true,value:'hidden'}})
+        else{
+          // Restore Chromium's real pagehide behavior before a subsequent reload.
+          delete document.hidden
+          delete document.visibilityState
+        }
+        document.dispatchEvent(new Event('visibilitychange'))
+      },hidden)
+    }
+    async function open(symbol,behavior='click'){
+      const before=requests.length
+      if(behavior==='enter')await search.press('Enter')
+      else await press(row(symbol).locator('.stock-dir-open'))
+      const state=['MU','RAM'].includes(symbol)?'older':'synced'
+      await detail.locator('[data-iex-symbol="'+symbol+'"][data-iex-state="'+state+'"]').waitFor()
+      assert.equal(new URL(p.url()).hash,'#market-stock?symbol='+symbol)
+      assert.deepEqual(feedSince(before),[symbol])
+      await overflow()
+    }
+    async function nextStock(symbol){
+      const before=requests.length
+      await press(detail.locator('button[aria-label="下一只"]'))
+      await detail.locator('[data-iex-symbol="'+symbol+'"][data-iex-state="synced"]').waitFor()
+      assert.equal(new URL(p.url()).hash,'#market-stock?symbol='+symbol)
+      assert.deepEqual(feedSince(before),[symbol])
+      await overflow()
+    }
+    async function back(){
+      // The retained table can paint before its mount-time fetch. Wait for
+      // that exact request before attributing any network traffic to reload.
+      const before=requests.length
+      const refresh=p.waitForResponse(r=>r.url().startsWith(feed+'directory.json?v='))
+      await press(detail.getByRole('button',{name:'返回股市目录',exact:true}))
+      await board.waitFor()
+      await (await refresh).finished()
+      assert.deepEqual(feedSince(before),['directory'])
+    }
+    try{
+      await p.goto(entry)
+      await board.waitFor()
+      await waitPrice()
+      assert.deepEqual(await codes(),STOCK_CODES)
+      assert.match(await board.innerText(),/IEX/)
+      assert.deepEqual(feedSince(0),['directory'])
+      assert.equal(await board.locator('.mb-spark').count(),28)
+      assert.equal(await row('NVDA').locator('.mb-spark path[stroke]').evaluate(el=>el.getAttribute('d').split('L').length),40)
+      assert.equal(await row('MU').locator('.mb-last b').textContent(),'—')
+      assert.equal(await row('NOK').locator('.mb-vol').textContent(),'—')
+      assert.equal(await row('TSM').locator('.mb-vol').textContent(),'0')
+      assert.equal(await row('AMD').locator('.mb-move b').textContent(),'—')
+      assert.equal(await favorite(board,'AAPL').getAttribute('aria-pressed'),'false')
+      const clipped=await board.locator('.mb-last b,.mb-move b,.mb-vol,button[data-sort],button[data-favorite]').evaluateAll(
+        els=>els.filter(el=>{
+          const box=el.getBoundingClientRect()
+          return !box.width||box.left< -1||box.right>innerWidth+1||el.scrollWidth>el.clientWidth+1
+        }).map(el=>[el.closest('[data-stock-code]')?.dataset.stockCode,el.className,el.textContent]))
+      assert.deepEqual(clipped,[],'Critical numbers and controls must fit each row')
+      await overflow()
+
+      // One directory file per visible refresh, also when the request fails.
+      data=snapshot(2)
+      await p.clock.fastForward(61000)
+      await waitPrice()
+      assert.notEqual(requests[0].v,requests[1].v)
+      offline=true
+      await p.clock.fastForward(61000)
+      await p.locator('.market-board[data-feed-state="offline"]').waitFor()
+      assert.deepEqual(feedSince(0),['directory','directory','directory'])
+      await waitPrice()
+      offline=false
+      await visibility(true)
+      data=snapshot(3)
+      await p.clock.fastForward(130000)
+      await p.waitForTimeout(100)
+      assert.deepEqual(feedSince(3),[])
+      await visibility(false)
+      await waitPrice()
+      assert.deepEqual(feedSince(3),['directory'])
+
+      for(const [key,field] of [['price','price'],['percent','changePercent'],['volume','volume']]){
+        const value=s=>data.rows[s]?.quote?.[field]??null
+        const available=STOCK_CODES.filter(s=>value(s)!==null)
+        for(const sign of [-1,1]){
+          await sort(key)
+          const shown=await codes()
+          assert.deepEqual(shown.slice(0,available.length),[...available].sort((a,b)=>sign*(value(a)-value(b))),key)
+          assert.deepEqual(shown.slice(available.length).sort(),STOCK_CODES.filter(s=>value(s)===null).sort())
+        }
+        await sort(key)
+        assert.deepEqual(await codes(),STOCK_CODES)
+      }
+      await sort('code')
+      assert.deepEqual(await codes(),[...STOCK_CODES].sort())
+      await filter('etf')
+      assert.deepEqual(await codes(),[...etfs].sort())
+      await filter('us')
+      assert.deepEqual(await codes(),[...stocks].sort())
+      await filter('all')
+      await overflow()
+      const marker='搜索内容不应保存'
+      await search.fill(marker)
+      assert.deepEqual(await codes(),[])
+      assert.equal(await p.evaluate(m=>JSON.stringify([location.href,history.state,localStorage,sessionStorage]).includes(m),marker),false)
+      await search.fill('海力士')
+      assert.deepEqual(await codes(),['000660.KS','SKHY'])
+      await search.fill('ｎｖｄａ')
+      assert.deepEqual(await codes(),['NVDA'])
+      await press(favorite(board,'NVDA'))
+      assert.equal(await favorite(board,'NVDA').getAttribute('aria-pressed'),'true')
+      assert.equal(p.url(),entry)
+      assert.deepEqual(feedSince(4),[])
+      await open('NVDA',mobile?'click':'enter')
+      assert.equal(await detail.locator('.desk-step').count(),0)
+      assert.equal(await favorite(detail,'NVDA').getAttribute('aria-pressed'),'true')
+      await press(favorite(detail,'NVDA'))
+      assert.equal(await favorite(detail,'NVDA').getAttribute('aria-pressed'),'false')
+      const inside=requests.length
+      await p.clock.fastForward(61000)
+      await p.waitForTimeout(100)
+      assert.deepEqual(feedSince(inside),['NVDA'])
+      await back()
+      await board.waitFor()
+      assert.equal(p.url(),entry)
+      assert.equal(await search.inputValue(),'ｎｖｄａ')
+      assert.equal(await favorite(board,'NVDA').getAttribute('aria-pressed'),'false')
+      await p.waitForFunction(()=>document.activeElement?.dataset.return==='public-stock-directory:NVDA')
+      await search.fill('')
+      assert.deepEqual(await codes(),[...STOCK_CODES].sort())
+      await press(favorite(board,'AAPL'))
+      await filter('favorites')
+      assert.deepEqual(await codes(),['AAPL'])
+      await filter('all')
+      await press(favorite(board,'TSLA'))
+      await filter('favorites')
+      assert.deepEqual(await codes(),['AAPL','TSLA'])
+      assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('tidal.public.favorites.v1'))),['AAPL','TSLA'])
+      await open('AAPL')
+      const fifteen=detail.getByRole('button',{name:'15分',exact:true})
+      await press(fifteen)
+      assert.equal(await fifteen.getAttribute('aria-pressed'),'true')
+      await nextStock('TSLA')
+      assert.equal(await fifteen.getAttribute('aria-pressed'),'true')
+      await back()
+      await board.waitFor()
+      assert.deepEqual(await codes(),['AAPL','TSLA'])
+      await p.waitForFunction(()=>document.activeElement?.dataset.return==='public-stock-directory:TSLA')
+      await filter('all')
+      await overflow()
+      const reload=requests.length
+      await p.reload()
+      await board.waitFor()
+      await waitPrice()
+      assert.deepEqual(feedSince(reload),['directory'])
+      assert.deepEqual(await codes(),STOCK_CODES)
+      assert.equal(await favorite(board,'AAPL').getAttribute('aria-pressed'),'true')
+      await open('AAPL')
+      assert.equal(await favorite(detail,'AAPL').getAttribute('aria-pressed'),'true')
+      await nextStock('SPCX')
+      const selected=requests.length
+      await press(detail.getByRole('button',{name:'选择股票',exact:true}))
+      const dialog=detail.getByRole('dialog',{name:'选择股票'})
+      const chooser=dialog.getByRole('searchbox',{name:'搜索股票'})
+      await chooser.fill('英伟达')
+      await overflow()
+      assert.deepEqual(feedSince(selected),[])
+      await chooser.press('Enter')
+      await dialog.waitFor({state:'hidden'})
+      await detail.locator('[data-iex-symbol="NVDA"][data-iex-state="synced"]').waitFor()
+      assert.deepEqual(feedSince(selected),['NVDA'])
+      await back()
+      await board.waitFor()
+      assert.equal(p.url(),entry)
+      await open('MU')
+      assert.equal(await detail.locator('.iex-price strong').innerText(),'—')
+      await back()
+      await board.waitFor()
+      await open('RAM')
+      assert.equal(await detail.locator('.watch-market-chart').count(),0)
+      await back()
+      await board.waitFor()
+      await press(board.getByRole('button',{name:'SIP 快照',exact:true}))
+      await p.locator('.sip-caption').waitFor()
+      const archived=requests.length
+      await p.clock.fastForward(130000)
+      await p.waitForTimeout(100)
+      assert.deepEqual(feedSince(archived),[])
+      await overflow()
+      await press(p.getByRole('button',{name:'IEX 行情',exact:true}))
+      await board.waitFor()
+      await waitPrice()
+      if(width===1440){
+        await p.evaluate(()=>{
+          const set=Storage.prototype.setItem
+          Storage.prototype.setItem=function(key,value){
+            if(this===localStorage)throw new DOMException('Storage blocked','SecurityError')
+            return set.call(this,key,value)
+          }
+        })
+        await press(favorite(board,'NVDA'))
+        await board.getByText(/浏览器存储不可用/).waitFor()
+        assert.equal(await favorite(board,'NVDA').getAttribute('aria-pressed'),'true')
+        await p.reload()
+        await waitPrice()
+        assert.equal(await favorite(board,'NVDA').getAttribute('aria-pressed'),'false')
+      }
+      assert.deepEqual(errors,[])
+      assert.deepEqual(blocked,[])
+      console.log(JSON.stringify({width,rows:30,us:29,etfs:etfs.length,sorts:10,poll:true,localFavorites:true,
+        restored:true,withdrawals:['MU','RAM'],next:['TSLA','SPCX'],switchTo:'NVDA',requests:feedSince(0)}))
+    }catch(error){
+      console.error({width,requests,errors,blocked,url:p.url(),visible:(await p.locator('body').innerText()).slice(0,950)})
+      throw error
+    }finally{await ctx.close()}
+  }
+}finally{await browser.close()}

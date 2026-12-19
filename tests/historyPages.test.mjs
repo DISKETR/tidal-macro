@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {acceptHistory} from '../ui/stockResearch/historyFeed.js'
-import {pageUrl,readEarlierWeek,pageSeries} from '../ui/stockResearch/historyPages.js'
+import {pageUrl,readEarlierWeek,pageSeries,useEarlierWeeks} from '../ui/stockResearch/historyPages.js'
+import {hookFixture} from './reactHookFixture.mjs'
 import {readArchive,readQuarter} from '../ui/stockResearch/archiveSeries.js'
 import {projectWindow,useArchiveWindow} from '../ui/stockResearch/archiveWindow.js'
 
@@ -57,6 +58,182 @@ function load(root,count=3){
   for(let i=1;i<=count;i++)pages.push(readEarlierWeek(root,pages,packet(root,i)))
   return pages
 }
+
+function warmFixture(ctx,root,reply){
+  const hooks=hookFixture(),instance=hooks.instance(),pans=[]
+  const React={...hooks,useRef:current=>hooks.useState(()=>({current}))[0]}
+  const old=globalThis.document
+  globalThis.document=new EventTarget()
+  ctx.after(()=>{
+    instance.dispose()
+    if(old===undefined)delete globalThis.document
+    else globalThis.document=old
+  })
+  const reads=[]
+  ctx.mock.method(globalThis,'fetch',async(url,{signal})=>{
+    reads.push({url,signal})
+    const page=await reply(reads.length)
+    return {ok:true,text:async()=>JSON.stringify(page)}
+  })
+  function render(mode='1Hour'){
+    const api=instance.render(()=>useEarlierWeeks(React,root,mode,true,x=>pans.push(x),()=>{}))
+    instance.commit()
+    return api
+  }
+  return {render,pans,reads,settle:()=>new Promise(resolve=>setImmediate(resolve))}
+}
+
+for(const [symbol,mode,warm] of [['SKHY','1Hour',true],['FRVO','4Hour',false]]){
+  test(mode+' repeated edge releases wait for one commit and only the last pan wins',async ctx=>{
+    const root=rootFor(symbol),reply=Promise.withResolvers()
+    const {render,pans,reads,settle}=warmFixture(ctx,root,n=>n===1?reply.promise:packet(root,n))
+    const frame=()=>render(mode)
+    if(warm)frame().warm()
+    const first=frame().load({time:1,capacity:40,fraction:.36})
+    frame().intent()
+    const pan={time:1,capacity:40,fraction:.28}
+    const second=frame().load(pan)
+    assert.equal(second,first)
+    const released=[]
+    for(const pending of [first,second])pending.then(()=>released.push([frame().pages.length,pans.length]))
+    await settle()
+    assert.deepEqual(released,[])
+    assert.equal(frame().state,'loading')
+    assert.equal(reads.length,1)
+    reply.resolve(packet(root,1))
+    await Promise.all([first,second])
+    assert.deepEqual(released,[[1,1],[1,1]])
+    assert.deepEqual(pans,[pan])
+    assert.equal(frame().state,'idle')
+    assert.equal(reads.filter(r=>r.url.includes('.w1.')).length,1)
+  })
+}
+
+for(const outcome of ['reset','timeout','failed','intent']){
+  test('all repeated edge waits settle once without a stale pan on '+outcome,async ctx=>{
+    if(outcome==='timeout')ctx.mock.timers.enable({apis:['setTimeout']})
+    const root=rootFor('CRWV'),reply=Promise.withResolvers()
+    const {render,pans,reads,settle}=warmFixture(ctx,root,()=>reply.promise)
+    render().warm()
+    const first=render().load({fraction:.36}),second=render().load({fraction:.28})
+    let releases=0
+    first.then(()=>releases++)
+    second.then(()=>releases++)
+    await settle()
+    assert.equal(releases,0)
+    if(outcome==='timeout')ctx.mock.timers.tick(20000)
+    if(outcome==='reset')render().reset()
+    if(outcome==='failed')reply.reject(Error('network unavailable'))
+    if(outcome==='intent'){
+      render().intent()
+      reply.resolve(packet(root,1))
+    }
+    await settle()
+    assert.equal(releases,2)
+    assert.equal(reads[0].signal.aborted,outcome==='reset'||outcome==='timeout')
+    reply.resolve(packet(root,1))
+    await settle()
+    assert.equal(releases,2)
+    assert.equal(reads.length,1)
+    assert.deepEqual(pans,[])
+    assert.equal(render().state,outcome==='failed'||outcome==='timeout'?'error':'idle')
+    assert.equal(render().pages.length,outcome==='intent'?1:0)
+  })
+}
+
+test('a prefetched page cannot revive an intervening withdrawal at handoff',async ctx=>{
+  const root=rootFor('MSTR'),week=packet(root,1)
+  const {render,pans,reads,settle}=warmFixture(ctx,root,()=>week)
+  render().warm()
+  await settle()
+  assert.equal(render().pages.length,0)
+  assert.equal(readEarlierWeek(root,[],{...week,window:null}),null)
+  await render().load({time:1})
+  assert.deepEqual([render().state,render().pages.length],['error',0])
+  assert.equal(reads.length,1)
+  assert.deepEqual(pans,[])
+})
+
+test('a confirmed empty speculative response protects a detached quarter even after reset',async ctx=>{
+  const root=rootFor('CRCL'),week=packet(root,1)
+  const {render,settle}=warmFixture(ctx,root,()=>({...week,window:null}))
+  render().warm()
+  await settle()
+  assert.equal(render().state,'idle')
+  render().reset()
+  assert.throws(()=>readEarlierWeek(root,[],week))
+  const quarter=quarterFor(root,[['2026-12-07',[[0,50,50,50,50,10]]]])
+  const view=projectWindow(quarter,'1Hour',pageSeries(root,[],'1Hour'))
+  assert.ok(!view.rows.some(b=>b.tradingDate==='2026-12-07'))
+})
+
+test('a hidden tab drops its in-flight prefetch and a new URL bucket forces a fresh request',async ctx=>{
+  let now=1799999
+  ctx.mock.method(Date,'now',()=>now)
+  const root=rootFor('SNDK'),week=packet(root,1)
+  const pending=Promise.withResolvers()
+  const {render,reads,settle}=warmFixture(ctx,root,n=>n===1?pending.promise:week)
+  render().warm()
+  document.hidden=true
+  document.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(reads[0].signal.aborted,true)
+  pending.resolve({...week,window:null})
+  document.hidden=false
+  await settle()
+  render().warm()
+  await settle()
+  now=1800000
+  await render().load(null)
+  assert.equal(reads.length,3)
+  assert.match(reads[1].url,/v=1$/)
+  assert.match(reads[2].url,/v=2$/)
+  assert.equal(render().pages.length,1)
+})
+
+test('4h advances across all twelve weeks one gesture at a time with one shared lookahead',async ctx=>{
+  const root=rootFor('NOK'),{render,pans,reads,settle}=warmFixture(ctx,root,n=>packet(root,n))
+  const frame=()=>render('4Hour')
+  frame().warm()
+  await settle()
+  assert.equal(frame().pages.length,0)
+  for(let page=1;page<=12;page++){
+    frame().warm()
+    assert.equal(reads.length,page)
+    const before=pageSeries(root,frame().pages,'4Hour').rows
+    const pan={time:Date.parse(before[0].time),capacity:96,fraction:1}
+    const moving=frame().load({...pan,fraction:.5})
+    frame().load(pan)
+    await moving
+    await settle()
+    const after=pageSeries(root,frame().pages,'4Hour').rows
+    assert.equal(after.length-before.length,page===3?7:10)
+    assert.deepEqual(after.slice(-before.length),before)
+    assert.deepEqual(pans.at(-1),pan)
+    assert.equal(pans.length,page)
+    assert.equal(reads.length,Math.min(page+1,12))
+    assert.match(reads[page-1].url,new RegExp('NOK[.]w'+page+'[.]json[?]'))
+  }
+  assert.equal(frame().state,'end')
+  frame().warm()
+  await frame().load({time:0})
+  assert.equal(reads.length,12)
+})
+
+test('switching away cancels 4h lookahead and a delayed empty response cannot poison a later handoff',async ctx=>{
+  const root=rootFor('SOXL'),week=packet(root,1),pending=Promise.withResolvers()
+  const {render,reads,settle}=warmFixture(ctx,root,n=>n===1?pending.promise:week)
+  render('4Hour').warm()
+  render('15Min').warm()
+  assert.equal(reads[0].signal.aborted,true)
+  assert.equal(reads.length,1)
+  pending.resolve({...week,window:null})
+  await settle()
+  render('1Hour').warm()
+  await render('1Hour').load(null)
+  assert.equal(reads.length,2)
+  assert.equal(render('1Hour').pages.length,1)
+  assert.equal(render('4Hour').pages.length,1)
+})
 
 test('page URLs accept only listed US symbols and w1 through w12 with 15-minute cache keys',()=>{
   for(let i=1;i<=12;i++){

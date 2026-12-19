@@ -7,6 +7,9 @@ import {nextListedDay} from './usTradingDates.js'
 const base='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-chart-archive-v1/'
 const check=ok=>{if(!ok)throw Error('Invalid archive window')}
 const empty=[]
+// Only the pending-to-render handoff is reusable. Each fetch and each
+// refreshed rolling root creates a different view object.
+const prepared=new WeakMap()
 export const quarterText=id=>id.slice(0,4)+' 年 '+(1+(Number(id.slice(5))-1)/3)+' 季度'
 
 async function request(name,signal){
@@ -44,6 +47,9 @@ export function projectWindow(window,mode,live){
   const blocked=archiveExclusions(root,manifest.asOf,daily,file,cutoff)
   for(const row of live.rows)blocked.delete(row.tradingDate)
   for(const day of live.affectedDates)blocked.add(day)
+  const earlier=prepared.get(window)
+  if(earlier?.mode===mode&&earlier.live===live&&earlier.data.affectedDates.length===blocked.size&&
+     earlier.data.affectedDates.every(day=>blocked.has(day)))return earlier.data
   const archived=archiveRows(manifest,file?[file]:empty,mode,cutoff,blocked)
   if(daily){
     const rows=archived.concat(live.rows)
@@ -101,7 +107,9 @@ export function useArchiveWindow(React,root,mode,enabled,live,onChange){
       const prev=choice==='back'?{before:live.rows[0].tradingDate}:current
       const view=await fetchWindow(root,daily,choice,prev,req.controller.signal)
       if(req!==task.current)return
-      if(!projectWindow(view,mode,live).rows.length)throw Error('No verified rows')
+      const data=projectWindow(view,mode,live)
+      if(!data.rows.length)throw Error('No verified rows')
+      prepared.set(view,{mode,live,data})
       set(view);status('idle');onChange(choice)
     }catch{
       if(req===task.current)status('error')

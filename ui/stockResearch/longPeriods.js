@@ -1,7 +1,8 @@
 // Public history consists of four independent, optional IEX snapshots.
 // Calendar labels below are New York dates. Never infer a local midnight by
 // adding a fixed 24 hours to an exchange timestamp across a DST change.
-import {classifyPeriods,regularBreaks} from '../watchPeriodPresentation.js'
+import {regularBreaks} from '../watchPeriodPresentation.js'
+import {buildWatchTimeframe} from '../watchTimeframeModel.js'
 import {utcKey} from '../watchHistoryControl.js'
 import {completeOHLC} from '../watchChartModel.js'
 import {nextListedDay} from './usTradingDates.js'
@@ -14,6 +15,7 @@ const daily={'1M':31,'3M':93,'6M':186,YTD:0,'1Y':366}
 const years={'1Y':1,'3Y':3,'5Y':5}
 const calendar=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',
   day:'2-digit',hour:'2-digit',hourCycle:'h23'})
+const hourNY=new Intl.DateTimeFormat('en-GB',{timeZone:'America/New_York',hour:'2-digit',hourCycle:'h23'})
 const fields=['symbol','range','source','feed','adjustment','timeframe','sessionFilter','requestedStart',
   'requestedEnd','tradingDate','bars','coverageStatus','refreshError','fetchedThrough','asOf','isCached',
   'isPartial','historyIntegrityPending','historyIntegrityAt','historyAffectedTradingDates',
@@ -25,8 +27,14 @@ function shape(row,keys){
     keys.every(key=>Object.hasOwn(row,key)))
 }
 function ny(t,midnight=false){
+  if(midnight){
+    // New York midnight is 04:00 or 05:00 UTC on the same calendar date.
+    // Validate the actual offset before using the ISO date label.
+    const at=utcKey(t)
+    check(at?.endsWith(':00:00.000000Z')&&hourNY.format(Date.parse(at))==='00')
+    return at.slice(0,10)
+  }
   const parts=Object.fromEntries(calendar.formatToParts(Date.parse(t)).map(p=>[p.type,p.value]))
-  if(midnight)check(parts.hour==='00'&&utcKey(t)?.endsWith(':00:00.000000Z'))
   return [parts.year,parts.month,parts.day].join('-')
 }
 const moveDay=(d,n)=>new Date(Date.parse(d)+86400000*n).toISOString().slice(0,10)
@@ -45,6 +53,65 @@ const bucket=(day,mode)=>mode==='1Month'?day.slice(0,7)+'-01':
 const firstTrade={SPCX:'2026-06-12',RAM:'2026-06-24'}
 export function listingStart(symbol,mode){
   return Object.hasOwn(firstTrade,symbol)?bucket(firstTrade[symbol],mode):''
+}
+
+// The two validated IEX sources share the same five-minute exchange offsets.
+// The rolling window may end during a larger bucket. Only its finished
+// buckets can enter the public series, including the short closing bucket.
+export function appendRegularDay(rows,day,bars,mode,openTime,length,through=Infinity){
+  const span=minutes[mode],minute=60000
+  const stamp=ms=>new Date(ms).toISOString().replace('.000Z','.000000Z')
+  const at=offset=>stamp(openTime+offset*minute)
+  // Keep the exchange anchor even if the first slot is absent. Never create
+  // a candle for an entirely missing bucket or carry a price across a gap.
+  for(let i=0;i<bars.length;){
+    const start=Math.floor(bars[i][0]/span)*span,end=Math.min(start+span,length)
+    const first=i,expected=(end-start)/5
+    let high=-Infinity,low=Infinity,volume=0
+    while(i<bars.length&&bars[i][0]<end){
+      const b=bars[i++]
+      high=Math.max(high,b[2])
+      low=Math.min(low,b[3])
+      volume+=b[5]
+    }
+    if(!Number.isSafeInteger(volume))return false
+    if(openTime+end*minute>through)continue
+    const a=bars[first],b=bars[i-1],count=i-first
+    const time=at(start),endTime=at(end)
+    rows.push({time,endTime,nominalEndTime:end===start+span?endTime:at(start+span),
+      tradingDate:day,open:a[1],high,low,close:b[4],volume,
+      origin:'regular_aggregation',timeframe:mode,firstSourceTime:a[0]===start?time:at(a[0]),
+      lastSourceTime:b[0]===start?time:at(b[0]),shortSessionTail:end<start+span,
+      intervalEnded:true,inProgress:false,coverageLag:false,slotsMissing:count<expected,
+      unusableCloseFraction:false,sourceRowsReconciled:false,baseSlotsExpected:expected,
+      baseSlotsElapsed:expected,baseSlotsObserved:count,averageEligible:false})
+  }
+  return true
+}
+
+function regularPeriods(base){
+  const periods={'5Min':base}
+  const through=Math.min(...[base.asOf,base.fetchedThrough,base.requestedEnd].map(t=>Date.parse(t)))
+  const days=new Map(base.sessions.map(session=>{
+    const open=Date.parse(session.opensAt),length=(Date.parse(session.closesAt)-open)/60000
+    return [session.tradingDate,{open,length,bars:[]}]
+  }))
+  for(const row of base.rows){
+    const day=days.get(row.tradingDate)
+    day.bars.push([(Date.parse(row.time)-day.open)/60000,row.open,row.high,row.low,row.close,row.volume])
+  }
+  for(const mode of ['15Min','1Hour','4Hour']){
+    const rows=[]
+    for(const [day,{bars,open,length}] of days){
+      if(!appendRegularDay(rows,day,bars,mode,open,length,through)){
+        // Match the source model: an unsafe volume invalidates this entire interval.
+        rows.length=0
+        break
+      }
+    }
+    periods[mode]={asOf:base.asOf,rows}
+  }
+  return periods
 }
 
 function project(symbol,range,h,generated){
@@ -72,7 +139,7 @@ function project(symbol,range,h,generated){
       shape(day,['tradingDate','opensAt','closesAt'])
       const {tradingDate,opensAt,closesAt}=day
       check(weekday(tradingDate)>0&&weekday(tradingDate)<6&&utcKey(opensAt)&&utcKey(closesAt)&&
-        calendar.formatToParts(Date.parse(opensAt)).find(p=>p.type==='hour').value==='09'&&
+        hourNY.format(Date.parse(opensAt))==='09'&&
         utcKey(opensAt).endsWith(':30:00.000000Z')&&[210,390].includes((Date.parse(closesAt)-Date.parse(opensAt))/60000))
     }
     const proof=h.regularBarEvidence
@@ -83,9 +150,9 @@ function project(symbol,range,h,generated){
 
   // Reuse the private model for UTC ordering, identity, raw OHLCV checks,
   // regular session anchors and the exact per-source verification records.
-  const periods=classifyPeriods(symbol,range,h),base=periods[mode]
+  const base=buildWatchTimeframe({symbol,range,history:h,option:mode})
   check(base?.status==='available'&&base.rows.length===h.bars.length)
-  if(regular)return periods
+  if(regular)return regularPeriods(base)
   const limit=ny(asOf<through?asOf:through)
   const affected=new Set(h.historyAffectedTradingDates.map(day=>bucket(day,mode)))
   const rows=[]

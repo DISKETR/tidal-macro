@@ -1,6 +1,6 @@
 import {normalBars,num} from './watchlist.js'
 import {compactBars,completeOHLC,lineBasis} from './watchChartModel.js'
-import {chartWindowSlots,chartWindowFrame,panChartWindow,zoomChartWindow,shiftCandles,historyPanWindow} from './watchChartWindow.js'
+import {chartWindowSlots,chartWindowFrame,panChartWindow,zoomChartWindow,shiftCandles,historyPanWindow,visibleWindow} from './watchChartWindow.js'
 import {volumeDirection,volumeAxisTicks,volumeAxisLabel} from './watchVolumeDisplay.js'
 import {chartAmount,chartDatum,chartIndexAt,chartMoment,chartReadout,findChartMoment,marketStamp} from './watchMarketDetailModel.js'
 import {createCandleInfo} from './stockResearch/candleInfo.jsx'
@@ -22,9 +22,10 @@ function atBucket(layers,t){
   return layers.filter(o=>o.segments.length||o.label).map(o=>({n:o.n,label:o.label,color:o.color,point:t==null?null:
     o.segments.find(g=>g[0]?.time<=t&&t<=g.at(-1)?.time)?.find(p=>p.time===t)||null}))
 }
+const tickFormats=[]
 function staticPriceFormatter(step){
   const n=Math.min(8,Math.max(2,Math.ceil(-Math.log10(step))))
-  return new Intl.NumberFormat('en-US',{minimumFractionDigits:n,maximumFractionDigits:n})
+  return tickFormats[n]??=new Intl.NumberFormat('en-US',{minimumFractionDigits:n,maximumFractionDigits:n})
 }
 const cursorMemory=new Map(),paneMemory=new Map()
 export function clearPrivateChartMemory(){
@@ -51,9 +52,12 @@ function tailLength(row){
 }
 const candleTone=b=>!completeOHLC(b)?'flat':b.close>b.open?'up':b.close<b.open?'down':'flat'
 const compactVolume=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1})
-const preciseVolumeMean=n=>n.toLocaleString('en-US',{maximumFractionDigits:1})
+const volumeMeanFormat=new Intl.NumberFormat('en-US',{maximumFractionDigits:1})
+const preciseVolumeMean=n=>volumeMeanFormat.format(n)
 const legendVolume=(n,precise)=>n>=1e15?volumeAxisLabel(n):n>=100_000?compactVolume.format(n):precise(n)
-const axisAmount=n=>num(n)?n.toLocaleString('en-US',{maximumSignificantDigits:6}):'—'
+const axisFormat=new Intl.NumberFormat('en-US',{maximumSignificantDigits:6})
+const deltaFormat=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:4,signDisplay:'exceptZero'})
+const axisAmount=n=>num(n)?axisFormat.format(n):'—'
 const priceFormat=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:20})
 const priceText=n=>num(n)?priceFormat.format(n):'—'
 const sessionStyles={
@@ -64,18 +68,36 @@ const sessionStyles={
 }
 const sessionMinutes={'1分钟':1,'5分钟':5,'15分钟':15,'1小时':60,'4小时':240}
 const sameSession=(a,b)=>a.tradingDate===b.tradingDate&&a.session===b.session
-// The virtual slots are sorted, including gaps. Locate the first visible
-// slot without visiting every older candle on each pointer movement.
-function visibleIndices(coords,left,right){
-  let lo=0,hi=coords.length
-  while(lo<hi){
-    const mid=(lo+hi)>>>1
-    if(coords[mid]<left-1e-7)lo=mid+1
-    else hi=mid
-  }
-  const indices=[]
-  for(let i=lo;i<coords.length&&coords[i]<=right+1e-7;i++)indices.push(i)
-  return indices
+const empty=[]
+function stopPress(g){
+  if(!g)return
+  clearTimeout(g.timer)
+  if(g.raf!=null)cancelAnimationFrame(g.raf)
+  g.raf=null
+}
+// Move only observed marks past a loaded edge. Follow short pulls exactly,
+// then ease into a bounded gap while awaiting a verified earlier week.
+function edgeOffset(g,dx){
+  if(!g.edge)return 0
+  const pull=Math.max(0,dx-g.edge.start)
+  const extra=Math.max(1,Math.min(140,g.edge.width*.34)-40)
+  return (pull<=40?pull:40+extra*(1-Math.exp((40-pull)/extra)))*W/g.edge.width
+}
+function clipStudies(layers,ts,frame){
+  if(!frame||!ts.length)return layers
+  const first=ts[0],last=ts.at(-1),visible=new Set(ts)
+  return layers.map(layer=>({...layer,segments:layer.segments.flatMap(points=>{
+    if(!points.length||points[0].time>last||points.at(-1).time<first)return []
+    let lo=0,hi=points.length
+    while(lo<hi){
+      const mid=(lo+hi)>>>1
+      if(points[mid].time<first)lo=mid+1
+      else hi=mid
+    }
+    const group=[]
+    for(let i=lo;i<points.length&&points[i].time<=last;i++)if(visible.has(points[i].time))group.push(points[i])
+    return group.length?[group]:[]
+  })}))
 }
 // Only collapse a confirmed close-to-open transition. An omitted opening
 // bucket or a missing session is still shown as a gap, including on half days.
@@ -107,7 +129,7 @@ const plotColor=(b,flat='currentColor')=>{
 
 export function createMarketChart(React){
   const CandleInfo=createCandleInfo(React)
-  return function MarketChart({symbol,range,interval=null,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,onWindowZoom,onBarCountChange,affectedDates=[],exactBreaks:providedBreaks=null,derived=false,suspend=false,overlays=[],volumeOverlays=[],clearToken,onPicked,terminal=false,memoryScope,viewportScope,sessions=false,onBrowseHistory,onReachStart,onViewportIntent,ignorePress,startPan=0,moreHistory=false}){
+  return function MarketChart({symbol,range,interval=null,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,onWindowZoom,onBarCountChange,affectedDates=empty,exactBreaks:providedBreaks=null,derived=false,suspend=false,overlays=empty,volumeOverlays=empty,clearToken,onPicked,terminal=false,memoryScope,viewportScope,sessions=false,onBrowseHistory,onReachStart,onViewportIntent,ignorePress,startPan=0,moreHistory=false}){
     const {useMemo,useRef,useState}=React
     const dateBucket=['1日','1周','1月'].includes(bucketSpan)?bucketSpan:null,dayMode=dateBucket==='1日'
     const terminalDate=terminal&&!!dateBucket&&range!=='1D'
@@ -117,7 +139,7 @@ export function createMarketChart(React){
     const grainMark=bucketSpan?(view==='line'?'每点'+bucketSpan:dateBucket==='1日'?'日K':dateBucket==='1周'?'周K':dateBucket==='1月'?'月K':bucketSpan+'K'):'粒度待核'
     const bucketLabel=rangeLabel+' · '+(bucketSpan?(view==='line'?'每点':'每根')+bucketSpan:'采样粒度待核')
     const allRows=useMemo(()=>normalBars(bars),[bars])
-    const allTimes=useMemo(()=>allRows.map(b=>chartMoment(b.time)),[allRows])
+    const allTimes=useMemo(()=>allRows.map(b=>Date.parse(b.time)),[allRows])
     const exactBreaks=useMemo(()=>sessionChart?sessionBreaks(allRows,allTimes,bucketSpan,providedBreaks):providedBreaks,
       [sessionChart,allRows,allTimes,bucketSpan,providedBreaks])
     // The previous evening and the following morning share a trading date.
@@ -128,7 +150,7 @@ export function createMarketChart(React){
     // Changing the public viewport resets its zoom and pan only. The pinned
     // timestamp belongs to the symbol and period, even while outside the pane.
     const paneKey=key+'|'+bucketSpan+(terminal&&viewportScope!=null?'|'+viewportScope:'')
-    const plot=useRef(null),gesture=useRef(null),timeBand=useRef(null)
+    const plot=useRef(null),gesture=useRef(null),timeBand=useRef(null),edgeHold=useRef(null)
     const pane=allExplicit?null:paneMemory.get(paneKey)
     const initialCapacity=terminal&&!allExplicit&&Number.isSafeInteger(startPan?.capacity)&&startPan.capacity>0?startPan.capacity:null
     const total=allTimes.length,capacity=Math.min(pane?.capacity||initialCapacity||lastBars||total,total)
@@ -148,9 +170,14 @@ export function createMarketChart(React){
       if(expired&&pane===paneMemory.get(paneKey))savePane(paneKey,null,pane.capacity)
     },[expired,pane,paneKey])
     const frame=total>capacity?chartWindowFrame(allTimes,slots.coordinates,capacity,anchor):null
+    const continuous=terminalWeek&&tradeAxis&&capacity>=5
     const scale=frame||(tradeAxis&&total>1?{left:0,right:slots.end}:null)
     // Reserve half a slot at both ends, including when the user zooms in.
-    const inset=tradeAxis&&scale?W/(2*(scale.right-scale.left+1)):12
+    // While panning, move all price/volume marks together. Their relative
+    // positions stay fixed until the visible data or scale changes.
+    const drag=press.current
+    const origin=continuous&&frame&&drag?.phase==='drag'&&drag.slots===slots?drag.frame:scale
+    const inset=tradeAxis&&origin?W/(2*(origin.right-origin.left+1)):12
     const L=terminal?inset:8,R=W-(terminal?inset:7)
     const browseEnabled=terminal&&typeof onBrowseHistory==='function'
     // An hourly full view first opens a local pane. Only its next edge
@@ -168,21 +195,22 @@ export function createMarketChart(React){
       // A remount can restore the user's viewport, including a deliberate
       // return to the latest candles (capacity retained, anchor cleared).
       if(paneMemory.has(paneKey))return
-      savePane(paneKey,historyPanWindow(allTimes,slots.coordinates,capacity,startTime,initialPan),capacity)
+      savePane(paneKey,historyPanWindow(allTimes,slots.coordinates,capacity,startTime,initialPan,continuous),capacity)
       refresh(x=>x+1)
     },[initialPan,startTime,allExplicit,suspend,slots,paneKey,capacity,allTimes,total])
-    const leftEdge=frame?.left,rightEdge=frame?.right
-    const indices=useMemo(()=>leftEdge!=null?visibleIndices(slots.coordinates,leftEdge,rightEdge):null,
-      [slots,leftEdge,rightEdge])
-    const rows=useMemo(()=>indices?indices.map(i=>allRows[i]):allRows,[indices,allRows])
-    const ts=useMemo(()=>indices?indices.map(i=>allTimes[i]):allTimes,[indices,allTimes])
-    const draw=useMemo(()=>exactBreaks?rows.map(b=>({...b,gapBefore:exactBreaks.has(chartMoment(b.time))})):
-      compactBars(rows,range,slots?Math.max(1,rows.length):720),[rows,range,slots,exactBreaks])
+    const [firstIndex,afterLast]=frame?visibleWindow(slots.coordinates,frame,continuous):[0,total]
+    const rows=useMemo(()=>allRows.slice(firstIndex,afterLast),[allRows,firstIndex,afterLast])
+    const ts=useMemo(()=>allTimes.slice(firstIndex,afterLast),[allTimes,firstIndex,afterLast])
+    const draw=useMemo(()=>exactBreaks?rows.map((b,i)=>({...b,stamp:ts[i],gapBefore:exactBreaks.has(ts[i])})):
+      compactBars(rows,range,slots?Math.max(1,rows.length):720).map(b=>({...b,stamp:Date.parse(b.time)})),[rows,ts,range,slots,exactBreaks])
+    const drawMeans=useMemo(()=>clipStudies(overlays,ts,!!frame),[overlays,ts,!!frame])
+    const drawVolumeMeans=useMemo(()=>clipStudies(volumeOverlays,ts,!!frame),[volumeOverlays,ts,!!frame])
     React.useEffect(()=>{
       if(allExplicit)for(const id of paneMemory.keys())if(id.startsWith(key+'|'))paneMemory.delete(id)
     },[allExplicit,key])
-    React.useEffect(()=>()=>{
-      if(press.current){clearTimeout(press.current.timer);press.current=null}
+    React.useLayoutEffect(()=>()=>{
+      stopPress(press.current);press.current=null
+      edgeHold.current=null
     },[paneKey,sessionDay,suspend,total===0])
     // Freeze the starting frame of a pinch. A live append during the gesture
     // must not change the reference distance or drop a historical time anchor.
@@ -203,14 +231,18 @@ export function createMarketChart(React){
       return true
     }
     // Invalidate a pending page's automatic pan only on a user action.
-    function intent(){if(terminal)onViewportIntent?.()}
+    function intent(){
+      if(edgeHold.current){edgeHold.current=null;refresh(x=>x+1)}
+      if(terminal)onViewportIntent?.()
+    }
     // Quote updates and hover events should not replace active touch listeners.
-    React.useLayoutEffect(()=>{gesture.current={zoom,zoomStart,cancel,capacity,intent,L,R}})
+    React.useLayoutEffect(()=>{gesture.current={zoom,zoomStart,cancel,capacity,intent,L,R,begin,move,finish}})
     const canZoom=!suspend&&total>5
+    const carryPinch=terminal&&!sessions&&(interval==='1Hour'||interval==='4Hour')
     React.useLayoutEffect(()=>{
       const el=plot.current
       if(!el||!canZoom)return
-      let pinch=null
+      let pinch=null,remaining=null
       const pivot=x=>{
         const box=el.getBoundingClientRect()
         const {L,R}=gesture.current
@@ -226,7 +258,7 @@ export function createMarketChart(React){
       }
       const distance=(a,b)=>Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)
       function start(e){
-        pinch=null
+        interrupted()
         if(e.touches.length!==2||!Array.from(e.touches).every(t=>el.contains(t.target)))return
         const [a,b]=e.touches,span=distance(a,b)
         if(span<8)return
@@ -235,7 +267,21 @@ export function createMarketChart(React){
         skipClick.current=true
         pinch={span,base:gesture.current.zoomStart(pivot((a.clientX+b.clientX)/2),true)}
       }
+      function continuation(){
+        // Rebase only after the final zoom has taken effect. Touch IDs
+        // and pointer IDs are independent, especially for a nonprimary finger.
+        const current=gesture.current
+        if(!press.current)current.begin(remaining,true,true)
+        return current
+      }
       function change(e){
+        if(remaining&&e.touches.length===1){
+          const t=e.touches[0]
+          if(t.identifier!==remaining.identifier)return
+          continuation().move({pointerId:remaining.pointerId,clientX:t.clientX,clientY:t.clientY,currentTarget:el})
+          if(e.cancelable&&['drag','browse'].includes(press.current?.phase))e.preventDefault()
+          return
+        }
         if(terminal&&press.current?.phase==='picked'&&e.touches.length===1&&e.cancelable)e.preventDefault()
         if(!pinch||e.touches.length!==2)return
         if(e.cancelable)e.preventDefault()
@@ -243,11 +289,36 @@ export function createMarketChart(React){
         const d=distance(e.touches[0],e.touches[1])
         if(Math.abs(d-span)>4||gesture.current.capacity!==base.capacity)gesture.current.zoom(d/span,base)
       }
-      function end(){pinch=null}
-      const handlers={wheel,touchstart:start,touchmove:change,touchend:end,touchcancel:end}
+      function end(e){
+        if(carryPinch&&pinch&&e.touches.length===1){
+          const t=e.touches[0]
+          remaining={identifier:t.identifier,pointerId:Symbol(),clientX:t.clientX,clientY:t.clientY,currentTarget:el}
+        }else if(remaining){
+          const t=Array.from(e.changedTouches).find(t=>t.identifier===remaining.identifier)
+          // A quick swipe can deliver its only displacement at touchend.
+          if(t&&!e.touches.length)continuation().finish({pointerId:remaining.pointerId,clientX:t.clientX,clientY:t.clientY})
+          else gesture.current.cancel(remaining)
+          remaining=null
+        }
+        pinch=null
+      }
+      function interrupted(){
+        if(remaining)gesture.current.cancel(remaining)
+        pinch=null;remaining=null
+      }
+      // A new contact outside this SVG does not bubble through it.
+      function outside(e){if((remaining||pinch)&&!el.contains(e.target))interrupted()}
+      const doc=carryPinch&&el.ownerDocument
+      if(doc)doc.addEventListener('touchstart',outside,true)
+      const handlers={wheel,touchstart:start,touchmove:change,touchend:end,touchcancel:interrupted}
       for(const [type,handler] of Object.entries(handlers))el.addEventListener(type,handler,{passive:type!=='wheel'&&type!=='touchmove'})
-      return ()=>{for(const [type,handler] of Object.entries(handlers))el.removeEventListener(type,handler)}
-    },[paneKey,sessionDay,canZoom,terminal])
+      return ()=>{
+        // A withdrawal can disable zoom before the remaining finger lifts.
+        interrupted()
+        if(doc)doc.removeEventListener('touchstart',outside,true)
+        for(const [type,handler] of Object.entries(handlers))el.removeEventListener(type,handler)
+      }
+    },[paneKey,sessionDay,canZoom,terminal,carryPinch])
     const pinned=cursorMemory.get(key),saved=pinned?.at
     React.useEffect(()=>{
       if(!suspend&&pinned&&!pinned.withdrawn&&!findChartMoment(allRows,saved)&&cursorMemory.get(key)===pinned){
@@ -259,7 +330,8 @@ export function createMarketChart(React){
       if(clearSeen.current===clearToken)return
       clearSeen.current=clearToken;remember(key,null);preview(null);refresh(x=>x+1)
     },[clearToken,key])
-    const resolved=chartReadout(allRows,saved,hover?.key===key?hover.at:null,pinned?.withdrawn)
+    const hovering=hover?.key===key?hover.at:null
+    const resolved=useMemo(()=>chartReadout(allRows,saved,hovering,pinned?.withdrawn),[allRows,saved,hovering,pinned?.withdrawn])
     const outside=Boolean(resolved.selected&&frame&&!ts.includes(chartMoment(resolved.selected.time)))
     const selected=outside?null:resolved.selected,missing=outside||resolved.missing
     // The selected stamp is clamped at both edges. Its real pixel bounds,
@@ -289,7 +361,7 @@ export function createMarketChart(React){
       resize.observe(band)
       if(chip)resize.observe(chip)
       return ()=>resize.disconnect()
-    },[selected,allTimes,leftEdge,rightEdge,suspend,measureTicks])
+    },[selected,ts,selected&&frame?.left,selected&&frame?.right,suspend,measureTicks])
     const shownRow=missing?null:selected||rows.at(-1)
     const shown=chartDatum(shownRow),at=chartMoment(selected?.time)
     const bucketEnd=terminal?chartMoment(shownRow?.endTime):null
@@ -303,10 +375,13 @@ export function createMarketChart(React){
       <strong role="status">{outside?'所选时间在当前图窗外':'所选时间桶已暂不可用'} · {missingTime}</strong>
       <small>{outside?'拖回该时段或切到全图窗可查看原选点。':'旧数值已隐藏；请重新选择。'}</small>
     </div>
-    if(suspend)return null
-    if(!rows.length)return <div className="watch-market-chart-empty">{withdrawn}<p className="watch-muted">此区间暂无可用走势</p></div>
     const first=ts[0],last=ts.at(-1)
-    const x=t=>scale&&scale.right>scale.left?L+(slots.positions.get(t)-scale.left)/(scale.right-scale.left)*(R-L):first===last?W/2:L+(t-first)/(last-first)*(R-L)
+    const span=origin?origin.right-origin.left:0
+    const markX=t=>span>0?L+(slots.positions.get(t)-origin.left)/span*(R-L):first===last?W/2:L+(t-first)/(last-first)*(R-L)
+    const pull=drag||edgeHold.current
+    const edge=pull?.edge?.key===paneKey&&pull.times[0]===allTimes[0]?pull.offset||0:0
+    const offset=edge+(origin===scale?0:(origin.left-scale.left)/span*(R-L))
+    const x=t=>markX(t)+offset
     const bands=[]
     if(sessionChart){
       // Use the same coordinates as the actual bars. In the full, elapsed-time
@@ -329,12 +404,6 @@ export function createMarketChart(React){
     // Clip precomputed overlays to the same raw buckets as K, volume and the
     // cursor. The indicator model (and its left-hand warm-up) never pans.
     const visibleCoordinates=slots?ts.map(t=>slots.positions.get(t)):null
-    const inWindow=layers=>{
-      if(!frame)return layers
-      const visible=new Set(ts)
-      return layers.map(layer=>({...layer,segments:layer.segments.map(g=>g.filter(p=>visible.has(p.time))).filter(g=>g.length)}))
-    }
-    const drawMeans=inWindow(overlays),drawVolumeMeans=inWindow(volumeOverlays)
     // Never pass a whole history as function arguments. A long chart can
     // have multiple price and volume observations for every candle.
     let min=Infinity,max=-Infinity
@@ -346,6 +415,7 @@ export function createMarketChart(React){
     // In the public terminal the prior close is a reference, not a scale bound.
     if(!terminal&&range==='1D'&&num(previousClose)&&previousClose>0)include(previousClose)
     for(const o of drawMeans)for(const group of o.segments)for(const point of group)include(point.value)
+    if(!draw.length)min=max=0
     const width=max-min||Math.max(Math.abs(max)*.004,.01)
     const pad=width*(terminal ? .10 : .06)
     // A Bollinger lower band can be negative even for positive stock prices.
@@ -356,8 +426,8 @@ export function createMarketChart(React){
     const extremes=terminal&&max!==min?['high','low'].map(side=>{
       const value=side==='high'?max:min
       const row=draw.find(b=>view==='line'?b.close===value:!b.provisional&&completeOHLC(b)&&b[side]===value)
-      if(!row||P-y(value)<22)return null
-      return <span key={side} data-extreme={side} style={{'--bar-x':100*x(chartMoment(row.time))/W+'%',top:100*y(value)/T+'%'}}>
+      if(!row||P-y(value)<22||edge&&x(row.stamp)>W)return null
+      return <span key={side} data-extreme={side} style={{'--bar-x':100*x(row.stamp)/W+'%',top:100*y(value)/T+'%'}}>
         {priceText(value)}
       </span>
     }):null
@@ -375,9 +445,35 @@ export function createMarketChart(React){
     const volumeTicks=volumeAxisTicks(maxVolume,volumes.length>0,volumeMinHalfRatio)
     const middle=sessionChart&&!frame?chartIndexAt(ts,(first+last)/2):Math.floor((ts.length-1)/2)
     const labels=[...new Set([0,middle,ts.length-1])]
-    const temporalGap=draw.reduce((acc,b,i)=>!i?acc:Math.min(acc,Math.abs(x(chartMoment(b.time))-x(chartMoment(draw[i-1].time)))),Infinity)
+    const temporalGap=tradeAxis?0:draw.reduce((acc,b,i)=>!i?acc:Math.min(acc,Math.abs(x(b.stamp)-x(draw[i-1].stamp))),Infinity)
     const bw=tradeAxis?Math.min(78,scale?2*inset*.86:46):Math.max(sessionChart?0:1,Math.min(18,temporalGap*.85))
-    const line=draw.map((b,i)=>(!i||b.gapBefore||slots?.discontinuity.has(chartMoment(b.time))?'M':'L')+x(chartMoment(b.time))+' '+y(b.close)).join(' ')
+    const marks=useMemo(()=>{
+      if(!draw.length||suspend)return null
+      return <g>
+          {view!=='line'&&draw.map(b=>{
+            const bx=markX(b.stamp),color=plotColor(b)
+            return !b.provisional&&completeOHLC(b)?<g key={b.time} data-market-candle="" data-bucket-time={b.time} data-bucket-end={b.endTime} stroke={color}><line x1={bx} x2={bx} y1={y(b.high)} y2={y(b.low)} vectorEffect="non-scaling-stroke"/>
+              <rect x={bx-bw/2} y={Math.min(y(b.open),y(b.close))} height={Math.max(1,Math.abs(y(b.open)-y(b.close)))} width={bw} fill={color} stroke="none"/></g>:b.provisional?<circle key={b.time} cx={bx} cy={y(b.close)} r="2.7" fill="#f0b90b"/>:null
+          })}
+          {volumeBars.map(({b,direction})=>{
+            const pos=volY(b.volume)
+            return <rect key={b.time} data-market-volume="" data-bucket-time={b.time} data-volume-direction={direction}
+              fill={direction==='unclassified'?'none':'var(--watch-'+direction+')'} x={markX(b.stamp)-bw/2} y={pos} width={bw} height={T-pos}/>
+          })}
+          {drawMeans.flatMap(({n,segments,label,color})=>segments.map((group,i)=><g key={(label??n)+':'+i}
+            data-study-line={label} style={color?{stroke:color,color}:undefined} data-market-sma={label?undefined:n} className={'watch-market-sma-'+n}>
+            {group.length===1?<circle cx={markX(group[0].time)} cy={y(group[0].value)} r="2" fill="none"/>:
+              <path d={group.map((p,j)=>(j?'L':'M')+markX(p.time)+' '+y(p.value)).join(' ')} fill="none" strokeWidth="1.3" vectorEffect="non-scaling-stroke"/>}
+          </g>))}
+          {drawVolumeMeans.flatMap(({n,segments})=>segments.map((group,i)=><g key={'vol:'+n+':'+i} data-watch-volume-mean={n} className={'watch-market-volume-mean-'+n}>
+            {group.length===1?<circle cx={markX(group[0].time)} cy={volY(group[0].value)} r="2" fill="none"/>:
+              <path d={group.map((p,j)=>(j?'L':'M')+markX(p.time)+' '+volY(p.value)).join(' ')} fill="none" strokeWidth="1.2" vectorEffect="non-scaling-stroke"/>}
+          </g>))}
+      </g>
+    },[draw,drawMeans,drawVolumeMeans,view,hi,lo,maxVolume,bw,first,last,origin?.left,span,slots,L,R,suspend])
+    if(suspend)return null
+    if(!rows.length)return <div className="watch-market-chart-empty">{withdrawn}<p className="watch-muted">此区间暂无可用走势</p></div>
+    const line=view==='line'?draw.map((b,i)=>(!i||b.gapBefore||slots?.discontinuity.has(b.stamp)?'M':'L')+x(b.stamp)+' '+y(b.close)).join(' '):null
     const firstClose=allRows[0]?.close,baseline=lineBasis(range,previousClose,firstClose),end=rows.at(-1)?.close
     const lastRow=rows.at(-1),lastY=y(end),selectedY=selected?y(selected.close):null
     // Keep the selected price intelligible when the two readings meet; the
@@ -401,22 +497,42 @@ export function createMarketChart(React){
     const inBarDelta=shown?.complete&&num(moveBase)&&moveBase>0&&!(derived&&partial)?shown.close-moveBase:null
     const inBarMove=num(inBarDelta)?inBarDelta/moveBase*100:null
     const perBarText=num(inBarMove)?(inBarMove>0?'+':'')+inBarMove.toFixed(2)+'%':'—'
-    const deltaText=num(inBarDelta)?inBarDelta.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4,signDisplay:'exceptZero'}):'—'
+    const deltaText=num(inBarDelta)?deltaFormat.format(inBarDelta):'—'
     const deltaClass='watch-change '+(inBarMove>0?'up':inBarMove<0?'down':'flat')
     const severalDays=(terminalWeek||sessionChart)&&nyIsoDay(first)!==nyIsoDay(last)
     const withYear=terminalWeek&&!sessionChart&&rangeYears
     const labelTime=t=>terminalWeek||sessionChart?(severalDays?(withYear?nyIsoDay(t):datePart(t))+' ':'')+timeTick.format(t):
       range==='1D'?timeTick.format(t):terminalDate&&rangeYears?nyIsoDay(t):datePart(t)
     function point(e){
-      const box=e.currentTarget.getBoundingClientRect(),v=(e.clientX-box.left)/box.width*W
+      const box=e.currentTarget.getBoundingClientRect(),v=(e.clientX-box.left)/box.width*W-edge
       const u=Math.max(0,Math.min(1,(v-L)/(R-L)))
       return ts[scale?chartIndexAt(visibleCoordinates,scale.left+u*(scale.right-scale.left)):chartIndexAt(ts,first+(last-first)*u)]
     }
     function pin(t){remember(key,t);preview(null);refresh(x=>x+1)}
-    function pan(from,coords,times,delta){
-      const next=shortWindow?shiftCandles(times,coords,capacity,from.left,delta):panChartWindow(times,coords,from,delta)
+    function pan(from,coords,times,delta,drag=false){
+      const next=shortWindow&&!(drag&&continuous)?shiftCandles(times,coords,capacity,from.left,delta):panChartWindow(times,coords,from,delta)
       savePane(paneKey,next,pane?.capacity)
       refresh(x=>x+1)
+    }
+    function panTo(g,dx){
+      const previous=g.offset
+      g.offset=edgeOffset(g,dx)
+      if(previous!==g.offset)refresh(x=>x+1)
+      if(!g.frame)return
+      const span=Math.max(1,g.frame.right-g.frame.left)
+      const left=Math.max(0,Math.min(g.slots.end-span,g.frame.left-dx/g.width*span))
+      if(left===g.left)return
+      g.left=left
+      pan(g.frame,g.slots.coordinates,g.times,-dx/g.width*span,true)
+    }
+    function moveTo(g,dx){
+      if(!terminal||!globalThis.requestAnimationFrame){panTo(g,dx);return}
+      g.dx=dx
+      if(g.raf!=null)return
+      g.raf=requestAnimationFrame(()=>{
+        g.raf=null
+        if(press.current===g)panTo(g,g.dx)
+      })
     }
     function latest(){
       intent()
@@ -431,7 +547,7 @@ export function createMarketChart(React){
     }
     function cancel(e){
       if(press.current?.id!==e.pointerId)return
-      clearTimeout(press.current.timer);press.current=null;skipClick.current=true
+      stopPress(press.current);press.current=null;skipClick.current=true
       preview(null);refresh(x=>x+1)
     }
     function lostCapture(e){
@@ -453,13 +569,18 @@ export function createMarketChart(React){
       if(e.button!==0||press.current)return
       intent()
       skipClick.current=false
+      begin(e,touch)
+    }
+    function begin(e,touch,continued=false){
       const width=e.currentTarget.getBoundingClientRect().width
-      const g={id:e.pointerId,touch,x:e.clientX,y:e.clientY,frame,slots,times:allTimes,browse:canBrowse,
-        width:canBrowse?width:width*(R-L)/W,phase:'waiting'}
+      const pull=carryPinch&&continuous&&canExtend&&width>0
+      const g={id:e.pointerId,touch,continued,x:e.clientX,y:e.clientY,frame,slots,times:allTimes,browse:canBrowse,
+        width:canBrowse&&!pull?width:width*(R-L)/W,phase:'waiting',offset:0}
+      if(pull)g.edge={key:paneKey,width,start:frame?g.width*frame.left/(frame.right-frame.left):0}
       press.current=g
-      if(touch){
+      if(touch&&!continued){
         const pick=point(e),el=e.currentTarget
-        preview({key,at:pick})
+        if(!terminal)preview({key,at:pick})
         g.timer=setTimeout(()=>{
           if(press.current===g&&g.phase==='waiting'){
             g.phase='picked'
@@ -473,7 +594,13 @@ export function createMarketChart(React){
     }
     function move(e){
       const g=press.current
-      if(!g){if(e.pointerType==='mouse'&&!e.buttons)preview({key,at:point(e)});return}
+      if(!g){
+        if(e.pointerType==='mouse'&&!e.buttons){
+          const at=point(e)
+          preview(old=>old?.key===key&&old.at===at?old:{key,at})
+        }
+        return
+      }
       if(g.id!==e.pointerId)return
       if(terminal&&g.touch&&g.phase==='picked'){
         const at=point(e)
@@ -484,25 +611,35 @@ export function createMarketChart(React){
       const dx=e.clientX-g.x,dy=e.clientY-g.y,a=Math.abs(dx),b=Math.abs(dy)
       if(g.phase==='waiting'){
         if(Math.hypot(dx,dy)>6)clearTimeout(g.timer)
-        if(a>=8&&a>=1.3*b){
+        const threshold=continuous&&g.frame?(g.touch?4:2):8
+        if(a>=threshold&&a>=1.3*b){
+          clearTimeout(g.timer)
           g.phase=g.frame?'drag':g.browse?'browse':'blocked'
           skipClick.current=true;preview(null)
           if(g.phase!=='blocked'){
-            try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}
+            if(!g.continued)try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}
             if(g.phase==='browse')refresh(x=>x+1)
           }
         }else if(b>=8&&b>a){g.phase='blocked';skipClick.current=true;preview(null)}
       }
-      if(g.phase==='drag'&&g.width>0)pan(g.frame,g.slots.coordinates,g.times,-dx/g.width*Math.max(1,g.frame.right-g.frame.left))
+      if((g.phase==='drag'||g.phase==='browse'&&g.edge)&&g.width>0)moveTo(g,dx)
     }
     function finish(e){
       const g=press.current
       if(g?.id!==e.pointerId)return
-      clearTimeout(g.timer);press.current=null
+      stopPress(g);press.current=null
       if(g.touch)skipClick.current=true // even when the compatibility click has no pointerType
       // Wait for release to measure the whole swipe and allow a second
       // finger or pointercancel to turn it into a pinch or a page scroll.
       const dx=Math.abs(e.clientX-g.x),dy=Math.abs(e.clientY-g.y)
+      // A pointerup can arrive ahead of the queued frame, or beyond the
+      // last pointermove. Commit its exact position before requesting a page.
+      if(terminal&&g.frame&&g.width>0&&(g.phase==='drag'||g.phase==='waiting'&&dx>=8&&dx>=1.3*dy)){
+        g.phase='drag'
+        skipClick.current=true
+        preview(null)
+        panTo(g,e.clientX-g.x)
+      }
       if(terminal&&g.phase==='picked'){
         pin(point(e))
       }else if(canExtend&&g.width>0&&g.phase!=='blocked'&&e.clientX>g.x&&dx>=8&&dx>=1.3*dy){
@@ -510,13 +647,23 @@ export function createMarketChart(React){
         // preceding day. Anchor to a timestamp because feeds can be sparse.
         const width=g.frame?Math.max(1,g.frame.right-g.frame.left):Math.max(1,capacity-1)
         const over=dx/g.width-(g.frame?.left||0)/width
-        if(over>0)onReachStart({time:g.times[0],capacity,fraction:Math.min(1,over)})
+        if(over>0){
+          const result=onReachStart({time:g.times[0],capacity,fraction:Math.min(1,over)})
+          if(g.edge&&result?.then){
+            // Avoid a return to zero between release and the page commit.
+            // A new viewport intent or any cancellation supersedes this hold.
+            g.offset=edgeOffset(g,dx)
+            edgeHold.current=g
+            const release=()=>{if(edgeHold.current===g){edgeHold.current=null;refresh(x=>x+1)}}
+            result.then(release,release)
+          }
+        }
         skipClick.current=true;preview(null)
       }else if(browseEnabled&&g.browse&&canBrowse&&e.clientX>g.x&&g.width>0&&(g.phase==='browse'||g.phase==='waiting')&&dx>=8&&dx>=1.3*dy){
         skipClick.current=true;preview(null)
         onBrowseHistory(Math.max(.12,Math.min(.8,dx/g.width)))
       }else if(g.phase==='waiting'&&Math.hypot(dx,dy)<9){
-        if(g.touch)pin(point(e))
+        if(g.touch&&!g.continued)pin(point(e))
       }else{
         skipClick.current=true;preview(null)
       }
@@ -592,7 +739,7 @@ export function createMarketChart(React){
     const regularNav=terminal&&!sessions&&(terminalDate||['5Min','15Min','1Hour','4Hour'].includes(interval))
     // A fractional pan can leave one fewer candle visible than the nominal
     // zoom capacity. Report what is actually on screen, including both ends.
-    const from=(indices?.[0]??0)+1,to=indices?indices.at(-1)+1:total
+    const from=firstIndex+1,to=afterLast
     const earliest=from===1
     const rangeHint=frame?
       !earliest?'可横拖查看行情':moreHistory&&canExtend?'右拖可加载更早行情':
@@ -621,10 +768,13 @@ export function createMarketChart(React){
           onContextMenu={e=>{if(press.current?.touch)e.preventDefault()}}
           onClick={e=>{if(!skipClick.current&&e.detail!==0&&(!e.nativeEvent.pointerType||e.nativeEvent.pointerType==='mouse'))pin(point(e))}}
           onBlur={()=>preview(null)} onKeyDown={keyboard}>
+          {/* Touch events stay on their original target for the entire pinch.
+              Use the stable SVG, since zooming can remove a candle or volume bar. */}
+          <g pointerEvents={carryPinch?'none':undefined}>
           {bands}
           {labels.map(i=><line key={i} className="watch-market-grid" x1={x(ts[i])} x2={x(ts[i])} y1="0" y2={T}/>)}
           {slots?.cues.filter(c=>scale&&c.at>=scale.left&&c.at<=scale.right).map(c=>{
-            const xx=L+(c.at-scale.left)/(scale.right-scale.left)*(R-L)
+            const xx=edge+L+(c.at-scale.left)/(scale.right-scale.left)*(R-L)
             const gapDate=t=>dayMode?t:marketStamp(new Date(t).toISOString())
             return <line key={c.right} className={'watch-market-gap'+(c.separated?' severe':'')} data-gap-day={c.right}
               x1={xx} x2={xx} y1="0" y2={T}><title>{gapDate(c.left)} 至 {gapDate(c.right)} · {c.revision?'已知存在受影响日期':'观察间隔'}</title></line>
@@ -634,33 +784,17 @@ export function createMarketChart(React){
           <line className="watch-market-grid" x1="0" x2={W} y1={P+G} y2={P+G}/>
           {showPrevious&&<line className="watch-market-cross" x1={L} x2={R} y1={y(previousClose)} y2={y(previousClose)} opacity=".55"/>}
           {terminal&&showLast&&<line className="watch-market-last-guide" style={{stroke:lastColor}} x1="0" x2={W} y1={lastY} y2={lastY}/>}
-          {view==='line'?<><path d={line} data-watch-price-line="" stroke={tint} strokeWidth="2" fill="none" vectorEffect="non-scaling-stroke"/>
+          {view==='line'&&<><path d={line} data-watch-price-line="" stroke={tint} strokeWidth="2" fill="none" vectorEffect="non-scaling-stroke"/>
             {sessionChart&&draw.map((b,i)=>((!i||b.gapBefore)&&draw[i+1]?.gapBefore)?
               <circle key={b.time} data-session-point={b.time} cx={x(ts[i])} cy={y(b.close)} r="2.4" fill={tint}/>:null)}
-            <circle cx={x(last)} cy={y(end)} r="2.4" fill={tint}/></>:draw.map(b=>{
-            const bx=x(chartMoment(b.time)),color=plotColor(b)
-            return !b.provisional&&completeOHLC(b)?<g key={b.time} data-market-candle="" data-bucket-time={b.time} data-bucket-end={b.endTime} stroke={color}><line x1={bx} x2={bx} y1={y(b.high)} y2={y(b.low)} vectorEffect="non-scaling-stroke"/>
-              <rect x={bx-bw/2} y={Math.min(y(b.open),y(b.close))} height={Math.max(1,Math.abs(y(b.open)-y(b.close)))} width={bw} fill={color} stroke="none"/></g>:b.provisional?<circle key={b.time} cx={bx} cy={y(b.close)} r="2.7" fill="#f0b90b"/>:null
-          })}
+            <circle cx={x(last)} cy={y(end)} r="2.4" fill={tint}/></>}
           {maxVolume>0&&volumeTicks.map(v=><line key={v} className="watch-market-grid watch-market-volume-guide" x1="0" x2={W} y1={volY(v)} y2={volY(v)}/>)}
-          {volumeBars.map(({b,direction})=>{
-            const pos=volY(b.volume)
-            return <rect key={b.time} data-market-volume="" data-bucket-time={b.time} data-volume-direction={direction}
-              fill={direction==='unclassified'?'none':'var(--watch-'+direction+')'} x={x(chartMoment(b.time))-bw/2} y={pos} width={bw} height={T-pos}/>
-          })}
-          {drawMeans.flatMap(({n,segments,label,color})=>segments.map((group,i)=><g key={(label??n)+':'+i}
-            data-study-line={label} style={color?{stroke:color,color}:undefined} data-market-sma={label?undefined:n} className={'watch-market-sma-'+n}>
-            {group.length===1?<circle cx={x(group[0].time)} cy={y(group[0].value)} r="2" fill="none"/>:
-              <path d={group.map((p,j)=>(j?'L':'M')+x(p.time)+' '+y(p.value)).join(' ')} fill="none" strokeWidth="1.3" vectorEffect="non-scaling-stroke"/>}
-          </g>))}
-          {drawVolumeMeans.flatMap(({n,segments})=>segments.map((group,i)=><g key={'vol:'+n+':'+i} data-watch-volume-mean={n} className={'watch-market-volume-mean-'+n}>
-            {group.length===1?<circle cx={x(group[0].time)} cy={volY(group[0].value)} r="2" fill="none"/>:
-              <path d={group.map((p,j)=>(j?'L':'M')+x(p.time)+' '+volY(p.value)).join(' ')} fill="none" strokeWidth="1.2" vectorEffect="non-scaling-stroke"/>}
-          </g>))}
+          <g transform={offset?'translate('+offset+' 0)':undefined}>{marks}</g>
           {!terminal&&labelLast&&<line className="watch-market-last-guide" x1={x(last)} x2={W} y1={lastY} y2={lastY}/>}
           {selected&&<g className="watch-market-cross" data-crosshair=""><line x1={x(at)} x2={x(at)} y1="0" y2={T}/><line x1={L} x2={R} y1={y(selected.close)} y2={y(selected.close)}/></g>}
+          </g>
         </svg>
-        {terminal&&selected&&<CandleInfo row={shownRow} x={x(at)/W} dateBucket={dateBucket} halfWidth={bw/(2*W)}/>}
+        {terminal&&selected&&(!edge||x(at)<=W)&&<CandleInfo row={shownRow} x={x(at)/W} dateBucket={dateBucket} halfWidth={bw/(2*W)}/>}
         {extremes&&<div className="watch-market-extremes" aria-hidden="true">{extremes}</div>}
         <span className="watch-market-grain-mark" title={bucketLabel} aria-label={bucketLabel}>{grainMark}</span>
         <div className="watch-market-axis" aria-hidden="true">
@@ -676,14 +810,14 @@ export function createMarketChart(React){
           {labelLast&&<span className="watch-market-last-chip" style={{top:(100*lastY/T)+'%','--last-color':terminal?lastColor:undefined}} title="末图点的桶价不是上方最新成交">{terminal?priceText(end):<><small>末图点</small>{axisAmount(end)}</>}</span>}
           {selected&&<span className="watch-market-price-chip" style={{top:(100*selectedY/T)+'%'}}>{terminal?priceText(selected.close):axisAmount(selected.close)}</span>}
         </div>
-        {selected&&<span className="watch-market-cross-dot" aria-hidden="true" style={{'--watch-selected-x':x(at)/W,top:(100*y(selected.close)/T)+'%'}}/>}
+        {selected&&(!edge||x(at)<=W)&&<span className="watch-market-cross-dot" aria-hidden="true" style={{'--watch-selected-x':x(at)/W,top:(100*y(selected.close)/T)+'%'}}/>}
         <div role="group" className="watch-market-volume-key" style={{top:(100*(P+G)/T)+'%'}} aria-label="成交量与已核实成交量均线（股）">
           <span title={volumeShown==null?'当前桶没有已核股数':chartAmount(volumeShown)+' 股'}><span className="watch-volume-label">{terminal?<>VOL<span>（股）</span></>:'VOL（股）'}</span>{' '}
             <span className="watch-volume-value">{volumeShown==null?(volumeTicks.length?'—':'暂无已核股数'):legendVolume(volumeShown,chartAmount)}</span></span>
           {volumeSamples.map(({n,point:p})=><span key={n} data-volume-average={n} title={p?preciseVolumeMean(p.value)+' 股':'该桶没有足够、连续的已核实股数'}>
             <span className="watch-volume-label">MA({n})</span>{' '}<span className="watch-volume-value">{p?legendVolume(p.value,preciseVolumeMean):'—'}</span></span>)}
         </div>
-        <div ref={timeBand} className="watch-market-time-band" aria-hidden="true" style={{top:(100*P/T)+'%',height:(100*G/T)+'%'}}>
+        <div ref={timeBand} className="watch-market-time-band" aria-hidden="true" style={{top:(100*P/T)+'%',height:(100*G/T)+'%',overflow:edge?'hidden':undefined}}>
           {labels.map((i,k)=><span key={i} className={'watch-market-axis-date pos-'+k} style={{left:(100*x(ts[i])/W)+'%'}}>{labelTime(ts[i])}</span>)}
           {selected&&<span className="watch-market-picked-time" style={{'--picked-x':(100*x(at)/W)+'%','--picked-span':dateBucket?'83px':severalDays?(withYear?'156px':'116px'):'72px'}}>{dateBucket?nyIsoDay(at):labelTime(at)+' 美东'}</span>}
         </div>

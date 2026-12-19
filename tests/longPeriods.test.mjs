@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readLongHistory,longSeries,longMeans} from '../ui/stockResearch/longPeriods.js'
+import {buildWatchTimeframe} from '../ui/watchTimeframeModel.js'
 
 const asOf='2026-12-19T10:00:00Z'
 const frame={'1W':'5Min','1Y':'1Day','5Y':'1Week',ALL:'1Month'}
@@ -78,6 +79,31 @@ test('missing slots do not create volume and the in-progress 15-minute aggregate
   assert.ok(breaks.has(Date.parse(rows[1].time)))
   assert.equal(longMeans(rows,5).segments[0][0].time,Date.parse(rows[6].time))
   assert.equal(Date.parse(rows.at(-1).endTime),Date.parse('2026-12-18T20:45:00Z'))
+})
+
+test('one verified 5-minute projection matches every field of the source model for larger buckets',()=>{
+  for(const kind of ['full','early','partial','missing','overflow']){
+    const data=sample(['1W']),h=data.windows['1W']
+    if(kind==='early'){
+      h.regularCalendar.sessions.at(-1).closesAt='2026-12-18T18:00:00Z'
+      h.requestedEnd=h.fetchedThrough='2026-12-18T18:00:00Z'
+    }
+    if(kind==='partial')h.fetchedThrough='2026-12-18T20:25:00.000001Z'
+    if(kind==='overflow')h.bars[0].volume=Number.MAX_SAFE_INTEGER
+    if(kind==='missing'){
+      h.bars.splice(11,14)
+      h.bars.splice(0,2)
+      h.sparse=true
+    }
+    h.bars=h.bars.filter(b=>Date.parse(b.time)<Date.parse(h.fetchedThrough))
+    h.regularBarEvidence.verifiedTimes=h.bars.map(b=>b.time)
+    readLongHistory('AAPL',data)
+    for(const option of ['5Min','15Min','1Hour','4Hour']){
+      const source=buildWatchTimeframe({symbol:'AAPL',range:'1W',option,history:h})
+      const rows=source.rows.filter(b=>b.intervalEnded&&!b.inProgress&&!b.coverageLag)
+      assert.deepEqual(longSeries(data,option,'1W').rows,rows,kind+' / '+option)
+    }
+  }
 })
 
 test('daily cuts use the NY as-of day, work across DST and skip only weekends for SMA',()=>{

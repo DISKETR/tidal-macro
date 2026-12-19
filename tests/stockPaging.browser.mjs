@@ -6,7 +6,8 @@ import {chromium} from 'playwright'
 import {tradingCalendar} from '../ui/stockResearch/usTradingDates.js'
 
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
-const html=read('public/index.html'),seed=JSON.parse(read('content/stock-iex-start.json'))
+const html=readFileSync(process.env.TIDAL_PAGING_HTML||new URL('../public/index.html',import.meta.url),'utf8')
+const seed=JSON.parse(read('content/stock-iex-start.json'))
 const site='https://disketr.github.io/tidal-macro/'
 const repo='https://raw.githubusercontent.com/DISKETR/tidal-macro/'
 const minute=60000,day=1440*minute,utc=t=>new Date(t).toISOString().replace('.000Z','.000000Z')
@@ -109,11 +110,14 @@ try{
           requests.push(name)
           const body=reply===undefined?batch[symbol][Number(id)]:reply
           if(!body)return route.abort('failed')
-          if(!gate)return send(body)
+          if(!gate||gate.name&&gate.name!==name)return send(body)
           const held=gate
           held.started.resolve()
           await held.release.promise
-          try{await send(body)}finally{held.finished.resolve()}
+          try{
+            if(held.fail)await route.fulfill({status:503,headers:{'access-control-allow-origin':'*'},body:'unavailable'})
+            else await send(body)
+          }finally{held.finished.resolve()}
           return
         }
       }
@@ -185,18 +189,42 @@ try{
       await p.goto(site+'#market-stock?symbol='+symbol)
       await p.locator('[data-iex-symbol="'+symbol+'"][data-iex-state="synced"]').waitFor()
     }
+    const initialPages={'1Hour':mobile?1:2,'4Hour':mobile?4:9}
+    const weekNames=count=>Array.from({length:count},(_,i)=>'AAPL.w'+(i+1)+'.json')
+    function hold(name,fail=false){
+      gate={name,fail,started:Promise.withResolvers(),release:Promise.withResolvers(),finished:Promise.withResolvers()}
+    }
+    async function release(nextName){
+      const held=gate
+      gate=null
+      if(nextName)hold(nextName)
+      held.release.resolve()
+      await waitForRoute(held.finished)
+      await settle()
+    }
     async function open(mode,test){
       await start('AAPL',test+' '+mode)
+      // Reset while the last required page is actually pending. Do not race
+      // a changing set of week controls by clicking between arbitrary paints.
+      const fillPages=initialPages[mode]??0
+      if(fillPages)hold('AAPL.w'+fillPages+'.json')
       await press(grain(mode))
+      if(fillPages){
+        await waitForRoute(gate.started)
+        await shown(mode,fillPages-1,'loading')
+      }
       if(mode==='15Min'&&test==='pan')await verifyRecent('AAPL',mode,0)
       await press(panel.locator('button[data-lookback="1W"]'))
+      if(fillPages){
+        await shown(mode,0)
+        await release()
+      }
       await press(action('全图'))
       const base=await shown(mode,0)
       assert.equal(base.mode,'all')
       assert.deepEqual(base.times,times(mode,0))
-      // The previous automatic viewport may have started preloading hours.
       // Measure manual edge requests from the explicit seven-day reset.
-      if(steps[mode]<60)assert.deepEqual(requests,[])
+      assert.deepEqual(requests,weekNames(fillPages))
       requests.length=0
       return base
     }
@@ -216,17 +244,190 @@ try{
       await svg.press('Escape')
       return local
     }
+    async function warmHour(mode,next){
+      await start('AAPL',mode+' warm '+next)
+      const hourPages=initialPages[mode]
+      const page=hourPages+1,name='AAPL.w'+page+'.json'
+      const cancelling=['interval','reset','symbol','hidden','switchBack'].includes(next)
+      // Chromium may finish fulfilling a paused route after fetch was aborted.
+      // Observe the actual AbortSignal without changing the network response.
+      if(cancelling)await p.evaluate(name=>{
+        const fetch=window.fetch.bind(window)
+        window.fetch=(url,options)=>{
+          if(String(url).includes('/'+name+'?'))window.warmSignal=options.signal
+          return fetch(url,options)
+        }
+      },name)
+      hold(name,next==='failure')
+      await press(grain(mode))
+      await waitForRoute(gate.started)
+      const initial=await shown(mode,hourPages)
+      assert.deepEqual(initial.times,times(mode,hourPages).slice(-target))
+      assert.equal(initial.mode,'latest')
+      assert(await older.isEnabled())
+      assert.deepEqual(requests,weekNames(page))
+      assert.equal(roots.length,1)
+
+      if(cancelling){
+        assert.equal(await p.evaluate(()=>window.warmSignal?.aborted),false)
+        if(next==='interval')await press(grain('15Min'))
+        if(next==='switchBack')await press(grain('1Hour'))
+        if(next==='reset')await press(action('近7天'))
+        if(next==='symbol')await press(p.getByRole('button',{name:'下一只',exact:true}))
+        if(next==='hidden')await p.evaluate(()=>{
+          Object.defineProperty(document,'hidden',{value:true,configurable:true})
+          document.dispatchEvent(new Event('visibilitychange'))
+        })
+        assert.equal(await p.evaluate(()=>window.warmSignal.aborted),true)
+        await release()
+        if(next==='symbol')await shown(mode,hourPages,'idle','SPCX')
+        if(next==='interval')await shown('15Min',hourPages)
+        if(next==='reset')assert.deepEqual((await shown(mode,0)).times,times(mode,0))
+        if(next==='hidden')assert.deepEqual(await shown(mode,hourPages),initial)
+        assert.deepEqual(requests.filter(n=>n.startsWith('AAPL.')),weekNames(page))
+        if(next==='switchBack'){
+          // 4h already loaded enough weeks for two 1h screens. Only the
+          // return to 4h can reissue the cancelled speculative request.
+          await shown('1Hour',hourPages)
+          assert.deepEqual(requests,weekNames(page))
+          await Promise.all([p.waitForRequest(r=>r.url().includes('/'+name+'?')),press(grain(mode))])
+          assert.deepEqual(await shown(mode,hourPages),initial)
+          assert.deepEqual(requests,[...weekNames(page),name])
+          await press(older)
+          const added=await shown(mode,page)
+          assert(added.first<times(mode,hourPages)[0])
+          assert.equal(added.times.length,target)
+          assert.deepEqual(requests,[...weekNames(page),name,'AAPL.w'+(page+1)+'.json'])
+          assert.equal(roots.length,1)
+        }
+        return
+      }
+      const expected=weekNames(page)
+      if(next==='drag'){
+        // Two swipes reach the loaded edge even on a 40-candle phone. A
+        // second overshoot during the same pending fetch must not duplicate it.
+        await drag()
+        await drag()
+        const waiting=await shown(mode,hourPages,'loading')
+        assert.equal(waiting.first,times(mode,hourPages)[0])
+        assert.deepEqual(requests,expected)
+        await release()
+      }else{
+        await release()
+        assert.deepEqual(await shown(mode,hourPages),initial)
+        assert.deepEqual(requests,expected)
+        if(next==='failure')expected.push(name)
+        await press(older)
+      }
+      const added=await shown(mode,page)
+      assert(added.first<times(mode,hourPages)[0])
+      assert.equal(added.times.length,target)
+      expected.push('AAPL.w'+(page+1)+'.json')
+      assert.deepEqual(requests,expected)
+      if(next==='drag'){
+        await drag()
+        const continued=await shown(mode,page+1)
+        assert(continued.first<times(mode,page)[0])
+        assert.equal(continued.times.length,target)
+        expected.push('AAPL.w'+(page+2)+'.json')
+        assert.deepEqual(requests,expected)
+      }
+      assert.equal(roots.length,1)
+    }
+    // QA-097: a repeated pull shares the foreground request. Bucket times
+    // alone cannot detect the chart springing back between release and commit.
+    async function twiceAtEdge(mode){
+      const pages=initialPages[mode]
+      await start('AAPL',mode+' repeated pull')
+      hold('AAPL.w'+(pages+1)+'.json')
+      await press(grain(mode))
+      await waitForRoute(gate.started)
+      await shown(mode,pages)
+      const capacity=times(mode,pages).length
+      for(const full of [true,false]){
+        const page=pages+(full?1:2)
+        scenario=mode+' repeated pull '+(full?'full':'oldest')
+        if(!full)await press(chart.locator('[data-watch-oldest]'))
+        else if(!touch)await press(action('全图'))
+        await svg.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+        await settle()
+        const b=await svg.boundingBox(),cx=Math.round(b.x+b.width*.48),y=Math.round(b.y+b.height*.36)
+        const x=cx-15
+        const send=(type,...points)=>touch.send('Input.dispatchTouchEvent',{type,touchPoints:points})
+        if(full&&touch){
+          // Shrink to the whole series, lift contact 2, continue with contact 1.
+          for(const d of [104,77,55,38,20,15]){
+            await send(d===104?'touchStart':'touchMove',{id:1,x:cx-d,y},{id:2,x:cx+d,y})
+            await settle()
+          }
+          await send('touchEnd',{id:2,x:cx+15,y})
+        }
+        const before=await shown(mode,page-1)
+        assert.equal(before.first,times(mode,page-1)[0])
+        assert.equal(before.mode,full?'all':'history')
+        assert.equal(before.times.length,capacity)
+        const probe=await chart.evaluateHandle(el=>{
+          const candles=el.querySelectorAll('[data-market-candle]')
+          const time=candles[Math.floor(candles.length/2)].dataset.bucketTime
+          const center=selector=>{
+            const rect=el.querySelector(selector)?.getBoundingClientRect()
+            return rect?rect.x+rect.width/2:NaN
+          }
+          const marks=()=>[center('[data-market-candle][data-bucket-time="'+time+'"] rect'),
+            center('[data-market-volume][data-bucket-time="'+time+'"]')]
+          const zero=marks(),read=()=>marks().map((v,i)=>v-zero[i])
+          const samples=[]
+          let raf
+          function record(){samples.push(read());raf=requestAnimationFrame(record)}
+          return {read,record,stop(){cancelAnimationFrame(raf);return [...samples,read()]}}
+        })
+        const checkShift=(pair,dx,phase)=>assert(pair.every(v=>Math.abs(v-dx)<=1),
+          scenario+' '+phase+' expected '+dx+'px price/volume, got '+pair.join('/')+'px')
+        for(const dx of [36,28]){
+          if(touch){
+            if(!full||dx===28)await send('touchStart',{id:1,x,y})
+            for(const shift of [8,12,18,24,dx])await send('touchMove',{id:1,x:x+shift,y})
+          }else{
+            await p.mouse.move(x,y)
+            await p.mouse.down()
+            await p.mouse.move(x+dx,y,{steps:5})
+          }
+          await settle()
+          checkShift(await probe.evaluate(t=>t.read()),dx,'drag')
+          if(dx===28)await probe.evaluate(t=>t.record())
+          if(touch)await send('touchEnd')
+          else await p.mouse.up()
+          await settle()
+          checkShift(await probe.evaluate(t=>t.read()),dx,'release')
+          await p.waitForTimeout(dx===36?260:420)
+          assert.deepEqual(await shown(mode,page-1,'loading'),before)
+          checkShift(await probe.evaluate(t=>t.read()),dx,'pending')
+          assert.deepEqual(requests,weekNames(page))
+        }
+        await release(full?'AAPL.w'+(page+1)+'.json':undefined)
+        const after=await shown(mode,page)
+        assert(after.first<before.first)
+        assert.equal(Number(await chart.getAttribute('data-watch-capacity')),capacity)
+        await p.waitForTimeout(220)
+        const samples=await probe.evaluate(t=>t.stop())
+        await probe.dispose()
+        for(const [i,pair] of samples.entries())checkShift(pair,28,'frame '+i)
+        assert.deepEqual(await shown(mode,page),after)
+        assert.deepEqual(requests,weekNames(page+1))
+        assert.equal(roots.length,1)
+      }
+    }
     async function switchPeriods(){
       await start('AAPL','first 1h selection')
       await press(grain('1Hour'))
-      const hourPages=mobile?1:2
+      const hourPages=initialPages['1Hour']
       await verifyRecent('AAPL','1Hour',hourPages)
       await press(action('近7天'))
       assert.deepEqual((await shown('1Hour',0)).times,times('1Hour',0))
-      assert.deepEqual(requests,Array.from({length:hourPages},(_,i)=>'AAPL.w'+(i+1)+'.json'))
+      assert.deepEqual(requests,weekNames(hourPages+1))
 
       await start('INTC','INTC 4h to 1h to 15m')
-      const pages=mobile?4:9
+      const pages=initialPages['4Hour']
       let prior=0
       for(const mode of ['4Hour','1Hour','15Min']){
         await press(grain(mode))
@@ -234,7 +435,7 @@ try{
         assert(recent.first>prior)
         prior=recent.first
       }
-      assert.deepEqual(requests,Array.from({length:pages},(_,i)=>'INTC.w'+(i+1)+'.json'))
+      assert.deepEqual(requests,Array.from({length:pages+1},(_,i)=>'INTC.w'+(i+1)+'.json'))
       await press(action('近7天'))
       assert.deepEqual((await shown('15Min',0,'idle','INTC')).times,times('15Min',0))
       // An unavailable week stops preloading. Never manufacture extra candles.
@@ -263,14 +464,14 @@ try{
       const first=await shown(mode,1)
       assert.equal(first.mode,'history')
       assert(first.first<base.first)
-      assert.deepEqual(requests,['AAPL.w1.json'])
+      assert.deepEqual(requests,weekNames(steps[mode]>=60?2:1))
       if(steps[mode]<60){
         assert.equal(first.times.length,base.times.length)
         await drag()
       }else await press(older)
       const second=await shown(mode,2)
       assert(second.first<first.first)
-      assert.deepEqual(requests,['AAPL.w1.json','AAPL.w2.json'])
+      assert.deepEqual(requests,weekNames(steps[mode]>=60?3:2))
       await press(older)
       await shown(mode,3)
       assert(await older.isVisible()&&await older.isEnabled())
@@ -282,7 +483,7 @@ try{
       await press(recent)
       assert.deepEqual(await shown(mode,0),base)
       assert.equal(await recent.getAttribute('aria-pressed'),'true')
-      assert.deepEqual(requests,Array.from({length:mode==='1Hour'?12:3},(_,i)=>'AAPL.w'+(i+1)+'.json'))
+      assert.deepEqual(requests,weekNames(mode==='1Hour'?12:mode==='4Hour'?4:3))
     }
     async function extendToLimit(){
       scenario='w4 through w12'
@@ -290,7 +491,7 @@ try{
         await press(older)
         const next=await shown('1Hour',page)
         assert(next.first<times('1Hour',page-1)[0])
-        assert.equal(requests.at(-1),'AAPL.w'+page+'.json')
+        assert.deepEqual(requests,weekNames(Math.min(page+1,12)))
       }
       assert(!await older.isVisible()||await older.isDisabled())
       assert(await panel.getByText('更早数据可按季度查看',{exact:true}).isVisible())
@@ -447,7 +648,12 @@ try{
       }
     }
     try{
+      for(const mode of ['1Hour','4Hour'])await twiceAtEdge(mode)
       await switchPeriods()
+      for(const mode of ['1Hour','4Hour']){
+        for(const next of ['ready','drag','failure','interval','reset','symbol','hidden'])await warmHour(mode,next)
+      }
+      await warmHour('4Hour','switchBack')
       for(const mode of Object.keys(steps))await complete(mode)
       await dismissMenu()
       await retry()
@@ -458,6 +664,7 @@ try{
       assert.deepEqual(errors,[])
       assert.deepEqual(blocked,[])
       console.log(JSON.stringify({width,periods:Object.keys(steps),recentBars:target,weeks:13,earlyClose:true,retry:true,
+        hourlyWarm:true,fourHourWarm:true,continuousDrag:true,repeatedPull:true,warmCancelled:true,warmRestart:true,warmFailure:true,
         keyboard:true,emptyPage:true,zoomPreserved:true,lateReplyIgnored:true,reset:true,rollover:true,quarterAfterW12:true}))
     }catch(error){
       console.error({width,scenario,requests,roots,archives,errors,blocked,panel:await panel.evaluate(el=>({...el.dataset}),undefined,

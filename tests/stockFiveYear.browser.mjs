@@ -108,7 +108,7 @@ try{
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
         if(url===site+'store/'+name&&/^(market|news|calendar|report|version)\.json$/.test(name))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+name)})
-        const match=/^(AAPL|SPCX)(?:\.(?:(2021-10|2026-10)|w([1-9])))?\.json$/.exec(name)
+        const match=/^(AAPL|SPCX)(?:\.(?:(2021-10|2026-10)|w([1-9]|10)))?\.json$/.exec(name)
         if(match){
           const [,symbol,id,page]=match,headers=await req.allHeaders()
           if(headers.referer||headers.authorization||headers.cookie)blocked.push('unexpected request headers')
@@ -119,6 +119,8 @@ try{
             if(url===repo+'public-history-v1/'+name){
               if(!page)return send(current[symbol])
               pages.push(name)
+              // The desktop's speculative tenth page is beyond the fixture.
+              if(page==='10')return route.fulfill({status:503,headers:{'access-control-allow-origin':'*'},body:''})
               return send(history(symbol,Number(page)))
             }
           }
@@ -269,13 +271,28 @@ try{
       await press(action('下一季'))
       await shown('4Hour',late)
       assert.deepEqual(pages,[])
-      await press(archive)
       const nPages=mobile?4:9
+      const warm='AAPL.w'+(nPages+1)+'.json'
+      const [response]=await Promise.all([
+        p.waitForResponse(r=>r.url().startsWith(repo+'public-history-v1/'+warm+'?')),
+        press(archive)
+      ])
+      assert.equal(response.status(),mobile?200:503)
+      if(response.ok())await response.finished()
+      await paint()
       const {rows,frame}=await shown('4Hour','','idle','AAPL',nPages)
+      assert.equal(await panel.getAttribute('data-history-pages'),String(nPages))
+      assert.equal(await panel.getAttribute('data-page-state'),'idle')
+      assert.equal(await panel.locator('[data-load-older]').innerText(),'加载更早')
+      assert.equal(await panel.locator('.desk-retry').count(),0)
+      assert.equal(await chart.getAttribute('data-watch-capacity'),mobile?'40':'96')
       assert.equal(frame.window,'latest')
       assert.deepEqual(frame.times,rows.slice(mobile?-40:-96).map(b=>Date.parse(b.time)))
-      assert.deepEqual(pages,Array.from({length:nPages},(_,i)=>'AAPL.w'+(i+1)+'.json'))
+      const displayed=Array.from({length:nPages},(_,i)=>'AAPL.w'+(i+1)+'.json')
+      assert.deepEqual(pages,[...displayed,warm])
       await pick('End',rows.at(-1))
+      assert.deepEqual(pages,[...displayed,warm])
+      assert.deepEqual(await snapshot(),frame)
       assert.equal(await picker.count(),0)
       await press(grain('1Day'))
       const original=await shown('1Day')

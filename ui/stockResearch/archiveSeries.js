@@ -1,7 +1,7 @@
 import {utcKey} from '../watchHistoryControl.js'
 import {listedUS} from './publicIexModel.js'
 import {tradingCalendar} from './usTradingDates.js'
-import {listingStart} from './longPeriods.js'
+import {appendRegularDay,listingStart} from './longPeriods.js'
 
 const minute=60000,spans={'5Min':5,'15Min':15,'1Hour':60,'4Hour':240}
 const first='2021-12-01',last='2026-12-18'
@@ -93,33 +93,6 @@ export function readQuarter(manifest,raw){
   return raw
 }
 
-function intraday(rows,day,bars,mode){
-  const openTime=midnight(day)+570*minute,length=duration(day),span=spans[mode]
-  const at=offset=>stamp(openTime+offset*minute)
-  // Keep the exchange anchor even if the first slot is absent. Never create
-  // a candle for an entirely missing bucket or carry a price across a gap.
-  for(let i=0;i<bars.length;){
-    const start=Math.floor(bars[i][0]/span)*span,end=Math.min(start+span,length)
-    const first=i,expected=(end-start)/5
-    let high=-Infinity,low=Infinity,volume=0
-    while(i<bars.length&&bars[i][0]<end){
-      const b=bars[i++]
-      high=Math.max(high,b[2])
-      low=Math.min(low,b[3])
-      volume+=b[5]
-    }
-    const a=bars[first],b=bars[i-1],count=i-first
-    const time=at(start),endTime=at(end)
-    rows.push({time,endTime,nominalEndTime:end===start+span?endTime:at(start+span),
-      tradingDate:day,open:a[1],high,low,close:b[4],volume,
-      origin:'regular_aggregation',timeframe:mode,firstSourceTime:a[0]===start?time:at(a[0]),
-      lastSourceTime:b[0]===start?time:at(b[0]),shortSessionTail:end<start+span,
-      intervalEnded:true,inProgress:false,coverageLag:false,slotsMissing:count<expected,
-      unusableCloseFraction:false,sourceRowsReconciled:false,baseSlotsExpected:expected,
-      baseSlotsElapsed:expected,baseSlotsObserved:count,averageEligible:false})
-  }
-}
-
 export function archiveRows(manifest,quarters,mode,before,blocked=new Set()){
   check(manifests.has(manifest)&&Array.isArray(quarters)&&quarters.length<=manifest.quarters.length&&
     typeof mode==='string'&&(mode==='1Day'||Object.hasOwn(spans,mode))&&typeof before==='string'&&
@@ -144,7 +117,7 @@ export function archiveRows(manifest,quarters,mode,before,blocked=new Set()){
   for(const part of quarters.slice().sort((a,b)=>a.quarter<b.quarter?-1:1)){
     for(const [day,bars] of part.days){
       if(day>=before)return rows
-      if(!blocked.has(day))intraday(rows,day,bars,mode)
+      if(!blocked.has(day))check(appendRegularDay(rows,day,bars,mode,midnight(day)+570*minute,duration(day)))
     }
   }
   return rows

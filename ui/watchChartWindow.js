@@ -47,6 +47,24 @@ export function chartWindowSlots(times,range,daily,affected,exactBreaks=null,clo
 }
 
 const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x))
+function lowerBound(values,target){
+ let lo=0,hi=values.length
+ while(lo<hi){
+  const mid=(lo+hi)>>>1
+  if(values[mid]<target)lo=mid+1
+  else hi=mid
+ }
+ return lo
+}
+
+// A candle plot has half a bar of padding on each side. Keep a bar until
+// its centre crosses the plot edge, choosing only one side on an exact tie.
+export function visibleWindow(coords,frame,padded=false){
+ const epsilon=1e-7,margin=padded?.5:0
+ return [lowerBound(coords,frame.left-margin-epsilon),
+  lowerBound(coords,frame.right+margin+(padded?-epsilon:epsilon))]
+}
+
 function interpolate(x,y,v){
  let lo=0,hi=x.length-1
  if(v<=x[lo])return y[lo]
@@ -64,7 +82,7 @@ export function chartWindowFrame(times,coordinates,capacity,anchor){
  const a=interpolate(times,coordinates,anchor[0]),b=interpolate(times,coordinates,anchor[1])
  // When a corrected payload removes an entire old interval, clamp to the
  // surviving loaded edge instead of leaving a blank, unpannable screen.
- if(b-a<1||!coordinates.some(x=>x>=a&&x<=b)){
+ if(b-a<1||coordinates[lowerBound(coordinates,a)]>b){
   const span=end-latest,left=clamp(a,0,end-span)
   return {left,right:left+span}
  }
@@ -88,12 +106,16 @@ export function shiftCandles(times,coords,capacity,left,delta){
 
 // Replay only the part of the gesture beyond the old first observation.
 // Earlier pages can be sparse and new candles may have arrived at the right.
-export function historyPanWindow(times,coords,capacity,time,fraction){
+export function historyPanWindow(times,coords,capacity,time,fraction,continuous=false){
  if(!times.length||capacity>=times.length||capacity<1||!(fraction>0))return null
  const latest=times.length-capacity
  const from=Number.isFinite(time)?Math.min(chartIndexAt(times,time),latest):latest
  const left=coords[from],span=coords[from+capacity-1]-left
- return shiftCandles(times,coords,capacity,left,-Math.min(1,fraction)*Math.max(1,span))
+ const delta=-Math.min(1,fraction)*Math.max(1,span)
+ // A drag that crossed the old first candle by only a few pixels must
+ // replay exactly that distance, even when it is less than one candle.
+ if(continuous&&capacity>=5)return panChartWindow(times,coords,{left,right:left+span},delta)
+ return shiftCandles(times,coords,capacity,left,delta)
 }
 
 // Follow the live edge until the user pans. A historical zoom instead keeps

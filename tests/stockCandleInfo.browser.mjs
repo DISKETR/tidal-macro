@@ -248,13 +248,28 @@ try{
       assert.equal(await chart.getAttribute('data-watch-capacity'),'8')
       const before=failedExtensions.length
       for(const id of ['1Hour','15Min','4Hour']){
-        await press(grain(id))
+        // Only 4h has fewer than two eight-bar viewports (10 vs 35 or 130).
+        // A failed speculative page must not enter the foreground error flow.
+        if(id==='4Hour'){
+          const [response]=await Promise.all([
+            p.waitForResponse(r=>r.url().startsWith(repo+'public-history-v1/TSLA.w1.json?')),
+            press(grain(id))
+          ])
+          assert.equal(response.status(),503)
+          // The loader rejects the status without consuming the error body.
+          await settle()
+        }else await press(grain(id))
         await shown(id,'1W',expected[id].length)
+        assert.deepEqual(failedExtensions.slice(before),id==='4Hour'?['TSLA.w1.json']:[])
+        assert.equal(await panel.getAttribute('data-history-pages'),'0')
+        assert.equal(await panel.getAttribute('data-page-state'),'idle')
+        assert.equal(await panel.locator('[data-load-older]').innerText(),'加载更早')
+        assert.equal(await panel.locator('.desk-retry').count(),0)
         const times=await chart.locator('[data-market-candle]').evaluateAll(els=>els.map(e=>Date.parse(e.dataset.bucketTime)))
         assert.deepEqual(times,expected[id].slice(-8).map(b=>Date.parse(b.time)))
         assert.equal(await chart.getAttribute('data-watch-capacity'),'8')
       }
-      assert.equal(failedExtensions.length,before,'Eight visible bars need no earlier page')
+      assert.equal(failedExtensions.length,before+1)
     }
     try{
       await p.goto(site+'#market-stock?symbol=TSLA')
@@ -287,6 +302,7 @@ try{
       await press(grain('intraday'))
       await shown('intraday','1D',390)
       assert.deepEqual(requests,[quote,archive])
+      assert.deepEqual(failedExtensions,Array(3).fill('TSLA.w1.json'))
       assert.deepEqual(errors,[])
       assert.deepEqual(blocked,[])
       console.log(JSON.stringify({width,input:mobile?'touch':'mouse',ratios,picks:mobile?23:22,rangeSwitch:true,

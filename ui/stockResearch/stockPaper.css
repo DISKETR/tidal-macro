@@ -179,8 +179,6 @@ body:has(.stock-paper dialog[open]){overflow:hidden}
 .stock-paper .quarter-picker button:disabled{opacity:.4}
 .stock-paper .desk-history button[data-load-archive]{color:#755800;font-weight:600}
 .stock-paper .desk-history>span[role=status]{color:#925508;padding-block:5px}
-.stock-paper .past-window{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;padding:0 9px;background:#fff9e8;color:#775900;font-size:12px;font-variant-numeric:tabular-nums}
-.stock-paper .past-window button{margin-left:auto;border:0;background:transparent;color:#705200;font-size:13px;font-weight:600;min-height:36px;padding:0 5px}
 @media(max-width:649px){
  .stock-paper .desk-history .quarter-picker{width:100%;justify-content:space-between;border-top:1px solid var(--wb-rule)}
  .stock-paper .quarter-picker select{font-size:16px}

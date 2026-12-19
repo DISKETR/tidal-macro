@@ -33,7 +33,7 @@ function validateCalendar(window,before){
   check(utcKey(window.requestedEnd)===end&&utcKey(window.fetchedThrough)===end&&utcKey(window.asOf)>=end)
 }
 
-export function readEarlierWeek(root,pages,raw){
+function inspectWeek(root,pages,raw){
   checkChain(root,pages)
   const main=root.windows['1W'],previous=pages.at(-1)?.windows['1W']||main
   check(main&&raw&&Object.keys(raw).length===required.length&&required.every(k=>Object.hasOwn(raw,k)))
@@ -42,10 +42,7 @@ export function readEarlierWeek(root,pages,raw){
   const before=previous.requestedStart.slice(0,10)
   const lastDay=tradingCalendar.dates.filter(day=>day<before).at(-1)
   check(lastDay&&before<=tradingCalendar.to)
-  if(raw.window===null){
-    verifyOlderWeek(root,null,lastDay)
-    return null
-  }
+  if(raw.window===null)return {page:null,lastDay}
   // Project each page separately. Never relax the row cap or the proof rules
   // of the primary file, and never advance its clocks with an earlier week.
   const windows={'1W':raw.window,'1Y':null,'5Y':null,ALL:null}
@@ -53,9 +50,19 @@ export function readEarlierWeek(root,pages,raw){
   check(raw.window.tradingDate===lastDay)
   validateCalendar(raw.window,before)
   check(utcKey(raw.window.requestedEnd)<utcKey(previous.requestedStart))
-  verifyOlderWeek(root,raw.window,lastDay)
-  parentOf.set(page,pages.at(-1)??root)
+  return {page,lastDay}
+}
+
+function acceptWeek(root,pages,{page,lastDay}){
+  // Recheck at handoff. A different response may have withdrawn this page
+  // after it arrived, or a new generation may have replaced the root.
+  verifyOlderWeek(root,page?.windows['1W']??null,lastDay)
+  if(page)parentOf.set(page,pages.at(-1)??root)
   return page
+}
+
+export function readEarlierWeek(root,pages,raw){
+  return acceptWeek(root,pages,inspectWeek(root,pages,raw))
 }
 
 export function pageSeries(root,pages,mode){
@@ -72,9 +79,9 @@ export function pageSeries(root,pages,mode){
     affectedDates:parts.flatMap(p=>p.affectedDates)}
 }
 
-// The 4h view can request an older page without a pan to fill its initial
-// viewport. Repeated edge hits share that request. Other gestures cancel
-// automatic panning without discarding a validated response.
+// Hourly views can fill their initial viewport and warm one more page.
+// Repeated edge hits share that request. Other gestures cancel automatic
+// panning without discarding a validated response.
 export function useEarlierWeeks(React,root,mode,enabled,onLoaded,refreshRoot){
   const {useState,useRef,useLayoutEffect}=React
   const [loaded,save]=useState(null),pending=useRef(null)
@@ -87,6 +94,7 @@ export function useEarlierWeeks(React,root,mode,enabled,onLoaded,refreshRoot){
     if(task){
       pending.current=null
       clearTimeout(task.timer)
+      task.cancel?.()
       task.controller.abort()
     }
   }
@@ -104,43 +112,92 @@ export function useEarlierWeeks(React,root,mode,enabled,onLoaded,refreshRoot){
     save(null)
     show('idle')
   }
-  async function load(pan){
-    if(!enabled||!hasRoot||document.hidden||done)return
-    if(pending.current){pending.current.pan=pan;return}
-    if(status==='changed'){
-      // A CDN handover can expose a new page before the primary file. Force
-      // a fresh read of the primary instead of retrying the mismatched pair.
-      show('loading')
-      await refreshRoot()
-      show(current=>current==='loading'&&!pending.current?'changed':current)
-      return
-    }
-    const task={controller:new AbortController(),pan}
+  function request(list,background){
+    const url=pageUrl(root.symbol,list.length+1,Date.now())
+    const task={controller:new AbortController(),background,list,url}
     pending.current=task
-    show('loading')
-    task.timer=setTimeout(()=>{if(pending.current===task){abort();show('error')}},20000)
-    try{
-      const url=pageUrl(root.symbol,pages.length+1,Date.now())
-      const request=status==='error'?url.replace(/v=\d+$/,'v='+Date.now()):url
-      const response=await fetch(request,{signal:task.controller.signal,cache:'no-store',credentials:'omit',
+    task.timer=setTimeout(()=>{
+      if(pending.current===task){abort();if(!task.background)show('error')}
+    },20000)
+    task.result=(async()=>{
+      const endpoint=status==='error'?url.replace(/v=\d+$/,'v='+Date.now()):url
+      const response=await fetch(endpoint,{signal:task.controller.signal,cache:'no-store',credentials:'omit',
         referrerPolicy:'no-referrer',redirect:'error'})
       check(response.ok)
       const body=await response.text()
-      if(task!==pending.current||document.hidden)return
-      check(body.length<=524288)
+      check(pending.current===task&&!document.hidden&&body.length<=524288)
       const raw=JSON.parse(body)
-      if(raw?.symbol===root.symbol&&utcKey(raw.generatedAt)>utcKey(root.generatedAt)){
+      if(raw?.symbol===root.symbol&&utcKey(raw.generatedAt)>utcKey(root.generatedAt))return {changed:true}
+      const ready=inspectWeek(root,list,raw)
+      // A verified withdrawal must survive a reset even if the user switches
+      // to a static quarter without actually displaying the prefetched week.
+      if(task.background)verifyOlderWeek(root,ready.page?.windows['1W']??null,ready.lastDay)
+      return ready
+    })().catch(()=>{
+      if(task.background&&pending.current===task)pending.current=null
+      return null
+    }).finally(()=>clearTimeout(task.timer))
+    return task
+  }
+  function prefetch(list){
+    if((mode!=='1Hour'&&mode!=='4Hour')||!enabled||!hasRoot||document.hidden||pending.current||list.length>=maxPages||
+       globalThis.navigator?.connection?.saveData)return
+    request(list,true)
+  }
+  function warm(){
+    if(!done&&status==='idle')prefetch(pages)
+  }
+  async function refresh(){
+    // A CDN handover can expose a new page before the primary file. Force
+    // a fresh read of the primary instead of retrying the mismatched pair.
+    show('loading')
+    await refreshRoot()
+    show(current=>current==='loading'&&!pending.current?'changed':current)
+  }
+  function load(pan){
+    if(!enabled||!hasRoot||document.hidden||done)return Promise.resolve()
+    if(pending.current){
+      if(!pending.current.background){
+        // Every edge release waits for the same commit, even though only
+        // the last gesture may reposition the viewport when it arrives.
+        pending.current.pan=pan
+        return pending.current.completion
+      }
+      if(pending.current.list!==pages||pending.current.url!==pageUrl(root.symbol,pages.length+1,Date.now()))abort()
+    }
+    if(status==='changed')return refresh()
+    const task=pending.current??request(pages,false)
+    task.background=false
+    task.pan=pan
+    task.completion=commit(task)
+    show('loading')
+    return task.completion
+  }
+  async function commit(task){
+    try{
+      // A cancelled request may still have a queued or stalled response.
+      // Release all waiters immediately without promoting that late page.
+      const cancelled=new Promise(resolve=>{task.cancel=resolve})
+      const result=await Promise.race([task.result,cancelled])
+      if(task!==pending.current||document.hidden)return
+      check(result)
+      if(result.changed){
         show('changed')
         return
       }
-      const page=readEarlierWeek(root,pages,raw)
+      const page=acceptWeek(root,pages,result)
       if(!page){
         save({root,pages,end:true})
       }else{
         const added=longSeries(page,mode,'1W')
         check(added.rows.length>0)
-        save({root,pages:[...pages,page]})
-        if(task.pan)onLoaded(task.pan)
+        const next=[...pages,page]
+        save({root,pages:next})
+        if(task.pan){
+          onLoaded(task.pan)
+          pending.current=null
+          prefetch(next)
+        }
       }
       show('idle')
     }catch{
@@ -150,5 +207,5 @@ export function useEarlierWeeks(React,root,mode,enabled,onLoaded,refreshRoot){
       if(task===pending.current)pending.current=null
     }
   }
-  return {pages,load,intent,reset,state:done?'end':status}
+  return {pages,load,warm,intent,reset,state:done?'end':status}
 }

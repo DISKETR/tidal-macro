@@ -201,9 +201,10 @@ export function createIexDisplay(React,Session){
     const target=manualSize??(compactView?40:96)
     const size=!multi&&regularViewport(mode,range)?target:mode==='1Month'?(compactView?35:60):allowed[mode]?(compactView?42:110):(compactView?64:120)
     useEffect(()=>{
-      if(paging&&hours&&autoFill&&rows.length>0&&rows.length<target&&older.state==='idle'&&archive.state==='ready')
-        older.load(null)
-    },[paging,mode,hours,autoFill,rows.length,target,older.state,archive.state])
+      if(!paging||!hours||!autoFill||older.state!=="idle"||archive.state!=="ready")return
+      if(rows.length>0&&rows.length<target)older.load(null)
+      else if(rows.length>=target&&rows.length<target*2)older.warm?.()
+    },[paging,mode,hours,autoFill,rows.length,target,older.state,archive.state,archive.data])
     function viewportIntent(){fill(false);older.intent();past.intent()}
     const appendMinutes=onPublicSite()&&range==='1D'&&(mode==='5Min'||mode==='15Min')
     const singleDay=extended&&regularViewport(mode,range)&&periods?.[interval]?.rows?.at(-1)
@@ -319,10 +320,6 @@ export function createIexDisplay(React,Session){
       {paging&&older.state==='error'&&<div className="desk-retry" role="status">
         更早行情加载失败，已保留当前图表
         <button type="button" onClick={loadEarlier}>重试</button></div>}
-      {historical&&<div className="past-window" role="status">
-        <strong>历史回看</strong><span>{past.current.daily?domain(rows,mode):lookback}</span>
-        <button type="button" onClick={()=>select(mode,range,true)}>退出回看</button>
-        {missingDay&&<span data-archive-gap={outageDay}>{outageDay} 盘中数据缺失</span>}</div>}
       {rows.length?<Chart terminal sessions={multi} symbol={symbol} bars={rows} range={range} interval={interval} memoryScope={instance+'-'+session+'-'+scope}
         view={kind} rangeLabel={extended||week?lookback:'单交易日'} bucketSpan={findPeriod(interval).span}
         moreHistory={!!(canLoad||appendMinutes||browse&&range==='1D'||previousQuarter||endOfWeeks||extendDay)}
@@ -345,7 +342,7 @@ export function createIexDisplay(React,Session){
         <p className="study-gap">连续完整的 K 线不足，暂不绘制指标</p>}
       <Studies {...{indicators,setIndicators,picked}} clear={()=>requestClear(x=>x+1)}/>
       {ranges(mode).length>1&&<div className="desk-history">
-        <div role="group" aria-label="历史回看范围"><span>回看</span>
+        <div role="group" aria-label="回看范围"><span>回看</span>
           {ranges(mode).map(id=><button key={id} type="button" data-lookback={id} aria-pressed={!historical&&range===id&&!(paging&&older.pages.length)}
             onClick={()=>select(mode,id)}>{multi&&id==='1W'?'近5个交易日':rangeNames[id]}</button>)}
           {newerDay&&<span role="status">单日有更新，可切换到单日查看</span>}
@@ -371,6 +368,7 @@ export function createIexDisplay(React,Session){
           </select>
           <button type="button" disabled={!past.index||past.state==='loading'} onClick={()=>past.load(past.options[past.index-1])}>下一季</button>
         </div>}
+        {missingDay&&<span role="status" data-archive-gap={outageDay}>{outageDay} 盘中数据缺失</span>}
         {(extended||week)&&rows.length>0&&<span className="desk-dates">{domain(rows,mode)} · {rows.length} 根</span>}
       </div>}
       <div className="iex-tools desk-window" role="group" aria-label="图表范围">

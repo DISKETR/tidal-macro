@@ -1,4 +1,5 @@
 import {createWatchlist} from './watchlistView.jsx'
+import {stockFrames} from './stockResearch/marketPanels.jsx'
 import {createStockViews} from './stockDirectoryView.jsx'
 import {privateMode,symbolOK} from './watchlist.js'
 import {hasStudyDeparture,createVisitControls,backTo,factorReturnReceipt} from './visit.js'
@@ -37,6 +38,7 @@ export function createViews(api) {
   const {StorySource}=sources
   const offline=()=>location.protocol==='file:' || navigator.onLine===false
   function useMarketSeries(snapshot) {
+    React.useEffect(()=>{stockFrames.accept(snapshot?.stockDisplay)},[snapshot])
     const [view,save]=React.useState(null)
     const [nowAtSync,setClock]=useBrowserTime()
     const [loading,setLoading]=React.useState(()=>!offline())

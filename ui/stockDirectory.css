@@ -336,3 +336,9 @@
   .sip-chart-size.is-minute {min-width:1040px}
   .sip-figure figcaption,.sip-explain {font-size:.73rem}
 }
+
+.sip-source-meta {font-size:.76rem;color:var(--muted,#abb5c4)}
+.stock-workbench .stock-workbench-symbol h1 {display:inline-block;margin:0;line-height:1.25}
+@media(max-width:520px) {
+  .sip-list .sip-caption span:nth-child(3),.sip-list .sip-caption .sip-source-meta {width:100%;font-size:.71rem}
+}

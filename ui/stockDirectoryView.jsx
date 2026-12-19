@@ -1,4 +1,4 @@
-import {archive,createMarketPanels} from './stockResearch/marketPanels.jsx'
+import {useStockArchive,createMarketPanels} from './stockResearch/marketPanels.jsx'
 import {STOCK_DIRECTORY,filterStockDirectory,stockDirectoryAnchor,stockDirectoryRecord,stockIssuerMarketLinks} from './stockDirectory.js'
 import {backTo,saveVisit,useCollectionReturn,visitIdentity} from './visit.js'
 import {createDirectorySearchMemory} from './directory/visitSearch.js'
@@ -17,6 +17,7 @@ export function createStockViews(React) {
   const {Price,Session}=createMarketPanels(React)
   const RemoteDisplay=createPublicStockDisplay(React)
   function Display(props){
+    const archive=useStockArchive(React)
     if(!hasPublicStockDisplay()&&archive?.find(props.symbol))return <Session symbol={props.symbol}/>
     return <RemoteDisplay {...props}/>
   }
@@ -32,6 +33,7 @@ export function createStockViews(React) {
   const DirectoryQuotes=createPublicStockDirectoryQuotes(React)
 
   function StockDirectory({go,active=true}){
+    const archive=useStockArchive(React)
     const entry=visitIdentity()
     const [local,setLocal]=React.useState({query:'',sort:'original'})
     const query=entry?directorySearch.get(entry):local.query
@@ -67,8 +69,9 @@ export function createStockViews(React) {
       <header className="stock-dir-head">
         <small>市场目录 · 固定 {STOCK_DIRECTORY.length} 个标的</small>
         <h2 id="stock-directory-title" data-page-title="" {...landing.heading}>股市</h2>
-        {history?<p className="sip-caption"><strong>历史快照</strong><span>Alpaca · {archive.date} 美东 · 美元</span>
-          <span>延迟 SIP · 非实时 · {archive.priced} 个标的有价格</span></p>:
+        {history?<p className="sip-caption"><strong>{archive.complete?'历史快照':'延迟快照'}</strong><span>Alpaca · {archive.date} 美东 · 美元</span>
+          <span>延迟 SIP · 非实时 · {archive.priced} 个标的有价格</span>
+          <span className="sip-source-meta">{archive.synced?'Mac 同步':'存档'} · {archive.retrieved} 北京时间</span></p>:
           <p>{!keepPublicStockDirectory('stocks')&&!hasPublicStockDisplay()&&<strong>暂无站内行情。 </strong>}点任一行查看详情及官方资料。</p>}
         {landing.message&&<p id={landing.messageId} role="status">{landing.message}</p>}
       </header>
@@ -87,7 +90,7 @@ export function createStockViews(React) {
           </select></div>
         <p id="stock-directory-filter-status" role="status" aria-live="polite">{rows.length?'显示 '+rows.length+' / '+STOCK_DIRECTORY.length+' 个标的':'未找到匹配的标的。请换用代码或中文名称。'}</p>
       </div>
-      {history&&<div className="sip-columns" aria-hidden="true"><span>代码 / 名称</span><span>市场 / 类型</span><span>历史价 (USD) · 美东时间</span></div>}
+      {history&&<div className="sip-columns" aria-hidden="true"><span>代码 / 名称</span><span>市场 / 类型</span><span>价格 (USD) · 美东时间</span></div>}
       <ul className="stock-dir-list" id="fixed-stock-directory" role="list" aria-label="固定标的" hidden={!rows.length}>
         {rows.map(row=><li key={row.symbol} data-stock-code={row.symbol}>
           <button type="button" className="textlink stock-dir-open" data-return={stockDirectoryAnchor(row.symbol)}

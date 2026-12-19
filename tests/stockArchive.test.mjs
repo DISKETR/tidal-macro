@@ -40,3 +40,43 @@ test('provenance stays attached to every raster and all 4 periods match a known 
     }
   }
 })
+
+import {createStockFrames} from '../ui/stockResearch/archive.mjs'
+const synchronized={...data,version:2,through:data.end}
+test('Mac image refresh is independent from macro time, never rolls back or pollutes the offline frame',()=>{
+  const store=createStockFrames(data)
+  let notices=0
+  const off=store.subscribe(()=>notices++)
+  assert.equal(store.accept(synchronized,asOf),true)
+  assert.equal(store.accept(synchronized,asOf),false)
+  assert.equal(store.get().synced,true)
+  assert.equal(store.get().through,'16:00')
+  assert.equal(store.get().find('NVDA').tag,data.panels.NVDA.tag)
+  assert.equal(store.accept({...synchronized,retrieved:new Date(asOf-10000).toISOString()},asOf),false)
+  assert.equal(store.accept({...synchronized,retrieved:new Date(asOf+10000).toISOString(),through:'14:00:00'},asOf),false)
+  assert.equal(store.accept(undefined,asOf),false)
+  assert.equal(notices,1)
+  off()
+  assert.equal(store.accept({...synchronized,retrieved:new Date(asOf+10000).toISOString()},asOf+10000),true)
+  assert.equal(notices,1)
+})
+test('invalid image headers, unknown time windows and wrong session labels are suppressed',()=>{
+  const refresh=flags=>({...synchronized,panels:{NVDA:{...data.panels.NVDA,...flags}}})
+  assert.equal(parseStockArchive(refresh({tag:'UklGR'+('A'.repeat(63))}),asOf).find('NVDA').tag,null)
+  assert.equal(parseStockArchive({...synchronized,through:'09:30:00'},asOf),null)
+  assert.equal(parseStockArchive({...synchronized,through:'16:01:00'},asOf),null)
+  assert.equal(parseStockArchive(refresh({type:'regular'}),asOf).find('NVDA').tag,null)
+  assert.equal(parseStockArchive(refresh({type:'centerClose',stamp:'2026-12-18T15:00:02Z'}),asOf).find('NVDA').tag,null)
+})
+test('synthetic regular-session boundary: no immature bars, missing prices never filled with closes',()=>{
+  const retrieved='2026-12-18T16:16:07.000Z',now=Date.parse(retrieved)
+  const frame={...synchronized,through:'11:01:00',retrieved,panels:{NVDA:{...data.panels.NVDA,type:'regular',stamp:'2026-12-18T16:00:58Z'}}}
+  const result=parseStockArchive(frame,now)
+  assert.equal(result.find('NVDA').kind,'盘中成交')
+  assert.equal(result.complete,false)
+  assert.equal(parseStockArchive({...frame,through:'11:02:00'},now),null)
+  for(const stamp of ['2026-12-18T15:59:07Z','2026-12-18T16:01:08Z']){
+    const bad={...frame,panels:{NVDA:{...frame.panels.NVDA,stamp}}}
+    assert.equal(parseStockArchive(bad,now).find('NVDA').tag,null)
+  }
+})

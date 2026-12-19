@@ -1,5 +1,5 @@
 
-import {archive} from './stockResearch/marketPanels.jsx'
+import {useStockArchive} from './stockResearch/marketPanels.jsx'
 import {deriveStockResearch} from './stockResearch/model.mjs'
 import {createStockResearchPanels} from './stockResearch/panels.jsx'
 
@@ -9,6 +9,7 @@ const detailsId='stock-directory-detail-title'
 export function createPublicStockWorkbench(React,PublicStockDisplay,Official){
   const {RelatedNews,IssuerResearch}=createStockResearchPanels(React)
   function PublicStockWorkbench({row,heading,onBack,macroNotice,research}){
+    const archive=useStockArchive(React)
     const [tab,setTab]=React.useState('price')
     const [more,setMore]=React.useState(false)
     const tablist=React.useRef(null)
@@ -60,9 +61,9 @@ export function createPublicStockWorkbench(React,PublicStockDisplay,Official){
       <div className="stock-workbench-pane stock-workbench-payload" id="work-panel-data" role="tabpanel" aria-labelledby="work-tab-data" hidden={tab!=='data'} tabIndex={0}>
         <h3>图表口径</h3>
         {archive?.find(row.symbol)&&<>
-          <p>历史快照来自 Alpaca，数据日期为美东 {archive.date}。采集时间为北京时间 {archive.retrieved}，独立于页面右上角的宏观更新时间。</p>
-          <p>列表按延迟 15 分钟的 SIP 接口原始记录展示。盘后成交与交易中心收盘记录分开标注，时间按美东显示到秒。历史价不代表当前可成交价格。</p>
-          <p>常规时段 {archive.open}–{archive.end} 的未复权分钟线按开盘时刻聚合。成交量以股计，最后一个周期可能短于所选时长。</p>
+          <p>个股快照来自 Alpaca，数据日期为美东 {archive.date}。采集时间为北京时间 {archive.retrieved}，独立于页面右上角的宏观更新时间。</p>
+          <p>列表按延迟 15 分钟的 SIP 接口原始记录展示。盘中、盘后成交与交易中心收盘记录分开标注，时间按美东显示到秒。快照价不代表当前可成交价格。Mac 约每 15 分钟尝试更新一次，网络和发布耗时会增加实际延迟。</p>
+          <p>常规时段 {archive.open}–{archive.end} 的未复权分钟线按开盘时刻聚合。本次图表截至 {archive.through}。成交量以股计，最后一个周期可能短于所选时长，缺量不补零。</p>
           <p><a className="textlink" href="https://docs.alpaca.markets/us/reference/stocklatesttrades-1" rel="noopener noreferrer" referrerPolicy="no-referrer" target="_blank">成交数据说明 ↗</a>　<a className="textlink" href="https://docs.alpaca.markets/us/reference/stockbars" rel="noopener noreferrer" referrerPolicy="no-referrer" target="_blank">K 线数据说明 ↗</a></p>
         </>}
         <p>如果公开显示服务启用，它只展示来源核实的成交、分钟 K 线和股数成交量。不代表买卖价，也不展示未获授权的日K、延长时段、指标或收益。</p>

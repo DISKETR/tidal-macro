@@ -152,9 +152,10 @@ try{
       ratios[zoom?mode+'@'+zoom:mode]=Number((marks[0].candle.width/step).toFixed(3))
       return marks
     }
-    async function pick(mode,mark,part){
+    async function pick(mode,mark,part,bottom=false){
       const row=expected[mode].find(b=>Date.parse(b.time)===mark.time)
-      const {x,y}=mark[part]
+      const {x}=mark[part],base=mark.volume.y+mark.volume.height/2
+      const y=bottom?base-3:mark[part].y
       const before=await svg.boundingBox()
       if(mobile)await p.touchscreen.tap(x,y)
       else{await p.mouse.click(x,y);await p.mouse.move(0,0)}
@@ -167,7 +168,7 @@ try{
       if(mobile){
         assert(Math.abs(area.y-before.y)<1,'Selecting a bar moved the chart')
         const zoom=await chart.getByRole('button',{name:'放大图表',exact:true}).boundingBox()
-        assert(zoom.y>=area.y+area.height+10,'Zoom button too close to volume bars')
+        assert(zoom.y>=base+10,'Zoom button too close to volume bars')
       }
       const side=await info.getAttribute('data-side')
       const direction=x-(area.x+area.width/2)
@@ -213,6 +214,13 @@ try{
       await pick(mode,marks.at(-1),'candle')
       await pick(mode,marks[middle-1],'candle')
       await pick(mode,marks[0],'volume')
+      if(mobile&&mode==='1Day'){
+        const plus=await chart.getByRole('button',{name:'放大图表',exact:true}).boundingBox()
+        const target=marks.find(({volume:v})=>v.height>6&&v.x>plus.x+3&&v.x<plus.x+plus.width-3)
+        assert(target,'expected a volume bar directly above the zoom button')
+        await pick(mode,target,'volume',true)
+        assert.equal(Number(await chart.getAttribute('data-watch-capacity')),marks.length)
+      }
     }
     async function inspectWideCenter(mode){
       await svg.press('Escape')
@@ -251,7 +259,7 @@ try{
       assert.deepEqual(requests,[quote,archive])
       assert.deepEqual(errors,[])
       assert.deepEqual(blocked,[])
-      console.log(JSON.stringify({width,input:mobile?'touch':'mouse',ratios,picks:22,rangeSwitch:true}))
+      console.log(JSON.stringify({width,input:mobile?'touch':'mouse',ratios,picks:mobile?23:22,rangeSwitch:true}))
     }catch(error){
       console.error({width,requests,blocked,errors,ratios,panel:await panel.evaluate(el=>({...el.dataset}),undefined,
         {timeout:500}).catch(()=>null),info:await info.allInnerTexts()})

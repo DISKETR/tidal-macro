@@ -299,9 +299,14 @@
       gap:clamp(4px,1.7cqi,12px);
       line-height:17px;
     }
-    /* A tap on the base of a short volume bar must stay out of the
-       touch target of the zoom and navigation buttons below it. */
-    & .watch-market-plot {margin-bottom:12px}
+    /* Keep the area below the volume baseline inside the chart's touch
+       target. The SVG content and the price/volume axes retain their height. */
+    & .watch-market-plot {--volume-buffer:12px;margin-bottom:var(--volume-buffer)}
+    & .watch-market-plot > svg {
+      box-sizing:content-box;
+      padding-bottom:var(--volume-buffer);
+      margin-bottom:calc(-1 * var(--volume-buffer));
+    }
     /* Use the same rows before and after a selection. Extended sessions
        also need the session name, volume and move relative to prior close. */
     & .watch-market-float {min-height:43px}

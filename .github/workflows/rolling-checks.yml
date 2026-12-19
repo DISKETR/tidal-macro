@@ -163,3 +163,11 @@ jobs:
           env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" LANG=C.UTF-8 \
             node tests/watchMultiSymbol.browser.mjs "$TMPDIR/switches" 12 390 >/dev/null
           echo 'Cache recovery and multi-symbol checks passed.'
+
+      - name: 公开行情、断网保留、SIP 手势与发布器隔离回归
+        timeout-minutes: 4
+        run: |
+          python3 -I -B tests/test_export_stock_feed.py
+          python3 -I -B tests/test_publish_stock_feed.py
+          node tests/publicIex.browser.mjs
+          node tests/stockArchiveGestures.browser.mjs

@@ -1,5 +1,6 @@
 
 import {useStockArchive} from './stockResearch/marketPanels.jsx'
+import {listedUS} from './stockResearch/publicIexModel.js'
 import {deriveStockResearch} from './stockResearch/model.mjs'
 import {createStockResearchPanels} from './stockResearch/panels.jsx'
 
@@ -60,15 +61,20 @@ export function createPublicStockWorkbench(React,PublicStockDisplay,Official){
       </div>
       <div className="stock-workbench-pane stock-workbench-payload" id="work-panel-data" role="tabpanel" aria-labelledby="work-tab-data" hidden={tab!=='data'} tabIndex={0}>
         <h3>图表口径</h3>
+        {listedUS(row.symbol)&&<>
+          <h4>IEX 互动图</h4>
+          <p>成交和分钟线仅来自 Alpaca 的 IEX 数据，价格、股数可能与列表中的 SIP 不同。涨跌幅以 IEX 前收为基准。最新成交可能来自盘前或盘后，图中仅展示美东常规时段已核实的未复权数据。</p>
+          <p>Mac 在美股交易时段约每两分钟检查一次更新。官网在价格页可见时每分钟从 GitHub 读取当前代码的公开文件。网络、缓存或 Mac 休眠会增加延迟，请以图中标注的交易日及成交时间为准。</p>
+          <p>分时、1 分钟 K 线和均线使用同一批分钟数据。较长周期从常规开盘起聚合，最后一段可能较短。均线按已核实的连续记录计算。</p>
+        </>}
         {archive?.find(row.symbol)&&<>
+          <h4>SIP 快照</h4>
           <p>个股快照来自 Alpaca，数据日期为美东 {archive.date}。采集时间为北京时间 {archive.retrieved}，独立于页面右上角的宏观更新时间。</p>
           <p>列表按延迟 15 分钟的 SIP 接口原始记录展示。盘中、盘后成交与交易中心收盘记录分开标注，时间按美东显示到秒。快照价不代表当前可成交价格。Mac 约每 15 分钟尝试更新一次，网络和发布耗时会增加实际延迟。</p>
           <p>常规时段 {archive.open}–{archive.end} 的未复权分钟线按开盘时刻聚合。本次图表截至 {archive.through}。成交量以股计，最后一个周期可能短于所选时长，缺量不补零。</p>
           <p><a className="textlink" href="https://docs.alpaca.markets/us/reference/stocklatesttrades-1" rel="noopener noreferrer" referrerPolicy="no-referrer" target="_blank">成交数据说明 ↗</a>　<a className="textlink" href="https://docs.alpaca.markets/us/reference/stockbars" rel="noopener noreferrer" referrerPolicy="no-referrer" target="_blank">K 线数据说明 ↗</a></p>
         </>}
-        <p>如果公开显示服务启用，它只展示来源核实的成交、分钟 K 线和股数成交量。不代表买卖价，也不展示未获授权的日K、延长时段、指标或收益。</p>
         <p>不提供 24 小时统计、未核收益、盘口、期权、资金流或交易。缺失不填零。</p>
-        <p>浏览器只在明确加载后联系独立显示服务。图内标明来源、会话及截至时间；保留的旧画面不代表当前成交。</p>
         {macroNotice&&<details className="stock-workbench-macro public-stock-compact-macro">
           <summary>宏观缓存提示（与个股行情分开）</summary>
           <p>{macroNotice}</p>

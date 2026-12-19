@@ -1,0 +1,30 @@
+.sip-chart-window[data-archive-zoom] {
+  touch-action:pan-y;
+  user-select:none;
+  -webkit-user-select:none;
+  overflow-anchor:none;
+  scroll-behavior:auto;
+}
+.sip-chart-window.can-pan {cursor:grab}
+.sip-chart-window.can-pan.is-panning {cursor:grabbing}
+.sip-chart-window:focus-visible {outline:2px solid #fcd535;outline-offset:-2px}
+.sip-chart-window .sip-chart {-webkit-user-drag:none}
+.sip-zoom-bar {display:flex;align-items:center;gap:5px;flex-wrap:wrap;color:#abb5c4;font-size:.8rem;padding-block:5px}
+.sip-zoom-hint {margin-right:auto}
+.sip-zoom-value {font-variant-numeric:tabular-nums;min-width:5ch;text-align:center}
+.sip-figure .sip-zoom-bar button {
+  min-width:44px;min-height:44px;padding:0 8px;background:#2a3240;
+  border:none;border-radius:8px;color:#eaecef;font-size:1.25rem;font-weight:500;
+}
+.sip-figure .sip-zoom-bar button.sip-latest {background:transparent;color:#fcd535;font-size:.82rem;white-space:nowrap}
+.sip-figure .sip-zoom-bar button:disabled {color:#8590a1;cursor:default}
+.sip-zoom-bar button:focus-visible {outline:2px solid #fcd535;outline-offset:-2px}
+.sip-touch-hint {display:none}
+@media(hover:hover){
+  .sip-figure .sip-zoom-bar button:enabled:hover {background:#3c4757}
+}
+@media(max-width:600px){
+  .sip-zoom-hint {display:none}
+  .sip-touch-hint {display:block}
+  .sip-zoom-bar .sip-latest {margin-left:auto}
+}

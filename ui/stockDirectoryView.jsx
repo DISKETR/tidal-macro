@@ -1,4 +1,6 @@
 import {useStockArchive,createMarketPanels} from './stockResearch/marketPanels.jsx'
+import {createIexDisplay} from './stockResearch/publicIex.jsx'
+import {listedUS} from './stockResearch/publicIexModel.js'
 import {STOCK_DIRECTORY,filterStockDirectory,stockDirectoryAnchor,stockDirectoryRecord,stockIssuerMarketLinks} from './stockDirectory.js'
 import {backTo,saveVisit,useCollectionReturn,visitIdentity} from './visit.js'
 import {createDirectorySearchMemory} from './directory/visitSearch.js'
@@ -15,9 +17,11 @@ export function createStockViews(React) {
   }
 
   const {Price,Session}=createMarketPanels(React)
+  const IexDisplay=createIexDisplay(React,Session)
   const RemoteDisplay=createPublicStockDisplay(React)
   function Display(props){
     const archive=useStockArchive(React)
+    if(!hasPublicStockDisplay()&&listedUS(props.symbol))return <IexDisplay {...props}/>
     if(!hasPublicStockDisplay()&&archive?.find(props.symbol))return <Session symbol={props.symbol}/>
     return <RemoteDisplay {...props}/>
   }
@@ -71,6 +75,7 @@ export function createStockViews(React) {
         <h2 id="stock-directory-title" data-page-title="" {...landing.heading}>股市</h2>
         {history?<p className="sip-caption"><strong>{archive.complete?'历史快照':'延迟快照'}</strong><span>Alpaca · {archive.date} 美东 · 美元</span>
           <span>延迟 SIP · 非实时 · {archive.priced} 个标的有价格</span>
+          <span>点美股查看 IEX 互动分时与 K 线</span>
           <span className="sip-source-meta">{archive.synced?'Mac 同步':'存档'} · {archive.retrieved} 北京时间</span></p>:
           <p>{!keepPublicStockDirectory('stocks')&&!hasPublicStockDisplay()&&<strong>暂无站内行情。 </strong>}点任一行查看详情及官方资料。</p>}
         {landing.message&&<p id={landing.messageId} role="status">{landing.message}</p>}

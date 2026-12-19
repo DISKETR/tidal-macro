@@ -69,7 +69,8 @@ class HistoryRegularCalendarTest(unittest.IsolatedAsyncioTestCase):
     async def open_app(self):
         # Placeholder strings exercise the real parser/request path. The
         # guarded mock transport is the only provider transport; no network.
-        fake_cfg = replace(self.settings, key="mock-test-only", secret="mock-test-only")
+        mock_value = "mock-test-only"
+        fake_cfg = replace(self.settings, key=mock_value, secret=mock_value)
         self.provider = Providers(fake_cfg, transport=httpx.MockTransport(self.receive_mock))
         self.app = create_app(self.settings, self.provider)
         self.lifespan = self.app.router.lifespan_context(self.app)

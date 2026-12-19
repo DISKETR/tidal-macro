@@ -23,6 +23,20 @@
   --plot-height:clamp(365px,48vh,510px);
   --watch-axis-width:clamp(60px,7vw,78px);
 }
+.iex-public-detail [data-browse-history] .watch-market-plot svg {
+  cursor:grab;
+  touch-action:pan-y;
+  -webkit-user-select:none;
+  user-select:none;
+}
+.iex-public-detail [data-browse-history][data-watch-dragging] .watch-market-plot svg {cursor:grabbing}
+/* Small charts have no internal zoom handler. Keep native pinch available. */
+.iex-public-detail [data-browse-history]:not(:has(.watch-market-zoom)) .watch-market-plot svg {touch-action:pan-y pinch-zoom}
+.iex-public-detail [data-browse-history] .watch-market-chart-foot small {
+  color:var(--watch-terminal-selected);
+  font-weight:500;
+}
+.iex-public-detail [data-browse-history] .watch-market-chart-foot small::before {content:"↔";margin-inline-end:5px}
 .iex-public-detail [data-terminal] .watch-market-float {
   position:static;
   max-width:none;
@@ -196,4 +210,25 @@
 @container (max-width:320px) {
   .iex-public-detail [data-terminal-period] .watch-market-readout-move>div:last-child>span:first-child {display:none}
   .iex-public-detail [data-terminal] :is(.watch-market-legends,.watch-market-volume-key) {font-size:10px;gap:0 4px}
+}
+
+.iex-public-detail [data-terminal-sessions] [data-session-day] {
+  stroke:var(--watch-terminal-muted);
+  stroke-dasharray:3 4;
+  opacity:.45;
+  vector-effect:non-scaling-stroke;
+}
+.iex-public-detail [data-terminal-sessions] .watch-market-session {
+  margin-inline-start:3px;
+  font-weight:600;
+}
+.iex-public-detail [data-terminal-sessions] .watch-market-pan-tools small>span>span {white-space:nowrap}
+@container (max-width:760px) {
+  /* Make room for the full Eastern date, segment and unabridged share count. */
+  .iex-public-detail [data-terminal-sessions] .watch-market-readout-clock {grid-column:1/9}
+  .iex-public-detail [data-terminal-sessions] .watch-market-readout dl div:last-child {max-width:100%}
+  .iex-public-detail [data-terminal-sessions] .watch-market-readout dd {min-width:0;white-space:normal;overflow-wrap:anywhere}
+  .iex-public-detail [data-terminal-sessions] .watch-market-readout-move {grid-area:3/1/4/-1;justify-self:start}
+  .iex-public-detail [data-terminal-sessions] .watch-market-readout-move>div:first-child {display:flex}
+  .iex-public-detail [data-terminal-sessions] .watch-market-pan-tools small>span {display:block}
 }

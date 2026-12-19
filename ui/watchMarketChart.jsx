@@ -35,6 +35,13 @@ function savePane(key,anchor,capacity){
   paneMemory.set(key,{anchor,capacity})
   if(paneMemory.size>48)paneMemory.delete(paneMemory.keys().next().value)
 }
+// Snap short windows to real candles. A fractional move across a session
+// gap can otherwise leave a two-candle viewport with no visible trades.
+function shiftCandles(times,coords,capacity,left,delta){
+  const from=chartIndexAt(coords,left),target=chartIndexAt(coords,left+delta)
+  const start=Math.max(0,target===from?from+Math.sign(delta):target)
+  return start>=times.length-capacity?null:[times[start],times[start+capacity-1]]
+}
 function remember(key,t,withdrawn=false){
   cursorMemory.delete(key)
   if(t==null)return
@@ -54,42 +61,83 @@ const legendVolume=(n,precise)=>n>=1e15?volumeAxisLabel(n):n>=100_000?compactVol
 const axisAmount=n=>num(n)?n.toLocaleString('en-US',{maximumSignificantDigits:6}):'—'
 const priceFormat=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:20})
 const priceText=n=>num(n)?priceFormat.format(n):'—'
+const sessionStyles={
+  overnight:{label:'夜盘',color:'#9982f7'},
+  pre:{label:'盘前',color:'#e6ae50'},
+  regular:{label:'盘中',color:'#639cf7'},
+  post:{label:'盘后',color:'#45b8b1'}
+}
+const sessionMinutes={'1分钟':1,'5分钟':5,'15分钟':15,'1小时':60,'4小时':240}
+const sameSession=(a,b)=>a.tradingDate===b.tradingDate&&a.session===b.session
+// A full trading day can contain 1,440 real minutes. Never compact them
+// into mixed-session candles, even when the caller has no explicit gaps.
+function sessionBreaks(rows,times,bucketSpan,provided){
+  const breaks=new Set(provided)
+  for(let i=1;i<rows.length;i++){
+    const prev=rows[i-1],row=rows[i]
+    const end=chartMoment(prev.endTime)??times[i-1]+(sessionMinutes[bucketSpan]||1)*60000
+    if(!sameSession(prev,row)||end!==times[i]||prev.slotsMissing||row.slotsMissing)breaks.add(times[i])
+  }
+  return breaks
+}
 const plotColor=(b,flat='currentColor')=>{
   const tone=candleTone(b)
   return tone==='up'?'var(--watch-up)':tone==='down'?'var(--watch-down)':flat
 }
 
 export function createMarketChart(React){
-  return function MarketChart({symbol,range,interval=null,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,onWindowZoom,affectedDates=[],exactBreaks=null,derived=false,suspend=false,overlays=[],volumeOverlays=[],clearToken,onPicked,terminal=false,memoryScope,viewportScope}){
+  return function MarketChart({symbol,range,interval=null,bars,previousClose,view,bucketSpan=null,rangeLabel,lastBars=null,allExplicit=false,onWindowZoom,affectedDates=[],exactBreaks:providedBreaks=null,derived=false,suspend=false,overlays=[],volumeOverlays=[],clearToken,onPicked,terminal=false,memoryScope,viewportScope,sessions=false,onBrowseHistory,startPan=0}){
     const {useMemo,useRef,useState}=React
     // Leave room for both halves of the outermost candles and volume bars.
     const L=terminal?12:8,R=W-(terminal?12:7)
     const dateBucket=['1日','1周','1月'].includes(bucketSpan)?bucketSpan:null,dayMode=dateBucket==='1日'
     const terminalDate=terminal&&!!dateBucket&&range!=='1D'
     const terminalWeek=terminal&&!dateBucket&&range==='1W'
-    const measureTicks=terminalDate||terminalWeek
+    const sessionChart=terminal&&sessions&&!dateBucket&&(range==='1D'||range==='1W')
+    const measureTicks=terminalDate||terminalWeek||sessionChart
     const grainMark=bucketSpan?(view==='line'?'每点'+bucketSpan:dateBucket==='1日'?'日K':dateBucket==='1周'?'周K':dateBucket==='1月'?'月K':bucketSpan+'K'):'粒度待核'
     const bucketLabel=rangeLabel+' · '+(bucketSpan?(view==='line'?'每点':'每根')+bucketSpan:'采样粒度待核')
-    const key=symbol+'|'+range+(interval?'|'+interval:'')+(terminal&&memoryScope!=null?'|'+memoryScope:'')
+    const allRows=useMemo(()=>normalBars(bars),[bars])
+    const allTimes=useMemo(()=>allRows.map(b=>chartMoment(b.time)),[allRows])
+    const exactBreaks=useMemo(()=>sessionChart?sessionBreaks(allRows,allTimes,bucketSpan,providedBreaks):providedBreaks,
+      [sessionChart,allRows,allTimes,bucketSpan,providedBreaks])
+    // The previous evening and the following morning share a trading date.
+    // Keep this feed separate from private charts and the regular IEX feed.
+    const tradeDate=sessionChart?allRows.at(-1)?.tradingDate:null
+    const key=(sessionChart?'sessions|'+tradeDate+'|':'')+symbol+'|'+range+(interval?'|'+interval:'')+(terminal&&memoryScope!=null?'|'+memoryScope:'')
     const [hover,preview]=useState(null),[,refresh]=useState(0),press=useRef(null),skipClick=useRef(false),clearSeen=useRef(clearToken)
     // Changing the public viewport resets its zoom and pan only. The pinned
     // timestamp belongs to the symbol and period, even while outside the pane.
     const paneKey=key+'|'+bucketSpan+(terminal&&viewportScope!=null?'|'+viewportScope:'')
     const plot=useRef(null),gesture=useRef(null),timeBand=useRef(null)
-    const allRows=useMemo(()=>normalBars(bars),[bars])
-    const allTimes=useMemo(()=>allRows.map(b=>chartMoment(b.time)),[allRows])
     const pane=allExplicit?null:paneMemory.get(paneKey)
     const total=allTimes.length,capacity=Math.min(pane?.capacity||lastBars||total,total)
     const slots=useMemo(()=>total>capacity?chartWindowSlots(allTimes,range,dayMode,affectedDates,exactBreaks):null,[allTimes,total,capacity,range,dayMode,affectedDates,exactBreaks])
     // A new 1D session may initially fit on screen. Drop yesterday's time
     // bounds now, before the first full viewport can resurface the old pan.
-    const sessionDay=range==='1D'&&total?nyIsoDay(allTimes[0]):null
-    const expired=!!(sessionDay&&pane?.anchor&&nyIsoDay(pane.anchor[1])!==sessionDay)
+    const sessionDay=sessionChart?tradeDate:range==='1D'&&total?nyIsoDay(allTimes[0]):null
+    const expired=!!(!sessionChart&&sessionDay&&pane?.anchor&&nyIsoDay(pane.anchor[1])!==sessionDay)
     const anchor=slots&&!expired?pane?.anchor:null
     React.useLayoutEffect(()=>{
       if(expired&&pane===paneMemory.get(paneKey))savePane(paneKey,null,pane.capacity)
     },[expired,pane,paneKey])
     const frame=slots?chartWindowFrame(allTimes,slots.coordinates,capacity,anchor):null
+    const browseEnabled=terminal&&typeof onBrowseHistory==='function'
+    const canBrowse=browseEnabled&&!frame
+    const initialPan=terminal&&Number.isFinite(startPan)&&startPan>0?Math.min(1,startPan):0
+    const shortWindow=(browseEnabled||initialPan>0)&&capacity<=5
+    const panApplied=useRef(null)
+    React.useLayoutEffect(()=>{
+      if(!initialPan||allExplicit||suspend||!slots||panApplied.current===key)return
+      panApplied.current=key
+      // A remount can restore the user's viewport, including a deliberate
+      // return to the latest candles (capacity retained, anchor cleared).
+      if(paneMemory.has(paneKey))return
+      const coords=slots.coordinates,left=coords[total-capacity]
+      const delta=-initialPan*Math.max(1,coords.at(-1)-left)
+      savePane(paneKey,shiftCandles(allTimes,coords,capacity,left,delta),capacity)
+      refresh(x=>x+1)
+    },[initialPan,allExplicit,suspend,slots,key,paneKey,total,capacity,allTimes])
     const leftEdge=frame?.left,rightEdge=frame?.right
     const indices=useMemo(()=>slots?slots.coordinates.reduce((a,u,i)=>{
       if(u>=leftEdge-1e-7&&u<=rightEdge+1e-7)a.push(i)
@@ -112,6 +160,7 @@ export function createMarketChart(React){
       return {times:allTimes,coords,from:frame||{left:0,right:coords.at(-1)},capacity,pivot,following:!anchor}
     }
     function zoom(ratio,start=zoomStart(.5)){
+      if(shortWindow&&start.capacity<5&&ratio>=1)return false
       const next=zoomChartWindow(start.times,start.coords,start.from,start.capacity,ratio,start.pivot,start.following)
       if(next.capacity===capacity)return false
       const all=next.capacity>=total
@@ -218,7 +267,26 @@ export function createMarketChart(React){
     if(suspend)return null
     if(!rows.length)return <div className="watch-market-chart-empty">{withdrawn}<p className="watch-muted">此区间暂无可用走势</p></div>
     const first=ts[0],last=ts.at(-1)
-    const x=t=>frame?L+(slots.positions.get(t)-frame.left)/(frame.right-frame.left)*(R-L):first===last?W/2:L+(t-first)/(last-first)*(R-L)
+    const x=t=>frame&&frame.right>frame.left?L+(slots.positions.get(t)-frame.left)/(frame.right-frame.left)*(R-L):first===last?W/2:L+(t-first)/(last-first)*(R-L)
+    const bands=[]
+    if(sessionChart){
+      // Use the same coordinates as the actual bars. In the full, elapsed-time
+      // view leave unobserved intervals between sessions (e.g. weekends) bare.
+      const halfStep=frame||first===last?Infinity:(R-L)*(sessionMinutes[bucketSpan]||1)*30000/(last-first)
+      let start=0
+      for(let i=0;i<rows.length;i++){
+        if(i+1<rows.length&&sameSession(rows[i],rows[i+1]))continue
+        const {session,tradingDate}=rows[start],style=sessionStyles[session]
+        const a=x(ts[start]),b=x(ts[i])
+        const left=start?a-Math.min(halfStep,(a-x(ts[start-1]))/2):0
+        const right=i+1<ts.length?b+Math.min(halfStep,(x(ts[i+1])-b)/2):W
+        if(style)bands.push(<rect key={ts[start]} data-session-band={session} data-trading-date={tradingDate}
+          x={left} y="0" width={right-left} height={T} fill={style.color} fillOpacity=".075" pointerEvents="none"/>)
+        if(start&&rows[start-1].tradingDate!==tradingDate)bands.push(
+          <line key={'day-'+tradingDate} data-session-day={tradingDate} x1={left} x2={left} y1="0" y2={T} pointerEvents="none"/>)
+        start=i+1
+      }
+    }
     // Clip precomputed overlays to the same raw buckets as K, volume and the
     // cursor. The indicator model (and its left-hand warm-up) never pans.
     const visibleCoordinates=slots?ts.map(t=>slots.positions.get(t)):null
@@ -256,9 +324,10 @@ export function createMarketChart(React){
     const maxVolume=Math.max(0,...volumes.map(b=>b.volume),...meanValues)
     const volY=v=>T-(V-18)*(maxVolume>0?v/maxVolume:0)
     const volumeTicks=volumeAxisTicks(maxVolume,volumes.length>0,volumeMinHalfRatio)
-    const labels=[...new Set([0,Math.floor((ts.length-1)/2),ts.length-1])]
+    const middle=sessionChart&&!frame?chartIndexAt(ts,(first+last)/2):Math.floor((ts.length-1)/2)
+    const labels=[...new Set([0,middle,ts.length-1])]
     const temporalGap=draw.reduce((acc,b,i)=>!i?acc:Math.min(acc,Math.abs(x(chartMoment(b.time))-x(chartMoment(draw[i-1].time)))),Infinity)
-    const bw=Math.max(1,Math.min(18,temporalGap*.85))
+    const bw=Math.max(sessionChart?0:1,Math.min(18,temporalGap*.85))
     const line=draw.map((b,i)=>(!i||b.gapBefore||slots?.discontinuity.has(chartMoment(b.time))?'M':'L')+x(chartMoment(b.time))+' '+y(b.close)).join(' ')
     const firstClose=allRows[0]?.close,baseline=lineBasis(range,previousClose,firstClose),end=rows.at(-1)?.close
     const lastRow=rows.at(-1),lastY=y(end),selectedY=selected?y(selected.close):null
@@ -273,14 +342,20 @@ export function createMarketChart(React){
     const rangeYears=range==='5Y'||range==='ALL'||nyIsoDay(chartMoment(allRows[0].time)).slice(0,4)!==nyIsoDay(chartMoment(allRows.at(-1).time)).slice(0,4)
     const abbreviatedClock=!terminalDate&&dayMode&&!rangeYears&&!!selected
     const dateLabel=terminalDate?dateBucket.slice(1)+'K':dateBucket==='1日'?(view==='line'?'日桶':'日K'):dateBucket==='1周'?'周桶':'月桶'
-    const fullObserved=observed==null?'':dateBucket?nyIsoDay(observed)+' '+dateLabel+' · 美东日期':marketStamp(shown.time)
-    const inBarDelta=shown?.complete&&shown.open>0&&!(derived&&partial)?shown.close-shown.open:null
-    const inBarMove=num(inBarDelta)?inBarDelta/shown.open*100:null
+    const segment=sessionChart&&shownRow?sessionStyles[shownRow.session]:null
+    const fullObserved=observed==null?'':dateBucket?nyIsoDay(observed)+' '+dateLabel+' · 美东日期':
+      marketStamp(shown.time)+(segment?' · '+segment.label+' · 交易日 '+shownRow.tradingDate:'')
+    // A weekly selection must not compare a past session with today's prior close.
+    const prior=shownRow?.previousClose!==undefined?shownRow.previousClose:
+      shownRow?.tradingDate===tradeDate?previousClose:null
+    const moveBase=sessionChart?prior:shown?.open
+    const inBarDelta=shown?.complete&&num(moveBase)&&moveBase>0&&!(derived&&partial)?shown.close-moveBase:null
+    const inBarMove=num(inBarDelta)?inBarDelta/moveBase*100:null
     const perBarText=num(inBarMove)?(inBarMove>0?'+':'')+inBarMove.toFixed(2)+'%':'—'
     const deltaText=num(inBarDelta)?inBarDelta.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4,signDisplay:'exceptZero'}):'—'
     const deltaClass='watch-change '+(inBarMove>0?'up':inBarMove<0?'down':'flat')
-    const severalDays=terminalWeek&&nyIsoDay(first)!==nyIsoDay(last)
-    const labelTime=t=>terminalWeek?(severalDays?datePart(t)+' ':'')+timeTick.format(t):
+    const severalDays=(terminalWeek||sessionChart)&&nyIsoDay(first)!==nyIsoDay(last)
+    const labelTime=t=>terminalWeek||sessionChart?(severalDays?datePart(t)+' ':'')+timeTick.format(t):
       range==='1D'?timeTick.format(t):terminalDate&&rangeYears?nyIsoDay(t):datePart(t)
     function point(e){
       const box=e.currentTarget.getBoundingClientRect(),v=(e.clientX-box.left)/box.width*W
@@ -289,7 +364,8 @@ export function createMarketChart(React){
     }
     function pin(t){remember(key,t);preview(null);refresh(x=>x+1)}
     function pan(from,coords,times,delta){
-      savePane(paneKey,panChartWindow(times,coords,from,delta),pane?.capacity)
+      const next=shortWindow?shiftCandles(times,coords,capacity,from.left,delta):panChartWindow(times,coords,from,delta)
+      savePane(paneKey,next,pane?.capacity)
       refresh(x=>x+1)
     }
     function latest(){
@@ -313,8 +389,9 @@ export function createMarketChart(React){
       const touch=e.pointerType!=='mouse'
       if(e.button!==0||press.current)return
       skipClick.current=false
-      const g={id:e.pointerId,touch,x:e.clientX,y:e.clientY,frame,slots,times:allTimes,
-        width:e.currentTarget.getBoundingClientRect().width*(R-L)/W,phase:'waiting'}
+      const width=e.currentTarget.getBoundingClientRect().width
+      const g={id:e.pointerId,touch,x:e.clientX,y:e.clientY,frame,slots,times:allTimes,browse:canBrowse,
+        width:canBrowse?width:width*(R-L)/W,phase:'waiting'}
       press.current=g
       if(touch){
         const pick=point(e)
@@ -333,21 +410,28 @@ export function createMarketChart(React){
       if(g.phase==='waiting'){
         if(Math.hypot(dx,dy)>6)clearTimeout(g.timer)
         if(a>=8&&a>=1.3*b){
-          g.phase=g.frame?'drag':'blocked'
+          g.phase=g.frame?'drag':g.browse?'browse':'blocked'
           skipClick.current=true;preview(null)
-          if(g.phase==='drag'){
+          if(g.phase!=='blocked'){
             try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}
+            if(g.phase==='browse')refresh(x=>x+1)
           }
         }else if(b>=8&&b>a){g.phase='blocked';skipClick.current=true;preview(null)}
       }
-      if(g.phase==='drag'&&g.width>0)pan(g.frame,g.slots.coordinates,g.times,-dx/g.width*(g.frame.right-g.frame.left))
+      if(g.phase==='drag'&&g.width>0)pan(g.frame,g.slots.coordinates,g.times,-dx/g.width*Math.max(1,g.frame.right-g.frame.left))
     }
     function finish(e){
       const g=press.current
       if(g?.id!==e.pointerId)return
       clearTimeout(g.timer);press.current=null
       if(g.touch)skipClick.current=true // even when the compatibility click has no pointerType
-      if(g.phase==='waiting'&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<9){
+      // Wait for release to measure the whole swipe and allow a second
+      // finger or pointercancel to turn it into a pinch or a page scroll.
+      const dx=Math.abs(e.clientX-g.x),dy=Math.abs(e.clientY-g.y)
+      if(g.browse&&canBrowse&&g.width>0&&(g.phase==='browse'||g.phase==='waiting')&&dx>=8&&dx>=1.3*dy){
+        skipClick.current=true;preview(null)
+        onBrowseHistory(Math.max(.12,Math.min(.8,dx/g.width)))
+      }else if(g.phase==='waiting'&&Math.hypot(dx,dy)<9){
         if(g.touch)pin(point(e))
       }else{
         skipClick.current=true;preview(null)
@@ -360,9 +444,13 @@ export function createMarketChart(React){
       }
       if(!['ArrowLeft','ArrowRight','Home','End','Escape'].includes(e.key))return
       e.preventDefault()
+      if(canBrowse&&e.shiftKey&&e.key==='ArrowLeft'){
+        if(!e.repeat){preview(null);onBrowseHistory(.25)}
+        return
+      }
       if(e.shiftKey&&frame&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){
         preview(null)
-        pan(frame,slots.coordinates,allTimes,(e.key==='ArrowLeft'?-1:1)*(frame.right-frame.left)/4)
+        pan(frame,slots.coordinates,allTimes,(e.key==='ArrowLeft'?-1:1)*Math.max(1,frame.right-frame.left)/4)
         return
       }
       if(e.key==='Escape'){pin(null);return}
@@ -372,19 +460,22 @@ export function createMarketChart(React){
     }
     const picker=shown&&<div className="watch-market-readout" aria-label="K线数据" data-picked={selected?'true':'false'} data-point-time={shown.time}
       data-tone={terminal?candleTone(shownRow):undefined}
+      data-point-session={sessionChart?shownRow.session:undefined} data-point-trading-date={sessionChart?shownRow.tradingDate:undefined}
       data-point-end={shownRow?.endTime} data-bucket-state={partial?'partial':shownRow?.shortSessionTail?'short-tail':undefined}>
       <div className="watch-market-readout-clock">
         <strong className="watch-market-sr-only">{selected?'选中':'最新图点'} · {fullObserved}</strong>
         <span aria-hidden="true">{dateBucket&&!abbreviatedClock?'日期':'时间'}</span>
         <time dateTime={dateBucket?nyIsoDay(observed):shown.time} aria-hidden="true" title={fullObserved}>
           {dateBucket?(abbreviatedClock?datePart(observed):<>{nyIsoDay(observed)} <span>{terminalDate&&'美东 '}{dateLabel}</span></>):
-            <>{rangeYears?nyIsoDay(observed):datePart(observed)} {timeTick.format(observed)} <span>美东</span></>}
+            <>{rangeYears||sessionChart?nyIsoDay(observed):datePart(observed)} {timeTick.format(observed)} <span>美东</span>
+              {segment&&<> <b className="watch-market-session" style={{color:segment.color}}>{segment.label}</b></>}</>}
         </time>
       </div>
       <dl>{[['开',shown.open],['高',shown.high],['低',shown.low],['收',shown.close],['股数',shown.volume]].map(([key,value])=><div key={key}><dt title={key==='股数'?'成交量（股）':undefined}>{key}</dt><dd>{terminal&&key!=='股数'?priceText(value):chartAmount(value)}</dd></div>)}</dl>
-      <div className="watch-market-readout-move" aria-label="本桶收盘价相对本桶开盘价" title="本桶收盘对本桶开盘；非相对昨收">
-        <div><span>涨跌</span><span className={deltaClass} aria-label="本桶收盘减开盘（USD）">{deltaText}</span></div>
-        <div><span>涨跌幅</span><span className={deltaClass+' watch-per-bar-percent'} aria-label="本桶收盘相对开盘的百分比">{perBarText}</span></div>
+      <div className="watch-market-readout-move" aria-label={sessionChart?'相对前一交易日收盘价':'本桶收盘价相对本桶开盘价'}
+        title={sessionChart?'相对前一交易日 SIP 未复权收盘价':'本桶收盘对本桶开盘；非相对昨收'}>
+        <div><span>{sessionChart?'较前收':'涨跌'}</span><span className={deltaClass} aria-label={sessionChart?'收盘减前收（USD）':'本桶收盘减开盘（USD）'}>{deltaText}</span></div>
+        <div><span>涨跌幅</span><span className={deltaClass+' watch-per-bar-percent'} aria-label={sessionChart?'相对前收的百分比':'本桶收盘相对开盘的百分比'}>{perBarText}</span></div>
       </div>
       {barStatus&&<small className="watch-market-bucket-note">{barStatus}
         {shownRow.endTime&&<> · 至 {bucketEnd!=null&&nyIsoDay(bucketEnd)===nyIsoDay(observed)
@@ -397,17 +488,17 @@ export function createMarketChart(React){
       {samples.length>0&&<div className="watch-market-legends" aria-label="所示桶的收盘均线">{samples.map(({n,point:p})=><span key={n} data-average={n}>SMA({n}{dayMode&&!terminalDate?'日K':''}): {axisAmount(p?.value)}</span>)}</div>}
       {withdrawn||picker}
     </div>
-    const dragging=press.current?.phase==='drag'
+    const dragging=press.current?.phase==='drag'||press.current?.phase==='browse'
     const pendingLabel=lastRow.formingTrade&&<span className="watch-market-forming">末根为临时成交</span>
     const zoomTools=total>5&&<div className="watch-market-zoom" role="group" aria-label="图表缩放">
       <button type="button" aria-label="缩小图表" title="缩小图表（−）" disabled={capacity===total} onClick={()=>zoom(.8)}>−</button>
-      <button type="button" aria-label="放大图表" title="放大图表（+）" disabled={capacity===5} onClick={()=>zoom(1.25)}>+</button>
+      <button type="button" aria-label="放大图表" title="放大图表（+）" disabled={capacity===5||shortWindow} onClick={()=>zoom(1.25)}>+</button>
     </div>
     return <div className="watch-chart watch-market-chart" aria-label="价格与成交量" data-terminal={terminal||undefined}
       data-watch-window={frame?(anchor?'history':'latest'):'all'} data-watch-first={rows[0].time} data-watch-last={rows.at(-1).time}
       data-watch-interval={interval||undefined} data-watch-renderer={view} data-terminal-period={terminalDate?dateBucket:undefined}
-      data-watch-dragging={dragging||undefined}>
-      <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选点，Home 和 End 跳首尾，Escape 清除。时刻、开高低收与股数显示在图内。末图点与上方最新成交分开计算，与选点重叠时优先显示选点。{total>5&&'滚轮、双指捏合或加减键可缩放。'}{volumeTicks.length>0&&'成交量以股计，刻度从零起。对开高低收完整的桶，收盘高于或等于开盘用上涨色，低于开盘用下跌色；这不表示买卖成交方向。股数有效但价格不完整的量柱为空心，未判方向。'}{frame&&'轻触或长按可选点。拖动或按 Shift 和左右方向键可查看已加载的较早或较新走势，不会加载更多数据。局部图窗按实际已观察桶排布，间距不表示连续时间。'}</span>
+      data-watch-dragging={dragging||undefined} data-terminal-sessions={sessionChart||undefined} data-browse-history={canBrowse||undefined}>
+      <span id="watch-market-chart-help" className="watch-market-sr-only">按左右方向键选点，Home 和 End 跳首尾，Escape 清除。时刻、开高低收与股数显示在图内。末图点与上方最新成交分开计算，与选点重叠时优先显示选点。{canBrowse&&'横拖或按 Shift 和左方向键查看更早行情。'}{total>5&&'滚轮、双指捏合或加减键可缩放。'}{volumeTicks.length>0&&'成交量以股计，刻度从零起。对开高低收完整的桶，收盘高于或等于开盘用上涨色，低于开盘用下跌色；这不表示买卖成交方向。股数有效但价格不完整的量柱为空心，未判方向。'}{frame&&'轻触或长按可选点。拖动或按 Shift 和左右方向键可查看已加载的较早或较新走势，不会加载更多数据。局部图窗按实际已观察桶排布，间距不表示连续时间。'}</span>
       {terminal&&readout}
       <div className="watch-market-plot">
         {!terminal&&readout}
@@ -418,6 +509,7 @@ export function createMarketChart(React){
           onContextMenu={e=>{if(press.current?.touch)e.preventDefault()}}
           onClick={e=>{if(!skipClick.current&&e.detail!==0&&(!e.nativeEvent.pointerType||e.nativeEvent.pointerType==='mouse'))pin(point(e))}}
           onBlur={()=>preview(null)} onKeyDown={keyboard}>
+          {bands}
           {labels.map(i=><line key={i} className="watch-market-grid" x1={x(ts[i])} x2={x(ts[i])} y1="0" y2={T}/>)}
           {slots?.cues.filter(c=>c.at>=frame.left&&c.at<=frame.right).map(c=>{
             const xx=L+(c.at-frame.left)/(frame.right-frame.left)*(R-L)
@@ -430,7 +522,10 @@ export function createMarketChart(React){
           <line className="watch-market-grid" x1="0" x2={W} y1={P+G} y2={P+G}/>
           {showPrevious&&<line className="watch-market-cross" x1={L} x2={R} y1={y(previousClose)} y2={y(previousClose)} opacity=".55"/>}
           {terminal&&showLast&&<line className="watch-market-last-guide" style={{stroke:lastColor}} x1="0" x2={W} y1={lastY} y2={lastY}/>}
-          {view==='line'?<><path d={line} data-watch-price-line="" stroke={tint} strokeWidth="2" fill="none" vectorEffect="non-scaling-stroke"/><circle cx={x(last)} cy={y(end)} r="2.4" fill={tint}/></>:draw.map(b=>{
+          {view==='line'?<><path d={line} data-watch-price-line="" stroke={tint} strokeWidth="2" fill="none" vectorEffect="non-scaling-stroke"/>
+            {sessionChart&&draw.map((b,i)=>((!i||b.gapBefore)&&draw[i+1]?.gapBefore)?
+              <circle key={b.time} data-session-point={b.time} cx={x(ts[i])} cy={y(b.close)} r="2.4" fill={tint}/>:null)}
+            <circle cx={x(last)} cy={y(end)} r="2.4" fill={tint}/></>:draw.map(b=>{
             const bx=x(chartMoment(b.time)),color=plotColor(b)
             return !b.provisional&&completeOHLC(b)?<g key={b.time} data-market-candle="" data-bucket-time={b.time} data-bucket-end={b.endTime} stroke={color}><line x1={bx} x2={bx} y1={y(b.high)} y2={y(b.low)} vectorEffect="non-scaling-stroke"/>
               <rect x={bx-bw/2} y={Math.min(y(b.open),y(b.close))} height={Math.max(1,Math.abs(y(b.open)-y(b.close)))} width={bw} fill={color} stroke="none"/></g>:b.provisional?<circle key={b.time} cx={bx} cy={y(b.close)} r="2.7" fill="#f0b90b"/>:null
@@ -481,12 +576,12 @@ export function createMarketChart(React){
       </div>
       {unclassified&&<small className="watch-volume-unclassified">空心量柱：股数有效，开高低收不完整，未判方向。</small>}
       {frame?<div className="watch-market-pan-tools">
-        <small aria-live={dragging?'off':'polite'}>{anchor?'历史图窗':'最新图窗'} · {terminalDate?
-          <>可横拖 <span>{labelTime(first)} 至 {labelTime(last)}</span></>:
+        <small aria-live={dragging?'off':'polite'}>{anchor?'历史图窗':'最新图窗'} · {terminalDate||sessionChart?
+          <>可横拖 <span><span>{labelTime(first)}</span> 至 <span>{labelTime(last)}</span></span></>:
           <>{labelTime(first)} 至 {labelTime(last)}{terminal&&' · 可横拖'}</>}{pendingLabel}</small>
         {zoomTools}
         <button type="button" aria-disabled={!anchor} onClick={()=>{if(anchor)latest()}}>回到最新</button>
-      </div>:<div className="watch-market-chart-foot"><small>{terminal?
+      </div>:<div className="watch-market-chart-foot"><small>{canBrowse?'横拖查看更早行情':terminal?
         (canZoom?'已显示全部，点＋放大后可横拖':'已显示全部，可点选看明细'):
         (rows.length<2?'此区间暂无更多已加载观察点可拖动。':'已显示全部已加载走势。')}{draw.length<rows.length&&' 长区间按段绘制，选点仍用原始桶。'}{pendingLabel}</small>{zoomTools}</div>}
     </div>

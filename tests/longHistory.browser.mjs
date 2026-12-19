@@ -125,6 +125,74 @@ try{
       assert.equal(await chart.getAttribute('data-watch-renderer'),'candles')
       await fits()
     }
+    const touch=mobile?await ctx.newCDPSession(p):null
+    async function drag(direction){
+      await svg.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+      await settle()
+      const box=await svg.boundingBox()
+      const y=box.y+box.height*.42,x=i=>box.x+box.width*(.5+direction*(i-4)*.03)
+      if(touch){
+        for(let i=0;i<=8;i++)await touch.send('Input.dispatchTouchEvent',{
+          type:i?'touchMove':'touchStart',touchPoints:[{id:1,x:x(i),y}]
+        })
+        await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+      }else{
+        await p.mouse.move(x(0),y)
+        await p.mouse.down()
+        await p.mouse.move(x(8),y,{steps:8})
+        await p.mouse.up()
+        await p.mouse.move(0,0)
+      }
+      await settle()
+    }
+    async function hourPan(mode,count,direction){
+      // A cold page must work with no zoom, range or local-window button.
+      const before=long.length
+      await p.goto('about:blank')
+      await p.goto(entry('NVDA'))
+      await ready('NVDA')
+      await shown('intraday','1D',390)
+      await press(grain(mode))
+      await shown(mode,'1D',count)
+      assert.equal(await candleCount(),count)
+      assert.equal(long.length,before)
+      const stride=(mode==='1Hour'?60:240)*minute
+      const times=fixtures.NVDA.windows['1W'].regularCalendar.sessions.flatMap(day=>
+        Array.from({length:count},(_,i)=>Date.parse(day.opensAt)+i*stride))
+      const view=async state=>{
+        await panel.locator('[data-watch-window="'+state+'"]').waitFor()
+        const frame=await chart.evaluate(el=>({
+          first:Date.parse(el.dataset.watchFirst),last:Date.parse(el.dataset.watchLast),
+          candles:[...el.querySelectorAll('[data-market-candle]')].map(e=>Date.parse(e.dataset.bucketTime))
+        }))
+        assert.deepEqual(frame.candles,times.filter(t=>t>=frame.first&&t<=frame.last))
+        assert.equal(frame.first,frame.candles[0])
+        assert.equal(frame.last,frame.candles.at(-1))
+        assert.equal(await chart.locator('[data-picked="true"]').count(),0)
+        return frame
+      }
+      await drag(direction)
+      await shown(mode,'1W',times.length)
+      assert.equal(await span('1W').getAttribute('aria-pressed'),'true')
+      const first=await view('history')
+      await drag(1)
+      const next=await view('history')
+      assert(next.first<first.first&&next.last<first.last,JSON.stringify({width,mode,first,next}))
+      await press(action('回到最新'))
+      const latest=await view('latest')
+      assert.equal(latest.last,times.at(-1))
+      assert(first.first<latest.first&&first.last<latest.last,JSON.stringify({width,mode,first,latest}))
+      await press(action('全图'))
+      assert.deepEqual((await view('all')).candles,times)
+      await drag(direction)
+      const afterFull=await view('history')
+      assert(afterFull.last<latest.last)
+      await press(action('回到最新'))
+      assert.equal((await view('latest')).last,latest.last)
+      assert.deepEqual(long.slice(before),['NVDA'])
+      await fits()
+      return {mode,day:count,week:times.length,input:touch?'touch':'mouse',first:direction>0?'right':'left'}
+    }
     async function series(symbol,mode,range){
       const cutoff=mode==='1Month'?from[range].slice(0,7):from[range]
       const bars=fixtures[symbol].windows[windows[mode]].bars.filter(b=>b.time.slice(0,10)>=cutoff)
@@ -234,11 +302,16 @@ try{
       }
       assert.deepEqual(quotes,['NVDA','SKHY','MU','AAPL'])
       assert.deepEqual(long,['NVDA','SKHY','MU','MU','AAPL'])
+      const hourDrags=[]
+      for(const direction of [1,-1]){
+        hourDrags.push(await hourPan('1Hour',7,direction),await hourPan('4Hour',2,direction))
+      }
       assert.deepEqual(errors,[])
       assert.deepEqual(blocked,[])
-      console.log(JSON.stringify({width,daily,weekly,monthly,zoomed,quotes,long,offline:true,crossSymbolRejected:true}))
+      console.log(JSON.stringify({width,daily,weekly,monthly,zoomed,quotes,long,hourDrags,offline:true,crossSymbolRejected:true}))
     }catch(error){
       console.error({width,quotes,long,blocked,errors,panel:await panel.evaluate(el=>({...el.dataset})).catch(()=>null),
+        chart:await chart.evaluate(el=>({...el.dataset}),undefined,{timeout:500}).catch(()=>null),
         text:(await panel.innerText({timeout:500}).catch(()=>'' )).slice(0,370)})
       throw error
     }finally{release();await ctx.close()}

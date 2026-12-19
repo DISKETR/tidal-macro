@@ -16,6 +16,23 @@ Mac 从本机服务的 `stocks/{symbol}/bars` 读取四种范围。1W 提供已�
 
 发布器对每组独立校验。超时允许保留最近核实的历史，明确拒绝、冲突或撤销会屏蔽对应数据。受影响日期会联动屏蔽所在周和月。空窗撤销时间由 `withdrawnAt` 记录，逐日待核时间由 `affectedAt` 记录。每日记录另核对当日凭据，更新时间更晚的文件仍可能带过旧的行。不要把文件提交时间用作成交时间。
 
+## 小时图和分时段行情
+
+在[苹果详情](https://disketr.github.io/tidal-macro/#market-stock?symbol=AAPL)的互动图选择 1 小时或 4 小时。普通交易日只有 390 分钟，单日盘中图分别最多 7 根和 2 根。全显时直接横拖即可读取多日行情，松手后显示更早的局部窗口。然后左右平移，点「回到最新」回到数据右端。首次横拖需要网络，键盘可用 Shift + ←。点「全图」查看整个已选范围，点「单日」回到当天。
+
+点击「夜盘」「盘前」「盘后」或「全部时段」读取 `public-sessions-v1`。每个代码一份最新交易日文件，选择近 5 个交易日才另读前四日文件。分时和 1 分仅支持单日。5 分至 4 小时的分时段图按每段起点分桶，遇到缺口或换时段不连线。五日图顶部的汇总只对应最新交易日，选中较早的柱时用该交易日的前收。切回「盘中」或选择日、周、月回到 IEX。SIP 历史图片另有入口。
+
+| 图中时段 | 普通交易日的美东时间 | 成交来源 |
+| --- | --- | --- |
+| 夜盘 | 前一自然日 20:00 至当天 04:00 | BOATS |
+| 盘前 | 04:00 至 09:30 | SIP |
+| 盘中（全部时段图内） | 09:30 至 16:00 | SIP |
+| 盘后 | 16:00 至 20:00 | SIP |
+
+以美东交易日历为准。周日晚的成交归周一交易日，遇休市按交易日历处理。13:00 提前收盘时，盘后在 17:00 截止。发布器只接收截止线之前已结束的分钟，截止线取生成时间减 16 分钟再向下取整。Mac 和正在查看的页面各约 5 分钟检查一次，缓存和传输还会增加延迟。显示的价格和成交量来自已发布的成交，涨跌以上一交易日 SIP 常规时段收盘为基准。缺前收或聚合柱缺分钟时不推算该柱涨跌。[Alpaca 夜盘](https://docs.alpaca.markets/us/docs/245-trading-for-trading-api)指示买卖价按其自身时间标注，仅作参考，不计入 K 线、涨跌或成交量。
+
+当文件中某时段为 `[]`，该段没有可发布的成交。为 `null` 则数据不可用。若整源撤销，同一标签页会按股票和来源保留撤销时间。即使当日恢复也须等对应四日档更新，旧档中的该来源继续隐藏。无成交的分钟不补价。
+
 ## 从独立个股文件升级
 
 首次使用新版发布器时，程序先逐份核对原分支的 29 个个股文件。验证通过后，即使行情未变，也会在同一个新提交中补齐 `directory.json`。以后的提交固定含 30 个文件。每行的报价与对应个股文件一致，图形最多取 40 个已核实的收盘样本，首末点保留。缩略线显示常规时段的首末差异，颜色可与基于前收的涨幅不同。切换页面时共用已核实的报价与撤销记录，图表只读完整分钟文件。
@@ -71,6 +88,28 @@ launchctl print "gui/$(id -u)/$HLAB"
 
 登录且 Mac 唤醒时每 30 分钟检查一次，美东每天 00:30 起执行一次，周一至周五另在 12:30、16:45 后各执行一次。睡眠后只补当前时段。失败时查看历史目录的 publish-errors.log。暂停历史任务用 `launchctl bootout "gui/$(id -u)/$HLAB"`，不影响当日报价和已发布历史。
 
+## 安装分时段发布任务
+
+独立任务由本机读取已有 Alpaca 设置，只查询日历、股票历史和快照，直接通过 HTTPS 发往对应官方主机。仅向 GitHub 推送校验好的行情。先完成当日任务部署，确认本机配置为当前用户私有、上游权限有效，再按以下步骤首次安装。
+
+```sh
+set -eu
+umask 077
+ROOT="$HOME/Library/Application Support/tidal-macro/public-sessions"
+LABEL=io.github.disketr.tidal-macro.sessions
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+mkdir -m 700 "$ROOT"
+install -m 600 scripts/export-stock-feed.py scripts/publish-stock-feed.py scripts/venue_model.py scripts/publish-stock-extended.py "$ROOT/"
+install -m 700 "$HOME/Library/Application Support/tidal-macro/public-feed/gh" "$ROOT/gh"
+python3.12 -I -B scripts/stock-extended-launcher.py
+plutil -lint "$PLIST"
+python3.12 -I -B "$ROOT/publish-stock-extended.py" --once
+launchctl bootstrap "gui/$(id -u)" "$PLIST"
+launchctl print "gui/$(id -u)/$LABEL"
+```
+
+首次发布后将 29 对 `SYMBOL.json` 与 `SYMBOL.previous.json` 从公开分支读回，比对本机 snapshot 目录的内容。抽查交易日衔接、实际成交时间、前收和空窗。任务在登录且 Mac 唤醒时运行，已完整发布的休市日跳过重复发布。日历或权限变化会触发重核，手动执行上述 `--once` 命令可强制重读前四日。错误见任务目录下的 `publish-errors.log`。暂停用 `launchctl bootout "gui/$(id -u)/$LABEL"`。
+
 ## 验收
 
 ```sh
@@ -81,6 +120,11 @@ python3.12 -I -B tests/test_export_stock_history.py
 python3.12 -I -B tests/test_publish_stock_history.py
 python3.12 -I -B tests/test_stock_history_launcher.py
 node --test tests/historyFeed.test.mjs tests/longPeriods.test.mjs tests/terminalChart.test.mjs
+python3.12 -I -B tests/test_publish_stock_extended.py
+python3.12 -I -B tests/test_venue_model.py
+python3.12 -I -B tests/test_stock_extended_launcher.py
+node --test tests/sessionModel.test.mjs tests/sessionFeed.test.mjs
+node tests/stockSessions.browser.mjs
 node tests/longHistory.browser.mjs
 node tests/marketBoard.browser.mjs
 node tests/publicDesk.browser.mjs

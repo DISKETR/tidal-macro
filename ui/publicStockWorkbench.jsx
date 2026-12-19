@@ -62,7 +62,11 @@ export function createPublicStockWorkbench(React,PublicStockDisplay,Official,Des
       <div className="stock-workbench-pane stock-workbench-payload" id="work-panel-data" role="tabpanel" aria-labelledby="work-tab-data" hidden={tab!=='data'} tabIndex={0}>
         <h3>图表口径</h3>
         {listedUS(row.symbol)&&<>
-          <h4>IEX 互动图</h4>
+          <h4>全部时段和夜盘</h4>
+          <p>按美东交易日展示。「夜盘」从前一自然日 20:00 到当天 04:00，使用 BOATS。「全部时段」从夜盘接到盘前、常规和盘后，后三段使用 SIP。交易所提前收市时按当日日历调整。点击「盘中」可回到原有 IEX 图。</p>
+          <p>多时段图使用未复权分钟数据，成交至少延迟 15 分钟。Mac 和可见的网页约每 5 分钟检查一次。夜盘参考买卖价是文件生成时的指示报价，不计入成交、涨跌或成交量。涨跌以 SIP 上一个交易日收盘价为基准。</p>
+          <p>没有成交记录的分钟留空。各时段单独分桶，末根可能不足一个完整周期。日内 5 分至 4 小时可回看 5 个交易日，摘要只统计最新交易日所选时段。1 小时和 4 小时图可直接横拖查看历史。</p>
+          <h4>盘中 IEX 互动图</h4>
           <p>成交和分钟线仅来自 Alpaca 的 IEX 数据，价格、股数可能与 SIP 快照不同。涨跌幅以 IEX 前收为基准。最新成交可能来自盘前或盘后，图中仅展示美东常规时段已核实的未复权数据。</p>
           <p>Mac 在美股交易时段约每两分钟检查一次更新。官网在价格页可见时每分钟从 GitHub 读取当前代码的公开文件。网络、缓存或 Mac 休眠会增加延迟，请以图中标注的交易日及成交时间为准。</p>
           <p>分时和单日 K 线使用常规交易时段的 1 分钟数据。「近7天」取最近一个已开盘交易日和之前六个自然日的 5 分钟记录，包含休市日期。15 分钟、1 小时及 4 小时从每日常规开盘起聚合，末段可能较短。</p>

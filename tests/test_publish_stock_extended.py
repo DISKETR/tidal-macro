@@ -130,6 +130,14 @@ class Transport(Offline):
 
 
 class SourceWindows(Offline):
+    def test_later_pages_cannot_change_source_or_adjustment(self):
+        first = {"bars": {A: [bar("a")]}, "next_page_token": "page2"}
+        for patch in (dict(feed="iex"), dict(timeframe="5Min"), dict(isMock=True),
+                      dict(adjustment="all"), dict(isPartial=True), dict(symbol=B)):
+            bad = {**patch, "bars": {A: [bar("b")]}}
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                pub.minute_bars(Mock(side_effect=[first, bad]), "sip", ROLLOVER, NOW)
+
     def test_immutable_universe_and_entire_minute_range_paginated(self):
         self.assertEqual(len(set(pub.SYMBOLS)), 29)
         self.assertEqual(pub.SYMBOLS, pub.feed.SYMBOLS)
@@ -232,6 +240,14 @@ class SourceWindows(Offline):
 
 
 class SessionArchive(Offline):
+    def test_calendar_omission_cannot_reassign_verified_closes(self):
+        prior = pub.collect(provider, plans(), {})
+        for missing in ["2025-03-13", "2025-03-11"]:
+            calendar = [d for d in dates() if d["date"] != missing]
+            changed = pub.layouts(Mock(return_value=calendar), NOW + MINUTE)
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                pub.collect(provider, changed, prior)
+
     def test_reference_monotonicity_is_per_symbol_and_per_exchange_date(self):
         def quote(at, bid):
             return dict(t=at.isoformat(timespec="milliseconds").replace("+00:00", "Z"), bp=bid, ap=bid + 1)

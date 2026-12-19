@@ -8,7 +8,7 @@ const {outputFiles:[compiled]}=await build({bundle:true,write:false,format:'esm'
   entryPoints:[fileURLToPath(new URL('../ui/watchMarketChart.jsx',import.meta.url))]})
 const {createMarketChart,clearPrivateChartMemory}=await import('data:text/javascript;base64,'+Buffer.from(compiled.text).toString('base64'))
 const hooks=hookFixture()
-const Chart=createMarketChart({...hooks,useRef:current=>({current}),useMemo:fn=>fn(),
+const Chart=createMarketChart({...hooks,useRef:current=>hooks.useState(()=>({current}))[0],useMemo:fn=>fn(),
   createElement:(type,props,...children)=>({type,props:props||{},children})})
 const bars=Array.from({length:8},(_,i)=>({time:new Date(Date.UTC(2026,11,18,14,30+i)).toISOString(),
   open:100,high:102,low:99,close:100+i/10,volume:1000+i}))
@@ -16,8 +16,8 @@ function flatten(node){
   if(Array.isArray(node))return node.flatMap(flatten)
   return node&&typeof node==='object'?[node,...flatten(node.children)]:[]
 }
-function render(options={}){
-  const nodes=flatten(hooks.snapshot(()=>Chart({symbol:'TEST',range:'1D',view:'candles',bars,...options})))
+function render(options={},snapshot=hooks.snapshot){
+  const nodes=flatten(snapshot(()=>Chart({symbol:'TEST',range:'1D',view:'candles',bars,...options})))
   const find=cls=>nodes.find(n=>n.props.className===cls)
   return {nodes,find,readout:find('watch-market-readout'),key:(key,shiftKey=false)=>nodes.find(n=>n.type==='svg').props.onKeyDown({key,shiftKey,preventDefault(){}})}
 }
@@ -83,6 +83,158 @@ test('terminal scopes isolate pan, zoom and pin while the legacy key stays uncha
 
 const axisLabels=chart=>chart.nodes.filter(n=>n.props.className?.startsWith('watch-market-axis-date ')).map(n=>n.children[0])
 const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node?.children?textOf(node.children):typeof node==='string'?node:''
+
+const svgEvents=chart=>chart.nodes.find(n=>n.type==='svg').props
+function pointer(pointerType,clientX,clientY=100){
+  return {pointerType,pointerId:1,isPrimary:true,button:0,buttons:1,clientX,clientY,
+    currentTarget:{getBoundingClientRect:()=>({left:0,width:400}),setPointerCapture(){}},
+    detail:1,nativeEvent:{pointerType:'mouse'}}
+}
+function drag(chart,type,from,to){
+  const svg=svgEvents(chart)
+  svg.onPointerDown(pointer(type,from))
+  svg.onPointerMove(pointer(type,to))
+  svg.onPointerUp(pointer(type,to))
+  svg.onClick(pointer(type,to))
+}
+
+test('a two-candle full chart measures the completed swipe once and suppresses the following click',()=>{
+  const calls=[]
+  const view=()=>render({terminal:true,bars:bars.slice(0,2),interval:'4Hour',bucketSpan:'4小时',onBrowseHistory:f=>calls.push(f)})
+  try{
+    const full=view(),svg=svgEvents(full)
+    assert.equal(full.nodes[0].props['data-browse-history'],true)
+    assert.match(textOf(full.find('watch-market-chart-foot')),/横拖查看更早行情/)
+    svg.onPointerDown(pointer('mouse',40))
+    svg.onPointerMove(pointer('mouse',70))
+    svg.onPointerMove(pointer('mouse',120))
+    assert.deepEqual(calls,[])
+    svg.onPointerUp(pointer('mouse',200))
+    svg.onPointerUp(pointer('mouse',200))
+    svg.onClick(pointer('mouse',200))
+    drag(view(),'touch',300,288)
+    drag(view(),'mouse',380,10)
+    assert.deepEqual(calls,[.4,.12,.8])
+    assert.equal(view().readout.props['data-picked'],'false')
+    for(const type of ['touch','mouse']){
+      drag(view(),type,15,16)
+      assert.equal(view().readout.props['data-point-time'],bars[0].time)
+      view().key('Escape')
+    }
+    assert.equal(calls.length,3)
+  }finally{clearPrivateChartMemory()}
+})
+
+test('vertical motion, cancellation and a second finger never open history or pin a candle',()=>{
+  const options={terminal:true,range:'1W',interval:'1Hour',onBrowseHistory:()=>assert.fail('unexpected history request')}
+  try{
+    for(const reason of ['scroll','cancel','pinch']){
+      const svg=svgEvents(render(options))
+      svg.onPointerDown(pointer('touch',100))
+      svg.onPointerMove(pointer('touch',120,reason==='scroll'?180:100))
+      if(reason==='pinch')svg.onPointerDown({...pointer('touch',250),isPrimary:false,pointerId:2})
+      if(reason==='cancel')svg.onPointerCancel(pointer('touch',120))
+      svg.onPointerUp(pointer('touch',220))
+      svg.onClick(pointer('touch',220))
+      assert.equal(render(options).readout.props['data-picked'],'false')
+    }
+  }finally{clearPrivateChartMemory()}
+})
+
+test('weekly full charts accept Shift+Left once per keypress, while private and unconfigured views keep their controls',()=>{
+  const calls=[]
+  const options={terminal:true,range:'1W',allExplicit:true,onBrowseHistory:f=>calls.push(f)}
+  try{
+    const full=render(options)
+    full.key('ArrowLeft',true)
+    svgEvents(full).onKeyDown({key:'ArrowLeft',shiftKey:true,repeat:true,preventDefault(){}})
+    drag(full,'touch',50,250)
+    for(const extra of [{terminal:false},{onBrowseHistory:undefined}]){
+      const chart=render({...options,...extra})
+      assert.equal(chart.nodes[0].props['data-browse-history'],undefined)
+      drag(chart,'mouse',50,250)
+      chart.key('ArrowLeft',true)
+      assert.equal(render({...options,...extra}).readout.props['data-picked'],'true')
+      chart.key('Escape')
+    }
+    assert.deepEqual(calls,[.25,.5])
+  }finally{clearPrivateChartMemory()}
+})
+
+function mountChart(options){
+  const instance=hooks.instance()
+  function view(extra={}){
+    return render({terminal:true,onPicked(){},...options,...extra},run=>{
+      const tree=instance.render(run)
+      instance.commit()
+      return tree
+    })
+  }
+  return {view,dispose(){instance.dispose();clearPrivateChartMemory()}}
+}
+test('startPan waits for a local frame, applies proportionally once per scope and respects returning to latest',()=>{
+  const series=Array.from({length:18},(_,i)=>sessionBar(60*i,dayModeAt(60*i)))
+  const {view,dispose}=mountChart({bars:series,range:'1W',bucketSpan:'1小时',interval:'1Hour',lastBars:9,
+    memoryScope:'first',startPan:.5,exactBreaks:new Set(),onBrowseHistory:()=>assert.fail('already in local mode')})
+  try{
+    assert.equal(view({bars:series.slice(0,8)}).nodes[0].props['data-watch-window'],'all')
+    view({suspend:true})
+    view()
+    const history=view()
+    assert.equal(history.nodes[0].props['data-watch-first'],series[5].time)
+    assert.equal(history.nodes[0].props['data-watch-last'],series[13].time)
+    assert.equal(history.nodes[0].props['data-browse-history'],undefined)
+    history.key('ArrowLeft',true)
+    assert.equal(view().nodes[0].props['data-watch-first'],series[3].time)
+    const live={bars:[...series,sessionBar(1080,'regular')]}
+    assert.equal(view(live).nodes[0].props['data-watch-first'],series[3].time)
+    view(live).nodes.find(n=>n.type==='button'&&textOf(n)==='回到最新').props.onClick()
+    for(let i=0;i<3;i++)assert.equal(view(live).nodes[0].props['data-watch-last'],live.bars.at(-1).time)
+    const next={memoryScope:'second',startPan:.25}
+    view(next)
+    assert.equal(view(next).nodes[0].props['data-watch-last'],series[15].time)
+  }finally{dispose()}
+})
+
+test('tiny local windows move by real candles across gaps with at least one earlier bar and no extra browse request',()=>{
+  const series=['14','15','16','17'].map(day=>sessionBar(0,'overnight','2026-12-'+day))
+  const {view,dispose}=mountChart({bars:series,range:'1W',sessions:true,bucketSpan:'4小时',lastBars:2,startPan:.12,
+    onBrowseHistory:()=>assert.fail('tiny local window must pan')})
+  try{
+    view()
+    const check=i=>{
+      const chart=view(),root=chart.nodes[0].props
+      assert.deepEqual([root['data-watch-first'],root['data-watch-last']],[series[i].time,series[i+1].time])
+      return chart
+    }
+    drag(check(1),'touch',100,140)
+    drag(check(0),'mouse',140,100)
+    check(1).key('ArrowRight',true)
+    assert.equal(check(2).nodes[0].props['data-watch-window'],'latest')
+    check(2).key('ArrowLeft',true)
+    check(1)
+  }finally{dispose()}
+})
+
+test('a small initial window works without the callback and never zooms out on plus or replays on remount',()=>{
+  const options={range:'1W',bucketSpan:'4小时',memoryScope:'short',lastBars:3,startPan:.5}
+  const {view,dispose}=mountChart(options)
+  try{
+    view()
+    const chart=view()
+    assert.equal(chart.nodes[0].props['data-watch-window'],'history')
+    assert.equal(chart.nodes.find(n=>n.props['aria-label']==='放大图表').props.disabled,true)
+    chart.key('+')
+    assert.equal(view().nodes.filter(n=>'data-market-candle' in n.props).length,3)
+    chart.nodes.find(n=>n.type==='button'&&textOf(n)==='回到最新').props.onClick()
+    const remount=mountChart(options)
+    try{
+      remount.view()
+      assert.equal(remount.view().nodes[0].props['data-watch-window'],'latest')
+    }finally{remount.dispose()}
+  }finally{dispose()}
+})
+
 test('terminal daily, weekly and monthly candles keep New York years, volume and selected date aligned',()=>{
   for(const [bucketSpan,range,label] of [['1日','1Y','日K'],['1周','5Y','周K'],['1月','ALL','月K']]){
     // The first instant still falls in December in New York.
@@ -127,4 +279,124 @@ test('seven-day intraday charts show the minute at each tick and distinguish day
     assert.deepEqual(axisLabels(view(across)),['12-17 09:30','12-17 09:45','12-18 10:05'])
     assert.equal(textOf(view(across).find('watch-market-picked-time')),'12-18 10:00 美东')
   }finally{clearPrivateChartMemory()}
+})
+
+const sessionBar=(minute,session='overnight',tradingDate='2026-12-18')=>({
+  time:new Date(Date.parse(tradingDate+'T01:00:00Z')+minute*60000).toISOString(),
+  session,tradingDate,open:100,high:111,low:99,close:110,volume:125
+})
+const sessionView=(series,opts={})=>render({terminal:true,sessions:true,bars:series,bucketSpan:'1分钟',previousClose:88,...opts})
+const sessionBands=chart=>chart.nodes.filter(n=>n.props['data-session-band']).map(n=>n.props)
+const percent=chart=>textOf(chart.nodes.find(n=>n.props.className?.includes('watch-per-bar-percent')))
+const dayModeAt=i=>i<480?'overnight':i<810?'pre':i<1200?'regular':'post'
+
+test('a complete session day keeps all 1,440 actual candles, four bands, and independent price paths',()=>{
+  const series=Array.from({length:1440},(_,i)=>sessionBar(i,dayModeAt(i)))
+  const chart=sessionView(series)
+  const bands=sessionBands(chart)
+  assert.deepEqual(bands.map(b=>b['data-session-band']),['overnight','pre','regular','post'])
+  assert.deepEqual(bands.map(b=>b.fill),['#9982f7','#e6ae50','#639cf7','#45b8b1'])
+  for(const [i,b] of bands.entries()){
+    assert(b.width>0&&b.x>=0&&b.x+b.width<=640)
+    if(i)assert(b.x>=bands[i-1].x+bands[i-1].width-1e-8)
+  }
+  for(const attr of ['data-market-candle','data-market-volume']){
+    assert.deepEqual(chart.nodes.filter(n=>attr in n.props).map(n=>n.props['data-bucket-time']),series.map(b=>b.time))
+  }
+  const path=sessionView(series,{view:'line',exactBreaks:new Set()}).nodes.find(n=>'data-watch-price-line' in n.props)
+  assert.equal(path.props.d.match(/M/g).length,4)
+  assert.equal(axisLabels(chart)[0],'12-17 20:00')
+  assert.equal(axisLabels(chart).at(-1),'12-18 19:59')
+})
+
+test('session selections use real New York dates and the appropriate prior close, with no fallback to open',()=>{
+  const series=[sessionBar(0),sessionBar(500,'pre'),sessionBar(810,'regular'),sessionBar(1020,'post')]
+  try{
+    sessionView(series).key('Home')
+    for(const [i,label] of ['夜盘','盘前','盘中','盘后'].entries()){
+      const chart=sessionView(series)
+      assert.equal(chart.readout.props['data-point-session'],series[i].session)
+      assert.equal(chart.readout.props['data-point-time'],series[i].time)
+      const clock=textOf(chart.nodes.find(n=>n.type==='time'))
+      assert(clock.includes(i?'2026-12-18':'2026-12-17')&&clock.includes(label)&&clock.includes('美东'))
+      assert.equal(percent(chart),'+25.00%')
+      chart.key('ArrowRight')
+    }
+    assert.equal(percent(sessionView(series,{previousClose:null})),'—')
+    for(const opts of [{terminal:false},{sessions:false},{range:'1Y',bucketSpan:'1日'}]){
+      const plain=sessionView(series,opts)
+      assert.equal(sessionBands(plain).length,0)
+      assert.equal(plain.readout.props['data-picked'],'false')
+      assert.equal(percent(plain),'+10.00%')
+    }
+  }finally{clearPrivateChartMemory()}
+})
+
+test('midnight does not reset a trading-day pan or pin, but a new trading date or ticker does',()=>{
+  const series=Array.from({length:12},(_,i)=>sessionBar(234+i))
+  const view=(rows=series,opts={})=>sessionView(rows,{lastBars:8,...opts})
+  try{
+    view().key('ArrowLeft',true)
+    const history=view().nodes[0].props
+    assert.equal(history['data-watch-window'],'history')
+    assert.deepEqual([history['data-watch-first'],history['data-watch-last']],[series[3].time,series[9].time])
+    view().key('Home')
+    const appended=view([...series,sessionBar(246)])
+    assert.equal(appended.nodes[0].props['data-watch-last'],history['data-watch-last'])
+    assert.equal(appended.readout.props['data-point-time'],series[3].time)
+    appended.key('+')
+    assert.equal(view().nodes[0].props['data-watch-window'],'history')
+    for(const other of [view(series.map((_,i)=>sessionBar(234+i,'overnight','2026-12-21'))),view(series,{symbol:'OTHER'})]){
+      assert.equal(other.nodes[0].props['data-watch-window'],'latest')
+      assert.equal(other.readout.props['data-picked'],'false')
+      assert.equal(other.nodes.filter(n=>'data-market-candle' in n.props).length,8)
+    }
+  }finally{clearPrivateChartMemory()}
+})
+
+test('a sparse five-day session view keeps isolated prints, date boundaries and elapsed gaps',()=>{
+  const days=['14','15','16','17','18'].map(d=>'2026-12-'+d)
+  const series=days.flatMap(d=>[sessionBar(0,'overnight',d),sessionBar(60,'overnight',d)])
+  const view=opts=>sessionView(series,{range:'1W',bucketSpan:'5分钟',view:'line',...opts})
+  try{
+    const full=view()
+    assert.deepEqual(sessionBands(full).map(b=>b['data-trading-date']),days)
+    assert.deepEqual(full.nodes.filter(n=>n.props['data-session-day']).map(n=>n.props['data-session-day']),days.slice(1))
+    assert.equal(full.nodes.filter(n=>n.props['data-session-point']).length,series.length-1)
+    const line=full.nodes.find(n=>'data-watch-price-line' in n.props).props.d
+    assert.equal(line.match(/M/g).length,series.length)
+    assert(!line.includes('L'))
+    const xx=line.split('M').slice(1).map(p=>parseFloat(p))
+    assert(Math.abs((xx[2]-xx[1])/(xx[1]-xx[0])-23)<1e-6)
+    full.key('Home')
+    assert.equal(percent(view()),'—')
+    assert.equal(percent(view({bars:series.map(b=>({...b,previousClose:100}))})),'+10.00%')
+    assert.equal(textOf(view().find('watch-market-picked-time')),'12-13 20:00 美东')
+    view().key('Escape')
+    view().key('+')
+    view().key('ArrowLeft',true)
+    assert.equal(view().nodes[0].props['data-watch-window'],'history')
+  }finally{clearPrivateChartMemory()}
+})
+
+test('each of five trading dates keeps its own four bands at every aggregated interval',()=>{
+  const days=['14','15','16','17','18'].map(d=>'2026-12-'+d)
+  const boundaries=[0,480,810,1200,1440]
+  for(const [bucketSpan,step] of [['5分钟',5],['15分钟',15],['1小时',60],['4小时',240]]){
+    const rows=days.flatMap(date=>boundaries.slice(0,-1).flatMap((start,i)=>{
+      const end=boundaries[i+1]
+      return Array.from({length:Math.ceil((end-start)/step)},(_,j)=>{
+        const minute=start+j*step
+        return {...sessionBar(minute,dayModeAt(minute),date),endTime:sessionBar(Math.min(minute+step,end),'',date).time}
+      })
+    }))
+    const chart=sessionView(rows,{range:'1W',bucketSpan})
+    assert.deepEqual(sessionBands(chart).map(n=>n['data-trading-date']),days.flatMap(date=>Array(4).fill(date)))
+    assert.deepEqual(chart.nodes.filter(n=>n.props['data-session-day']).map(n=>n.props['data-session-day']),days.slice(1))
+    assert.equal(chart.nodes.filter(n=>'data-market-candle' in n.props).length,rows.length)
+    const local=sessionView(rows,{range:'1W',bucketSpan,lastBars:5})
+    const bands=sessionBands(local)
+    assert.equal(bands.at(-1)['data-session-band'],'post')
+    assert(bands.every(b=>b['data-trading-date']===days.at(-1)&&b.width>0))
+  }
 })

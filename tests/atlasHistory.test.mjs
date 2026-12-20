@@ -133,3 +133,18 @@ test('X04: missing reading guidance stays absent without borrowing another indic
   assert.deepEqual(copy,['本指标的解读边界','如何交叉核对',real.verify])
   assert.equal(find(render(teachingBoundary(one)),Scenario).focus,'trends')
 })
+
+test('zero matches unmount the old graph and lesson without changing the selected metric',()=>{
+  const metric=atlas.find(m=>m.id==='corecpi')
+  const state={atlasQuery:'no-results-304981',atlasGroup:'全部'}
+  const filtered=createAtlas({...atlasAPI,useValue:key=>[state[key],v=>{state[key]=v}]})
+  const show=()=>render(filtered({m:market.series,focus:metric.id,go,selectIndicator:assert.fail}))
+  const empty=show()
+  assert(empty.includes('上次查看') && empty.includes(metric.name))
+  assert(!find(empty,Chart) && !find(empty,Scenario) && !find(empty,Source))
+  empty.find(n=>n?.props?.className?.includes('clearFilter')).props.onClick()
+  const restored=show()
+  assert.equal(find(restored,Chart).labels[0],metric.name)
+  assert(find(restored,Scenario))
+  assert(restored.some(n=>n?.props?.['aria-pressed']===true && n.props.children.includes(metric.name)))
+})

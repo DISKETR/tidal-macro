@@ -152,3 +152,43 @@ export function freshness(key, s, now) {
   if (frequency==='不定期') return status('不定期披露')
   return status(ageDays>1 ? '较早观测' : ageDays ? '昨日观测' : '当日观测')
 }
+
+// The BTC page and the report use the same observation cutoff. Daily crypto
+// bars run every day. The macro screen permits the intervening weekends and
+// cash-market holidays, without inferring any missing observations.
+function follows(key,start,end) {
+  const delta=dayTime(end)-dayTime(start)
+  if (delta===day) return true
+  if (!['real','usd','nasdaq'].includes(key) || !(delta>day && delta<=7*day)) return false
+  for (let t=dayTime(start)+day;t<dayTime(end);t+=day)
+    if (cashSession(utcDate(t))) return false
+  return true
+}
+
+export function btcEvidenceIssue(m,key,now) {
+  const s=m[key],date=s?.points?.at(-1)?.[0]
+  if (!validDay(date) || !Number.isFinite(s.points.at(-1)[1])) return '观测缺失'
+  const clock=t=>timed(t) && validDay(t.slice(0,10)) ? Date.parse(t) : NaN
+  const collected=clock(s.retrievedAt),batch=clock(s.snapshotAt)
+  const source=s.asOf===date ? dayTime(date) : clock(s.asOf)
+  if (!(source<=collected && collected<=batch && batch<=now)) return '时点待核实'
+  if (cachedAt(s,date)) return '沿用缓存'
+  if (key==='etf') {
+    const pending=flowIssue(s,now)
+    if (pending) return pending
+    if (date!==researchDate(now)) return freshness(key,s,now).label
+  }
+  if (date!==m.btc?.points.at(-1)?.[0]) return '与 BTC 跨日'
+  if (key==='etf') return ''
+  if (['longliq','shortliq','liquidations'].includes(key)) {
+    if (s.frequency!=='滚动 24h' || s.asOf!==m.liquidations?.asOf || s.points.at(-1)[1]<0)
+      return '清算窗口待核实'
+  } else {
+    const [start,prior]=s.points.at(-2) || []
+    if (!Number.isFinite(prior) || (key!=='real' && !prior) || cachedAt(s,start) ||
+        !follows(key,start,date)) return '前值缺失或不连续'
+  }
+  if (key==='stable'||key==='fear') return s.asOf===date && s.frequency==='日度' ? '' : '统计期待核实'
+  const status=freshness(key,s,now)
+  return status.usable ? '' : status.label
+}

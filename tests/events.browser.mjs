@@ -222,13 +222,21 @@ async function run(browser,base,width) {
         await page.goBack()
         await missing.waitFor()
         await checkSelection()
+        // A missing points field invalidates the entire publication. An empty
+        // array is admissible and must still show the per-asset missing state.
+        const rejected=page.locator('.store-notice').filter({hasText:/发布内容未通过一致性核对.*保留上次联网快照/})
         for (const test of ['recover','unpopulated','recover','empty','recover','sparse','recover']) {
           publish(test)
           const response=page.waitForResponse(r=>r.url().includes('/store/market.json'))
           await click(button('同步缓存'))
           await response
           if (test==='recover') {
+            await rejected.waitFor({state:'hidden'})
             await page.locator('.storyMarket [data-story-plot]').waitFor()
+          } else if (test==='unpopulated') {
+            await rejected.waitFor()
+            assert.equal(await missing.count(),0)
+            assert.equal(await page.locator('.storyMarket [data-story-plot]').isVisible(),true)
           } else if (test==='sparse') {
             await status.filter({hasText:/仅 1 个邻近观测.*2026-11-10.*不连线/}).waitFor()
             assert.equal(await page.locator('.storyMarket [data-story-plot]').count(),0)
@@ -341,6 +349,8 @@ async function run(browser,base,width) {
 
     await nav('经济日历')
     await page.locator('.agenda .seg').waitFor()
+    const practice=page.locator('[data-calendar-practice] > summary')
+    await click(practice)
     const select=page.getByLabel('练习指标')
     const keys=await select.locator('option').evaluateAll(els=>els.map(e=>e.value))
     assert.equal(keys.length,10)
@@ -376,6 +386,7 @@ async function run(browser,base,width) {
       assert.doesNotMatch(displayed,/[+-]0\.00 个百分点/)
     }
     console.log(width,'E05: 10 × 3 direction-specific results')
+    await click(practice)
 
     const filter=page.getByLabel('重要程度')
     await click(row('xm').locator('.wide'))

@@ -62,8 +62,9 @@ export function createReplay(api) {
   }
 
   function CaseSelect({graph,event,change}) {
-    return <select aria-label={graph?'核验 CPI 事件':'选择历史事件'} value={event.id}
+    return <select aria-label={graph?'核验 CPI 事件':'选择历史事件'} value={event?.id??''}
       onChange={e=>change(e.target.value)}>
+      {!event && <option value="" disabled>选择历史事件</option>}
       {(graph ? cases : catalog).map(e=><option key={e.id} value={e.id}>
         {eventTime(e).slice(0,10)}　{graph ? e.title : pickerTitle(e)}</option>)}
     </select>
@@ -232,7 +233,7 @@ export function createReplay(api) {
     const entry=visitIdentity(),address=location.hash
     const [page,routeCase]=readRoute(address)
     const sameCase=graph ? page==='graph' && routeCase==='cpi:'+event.id :
-      page==='replay' && (catalog.find(row=>row.id===routeCase)?.id || 'cpi26')===event.id
+      page==='replay' && (routeCase || 'cpi26')===event.id
     const stillHere=()=>sameCase && !!entry && entry===visitIdentity() && address===location.hash
     const [recorded,save]=useEntryField(React,'trainingReveal',null)
     const saved=entry && recorded?.entry===entry ? recorded : null
@@ -416,7 +417,15 @@ export function createReplay(api) {
   const Similar=createSimilar({React,catalog,pickerTitle})
   function Replay(props) {
     if (props.focus==='similar') return <Similar {...props}/>
-    const event=catalog.find(e=>e.id===props.focus) || catalog.find(e=>e.id==='cpi26')
+    const event=catalog.find(e=>e.id===(props.focus || 'cpi26'))
+    if (!event) return <section className="panel caseHeader" data-unavailable-case="">
+      <h2 data-page-title tabIndex={-1}>未收录此案例</h2>
+      <p>链接中的事件编号未匹配到历史案例。请重新选择事件，或返回日历查看其他日期。</p>
+      <div className="row head">
+        <CaseSelect change={id=>props.go('replay',id,{hypothesis:null,lower:false})}/>
+        <button className="textlink" onClick={()=>backToCalendarRow() || props.go('calendar')}>返回日历 ↗</button>
+      </div>
+    </section>
     return <Case {...props} key={visitIdentity()+':'+event.id} event={event} graph={false}/>
   }
 

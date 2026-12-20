@@ -878,8 +878,14 @@ async function checkOrdinaryDisclosureBack(browser,base,clock,width) {
         await page.waitForURL(/#calendar/)
       }else{
         const to=nonCpi?'us22':'cpi26'
-        if(browser.browserType().name()==='chromium')await selected.press('ArrowDown')
-        else await selected.selectOption(to)
+        if(browser.browserType().name()==='chromium'){
+          await selected.press('ArrowDown')
+          // On macOS ArrowDown opens the native menu without committing.
+          // Every case starts with a 20xx date. Native typeahead selects
+          // the next matching event and fires a real change on this visit.
+          if(process.platform==='darwin' && await selected.evaluate(el=>el.matches(':open')))
+            await page.keyboard.press('2')
+        }else await selected.selectOption(to)
         await page.waitForURL(new RegExp(to+'\\?'))
         assert.equal(await selected.inputValue(),to)
         await blind()

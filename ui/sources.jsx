@@ -1,3 +1,4 @@
+import {newsCoverage} from './newsCoverage.js'
 import {bjTime,newYork} from './freshness.js'
 import {dayValue,fedOfficial,fedMirror,fedDistribution,legacyReportReference,marketSource,netflowInputs,netflowReconciliation,safeSource,snapshotWatch,sourceCategory,sourceHost,sourceIsoUTC} from '../lib/sourceRecords.js'
 
@@ -74,17 +75,35 @@ export function createSources(React) {
     </p>
   }
 
-  function SourceTiles({items,kind}) {
+  function NewsStatus({feed,batchState,source,empty,filtered,clear}) {
+    const note=newsCoverage(feed,batchState,source)
+    const waiting=batchState==='pending'
+    return <>
+      {note&&<p className="coverage-note" data-news-coverage="" role="status">{note}</p>}
+      {empty&&!waiting&&<div className="empty news-empty" data-news-empty="">
+        <span>{filtered?'暂无匹配消息。':'当前快照暂无可展示的新闻。'}</span>
+        {filtered&&<button type="button" className="textlink" onClick={event=>{
+          const input=event.currentTarget.closest('.feed')?.querySelector('.filters input')
+          clear()
+          input?.focus()
+        }}>清空筛选</button>}
+      </div>}
+    </>
+  }
+
+  function SourceTiles({items,kind,batchState}) {
     const calendar=kind==='calendar'
     return <>
       <div className="sourceTiles">
         {Object.entries(items || {}).map(([name,s])=>{
           const url=safeSource(s.url)
-          const state=s.ok?'已'+(calendar?'同步':'采集'):s.at?'上次成功 · 使用缓存':'暂无成功记录'
+          const state=batchState==='pending'?'正在核对':
+            (batchState==='local'?'保留快照 · ':'')+(s.ok===true?'已'+(calendar?'同步':'采集'):
+              s.ok===false?(batchState==='local'?'未更新':'本批未更新'):'状态未收录')
           if (!url) return <span key={name}>{name} · 无可核实的订阅地址</span>
           return <a href={url} key={name} rel="noreferrer" target="_blank">
             <b>{name} ↗</b>
-            <span className={s.ok?'pos':'warn'}>{state}{Number.isInteger(s.count)?' · '+s.count+' 条':''}</span>
+            <span className={s.ok?'pos':'warn'}>{state}{batchState!=='pending'&&s.ok===true&&Number.isInteger(s.count)?' · '+s.count+' 条':''}</span>
             <small>{sourceCategory(url,kind)} · {sourceHost(url)}</small>
             {s.at && <small>上次成功：{bjTime(s.at)} 北京时间</small>}
           </a>
@@ -169,5 +188,5 @@ export function createSources(React) {
     </div>
   }
 
-  return {MarketBatch,MarketSource,SourceTiles,ProviderDirectory,WatchEvidence,StorySource,snapshotWatch:watchForView,legacyReportReference}
+  return {NewsStatus,MarketBatch,MarketSource,SourceTiles,ProviderDirectory,WatchEvidence,StorySource,snapshotWatch:watchForView,legacyReportReference}
 }

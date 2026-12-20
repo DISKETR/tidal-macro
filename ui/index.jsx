@@ -14,6 +14,7 @@ import {revealFocus} from './focus.js'
 import {createSources} from './sources.jsx'
 import {fedLiquidityState,fedRatePoints,readMarketSeries} from './market.js'
 import {createLiveSpot} from './spotView.jsx'
+import {createBtcEvidence} from './btcEvidence.jsx'
 import {createHome} from './home.jsx'
 import {createNavigation} from './navigation.jsx'
 import {createStudy} from './study.jsx'
@@ -215,7 +216,7 @@ export function createViews(api) {
   const findSearch=(series,stories,query)=>searchGroups({
     links:api.links,series,indicators:api.indicators,stories,headlineTerms,
   },query)
-  return {Watchlist,StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
+  return {BtcEvidence:createBtcEvidence(api),Watchlist,StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),
     ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}

@@ -2,6 +2,8 @@
 // Public snapshots only. No trade history, user notes, raw RSS, URLs, or file paths go to a model.
 import fs from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
+import {btcEvidenceIssue} from '../ui/freshness.js'
+import {readMarketSeries} from '../ui/market.js'
 import {events,bj} from '../lib/events.ts'
 import {rankNews,diagnose,change,fmt,last,signed,diff} from '../lib/research.ts'
 import {reviewStory,headlineStatus} from '../lib/news.js'
@@ -96,7 +98,7 @@ try {
 const day=bj(now).slice(0,10)
 const current=archive.reports.find(x=>x.day===day)
 const daily=86400000
-const S=input.series
+const S=readMarketSeries(input)
 const initial=process.argv.includes('--seed')&&day==='2026-12-13'&&input.asOf==='2026-12-12T17:32:20Z'
 const preview=process.argv.includes('--dry-run')
 const manual=process.argv.includes('--force')||preview
@@ -119,12 +121,13 @@ const metrics=['btc','eth','nasdaq','spx','gold','usd','us10y','vix'].filter(k=>
   return {key:k,name:a.name,value:fmt(value(k))+(a.unit==='%'?'%':''),unit:a.unit,move:change(a),date:obs(k),
     source:a.source,url:safeUrl(a.url),asOf:a.asOf,delay:a.delay,frequency:a.frequency}
 })
-const diagnosis=diagnose(S)
-const btcChange=diff(S.btc),etf=value('etf'),oi=diff(S.oi)
+const diagnosis=diagnose(S,now,btcEvidenceIssue)
+const include=key=>diagnosis.evidence.some(e=>e.used.includes(key))
+const etf=value('etf'),oi=diff(S.oi)
 const btcDate=obs('btc')
 const l=value('longliq'),sh=value('shortliq')
 const share=sh/(l+sh)
-const fresh=Number.isFinite(btcChange)&&Date.parse(S.btc?.asOf)<=now&&now-Date.parse(S.btc?.asOf)<36*36e5
+const fresh=!diagnosis.btcIssue
 const stale=fresh?'':'行情时间不足以代表今天，以下为最近一次可核实快照。'
 const theme=initial?'空头回补可能助推反弹，现货买盘仍待验证':fresh?diagnosis.summary:'最新行情待核对'
 const intro=initial?'比特币在周末回升，过去 24 小时的强平金额约九成来自空头。美国现货 ETF 上一个交易日仍在净赎回。要判断反弹能走多远，先等美国市场重开，再看现货买盘能否延续。':stale+diagnosis.reason
@@ -157,7 +160,9 @@ const stories=take.map(n=>{
 const macro=obs('usd')!==obs('real')?'美元与实际利率的最新观测日不同，不能仅凭两者的最后读数判断资金成本。':diff(S.usd)>0&&value('real')>last(S.real,1)?'美元和实际利率同时走高，融资和持有无息资产的机会成本可能上升。':
   diff(S.usd)<0&&value('real')<last(S.real,1)?'美元和实际利率同期走低，风险资产的估值压力可能缓和。':'美元和实际利率未给出同方向确认，当前更需要拆开增长与通胀两条线索。'
 const flow=S.etf?.points?.slice(-5)??[]
-const sum=flow.reduce((a,[,b])=>a+b,0)
+const sum=flow.every(([,amount])=>Number.isFinite(amount))?flow.reduce((a,[,b])=>a+b,0):NaN
+const etfStatus=diagnosis.evidence.find(e=>e.id==='etf').status
+const etfNote=etfStatus?'背景参考。'+etfStatus:''
 const watch=input.fedwatch
 const prior=watch&&Date.parse(watch.meeting+'T23:59:59Z')>now
 const discussion=[
@@ -165,14 +170,16 @@ const discussion=[
  '若收益率下降，同时美股下跌、VIX 上升，应检查市场是否在担心需求衰退。',
  initial?[link('联储决议',events.find(x=>x.id==='dec26')?.url),link('CPI 原文',events.find(x=>x.id==='nov26')?.url)]:[source('real'),source('usd'),source('vix')]),
  ...(prior?[row('下一次会议的市场定价','事实',watch.date+' 交易日，针对美国时间 '+watch.meeting+' 的会议，期货隐含加息 '+fmt(watch.hike)+'%、持平 '+fmt(watch.hold)+'%、降息 '+fmt(watch.cut)+'%。','这是期货价格对应的分布。关注报价如何随新数据变化，不能当成联储承诺。',[link(watch.source,watch.url)])]:[]),
- row('机构买盘能否接上','事实',flow.length?'截至 '+obs('etf')+'，美国现货 BTC ETF 最近 '+flow.length+' 个已披露交易日合计净额 '+signed(sum,1,' 百万美元')+'，末日 '+signed(etf,1,' 百万美元')+'。':'暂缺已确认净申购数据。','基金收盘后才逐步披露。若下次净申购转强但价格仍跌，应检查其他持有者的卖压。',[source('etf')])
+ row('机构买盘能否接上','事实',etfNote+(flow.length&&Number.isFinite(sum)?'截至 '+obs('etf')+'，美国现货 BTC ETF 最近 '+flow.length+' 个已披露交易日合计净额 '+signed(sum,1,' 百万美元')+'，末日 '+signed(etf,1,' 百万美元')+'。':'暂缺可核实的合计净额。'),'基金收盘后才逐步披露。若下次净申购转强但价格仍跌，应检查其他持有者的卖压。',[source('etf')])
 ]
 const evidence=diagnosis.evidence.map(e=>{
  const active=e.items.filter(k=>S[k]).slice(0,4)
- const span=[...new Set(active.map(obs))].join(' / ')
+ const span=e.dates.filter(Boolean).join(' / ')
+ const role=e.used.length?'用于本次判断的指标为'+e.used.map(k=>S[k].name).join('、')+'。其余指标作背景参考。':e.status
+ const scope=e.id==='oi'?'滚动清算窗口与 BTC 日线不同。':''
  const lead=e.id==='oi'&&Number.isFinite(share)?' 空头占总清算额 '+fmt(share*100,1)+'%。':''
  const why=initial&&e.id==='oi'?'空头强平产生被动买单，可能放大反弹。不过 OKX 名义持仓额略增，缺少全面去杠杆证据。':e.why
- return row(e.name+' · '+(!e.aligned?'时点不齐':e.weight>=2?'同向线索较多':e.weight?'有限支持':'未获支持'),'事实',e.obs+lead+' 观测日 '+span+'。','推断 · '+why+' '+e.reject,active.map(source))
+ return row(e.name+' · '+(!e.used.length?'背景参考':e.weight>=2?'同向线索较多':e.weight?'有限支持':'未获支持'),'事实',role+e.obs+lead+scope+' 含 BTC 的观测日 '+span+'。','推断 · '+why+' '+e.reject,active.map(source))
 })
 const upcoming=[...events,...calendar.items].filter(e=>Date.parse(e.iso)>now&&Date.parse(e.iso)<=now+7*daily).sort((a,b)=>Date.parse(a.iso)-Date.parse(b.iso))
 const schedule=[...[[0,1,'未来 24 小时'],[1,7,'第 2 至 7 天']].flatMap(([min,max,label])=>{
@@ -184,7 +191,7 @@ const paths=[
  row('中性 · 多空资金相互抵消','假设','若美元和利率分化，ETF 申赎方向反复，BTC 可能在近期价格区间内来回波动。','若放量离开区间且连续交易日资金流方向一致，重新判断趋势。'),
  row('悲观 · 资金成本重新上升','假设','若通胀压力抬头，短债收益率和美元同升，同时 ETF 赎回、多头清算扩大，风险资产可能承压。','若坏消息落地后收益率不升、卖盘被吸收，检查利空是否已经计价。')
 ]
-const concept=initial?'oi':(!fresh?'btc':Math.abs(oi)>2?'oi':Math.abs(etf)>100?'etf':diff(S.usd)>0?'usd':'real')
+const concept=initial?'oi':(!fresh?'btc':include('oi')&&Math.abs(oi)>2?'oi':include('etf')&&Math.abs(etf)>100?'etf':diff(S.usd)>0?'usd':'real')
 const lesson=lookup.get(concept)??atlas[0]
 const study=row(initial?'反弹是谁买出来的？':lesson.name,'复盘',
  initial?'做空者被强制平仓时，需要反向买回合约。于是价格上涨可能来自空头退出。要判断有没有新买家，需在清算放缓后继续观察现货成交与 ETF 净申购。':lesson.what+' '+lesson.why,
@@ -214,6 +221,7 @@ if(configured&&!initial){
    const evidencePacket={
      asOf:input.asOf,clock:'UTC',
      markets:Object.fromEntries(['btc','eth','nasdaq','spx','usd','gold','real','us10y','vix','etf','oi','funding','shortliq','longliq','stable']
+      .filter(k=>k!=='etf'||include(k))
       .map(k=>[k,S[k]?.points.slice(-2).map(([date,v])=>[String(date).slice(0,10),Number(v)])])),
      publicTopics:take.filter(n=>n.actual||n.check).map(n=>({topic:lookup.has(n.topic)?n.topic:'other',weight:Number(n.score)})),
      context:'etf、shortliq 和 longliq 单位百万美元，清算为滚动 24 小时。oi 为 OKX 单所，单位十亿美元。所有比率单位为 %。'

@@ -74,5 +74,23 @@ export function rollingCorrelationAxes(xAxis,yAxis,{min,max}) {
   // that resolution it can generate a bogus zero tick inside a same-sign
   // domain. Preserve the exact extent and pixel mapping; let the renderer
   // use the two real bounds when no intermediate tick is representable.
-  return {...historyAxes(xAxis,{...yAxis,min,max,minInterval:1e-20}),tooltip:rollingTooltip}
+  const axes=historyAxes(xAxis,{...yAxis,min,max,minInterval:1e-20})
+  const labels=axes.yAxis.axisLabel
+  // A normal r axis needs hundredths. Add decimals as the viewport narrows,
+  // falling back to round-trip text at machine precision. The tooltip and
+  // the observations stay exact, including gaps and subnormal values.
+  const digits=Math.max(2,Math.ceil(1-Math.log10(max-min)))
+  if (digits<=15) {
+    const format=value=>{
+      if (!Number.isFinite(value)) return '—'
+      const text=value.toFixed(digits)
+      return Number(text)===0 ? (0).toFixed(digits) : text
+    }
+    labels.formatter=format
+    // Padding can create a partial step at either edge. Avoid showing a
+    // rounded endpoint outside the actual, fixed domain.
+    if (Number(format(min))<min) labels.showMinLabel=false
+    if (Number(format(max))>max) labels.showMaxLabel=false
+  }
+  return {...axes,tooltip:rollingTooltip}
 }

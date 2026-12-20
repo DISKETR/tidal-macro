@@ -433,3 +433,23 @@ test('C05 tooltip placement remains inside both chart and the visible part of a 
     else globalThis.visualViewport=backup
   }
 })
+
+test('ordinary rolling labels use hundredths; narrow ranges and tooltip readings stay distinguishable',()=>{
+  const actual=-0.12795246995440673
+  const plot=rollingCorrelationAxes({data:[]},{axisLabel:{color:'#ccc'}},{min:actual,max:.85})
+  const labels=plot.yAxis.axisLabel
+  assert.equal(labels.color,'#ccc')
+  assert.equal(labels.formatter(actual),'-0.13')
+  assert.equal(labels.showMinLabel,false)
+  assert.equal(labels.formatter(-0),'0.00')
+  assert.equal(labels.formatter(-.0001),'0.00')
+  assert.equal(labels.formatter(.2),'0.20')
+  assert.equal(labels.formatter(null),'—')
+  assert(plot.tooltip.formatter([{axisValue:'2026-12-10',value:actual}]).includes(String(actual)))
+  for(const raw of [[.9999987,.999999,.9999993],[oneUlp,1],[-1e-21,0,1e-21],[-Number.MIN_VALUE,0,Number.MIN_VALUE]]){
+    const format=rollingCorrelationAxes({data:[]},{},rollingExtent(raw)).yAxis.axisLabel.formatter
+    const ticks=raw.map(format)
+    assert.equal(new Set(ticks).size,raw.length)
+    assert.deepEqual(ticks.map(Number),raw)
+  }
+})

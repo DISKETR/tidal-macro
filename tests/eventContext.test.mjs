@@ -304,7 +304,10 @@ test('E05: shipped practice prints small positive and negative differences witho
     ['3.1000000001','3.1',/差值小于 10⁻⁹.*按零差处理/,'neutral']
   ]) {
     const views=bundled(Date.parse('2026-12-16T03:00:00Z'),['fed',[prior,'3.1',actual]])
-    const practice=views.Calendar({go(){}}).children[0]
+    const panel=tree(views.Calendar({go(){}})).find(node=>node.tag==='details' && 'data-calendar-practice' in node)
+    assert(panel,'calendar practice disclosure')
+    const practice=panel.children.find(node=>typeof node?.tag==='function')
+    assert(practice,'practice component inside the disclosure')
     const label=display(practice.tag(practice))
     assert.match(label,re)
     assert.doesNotMatch(label,/[+-]0\.00 个百分点/)

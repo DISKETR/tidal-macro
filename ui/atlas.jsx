@@ -213,7 +213,11 @@ export function createAtlas({React,indicators,AtlasIcon,ExternalIcon,Source,Char
           })}
         </div>
       </aside>
-      {selected ? <Detail metric={selected} series={m} go={go}/>
+      {selected && !matches.length ? <section className="panel" data-atlas-empty="">
+        <p className="desc">上次查看</p>
+        <h2 id="metric-heading" data-page-title tabIndex={-1}>{selected.name}</h2>
+        <p>清空筛选即可恢复该指标的详情。</p>
+      </section> : selected ? <Detail metric={selected} series={m} go={go}/>
         : <section className="panel"><h2 data-page-title tabIndex={-1}>未收录链接指定的指标</h2><p>请从指标库选择要查看的指标。</p></section>}
     </div>
   }

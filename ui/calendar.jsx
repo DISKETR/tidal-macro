@@ -8,6 +8,30 @@ import {calendarValues,readRoute} from './state.js'
 import {createPractice} from './practice.jsx'
 import {calendarRowAnchor,mayRestore,saveVisit,useEntryField,visitIdentity,watchRestore} from './visit.js'
 
+// Coverage describes the whole calendar, independently of the active tab and score filter.
+export function calendarCoverage({calendarData,calendar,events,now,batchState,loading}) {
+  if (loading || batchState==='pending') return '正在读取日历…'
+  const scheduled=calendarData?.items ?? calendar ?? []
+  function sources(rows,future=false) {
+    return new Set(rows.filter(e=>future ? Date.parse(e.iso)>now : Number.isFinite(Date.parse(e.iso)))
+      .map(e=>typeof e.source==='string' && e.source.trim()).filter(Boolean))
+  }
+  const covered=sources(scheduled), upcoming=sources(scheduled,true), manual=sources(events,true)
+  const stale=Object.entries(calendarData?.sources ?? {}).filter(([,value])=>value?.ok===false).map(([name])=>name)
+  const parts=batchState==='local' ? ['本地日历快照，未确认最新排期'] : []
+  if (upcoming.size) parts.push('自动日历未来排期涵盖 '+[...upcoming].join('、'))
+  else parts.push('暂无自动收录的未来排期')
+  const historical=[...covered].filter(name=>!upcoming.has(name))
+  if (historical.length) parts.push(historical.join('、')+' 的自动日程仅有历史记录')
+  if (stale.length) parts.push(stale.join('、')+' 在该快照中未更新')
+  if (!upcoming.has('BLS')) {
+    if (manual.has('BLS')) parts.push('BLS 未来排期仅收录手工精选事件，可能不完整')
+    else parts.push('当前未收录 BLS 未来排期')
+  }
+  const otherManual=[...manual].filter(name=>name!=='BLS' || upcoming.has('BLS'))
+  if (otherManual.length) parts.push('另有手工收录的未来事件（'+otherManual.join('、')+'）')
+  return parts.join('。')+'。'
+}
 
 export function createCalendar(api) {
   const {React,events,replay,Countdown,CalendarIcon}=api
@@ -28,7 +52,9 @@ export function createCalendar(api) {
     </section>
   }
 
-  function Calendar({now,go,calendar,compact,focus=''}) {
+  function Calendar({now,go,calendar,calendarData,batchState,loading,compact,focus=''}) {
+    const reading=loading || batchState==='pending'
+    const coverage=!compact && calendarCoverage({calendarData,calendar,events,now,batchState,loading})
     const items=[...events,...calendar].filter(e=>Number.isFinite(Date.parse(e.iso)))
     const target=!compact && focus && items.find(e=>e.id===focus)
     const entry=visitIdentity(), hash=location.hash
@@ -91,7 +117,11 @@ export function createCalendar(api) {
             {[0,3,4,5].map(score=><option key={score} value={score}>{score ? score+' 星及以上' : '全部等级'}</option>)}
           </select>
         </div>}
-        {!compact && focus && !target && <p role="status">当前日历未收录指定事件，请核对日程或稍后同步。</p>}
+        {coverage && <div className="coverage-note" data-calendar-coverage="" role="status">
+          {coverage}
+          <a className="textlink" href="https://www.bls.gov/schedule/" target="_blank" rel="noreferrer">核对 BLS 官方日程 ↗</a>
+        </div>}
+        {!compact && !reading && focus && !target && <p role="status">当前日历未收录指定事件，请核对日程或稍后同步。</p>}
         {filtered && <p role="status">当前筛选隐藏了「{target.title}」。
           <button className="textlink" onClick={()=>{
             requestLocate(true)
@@ -170,12 +200,15 @@ export function createCalendar(api) {
             </article>
           </React.Fragment>
         })}
-        {!rows.length && <p>本地日历暂无匹配事件，请核对 <a className="textlink" href="https://www.bls.gov/schedule/" target="_blank" rel="noreferrer">BLS 日程 ↗</a></p>}
+        {!rows.length && !reading && <p>{minScore ? '当前重要程度筛选下暂无匹配事件。' : future ? '当前日历暂无即将公布的事件。' : '当前日历暂无历史事件。'}</p>}
       </section>
     </>
   }
   return props=><>
-    {!props.compact && <Practice go={props.go}/>}
+    {!props.compact && <details data-calendar-practice="">
+      <summary>预期差练习 <small>手动输入 · CPI 盲测</small></summary>
+      <Practice go={props.go}/>
+    </details>}
     <Calendar key={props.focus} {...props}/>
   </>
 }

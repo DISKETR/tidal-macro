@@ -1184,3 +1184,21 @@ test('T03: cancellation keeps the source result, a copied same-document entry ca
     assert.equal(g.view().tag,'当时已知','a rejected record never claims persistence')
   }
 })
+
+test('only an empty replay id selects the default case; unknown links never mount its training view',()=>{
+  const ui=runBundle({location:{hash:'#replay/not-a-case'},history:{state:null}})
+  const replay={cpi26:{},cut24:{}}
+  const views=ui.createViews({React:{createElement:plainNode,Fragment:'fragment'},events:ui.events,replay,pages:{},indicators:atlas})
+  const open=focus=>views.Replay({focus,go(){}})
+  assert.equal(open('').props.event.id,'cpi26')
+  assert.equal(open('cut24').props.event.id,'cut24')
+  assert.notEqual(open('similar').tag,open('').tag)
+  for(const focus of ['not-a-case','CPI26','constructor','__proto__',' ']){
+    const view=open(focus)
+    assert.equal(view.tag,'section')
+    assert.equal(view.props['data-unavailable-case'],'')
+    assert.match(wording(view),/未收录此案例/)
+    assert.match(wording(view),/返回日历/)
+    assert(!elements(view).some(node=>node.props.event||node.tag===open('').tag))
+  }
+})

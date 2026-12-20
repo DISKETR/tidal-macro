@@ -11,3 +11,12 @@
 .storySourceManual{display:grid;gap:.25rem;margin:.75rem 0;font-size:.875rem}
 .storySourceManual input{width:100%;min-width:0;min-height:44px;font-size:16px}
 .watchBands{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.125rem .7rem;padding-inline-start:1.25rem;margin:.375rem 0;font-variant-numeric:tabular-nums}
+
+/* News and calendar coverage stays readable on the narrow dashboard. */
+.panel .coverage-note{margin:.625rem 0;padding:.625rem .8rem;border-inline-start:3px solid var(--teal);background:var(--bg);font-size:.875rem;line-height:1.6;overflow-wrap:anywhere}
+.coverage-note .textlink,.news-empty .textlink{display:inline-flex;align-items:center;min-height:44px}
+.feed .news-empty{display:flex;align-items:center;justify-content:center;gap:.5rem;flex-wrap:wrap}
+[data-calendar-practice]>summary{min-height:44px;padding:10px 14px;box-sizing:border-box;line-height:1.5;font-size:15px;font-weight:600;background:var(--panel);border:1px solid var(--line);border-radius:var(--corner)}
+[data-calendar-practice]>summary::marker{color:var(--teal)}
+[data-calendar-practice]>summary small{margin-inline-start:.5rem;color:var(--mt);font-size:13px;font-weight:400}
+[data-calendar-practice][open]>.surprise{margin-top:.5rem}

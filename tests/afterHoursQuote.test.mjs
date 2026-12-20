@@ -25,21 +25,21 @@ test('the later SIP trade, its price statistics and its close are independent of
   const args=sample(),{data}=args
   const answer=afterHoursQuote(args)
   assert.deepEqual(answer.values,{price:102,time:offset(data.end,-10),open:105,
-    high:106,low:98,volume:90,change:-1,percent:-1/103*100,baseline:103})
+    high:106,low:98,volume:90,change:2,percent:2,baseline:100,baselineDay:data.previousDate})
   const summary=sessionSeries(data,'post','intraday').summary
-  assert.deepEqual(answer.values,{...summary,change:-1,percent:-1/103*100,baseline:103})
+  assert.deepEqual(answer.values,{...summary,change:2,percent:2,baseline:100,baselineDay:data.previousDate})
   assert.deepEqual(answer.reference,{label:'收盘',source:'SIP',price:103,time:offset(data.close,-1)})
   assert.deepEqual(afterHoursQuote({...args,now:Date.parse('2026-12-20T15:00Z')}),answer)
 })
 
-test('a null SIP previous close does not affect the post-market move against today’s close',()=>{
+test('a null SIP previous close suppresses the daily move but preserves today’s close',()=>{
   const args=sample()
   args.data.previousClose=null
   const {values,reference}=afterHoursQuote(args)
   assert.equal(values.price,102)
   assert.equal(reference.price,103)
-  assert.equal(values.change,-1)
-  assert.equal(values.percent,-1/103*100)
+  assert.equal(values.change,null)
+  assert.equal(values.percent,null)
   delete args.data.previousClose
   assert.equal(afterHoursQuote(args),null)
 })

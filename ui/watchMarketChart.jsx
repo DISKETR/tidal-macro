@@ -86,6 +86,12 @@ function stopPress(g){
 function edgeOffset(g,dx){
   if(!g.edge)return 0
   const pull=Math.max(0,dx-g.edge.start)
+  // A 4h week contains at most ten candles. Let a single pull span
+  // several weeks, while keeping some real marks visible at the limit.
+  if(g.edge.multiWeek){
+    const linear=g.width*.72,extra=g.width*.14
+    return (pull<=linear?pull:linear+extra*(1-Math.exp((linear-pull)/extra)))*W/g.edge.width
+  }
   const extra=Math.max(1,Math.min(140,g.edge.width*.34)-40)
   return (pull<=40?pull:40+extra*(1-Math.exp((40-pull)/extra)))*W/g.edge.width
 }
@@ -638,7 +644,7 @@ export function createMarketChart(React){
       const pull=hourlyEdge&&continuous&&canExtend&&width>0
       const g={id:e.pointerId,touch,continued,x:e.clientX,y:e.clientY,frame,slots,times:allTimes,browse:canBrowse,
         width:canBrowse&&!pull?width:width*(R-L)/W,phase:'waiting',offset:0}
-      if(pull)g.edge={key:paneKey,width,start:frame?g.width*frame.left/(frame.right-frame.left):0}
+      if(pull)g.edge={key:paneKey,width,multiWeek:interval==='4Hour'&&!archived,start:frame?g.width*frame.left/(frame.right-frame.left):0}
       press.current=g
       if(touch&&!continued){
         const pick=point(e),el=e.currentTarget
@@ -716,7 +722,10 @@ export function createMarketChart(React){
         const width=g.frame?Math.max(1,g.frame.right-g.frame.left):Math.max(1,capacity-1)
         const over=dx/g.width-(g.frame?.left||0)/width
         if(archived&&terminalWeek?over*g.width>=8:over>0){
-          const result=onReachStart({time:g.times[0],capacity,fraction:Math.min(1,over)})
+          const fraction=g.edge?.multiWeek?edgeOffset(g,dx)*g.edge.width/W/g.width:Math.min(1,over)
+          const pan={time:g.times[0],capacity,fraction}
+          if(g.edge?.multiWeek)pan.requiredBars=Math.ceil(fraction*width)
+          const result=onReachStart(pan)
           if(g.edge&&result?.then){
             // Avoid a return to zero between release and the page commit.
             // A new viewport intent or any cancellation supersedes this hold.

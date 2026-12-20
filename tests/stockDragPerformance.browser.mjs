@@ -245,7 +245,7 @@ try{
       await settle()
       assert.equal(await capacity(),normal)
     }
-    async function pinch(mode,keep,fit=false){
+    async function pinch(mode,keep,fit=false,long=false){
       await p.goto('about:blank')
       await hourly(mode)
       const {r,move}=await position(),count=requests.length
@@ -265,7 +265,8 @@ try{
         await touch('touchMove',point(1,span),point(2,span))
       }
       await settle()
-      const initial=await center(),size=await capacity()
+      const stamp=long?await svg.evaluate(el=>el.querySelector('[data-market-candle]').dataset.bucketTime):null
+      const initial=await center(stamp),size=await capacity()
       if(fit){
         assert.equal(size,total)
         assert.equal(await chart.getAttribute('data-watch-window'),'all')
@@ -278,7 +279,8 @@ try{
         await touch('touchStart',point(1,to))
       }
       const path=[],volume=[]
-      for(const dx of [12,24,36]){
+      const steps=long?[12,36,60,90,120,150,180]:[12,24,36]
+      for(const dx of steps){
         await touch('touchMove',point(keep||1,to,dx))
         await settledMove()
         const marker=await center(initial.time)
@@ -287,7 +289,12 @@ try{
         volume.push(round(marker.vol-initial.vol))
       }
       await touch('touchEnd')
-      if(fit)await p.locator('[data-history-pages="'+(pages+1)+'"][data-page-state="idle"]').waitFor()
+      if(long){
+        await p.waitForFunction(pages=>Number(document.querySelector('[data-history-pages][data-page-state="idle"]')?.dataset.historyPages)>pages,pages)
+        const added=Number(await panel.getAttribute('data-iex-bars'))-total
+        const need=Math.ceil(steps.at(-1)*size/r.width)
+        assert(added>=need&&added<need+10)
+      }else if(fit)await p.locator('[data-history-pages="'+(pages+1)+'"][data-page-state="idle"]').waitFor()
       await settle()
       const ends=await p.evaluate(()=>window.ends)
       if(keep)assert.deepEqual(ends,[[keep],[]])
@@ -298,7 +305,8 @@ try{
       assert.equal(await capacity(),size)
       if(fit){
         const fetched=requests.slice(requests.lastIndexOf('AAPL.json')+1)
-        assert(fetched.length===pages+1||fetched.length===pages+2)
+        const loaded=Number(await panel.getAttribute('data-history-pages'))
+        assert(fetched.length===loaded||fetched.length===loaded+1)
         assert.deepEqual(fetched,Array.from({length:fetched.length},(_,i)=>'AAPL.w'+(i+1)+'.json'))
         await settledMove()
         assert(Math.abs((await center(initial.time)).x-after.x)<1,'The same pan was applied twice')
@@ -310,7 +318,7 @@ try{
       const recovery=round((await center(initial.time)).x-after.x)
       const result={width,mode,keep,size,fit,path,volume,release,recovery}
       console.log(JSON.stringify(result))
-      if(path.some((x,i)=>Math.abs(x-(i+1)*12)>2||Math.abs(x-volume[i])>1)||
+      if(path.some((x,i)=>Math.abs(x-steps[i])>2||Math.abs(x-volume[i])>1)||
          Math.abs(release)>1||Math.abs(recovery-16)>2)errors.push(result)
       if(!fit)assert.equal(requests.length,count)
     }
@@ -352,6 +360,7 @@ try{
         for(const mode of ['1Hour','4Hour']){
           for(const keep of [1,2,0])await pinch(mode,keep)
           for(const keep of [1,2])await pinch(mode,keep,true)
+          if(mode==='4Hour'&&width===390)await pinch(mode,1,true,true)
         }
       }
       if(env.TIDAL_DRAG_PINCH_ONLY==='1')continue

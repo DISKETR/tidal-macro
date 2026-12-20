@@ -89,7 +89,7 @@ try{
       assert.deepEqual(counts,[1,1])
       assert.deepEqual(await position(),initial)
       assert.match(await stamp.innerText(),/盘后(?:分钟价)? 2026\/12\/18 19:59 美东\s+SIP 延迟至少 15 分钟 · 图表 IEX/)
-      assert.equal((await quote.locator('.watch-change').innerText()).replace(/\s/g,''),'+0.61+0.40%')
+      assert.equal((await quote.locator('.watch-change').innerText()).replace(/\s/g,''),'+2.18+1.43%')
       assert.deepEqual(await quote.locator('dt').allInnerTexts(),['盘后最高','盘后最低','盘后开盘','盘后量(股)'])
       assert.deepEqual(await quote.locator('dd').allInnerTexts(),['154.79','152.522','153.98','19,497'])
       assert.equal(await quote.locator('[data-reference-label]').innerText(),'收盘')
@@ -107,8 +107,7 @@ try{
       assert.equal(await graph.locator('[data-market-candle]').count(),Number(initial.capacity))
       await refresh({...snapshot(1),previousClose:null})
       await source('SIP','post','154.5934')
-      // The previous day no longer participates in a post-market move.
-      assert.equal((await quote.locator('.watch-change').innerText()).replace(/\s/g,''),'+0.61+0.40%')
+      assert.equal(await quote.locator('.watch-change').count(),0)
       const empty=snapshot(2)
       empty.sessions.post=[]
       await refresh(empty)
@@ -137,7 +136,7 @@ try{
       assert.equal(await marker.innerText(),'154.5934')
       assert.deepEqual(await graph.locator('.watch-market-readout dd').allInnerTexts(),
         ['153.985','154.045','153.84','153.97','211,024'])
-      const negative=snapshot(8)
+      const negative={...snapshot(8),previousClose:153.98}
       Object.assign(negative.sessions.post.at(-1),{close:153.435,low:153.43})
       await refresh(negative)
       await quote.locator('.quote-last.down').waitFor()
@@ -161,9 +160,9 @@ try{
       await p.locator('[data-active-session="post"][data-session-state="ready"]').waitFor()
       assert.equal(await quote.locator('.quote-last').innerText(),'154.5934')
       assert.equal(await quote.locator('[data-reference-price]').innerText(),'—')
-      assert.equal(await quote.locator('.watch-change').count(),0)
+      assert.equal((await quote.locator('.watch-change').innerText()).replace(/\s/g,''),'+2.18+1.43%')
       assert.equal(await marker.innerText(),'154.5934')
-      assert.equal(await marker.evaluate(e=>e.style.getPropertyValue('--last-color')),'var(--watch-terminal-muted)')
+      assert.equal(await marker.evaluate(e=>e.style.getPropertyValue('--last-color')),'var(--watch-up)')
       await press(root.locator('[data-chart-menu]'))
       await press(root.locator('[data-session="pre"]'))
       await p.locator('[data-active-session="pre"][data-session-state="ready"]').waitFor()

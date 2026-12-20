@@ -575,3 +575,41 @@ test('a refreshed root keeps the same quarter, reapplies corrections and hides i
   assert.equal(hidden.data,null)
   assert.equal(render(rootFor('TEM')).current,null)
 })
+
+test('4h long pull commits only enough consecutive weeks including a short week',async ctx=>{
+  const root=rootFor('SPCX'),reply=Promise.withResolvers()
+  const {render,pans,reads,settle}=warmFixture(ctx,root,n=>n===2?reply.promise:packet(root,n))
+  const frame=()=>render('4Hour')
+  frame().warm()
+  const pan={time:1,capacity:47,fraction:.58,requiredBars:28}
+  const first=frame().load(pan)
+  await settle()
+  assert.equal(reads.length,2)
+  assert.equal(frame().pages.length,0)
+  assert.equal(frame().load(pan),first)
+  reply.resolve(packet(root,2))
+  await first
+  await settle()
+  assert.equal(frame().pages.length,4) // 10 + 10 + 7 is one short.
+  assert.deepEqual(pans,[pan])
+  assert.equal(reads.length,5) // includes just one lookahead
+  const tail=frame().load({...pan,requiredBars:96})
+  await tail
+  assert.equal(frame().state,'end')
+  assert.equal(frame().pages.length,12)
+  assert.equal(reads.length,12)
+})
+
+test('a new intent during a 4h multi-week pull stops chaining and suppresses the pan',async ctx=>{
+  const root=rootFor('NVDA'),reply=Promise.withResolvers()
+  const {render,pans,reads,settle}=warmFixture(ctx,root,n=>n===2?reply.promise:packet(root,n))
+  const frame=()=>render('4Hour')
+  const pending=frame().load({time:1,capacity:47,fraction:.58,requiredBars:28})
+  await settle()
+  frame().intent()
+  reply.resolve(packet(root,2))
+  await pending
+  assert.equal(frame().pages.length,2)
+  assert.deepEqual(pans,[])
+  assert.equal(reads.length,2)
+})

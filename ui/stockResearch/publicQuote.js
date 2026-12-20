@@ -1,5 +1,6 @@
 import {marketDetail} from '../watchMarketDetailModel.js'
-import {afterHoursQuote,postMove} from './afterHoursQuote.js'
+import {afterHoursQuote,dailyMove} from './afterHoursQuote.js'
+import {nextListedDay} from './usTradingDates.js'
 import {marketPhase} from './marketClock.js'
 import {validIexClose} from './postDirectory.js'
 import {quoteReference} from './quoteReference.js'
@@ -23,25 +24,20 @@ export function selectPublicQuote({symbol,q,history,directory,data,state,delayed
   const after=(ready||shared)&&afterHoursQuote({symbol,q,data,postRow,state:'ready',now})
   if(after){
     const {reference,values:v}=after
-    const values={...v,day:q.tradingDate,baselineDay:q.tradingDate,observed:v.time,status:null}
+    const values={...v,day:q.tradingDate,observed:v.time,status:null}
     return {source:'SIP',session:'post',time:v.time,delayed:true,reference,values}
   }
   const reference=quote.price?iexReference(symbol,q,history,directory,data):null
   const session=quote.price?q.session:null
-  let values=quote
-  if(session==='post'){
-    const move=postMove(quote.price,reference?.source==='IEX'?reference.price:null)
-    values={...quote,...move,baselineDay:move.baseline?q.tradingDate:null}
-  }
+  const move=dailyMove(quote.price,nextListedDay(quote.baselineDay,quote.day)?quote.baseline:null)
+  const values={...quote,...move,baselineDay:move.baseline?quote.baselineDay:null}
   return {source:'IEX',session,time:quote.observed??null,delayed:false,reference,values}
 }
 
-// Explicit session charts retain the selected phase's range statistics.
-// In "all", only a final post-market trade changes the basis for the move.
-export function sessionValues({symbol,session,data,days,summary}={}){
+// The selected session controls the trade and statistics, never the daily basis.
+export function sessionValues({symbol,data,summary}={}){
   if(!summary)return null
-  if(session!=='post'&&!(session==='all'&&data?.sessions?.post?.length))return summary
-  const reference=quoteReference({symbol,session,data,days,summary})
-  const base=reference?.label==='收盘'&&reference.source==='SIP'?reference.price:null
-  return {...summary,...postMove(summary.price,base)}
+  const valid=data?.symbol===symbol&&nextListedDay(data.previousDate,data.tradeDate)
+  const move=dailyMove(summary.price,valid?data.previousClose:null)
+  return {...summary,...move,baselineDay:move.baseline?data.previousDate:null}
 }

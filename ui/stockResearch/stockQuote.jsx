@@ -86,18 +86,18 @@ export function quoteControls(React){
   function Quote({symbol,wide,values:v,reference,delayed=false,post=false}){
     const tone=v?.percent>0?'up':v?.percent<0?'down':'flat'
     const price=v?.price==null?'—':money(v.price)
-    const fromClose=reference?.label==='收盘'
+    const daily=v?.baselineDay?'日涨跌按上一交易日常规收盘价计算（'+v.baselineDay+'，'+money(v.baseline)+' 美元）。':'缺少可核实的前收，日涨跌暂不可用。'
     const referenceTitle=reference&&((post?'最新价格为 SIP 盘后分钟价。':'')+(reference.price==null?reference.label+'参考价暂无可核实的成交。':
       reference.source+' · 美东 '+marketStamp(reference.time).replace(':00 美东','')+' 起的 1 分钟收盘价。'+
       (reference.source==='IEX'?'分钟快照可能延迟。':'成交延迟至少 15 分钟。')+
       (reference.label==='收盘'?'非上市交易所官方收盘价。':''))+
-      (fromClose?'盘后涨跌按当日常规时段收盘价计算。':'日涨跌按上一交易日收盘价计算。'))
+      daily)
     return <div className="iex-summary stock-quote">
       <div className="iex-price">
         <div className="quote-top">{wide&&<b className="desk-wide-id">{symbol}</b>}<PriceSheet/></div>
         <strong data-session-price={delayed?'':undefined} className={'quote-last '+tone+(price.length>8?' long-price':'')}>{price}</strong>
         <div className="quote-change"><span>USD</span>
-          {v?.percent!=null&&<b className={'watch-change '+tone} title={fromClose?'盘后涨跌额和涨跌幅，较当日常规时段收盘':'日涨跌额和日涨跌幅'}>{signed(v.change)} <span>{signed(v.percent,'%')}</span></b>}</div>
+          {v?.percent!=null&&<b className={'watch-change '+tone} title={daily}>{signed(v.change)} <span>{signed(v.percent,'%')}</span></b>}</div>
         {reference&&<Choices name="quote-reference" key={symbol+reference.label+delayed} description={referenceTitle}
           title={<><span data-reference-label="">{reference.label}</span>
             <span data-reference-price="">{reference.price==null?'—':money(reference.price)}</span></>}>

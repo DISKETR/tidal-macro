@@ -185,12 +185,19 @@ def commit_tree(run, ref, parent, tree, message):
     run("push", "--no-follow-tags", "--recurse-submodules=no", URL, ref + ":" + ref)
 
 
-def add_directory(run, folder, ref, parent, files, name, data):
+def add_directory(run, folder, ref, parent, files, name, data, *, legacy=None):
     """Extend a fully checked remote tree without reserializing any old blob."""
     before = tree_blobs(run, parent, files)
     if name in before:
         feed.check(before.keys() == set(files))
-        return "unchanged"
+        if legacy is None:
+            return "unchanged"
+        raw = run("cat-file", "blob", before.pop(name))
+        try:
+            check_directory(raw, data)
+            return "unchanged"
+        except ValueError:
+            check_directory(raw, legacy)
     feed.check(before.keys() == set(files) - {name})
     feed.save(folder / name, data)
     run("read-tree", parent)

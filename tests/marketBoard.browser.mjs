@@ -54,22 +54,20 @@ function postSnapshot(){
     const {quote:q,history:h}=seed[symbol],ms=Date.parse(h.requestedEnd)
     const stamp=min=>new Date(ms+min*60000).toISOString()
     const price=symbol==='SPCX'?153.98:q.price
-    rows[symbol]={symbol,generatedAt:at(1),tradeDate:q.tradingDate,previousDate:q.baselineDate,
+    rows[symbol]={symbol,generatedAt:at(1),tradeDate:q.tradingDate,previousDate:q.baselineDate,previousClose:152.41,
       close:stamp(0),end:stamp(240),through:stamp(240),
       regularClose:symbol==='GOOG'?null:{time:stamp(-1),price,volume:500},
       post:['SPCX','AAPL','GOOG'].includes(symbol)?
         {time:stamp(239),price:symbol==='SPCX'?154.5934:price+1,open:price,low:price,high:price+2,volume:125}:null}
   }
-  return {version:1,rows}
+  return {version:2,rows}
 }
 const posts=postSnapshot()
 function expected(row,symbol){
   if(!row?.quote)return {}
   const q=row.quote
-  if(symbol==='SPCX')return {price:154.5934,volume:125,changePercent:0.6134/153.98*100}
-  if(q.session!=='post')return q
-  const base=row.regularClose?.price
-  return {...q,changePercent:base?(q.price-base)/base*100:null}
+  if(symbol==='SPCX')return {price:154.5934,volume:125,changePercent:2.1834/152.41*100}
+  return q
 }
 
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||process.env.CHROMIUM_EXECUTABLE,
@@ -311,16 +309,16 @@ try{
       assert.equal(await source('MU'),null)
       assert.equal(await source('SPCX'),'SIP')
       assert.equal(await row('SPCX').locator('.mb-last').innerText(),'154.5934')
-      assert.equal(await row('SPCX').locator('.mb-move b').innerText(),'+0.40%')
-      assert.equal(await row('SPCX').locator('.mb-move small').innerText(),'+0.61')
+      assert.equal(await row('SPCX').locator('.mb-move b').innerText(),'+1.43%')
+      assert.equal(await row('SPCX').locator('.mb-move small').innerText(),'+2.18')
       assert.equal(await row('SPCX').locator('.mb-vol').innerText(),'125')
       assert.equal(await row('SPCX').locator('.mb-track i').count(),0)
       assert.match(await row('SPCX').locator('.mb-last').getAttribute('title'),/延迟 SIP/)
       assert.match(await row('SPCX').locator('.stock-dir-open').getAttribute('aria-label'),/延迟 SIP/)
       assert.equal(await source('AAPL'),'IEX')
       assert.equal(await row('AAPL').locator('.mb-last b').innerText(),'337.56')
-      assert.equal(await row('AAPL').locator('.mb-move b').innerText(),'-0.12%')
-      assert.equal(await row('AAPL').locator('.mb-move small').innerText(),'-0.42')
+      assert.equal(await row('AAPL').locator('.mb-move b').innerText(),'+2.70%')
+      assert.equal(await row('AAPL').locator('.mb-move small').innerText(),'+8.88')
       assert.equal(await source('GOOG'),'IEX')
       assert.equal(await row('GOOG').locator('.mb-move b').innerText(),'+1.25%')
       assert.equal(await favorite(board,'AAPL').getAttribute('aria-pressed'),'false')
@@ -350,7 +348,7 @@ try{
       assert.match(await about.innerText(),/IEX.*分钟/)
       assert.match(await about.innerText(),/可能延迟/)
       assert.match(await about.innerText(),/SIP.*延迟至少 15 分钟/)
-      assert.match(await about.innerText(),/盘后涨跌按同日同源.*盘前和盘中按前收/)
+      assert.match(await about.innerText(),/日涨跌按同源上一交易日常规收盘价计算/)
       assert.match(await about.locator('.mb-sip-symbols').innerText(),/SPCX.*延迟 SIP/)
       assert.doesNotMatch(await about.locator('.mb-sip-symbols').innerText(),/AAPL|GOOG/)
       assert.match(await about.innerText(),/最新价可包含盘前、盘后成交，报价时间见个股详情。/)
@@ -385,7 +383,7 @@ try{
       await p.clock.fastForward(61000)
       await waitPrice()
       assert.match(await row('NOK').locator('.mb-last').innerText(),/缓存/)
-      assert.equal(await row('INTC').locator('.mb-move b').innerText(),'—','No previous-day fallback without IEX close')
+      assert.equal(await row('INTC').locator('.mb-move b').innerText(),'+0.46%','Missing same-day close has no effect on daily change')
       assert.equal(await source('SPCX'),'SIP')
       assert.equal(postRequests.length,1)
       await noTradeTime(board)

@@ -287,7 +287,7 @@ def collect(get, plans, prior, refresh=False, quotes=None):
     return result
 
 
-def directory(items):
+def directory(items, *, legacy=False):
     """Project the checked current sessions only. Never borrow prices from another date."""
     check(items.keys() == FILES.keys())
     rows = {}
@@ -296,6 +296,8 @@ def directory(items):
         check(current["symbol"] == symbol)
         row = {k: current[k] for k in ("symbol", "generatedAt", "tradeDate", "previousDate",
                                        "close", "end", "through")}
+        if not legacy:
+            row["previousClose"] = current["previousClose"]
         sessions = current["sessions"]
         row["regularClose"] = transport.regular_close(
             sessions["regular"], feed.stamp(row["close"]), feed.stamp(row["through"]))
@@ -307,7 +309,7 @@ def directory(items):
                                high=max(bar["high"] for bar in post), low=min(bar["low"] for bar in post),
                                volume=sum(bar["volume"] for bar in post))
         rows[symbol] = row
-    return dict(version=1, rows=rows)
+    return dict(version=1 if legacy else 2, rows=rows)
 
 
 def checked_snapshot(names, read, now, *, allow_legacy):
@@ -329,7 +331,12 @@ def checked_snapshot(names, read, now, *, allow_legacy):
         check(feed.stamp(current["generatedAt"]) <= now)
         check(all(d["generatedAt"] <= current["generatedAt"] for d in older))
     if DIRECTORY in names:
-        transport.check_directory(read(DIRECTORY), directory(result))
+        raw = read(DIRECTORY)
+        try:
+            transport.check_directory(raw, directory(result))
+        except ValueError:
+            check(allow_legacy)
+            transport.check_directory(raw, directory(result, legacy=True))
     return result
 
 
@@ -384,7 +391,8 @@ def publish(now, force=False, *, directory_only=False):
     if directory_only:
         parent, old = previous(now)
         check(parent)
-        return transport.add_directory(git, folder, REF, parent, PUBLIC_FILES, DIRECTORY, directory(old))
+        return transport.add_directory(git, folder, REF, parent, PUBLIC_FILES, DIRECTORY, directory(old),
+                                       legacy=directory(old, legacy=True))
     get = client()
     # Capture the indicative quote before freezing this batch's cutoff. A
     # quote that arrives during an earlier bars request would appear future.

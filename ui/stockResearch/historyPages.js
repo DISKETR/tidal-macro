@@ -173,7 +173,7 @@ export function useEarlierWeeks(React,root,mode,enabled,onLoaded,refreshRoot){
     show('loading')
     return task.completion
   }
-  async function commit(task){
+  async function commit(task,count=0,verified=[]){
     try{
       // A cancelled request may still have a queued or stalled response.
       // Release all waiters immediately without promoting that late page.
@@ -185,19 +185,29 @@ export function useEarlierWeeks(React,root,mode,enabled,onLoaded,refreshRoot){
         show('changed')
         return
       }
-      const page=acceptWeek(root,pages,result)
-      if(!page){
-        save({root,pages,end:true})
-      }else{
+      const page=acceptWeek(root,task.list,result)
+      const next=task.list.slice()
+      if(page){
         const added=longSeries(page,mode,'1W')
         check(added.rows.length>0)
-        const next=[...pages,page]
-        save({root,pages:next})
-        if(task.pan){
-          onLoaded(task.pan)
-          pending.current=null
-          prefetch(next)
+        next.push(page)
+        count+=added.rows.length
+        // Only an explicit 4h edge drag requests multiple weeks. Keep the
+        // original viewport mounted and expose a single completion promise.
+        if(mode==='4Hour'&&task.pan?.requiredBars>count&&next.length<maxPages){
+          const more=request(next,false)
+          more.pan=task.pan
+          more.completion=task.completion
+          return commit(more,count,[...verified,result])
         }
+      }
+      // Earlier responses might have been withdrawn during the next fetch.
+      for(const {page,lastDay} of verified)verifyOlderWeek(root,page.windows['1W'],lastDay)
+      save({root,pages:next,end:!page})
+      if(count&&task.pan){
+        onLoaded(task.pan)
+        pending.current=null
+        if(page)prefetch(next)
       }
       show('idle')
     }catch{

@@ -549,7 +549,7 @@ test('v2 polls a single delayed directory, keeps the selected trade on refresh a
   assert.equal(displayed(render(),'GOOG').source,'IEX')
 })
 
-test('a missing v2 deployment alone permits the legacy URL, whose sparkline cannot supply a post basis',async t=>{
+test('a missing v2 deployment alone permits the legacy URL, whose quote still carries the daily baseline',async t=>{
   const {requests,mount}=fixture(t),{render}=mount()
   render()
   requests[0].deliver('',false,404)
@@ -558,7 +558,7 @@ test('a missing v2 deployment alone permits the legacy URL, whose sparkline cann
   requests[1].deliver(verifiedAgain())
   await turn()
   assert.equal(render().state,'synced')
-  assert.equal(displayed(render(),'AAPL').values.percent,null)
+  assert.equal(displayed(render(),'AAPL').values.baseline,seed.AAPL.quote.previousClose)
   assert.equal(requests.length,2)
   render().refresh()
   requests[2].deliver('',false,403)

@@ -30,8 +30,9 @@ export function validIexClose(h,bar){
 }
 
 export function validPostRow(symbol,row,now){
-  if(!symbols.includes(symbol)||!shape(row,[...names,'regularClose','post'])||
+  if(!symbols.includes(symbol)||!shape(row,[...names,'regularClose','post',...(Object.hasOwn(row??{},'previousClose')?['previousClose']:[])])||
      row.symbol!==symbol||!nextListedDay(row.previousDate,row.tradeDate))return false
+  if(Object.hasOwn(row,'previousClose')&&row.previousClose!==null&&!positive(row.previousClose))return false
   const {post:p,regularClose:last}=row
   const generated=stamp(row.generatedAt),close=stamp(row.close),end=stamp(row.end),through=stamp(row.through)
   // Before 20:16 ET the watermark can be clamped to the previous civil
@@ -50,8 +51,9 @@ export function validPostRow(symbol,row,now){
 }
 
 export function readPostDirectory(input,now=Date.now()){
-  check(shape(input,['version','rows'])&&input.version===1&&shape(input.rows,symbols))
-  for(const symbol of symbols)check(validPostRow(symbol,input.rows[symbol],now))
+  check(shape(input,['version','rows'])&&[1,2].includes(input.version)&&shape(input.rows,symbols))
+  for(const symbol of symbols)check(validPostRow(symbol,input.rows[symbol],now)&&
+    Object.hasOwn(input.rows[symbol],'previousClose')===(input.version===2))
   return input.rows
 }
 
@@ -59,6 +61,7 @@ export function readPostDirectory(input,now=Date.now()){
 // Only positive-volume post minutes contribute to a publishable summary.
 export function compactPost(data){
   const row=Object.fromEntries(names.map(k=>[k,data[k]]))
+  row.previousClose=data.previousClose
   const last=data.sessions.regular?.at(-1)
   row.regularClose=last?.volume>0&&Date.parse(last.time)+minute===Date.parse(data.close)?
     {time:last.time,price:last.close,volume:last.volume}:null
@@ -104,6 +107,7 @@ export function rememberPost(row,now=Date.now()){
   if(old&&row.generatedAt===old.generatedAt){
     if(old.empty&&row.post||old.missingClose&&row.regularClose)return false
     const prior=cache().get(symbol)?.row
+    if(prior&&Object.hasOwn(prior,'previousClose')&&prior.previousClose!==row.previousClose)return false
     if(prior&&((row.post&&prior.post&&!same(row.post,prior.post))||
       (row.regularClose&&prior.regularClose&&!same(row.regularClose,prior.regularClose))))return false
   }

@@ -80,7 +80,7 @@ export function createMarketBoard(React,store,stockFilter){
               v.status&&<small className="mb-earlier">{v.status}</small>}
           </span>
           <span id={numeric+'-change'} className={'mb-move '+tone(v.percent)}
-            title={origin&&origin+(selected.session==='post'?' · 较当日收盘':' · 较前收')}>
+            title={origin&&origin+' · 较上一交易日常规收盘'}>
             <b>{signed(v.percent,'%')}</b><small>{signed(v.change)}</small>
           </span>
           <span className="mb-vol" title={v.volume==null?'暂无数据':v.volume.toLocaleString('zh-CN')+' 股'}>{vol(v.volume)}</span>
@@ -149,7 +149,7 @@ export function createMarketBoard(React,store,stockFilter){
           <p>美东交易日 {date}，美元计价。顶部时段按美东交易日历显示。Alpaca IEX 按分钟同步，可能延迟。SIP 补充盘后成交，延迟至少 15 分钟。</p>
           {syncing&&<p>延迟 SIP 报价同步中，部分价格和排序可能更新。</p>}
           {sip.length>0&&<p className="mb-sip-symbols">当前列表中，{sip.join('、')} 使用延迟 SIP 报价，其余有效报价来自 IEX。</p>}
-          <p>最新价可包含盘前、盘后成交，报价时间见个股详情。盘后涨跌按同日同源的常规时段收盘价计算，盘前和盘中按前收计算。缺少可核实的基准时显示「—」。</p>
+          <p>最新价可包含盘前、盘后成交，报价时间见个股详情。日涨跌按同源上一交易日常规收盘价计算。缺少可核实的基准时显示「—」。</p>
           <p>成交量以股计。SIP 报价的成交量和区间仅计盘后。IEX 盘中走势取自常规时段，颜色按首末采样价比较。美股含美国市场股票和存托股，ETF 单列。涨跌家数只统计同日有效数据。</p>
           <p>IEX {labels[feed.state]}{feed.latestGeneratedAt&&<><br/>IEX 最新文件 {marketStamp(feed.latestGeneratedAt)}</>}
             {feed.checkedAt&&<><br/>最近核对 {marketStamp(feed.checkedAt)}</>}</p>

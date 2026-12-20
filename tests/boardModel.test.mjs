@@ -6,7 +6,7 @@ import {STOCK_CODES,filterStockDirectory} from '../ui/stockDirectory.js'
 
 const newest='2026-12-18',middle='2026-12-17',oldest='2026-12-16'
 function entry(symbol,tradingDate,price,previousClose,volume,eventTime=tradingDate+'T16:30:00Z'){
-  return {quote:{symbol,tradingDate,eventTime,price,previousClose,volume,baselineDate:'2026-12-15',
+  return {quote:{symbol,tradingDate,eventTime,price,previousClose,volume,baselineDate:tradingDate===newest?middle:tradingDate===middle?oldest:'2026-12-15',
     source:'alpaca',feed:'iex',currency:'USD',isMock:false}}
 }
 // Include a New York after-hours trade on the following UTC date. Within its

@@ -447,7 +447,7 @@ class SessionArchive(Offline):
 
 class SessionDirectory(Offline):
     def test_exact_projection_for_regular_and_short_sessions(self):
-        keys = ("symbol", "generatedAt", "tradeDate", "previousDate", "close", "end", "through")
+        keys = ("symbol", "generatedAt", "tradeDate", "previousDate", "close", "end", "through", "previousClose")
         for short, closing, post in ((False, "19:59", "21:01"), (True, "16:59", "18:01")):
             with self.subTest(short=short):
                 items = closing_batch(short=short)
@@ -456,7 +456,7 @@ class SessionDirectory(Offline):
                 self.assertEqual(items, before)
                 self.assertEqual(set(result), {"version", "rows"})
                 self.assertIs(type(result["version"]), int)
-                self.assertEqual(result["version"], 1)
+                self.assertEqual(result["version"], 2)
                 self.assertEqual(set(result["rows"]), set(pub.SYMBOLS))
                 for symbol, row in result["rows"].items():
                     expected = {k: items[symbol + ".json"][k] for k in keys}
@@ -726,6 +726,17 @@ class DirectoryMigration(Offline):
         self.client.assert_not_called()
         self.save.assert_not_called()
 
+    def test_upgrade_exact_v1_directory_preserves_all_session_blobs(self):
+        original = self.trees[self.remote].copy()
+        legacy = pub.directory(self.items, legacy=True)
+        self.trees[self.remote][pub.DIRECTORY] = self.blob(json.dumps(legacy).encode())
+        self.assertEqual(pub.publish(WEEKEND, directory_only=True), "published")
+        uploaded = self.trees[self.remote].copy()
+        self.assertEqual(json.loads(self.objects[uploaded.pop(pub.DIRECTORY)]), pub.directory(self.items))
+        self.assertEqual(uploaded, original)
+        self.assertEqual(pub.publish(WEEKEND, directory_only=True), "unchanged")
+        self.client.assert_not_called()
+
     def test_weekend_only_adds_directory_once_and_allows_the_next_session_run(self):
         original = self.trees[self.remote].copy()
         self.mark.write_text('"2025-03-14"')
@@ -796,6 +807,8 @@ class DirectoryMigration(Offline):
         self.assertEqual(json.loads(self.cli(*args)), expected)
         directory = folder / pub.DIRECTORY
         self.assertFalse(directory.exists())
+        directory.write_text(json.dumps(pub.directory(self.items, legacy=True)))
+        self.assertEqual(json.loads(self.cli(*args)), expected)
         directory.write_text(json.dumps(expected))
         self.assertEqual(json.loads(self.cli(*args)), expected)
         directory.write_text('{"version":1,"rows":{}}')

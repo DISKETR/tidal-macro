@@ -6,7 +6,7 @@ import {readSessions} from './sessionModel.js'
 
 // Remove subtraction noise at the published price precision, before
 // computing percentages. Do not round either input to display cents.
-export function postMove(price,baseline){
+export function dailyMove(price,baseline){
   if(!(Number.isFinite(price)&&price>0&&Number.isFinite(baseline)&&baseline>0))
     return {change:null,percent:null,baseline:null}
   const decimals=n=>{
@@ -37,5 +37,6 @@ export function afterHoursQuote({symbol,q,data,postRow,state,now=Date.now()}={})
   if(!validPostRow(symbol,row,now)||row.tradeDate!==q.tradingDate||
     !row.post||!row.regularClose||utcKey(row.post.time)<=utcKey(q.eventTime))return null
   const {price,time}=row.regularClose
-  return {values:{...row.post,...postMove(row.post.price,price)},reference:{label:'收盘',price,source:'SIP',time}}
+  const move=dailyMove(row.post.price,row.previousClose)
+  return {values:{...row.post,...move,baselineDay:move.baseline?row.previousDate:null},reference:{label:'收盘',price,source:'SIP',time}}
 }

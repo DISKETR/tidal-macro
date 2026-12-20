@@ -151,10 +151,10 @@ try{
       else{await control.click();await p.mouse.move(0,0)}
       await settle()
     }
-    async function drag(direction=1){
+    async function drag(direction=1,distance=.72){
       await svg.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
       await settle()
-      const b=await svg.boundingBox(),y=b.y+b.height*.45,x=i=>b.x+b.width*(.5+direction*(i-4)*.09)
+      const b=await svg.boundingBox(),y=b.y+b.height*.45,x=i=>b.x+b.width*(.5+direction*(i-4)*distance/8)
       if(touch){
         for(let i=0;i<=8;i++)await touch.send('Input.dispatchTouchEvent',{
           type:i?'touchMove':'touchStart',touchPoints:[{id:1,x:x(i),y}]})
@@ -314,7 +314,9 @@ try{
         // Two swipes reach the loaded edge even on a 40-candle phone. A
         // second overshoot during the same pending fetch must not duplicate it.
         await drag()
-        await drag()
+        // The latest pull decides the requested distance. Keep it within
+        // one 4h week even on the 96-bar desktop viewport.
+        await drag(1,mode==='4Hour'?.08:.72)
         const waiting=await shown(mode,hourPages,'loading')
         assert.equal(waiting.first,times(mode,hourPages)[0])
         assert.deepEqual(requests,expected)
@@ -332,7 +334,8 @@ try{
       expected.push('AAPL.w'+(page+1)+'.json')
       assert.deepEqual(requests,expected)
       if(next==='drag'){
-        await drag()
+        if(mode==='4Hour')await press(chart.locator('[data-watch-oldest]'))
+        await drag(1,mode==='4Hour'?.08:.72)
         const continued=await shown(mode,page+1)
         assert(continued.first<times(mode,page)[0])
         assert.equal(continued.times.length,target)

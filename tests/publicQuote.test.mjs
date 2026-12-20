@@ -23,7 +23,7 @@ function session(symbol='SPCX'){
       post:[bar('2026-12-18T21:00:00.000Z',154),bar('2026-12-19T00:59:00.000Z',154.5934)]}}
 }
 function packet(){
-  return {version:1,rows:Object.fromEntries(Object.keys(seed).map(s=>[s,compactPost(session(s))]))}
+  return {version:2,rows:Object.fromEntries(Object.keys(seed).map(s=>[s,compactPost(session(s))]))}
 }
 function v2(){
   const rows=structuredClone(directorySeed(seed))
@@ -42,20 +42,20 @@ test('all 29 symbols select the same source, timestamp, price and basis on the b
     assert.deepEqual(selected,detail,symbol)
     assert.equal(values,selected.values)
     assert.equal(selected.source,seed[symbol].quote.session==='post'?'IEX':'SIP')
-    assert.equal(values.baselineDay,values.day)
-    assert.equal(values.baseline,selected.reference.price)
+    assert.equal(values.baselineDay,session().previousDate)
+    assert.equal(values.baseline,selected.source==='IEX'?feed.quote.previousClose:session().previousClose)
     assert.deepEqual(feed.quote,seed[symbol].quote)
   }
   const spcx=board.find(r=>r.symbol==='SPCX').selected
   assert.equal(spcx.values.price,154.5934)
-  assert.equal(spcx.values.baseline,153.98)
-  assert.equal(signed(spcx.values.change),'+0.61')
-  assert.equal(signed(spcx.values.percent,'%'),'+0.40%')
-  for(const [symbol,delta] of [['AMD','-0.55'],['ANT','-0.08'],['AAPL','-0.42'],['MU','-2.40']])
+  assert.equal(spcx.values.baseline,152.41)
+  assert.equal(signed(spcx.values.change),'+2.18')
+  assert.equal(signed(spcx.values.percent,'%'),'+1.43%')
+  for(const [symbol,delta] of [['AMD','+5.19'],['ANT','+17.69'],['AAPL','+8.88'],['MU','-57.88']])
     assert.equal(signed(quote(symbol).values.change),delta)
 })
 
-test('a sampled endpoint alone is not an IEX close, and the wrong date or proof cannot provide a move',()=>{
+test('the daily move requires the correct previous day, independent of the same-day close proof',()=>{
   const {rows}=v2(),symbol='AAPL',row=rows.AAPL
   for(const change of [d=>delete d.regularClose,d=>d.regularClose.price+=0.1,
     d=>d.regularClose.volume=0,d=>d.regularClose.source='sip',d=>d.history=null,
@@ -68,17 +68,18 @@ test('a sampled endpoint alone is not an IEX close, and the wrong date or proof 
   for(const directory of [directorySeed(seed).AAPL,{...row,regularClose:null},rows.MU]){
     const {values,reference}=quote(symbol,{directory,q:row.quote})
     assert.equal(values.price,row.quote.price)
-    assert.equal(values.percent,null)
-    assert.equal(values.baseline,null)
+    assert.equal(signed(values.percent),'+2.70')
+    assert.equal(values.baseline,row.quote.previousClose)
     assert.equal(reference.price,null)
   }
-  assert.equal(quote(symbol,{history:null}).values.change,null)
+  assert.equal(quote(symbol,{history:null}).values.change,8.88)
+  assert.equal(quote(symbol,{q:{...row.quote,baselineDate:'2026-12-16'}}).values.percent,null)
   assert.equal(quote(symbol,{q:null,postRow:compactPost(session(symbol))}).values.price,null)
   assert.equal(quote('SPCX').values.baseline,seed.SPCX.quote.previousClose)
 })
 
 test('a compact SIP directory requires the entire watchlist, precise delayed timestamps and matched symbols',()=>{
-  for(const change of [d=>delete d.rows.MU,d=>d.rows.MU.symbol='NVDA',d=>d.rows.MU.extra=true,
+  for(const change of [d=>delete d.rows.MU.previousClose,d=>d.rows.MU.previousClose=0,d=>delete d.rows.MU,d=>d.rows.MU.symbol='NVDA',d=>d.rows.MU.extra=true,
     d=>d.rows.MU.previousDate='2026-12-16',d=>d.rows.MU.close='2026-12-18T18:00:00.000Z',
     d=>d.rows.MU.generatedAt='2026-12-19T01:15:59.999Z',d=>d.rows.MU.generatedAt='2027-01-01T00:00:00.000Z',
     d=>d.rows.MU.regularClose.volume=0,d=>d.rows.MU.regularClose.time=d.rows.MU.close,
@@ -90,25 +91,23 @@ test('a compact SIP directory requires the entire watchlist, precise delayed tim
   }
 })
 
-test('only an actual post trade changes the basis of explicit post or all sessions',()=>{
+test('the previous regular close applies across phases even when the same-day close is missing',()=>{
   const data=session(),symbol=data.symbol
-  for(const session of ['post','all','pre','regular']){
+  data.sessions.overnight=[bar(data.nightStart,150)]
+  for(const session of ['post','all','pre','regular','overnight']){
     const {summary}=sessionSeries(data,session,'4Hour')
     const values=sessionValues({symbol,session,data,summary})
-    if(session==='post'||session==='all'){
-      assert.equal(values.change,.6134)
-      assert.equal(values.baseline,153.98)
-      assert.equal(values.volume,summary.volume)
-    }else assert.equal(values,summary)
+    assert.equal(values.baseline,152.41)
+    assert.equal(values.volume,summary.volume)
+    assert.equal(values.change,Number((summary.price-152.41).toFixed(4)))
   }
   data.sessions.regular=null
   const {summary}=sessionSeries(data,'post','4Hour')
-  assert.equal(sessionValues({symbol,session:'post',data,summary}).percent,null)
+  assert.equal(sessionValues({symbol,session:'post',data,summary}).change,2.1834)
   assert.equal(quote(symbol,{data,state:'synced',delayedState:'ready'}).source,'IEX')
-  data.sessions.post=[]
+  data.previousClose=null
+  assert.equal(sessionValues({symbol,session:'post',data,summary}).percent,null)
   assert.equal(sessionValues({symbol,data,session:'post',summary:null}),null)
-  const pre=sessionSeries(data,'all','4Hour').summary
-  assert.equal(sessionValues({symbol,data,session:'all',summary:pre}),pre)
 })
 
 test('the shared publication survives the handoff, while a newer explicit null blocks stale replays',()=>{
@@ -134,4 +133,21 @@ test('the shared publication survives the handoff, while a newer explicit null b
   assert.equal(quote(symbol,{postRow:currentPost(symbol,now)}).source,'IEX')
   assert(rememberPost({...postRow,generatedAt:'2026-12-19T01:18:00.000Z'},now))
   assert.equal(quote(symbol,{postRow:currentPost(symbol,now)}).source,'SIP')
+})
+
+test('legacy SIP rows carry no daily baseline and cannot replace newer proof or a withdrawal',()=>{
+  const doc=packet(),symbol='SPCX'
+  doc.version=1
+  for(const row of Object.values(doc.rows))delete row.previousClose
+  const postRow=readPostDirectory(doc,now)[symbol]
+  const result=quote(symbol,{postRow})
+  assert.equal(result.source,'SIP')
+  assert.equal(result.values.percent,null)
+  assert.equal(result.reference.price,153.98)
+  const fresh={...postRow,generatedAt:'2026-12-19T01:20:00.000Z'}
+  assert(rememberPost(fresh,now))
+  assert(rememberPost({...fresh,previousClose:null},now))
+  assert(!rememberPost({...fresh,previousClose:152.41},now))
+  assert(!rememberPost(fresh,now))
+  assert.equal(currentPost(symbol,now).previousClose,null)
 })

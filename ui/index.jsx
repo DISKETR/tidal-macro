@@ -1,3 +1,4 @@
+import {createNewsFeed} from './newsFeed.jsx'
 import {createWatchlist} from './watchlistView.jsx'
 import {stockFrames} from './stockResearch/marketPanels.jsx'
 import {createStockViews} from './stockDirectoryView.jsx'
@@ -143,6 +144,7 @@ export function createViews(api) {
   const stockFilter={current:null}
   const {Search,ChartDialog,Modal,useSearchLanding,useSearchSession,isSearchShortcut} = createDialogs({...api,stockFilter})
   const visits=createVisitControls(React)
+  const NewsFeedFull=createNewsFeed(React,{...visits,NewsStatus:sources.NewsStatus})
   const {StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory}=createStockViews(React,stockFilter)
   const Atlas=createAtlas({...api,useValue:visits.useValue})
   const Comparison = createComparison({...api,ChartDialog})
@@ -227,7 +229,7 @@ export function createViews(api) {
     if (notice) groups.push({kind:'calendar-notice',matches:[],notice,invalid:kind==='invalid'})
     return groups
   }
-  return {BtcEvidence:createBtcEvidence(api),Watchlist,StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
+  return {NewsFeedFull,BtcEvidence:createBtcEvidence(api),Watchlist,StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),
     ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}

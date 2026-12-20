@@ -391,12 +391,28 @@ try{
           const samples=[]
           let raf
           function record(){samples.push(read());raf=requestAnimationFrame(record)}
-          return {read,record,stop(){cancelAnimationFrame(raf);return [...samples,read()]}}
+          // CDP may acknowledge a move before Chromium dispatches it.
+          // Observe the input consumed by the chart, independently of the
+          // price and volume assertions, then allow its queued pan to paint.
+          let received=false
+          function expect(type,x){
+            received=false
+            function moved(e){
+              const clientX=e.touches?.[0]?.clientX??e.clientX
+              if(Math.round(clientX)!==x)return
+              received=true
+              el.removeEventListener(type,moved)
+            }
+            el.addEventListener(type,moved,{passive:true})
+          }
+          return {read,record,expect,received:()=>received,stop(){cancelAnimationFrame(raf);return [...samples,read()]}}
         })
         const checkShift=(pair,dx,phase)=>assert(pair.every(v=>Math.abs(v-dx)<=1),
           scenario+' '+phase+' expected '+dx+'px price/volume, got '+pair.join('/')+'px')
         // Try both continuing the same direction and unwinding a held gap.
         for(const [dx,distance,second] of [[full?12:44,full?12:44,false],[full?16:-16,28,true]]){
+          const type=touch&&full&&!second?'touchmove':'pointermove'
+          await probe.evaluate((t,args)=>t.expect(...args),[type,x+dx])
           if(touch){
             if(!full||second)await send('touchStart',{id:1,x,y})
             for(const shift of [.25,.5,.75,1].map(f=>f*dx))await send('touchMove',{id:1,x:x+shift,y})
@@ -405,6 +421,7 @@ try{
             await p.mouse.down()
             await p.mouse.move(x+dx,y,{steps:5})
           }
+          await p.waitForFunction(t=>t.received(),probe)
           await settle()
           checkShift(await probe.evaluate(t=>t.read()),distance,'drag')
           if(second){

@@ -778,6 +778,17 @@ async function check(width) {
         await sample.locator('option:checked[value="'+caseId+'"]').waitFor({state:'attached'})
       }
       await nav('财经新闻')
+      // The archive item is outside the first news batch in the default snapshot.
+      const newsTarget=loc('.newsline').filter({hasText:news.title}), newsRows=loc('.feed .newsline')
+      const maxBatches=Math.ceil((originalNews.items.length+events.length)/30)
+      for(let i=0;i<maxBatches && !await newsTarget.count();i++) {
+        const load=loc('.feed').getByRole('button',{name:/显示更多/})
+        assert(await load.count(),'archived CPI not found before end of news')
+        const before=await newsRows.count()
+        await fire(load)
+        assert(await newsRows.count()>before,'news pagination must make progress')
+      }
+      assert(await newsTarget.count(),'missing archived CPI after bounded pagination')
       await fire(loc('.newsline').filter({hasText:news.title}))
       await page.waitForURL(story)
       const trigger=button('事件复盘 →')

@@ -612,3 +612,19 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:var(--scrim); backd
 }
 
 .store-notice { margin:0 0 12px; overflow-wrap:anywhere }
+
+/* Full news centre only; leave the compact Home feed alone. */
+.app .newsFeedFull .filters { gap:8px; margin-block:12px 8px }
+.app .newsFeedFull .filters input { flex:1 1 230px; min-width:0; max-width:400px }
+.app .newsFeedFull .filters select { flex:0 1 auto; min-width:0 }
+.newsFeedFull .newsFeedInfo { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; color:var(--mt); font-size:13px; line-height:1.6 }
+.app .newsFeedFull .newsFeedDay { margin:12px 0 0; padding:10px 0 5px; border-top:1px solid var(--line); font-size:13px; font-weight:600; color:var(--accent) }
+.app .newsFeedFull .newsFeedDay + .newsline { border-top:0 }
+.app .newsFeedFull .newsline { min-height:44px; min-width:0; scroll-margin-block:64px 12px }
+.newsFeedFull .newsline div, .newsFeedFull .newsline small { min-width:0; overflow-wrap:anywhere }
+.app .newsFeedFull .newsFeedMore { min-height:44px; width:100%; margin-top:12px; border:1px solid var(--line); border-radius:7px; color:var(--text); background:var(--surface); font-size:14px; overflow-anchor:none }
+.app .newsFeedFull .newsFeedMore:hover { background:var(--selected) }
+@media (max-width:670px) {
+  .app .newsFeedFull .filters input { flex:1 1 100%; max-width:none }
+  .app .newsFeedFull .filters select { flex:1 1 0 }
+}

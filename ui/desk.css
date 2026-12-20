@@ -172,6 +172,14 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   gap:3px 12px; text-align:right; padding:7px 0; font-size:13px; color:#d9e1ed; line-height:1.5 }
 .following time { color:var(--mt); white-space:nowrap }
 .following button:hover span,.eventLink:hover b { color:var(--accent) }
+.nextEvent .slotHead { flex-wrap:wrap; gap:2px 10px; color:var(--mt) }
+.nextEvent .scheduleRow { display:flex; align-items:center; gap:8px; min-width:0 }
+.nextEvent .scheduleRow>button { flex:1 1 0; min-width:0; overflow-wrap:anywhere }
+.nextEvent .scheduleRow>.textlink { flex:0 1 auto; max-width:42%; margin:0; overflow-wrap:anywhere }
+.nextEvent .scheduleGroup .slotButton { display:grid; grid-template-columns:minmax(0,1fr) auto;
+  gap:3px 8px; align-items:center; min-height:44px; text-align:left }
+.nextEvent .slotButton small { grid-column:auto; white-space:nowrap; color:var(--mt); font-weight:400 }
+.nextEvent .following .scheduleRow>button { color:var(--text) }
 .deskLead .compare { scroll-margin-top:76px }
 .app .compare .backToBrief { font-size:13px }
 .app .compare:focus,.brief:focus { outline:0 }

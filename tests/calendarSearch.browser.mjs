@@ -225,13 +225,103 @@ async function unaffected(){
   await p.goto(base+'#stocks');await p.locator('[data-stock-code=AAPL] .stock-dir-open').tap();await p.waitForURL(u=>u.hash.includes('market-stock')&&u.hash.includes('AAPL'))
  })
 }
+// Architect acceptance regression: explicitly selecting the same collapsed
+// event is a new user intent, but not a new browser-history entry.
+async function sameCalendarEvent(){
+ const failures=[]
+ for(const [w,h] of [[390,844],[1440,900]])for(const [i,id] of dec.entries()){
+  await withPage({w,h,hash:savedHash},async p=>{
+   const home=p.url(), method=w===390?'tap':'keyboard', name=w+'-'+(i?'pce':'gdp')
+   const select=async selected=>{
+    if(w===390)await launcher(p).tap();else await launcher(p).press('Control+k')
+    await focus(box(p));await box(p).fill('2026-12-23')
+    const hit=choice(p,selected)
+    if(w===390)await hit.tap();else{await hit.focus();await hit.press('Enter')}
+    await dialog(p).waitFor({state:'hidden'})
+    assert.equal(new URL(p.url()).hash,'#calendar/'+selected+savedHash.slice(savedHash.indexOf('?')))
+   }
+   const row=p.locator('.agenda article[data-event="'+id+'"][aria-current=true]')
+   const toggle=row.locator('button.wide'), detail=row.locator('.scheduleDetail')
+   const entry=()=>p.evaluate(()=>({length:history.length,index:navigation.currentEntry.index,key:navigation.currentEntry.key,visit:history.state?.tidalEntry}))
+   await p.evaluate(()=>scrollTo({top:180,behavior:'instant'}));await sleepFrames(p)
+   const initial=await entry()
+   await select(id);await focus(toggle);assert.equal(await detail.locator('h3').innerText(),labels[i])
+   const entered=await entry();assert.equal(entered.index,initial.index+1)
+   if(w===390)await toggle.tap();else await toggle.press('Enter')
+   assert.equal(await toggle.getAttribute('aria-expanded'),'false');assert.equal(await detail.count(),0)
+   assert.deepEqual(await entry(),entered)
+   await shot(p,'qa120-'+name+'-collapsed')
+   await open(p,'2026-12-23');await box(p).press('Escape');await focus(launcher(p))
+   assert.equal(await detail.count(),0);assert.deepEqual(await entry(),entered)
+   await select(id);await focus(toggle);await sleepFrames(p)
+   const actual={id,method,hash:new URL(p.url()).hash,focused:await toggle.evaluate(e=>e===document.activeElement),expanded:await toggle.getAttribute('aria-expanded'),shown:await detail.count(),entry:await entry()}
+   console.log('QA-120 same result',JSON.stringify(actual))
+   assert.deepEqual(actual.entry,entered,'Re-selecting the same result must not add or replace an existing visit')
+   if(actual.expanded!=='true'||actual.shown!==1){
+    failures.push({id,method})
+    await shot(p,'qa120-'+name+'-red-reselected')
+    return
+   }
+   assert.equal(await detail.locator('h3').innerText(),labels[i])
+   assert.equal(await p.locator('.agenda .scheduleDetail').count(),1)
+   await shot(p,'qa120-'+name+'-green-reselected')
+   // The already-open result is idempotent; Back/Forward retain the same
+   // visit, its parameters, and a useful open detail instead of a clone.
+   await select(id);await focus(toggle);assert.deepEqual(await entry(),entered);assert.equal(await detail.count(),1)
+   await p.goBack();await focus(launcher(p));assert.equal(p.url(),home);assert.equal(await dialog(p).count(),0)
+   assert(Math.abs((await p.evaluate(()=>scrollY))-180)<=2)
+   await p.goForward();await detail.waitFor();assert.deepEqual(await entry(),entered);assert.equal(await detail.locator('h3').innerText(),labels[i])
+  })
+ }
+ assert.deepEqual(failures,[],'QA-120-01: focused same result must reopen its collapsed detail on both viewports')
+}
+// In particular, direct reload/back and an explicit same-result search are
+// not interchangeable: normal reload keeps an intentionally collapsed row.
+async function calendarReselectNeighbors(){
+ await withPage({w:1440,h:900,hash:savedHash},async p=>{
+  const row=id=>p.locator('.agenda article[aria-current="true"][data-event="'+id+'"]')
+  const y=p.locator('.agenda'),a=row(dec[0]),b=row(dec[1]),ad=a.locator('.scheduleDetail'),bd=b.locator('.scheduleDetail')
+  const size=()=>p.evaluate(()=>({length:history.length,index:navigation.currentEntry.index,key:navigation.currentEntry.key,visit:history.state?.tidalEntry}))
+  const select=async(id,q='2026-12-23')=>{
+   await open(p,q);const hit=choice(p,id);await hit.focus();await hit.press('Enter')
+   await dialog(p).waitFor({state:'hidden'})
+   assert.equal(new URL(p.url()).hash,'#calendar/'+id+savedHash.slice(savedHash.indexOf('?')))
+  }
+  await select(dec[0]);await ad.waitFor();await a.locator('button.wide').press('Enter');
+  await ad.waitFor({state:'detached'});const saved=await size()
+  await p.reload();await a.waitFor();await sleepFrames(p)
+  assert.deepEqual(await size(),saved);assert.equal(await a.locator('button.wide').getAttribute('aria-expanded'),'false')
+  await select(dec[1]);await bd.waitFor();await focus(b.locator('button.wide'))
+  assert.equal((await size()).index,saved.index+1);assert.equal(await ad.count(),0)
+  await p.goBack();await a.waitFor();await sleepFrames(p);assert.equal((await size()).key,saved.key)
+  assert.equal(await a.locator('button.wide').getAttribute('aria-expanded'),'false')
+  await y.getByLabel('重要程度').selectOption('5');await a.waitFor({state:'detached'})
+  const before=await size();await select(dec[0])
+  const recover=y.getByRole('button',{name:'恢复并定位'});await recover.waitFor()
+  assert.deepEqual(await size(),before)
+  assert.equal(await a.count(),0);assert.equal(await y.getByLabel('重要程度').inputValue(),'5')
+  await recover.press('Enter');await ad.waitFor();await focus(a.locator('button.wide'))
+  assert.equal(await ad.locator('h3').innerText(),labels[0]);assert.deepEqual(await size(),before)
+  await shot(p,'qa120-hidden-recovered')
+  await select('us22','2022-09-13 CPI');const cpi=row('us22'),blind=cpi.getByRole('button',{name:'揭晓公布值',exact:true})
+  await blind.waitFor();await focus(cpi.locator('button.wide'));const cpiEntry=await size()
+  await select('us22','2022-09-13 CPI');await blind.waitFor();await focus(cpi.locator('button.wide'))
+  assert.deepEqual(await size(),cpiEntry);assert.equal(await cpi.getByRole('button',{name:'隐藏公布值',exact:true}).count(),0)
+  assert.equal(await cpi.getByRole('button',{name:/行情复盘/}).count(),1);assert.doesNotMatch(await cpi.innerText(),/实际[\s　]+8\.2|预期差[\s　]+[+−-]/)
+  await shot(p,'qa120-cpi-blind')
+  console.log('QA-120 neighboring behavior: collapsed reload and back, different target new entry, hidden recovery in same entry, repeater keeps CPI blind')
+ })
+}
 const checks=[firstMatch,variants,zones,oldPair,history,pagination,boundaries,returnTrips,regress,otherPages,layout,unaffected]
 try{
  if(process.argv.includes('--baseline'))await red()
+ else if(process.argv.includes('--qa120'))await sameCalendarEvent()
+ else if(process.argv.includes('--qa120-neighbors'))await calendarReselectNeighbors()
  else{
   let failed=0
   for(const [index,check] of checks.entries()){const tag='D2-'+String(index+1).padStart(2,'0')
    try{await check();console.log('PASS',tag)}catch(error){failed++;console.error('FAIL',tag,error.stack)}}
+  for(const check of [sameCalendarEvent,calendarReselectNeighbors]){try{await check();console.log('PASS QA-120-01',check.name)}catch(error){failed++;console.error('FAIL QA-120-01',check.name,error.stack)}}
   assert.equal(failed,0,failed+' acceptance groups failed')
  }
 }finally{await browser.close()}

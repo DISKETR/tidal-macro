@@ -1,4 +1,4 @@
-import {dialogOrigin,observeVisitChanges,focusTrigger,mayRestore,visitIdentity,watchRestore} from './visit.js'
+import {dialogOrigin,observeVisitChanges,focusTrigger,mayRestore,saveVisit,visitIdentity,watchRestore} from './visit.js'
 import {searchLimit} from './search.js'
 import {readRoute} from './state.js'
 import {filterStockDirectory,stockShortName} from './stockDirectory.js'
@@ -10,6 +10,10 @@ import {bjTime} from './freshness.js'
 import {dateIndexText} from './chartContext.js'
 
 const searchTarget=item=>item.page+(item.id?'/'+item.id:'')
+function calendarSearchTarget(focus) {
+  const row=document.querySelector('.viewport .agenda article[aria-current="true"]')
+  return row?.dataset.event===focus ? row.querySelector('button.wide') : null
+}
 // Holding the key that expanded the list must not activate the new focus.
 const ignoreRepeatedEnter=event=>{if (event.key==='Enter' && event.repeat) event.preventDefault()}
 
@@ -250,8 +254,7 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
         // Calendar normally focuses its selected wide button itself. Native
         // dialog close can instead restore the launcher; only hand it to the
         // exact selected event, never the generic page title or another row.
-        const row=document.querySelector('.viewport .agenda article[aria-current="true"]')
-        const target=row?.dataset.event===focus && row.querySelector('button.wide')
+        const target=calendarSearchTarget(focus)
         if (target && document.activeElement!==target && mayRestore(guard,target)) {
           guard.target=target
           target.focus({preventScroll:true})
@@ -324,12 +327,23 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
         if (current.current===request) current.current=null
       }}
       current.current=request
+      const origin={hash:location.hash,entry:visitIdentity()}
       let arrival
       try {arrival=navigate()}
       finally {
         if (!arrival || request.stopped || !live(arrival)) request.stop()
       }
       if (request.stopped) return
+      // An explicit search choice can reopen a collapsed event without adding
+      // a duplicate history entry. Restore only its disclosure, not filters or
+      // replay state. A hidden result still requires “恢复并定位”.
+      if (arrival.hash===origin.hash && arrival.entry===origin.entry) {
+        const [page,focus]=readRoute(arrival.hash)
+        const view=history.state?.calendarView
+        if (page==='calendar' && focus && view?.focus===focus && view.closed===true &&
+            calendarSearchTarget(focus)?.getAttribute('aria-expanded')==='false')
+          saveVisit({calendarView:{...view,closed:false}})
+      }
       Object.assign(request,arrival)
       request.unobserve=observeVisitChanges(next=>{
         if (next!==request.entry || !live(request)) request.stop()

@@ -284,11 +284,12 @@ for(const capacity of [40,70])test('bounded '+capacity+'-bar edge preview follow
   if(capacity===40)render(options).oldest()
   const first=render(options),time=bars.at(-55).time,x=first.position(time)
   first.svg.onPointerDown(pointer(0))
-  for(const dx of [12,24,36,200,24,0,12]){
+  for(const dx of [12,24,36,200,300,24,0,12]){
     first.svg.onPointerMove(pointer(dx))
     flush()
     const diff=render(options).position(time)-x
-    if(dx>40)assert.ok(diff>40&&diff<width*.35)
+    const effectiveWidth=width*(capacity-1)/capacity
+    if(dx===300)assert.ok(diff>effectiveWidth*.72&&diff<effectiveWidth*.86)
     else close(diff,dx)
     assert.equal(requests.length,0)
   }
@@ -301,6 +302,30 @@ for(const capacity of [40,70])test('bounded '+capacity+'-bar edge preview follow
   await result
   close(render(loaded).position(time)-x,36)
   assert.equal(requests.length,1)
+})
+
+test('archive edges still damp long pulls and do not queue rolling weeks',ctx=>{
+  const {render,flush,requests}=mount(ctx,70)
+  const options={archived:true}
+  const first=render(options),time=bars.at(-55).time,x=first.position(time)
+  first.svg.onPointerDown(pointer(0))
+  first.svg.onPointerMove(pointer(200))
+  flush()
+  const diff=render(options).position(time)-x
+  assert.ok(diff>40&&diff<width*.35)
+  first.svg.onPointerUp(pointer(200))
+  assert.equal(requests[0].requiredBars,undefined)
+})
+
+test('a second finger releases the contact gate and cancels any earlier pending pan',async ctx=>{
+  const {render,pinch}=mount(ctx,70)
+  const intents=[]
+  const options={onViewportIntent:held=>intents.push(held)}
+  render(options).svg.onPointerDown(pointer(0))
+  assert.ok(intents[0] instanceof Promise)
+  pinch()
+  await intents[0]
+  assert.equal(intents.at(-1),undefined)
 })
 
 // FE-020. Select a real minute inside an exchange-anchored bucket, then

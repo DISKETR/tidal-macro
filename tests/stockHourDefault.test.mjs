@@ -5,7 +5,7 @@ import {build} from 'esbuild'
 import {hookFixture} from './reactHookFixture.mjs'
 
 // Render the actual public control handlers in memory. Only the history
-// effect is committed, and all requests are intercepted before rendering.
+// requests are recorded. Simulate a missing SIP daily directory separately.
 const {outputFiles:[entry]}=await build({bundle:true,write:false,format:'esm',target:'es2022',
   entryPoints:[fileURLToPath(new URL('../ui/stockResearch/publicIex.jsx',import.meta.url))]})
 const {createIexDisplay}=await import('data:text/javascript;base64,'+Buffer.from(entry.text).toString('base64'))
@@ -21,7 +21,10 @@ function mount(t,{symbol='TSLA',online=true,width=1280,reply}={}){
   t.after(()=>inner.dispose())
   const globals={location:new URL(online?'https://disketr.github.io/tidal-macro/':'http://localhost/'),
     document:new EventTarget(),window:Object.assign(new EventTarget(),{innerWidth:width}),
-    fetch:async (url,{signal})=>{
+    fetch:async (url,{signal,credentials,redirect,referrerPolicy,cache})=>{
+      if(/^https:\/\/raw\.githubusercontent\.com\/DISKETR\/tidal-macro\/public-sessions-v1\/daily\.json\?v=\d+$/.test(url)&&
+        online&&credentials==='omit'&&redirect==='error'&&referrerPolicy==='no-referrer'&&cache==='no-store')
+        return {ok:false,status:404}
       requests.push(url)
       if(!reply)throw Error('offline')
       const data=typeof reply==='function'?await reply(url,signal):reply
@@ -32,7 +35,7 @@ function mount(t,{symbol='TSLA',online=true,width=1280,reply}={}){
     t.after(()=>old?Object.defineProperty(globalThis,key,old):delete globalThis[key])
     Object.defineProperty(globalThis,key,{value,configurable:true})
   }
-  const React={...hooks,useRef:current=>hooks.useState(()=>({current}))[0],useMemo:f=>f(),
+  const React={...hooks,useRef:current=>hooks.useState(()=>({current}))[0],useMemo:f=>f(),useCallback:f=>f,
     useReducer:(reduce,init)=>{const [v,set]=hooks.useState(init);return [v,a=>set(prev=>reduce(prev,a))]},
     createElement:(type,props,...children)=>({type,props:props||{},children})}
   const Display=createIexDisplay(React)

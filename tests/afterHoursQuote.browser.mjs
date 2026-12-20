@@ -1,3 +1,4 @@
+import {dailyRequest} from './dailyRequest.mjs'
 // Hold the delayed file until the IEX chart has a user-selected candle.
 // Releasing, withdrawing or failing the quote must never move that chart.
 import assert from 'node:assert/strict'
@@ -28,6 +29,7 @@ try{
       serviceWorkers:'block',locale:'zh-CN',reducedMotion:'reduce'})
     let failed=-1,day=snapshot(0)
     await ctx.route('**/*',async route=>{
+      if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),url=new URL(req.url()),path=url.origin+url.pathname,file=url.pathname.split('/').at(-1)
       if(req.method()==='GET'&&!req.postData()){
         if(path===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})

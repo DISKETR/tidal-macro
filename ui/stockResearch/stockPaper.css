@@ -236,3 +236,8 @@ body:has(.stock-paper dialog[open]){overflow:hidden}
 
 .stock-paper .study-gap{font-size:12px;line-height:1.5;margin:4px 12px;color:#68707c}
 .stock-paper .desk-strip .desk-grain button:hover,.stock-paper .desk-strip .desk-controls>button:hover{background:#f5f6f8;color:#191d25}
+.stock-paper .stock-quote .settlement-post{
+  grid-column:1/-1;grid-row:2;display:flex;flex-wrap:wrap;justify-content:space-between;
+  padding:0;gap:2px 8px;font-variant-numeric:tabular-nums
+}
+.stock-paper .settlement-post b{color:var(--wb-ink)}

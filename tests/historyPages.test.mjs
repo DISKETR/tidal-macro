@@ -613,3 +613,43 @@ test('a new intent during a 4h multi-week pull stops chaining and suppresses the
   assert.deepEqual(pans,[])
   assert.equal(reads.length,2)
 })
+
+test('repeated hourly swipes consume each verified batch and wait for the active contact',async ctx=>{
+  const root=rootFor('SPCX'),held=Promise.withResolvers(),reply=Promise.withResolvers()
+  const {render,pans,reads,settle}=warmFixture(ctx,root,n=>n===2?reply.promise:packet(root,n))
+  const frame=()=>render('1Hour')
+  const pan={time:1,capacity:70,fraction:42/69,requiredBars:42,span:69}
+  const pending=frame().load(pan)
+  frame().intent(held.promise)
+  await settle()
+  assert.equal(reads.length,1)
+  assert.equal(frame().pages.length,0)
+  held.resolve()
+  assert.equal(frame().load(pan),pending)
+  await settle()
+  assert.equal(frame().pages.length,1)
+  assert.equal(pans[0].completion,pending)
+  assert.ok(Math.abs(pans[0].remaining-7/69)<1e-8)
+  reply.resolve(packet(root,2))
+  await pending
+  assert.equal(frame().pages.length,2)
+  assert.equal(pans.length,2)
+  assert.equal(pans[1].requiredBars,7)
+  assert.equal(pans[1].fraction,pans[0].remaining)
+})
+
+test('the network timeout does not discard a complete week during a long press',async ctx=>{
+  ctx.mock.timers.enable({apis:['setTimeout']})
+  const root=rootFor('NVDA'),held=Promise.withResolvers()
+  const {render,settle,pans}=warmFixture(ctx,root,n=>packet(root,n))
+  const pending=render().load({time:1,capacity:40,fraction:.1})
+  render().intent(held.promise)
+  await settle()
+  ctx.mock.timers.tick(21000)
+  assert.equal(render().state,'loading')
+  // Simulate pointercancel. No replacement pan is submitted.
+  held.resolve()
+  await pending
+  assert.equal(render().pages.length,1)
+  assert.deepEqual(pans,[])
+})

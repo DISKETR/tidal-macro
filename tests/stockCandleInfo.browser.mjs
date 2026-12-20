@@ -1,3 +1,4 @@
+import {dailyRequest} from './dailyRequest.mjs'
 // Chromium release-host simulation. Verify prices, quantities and geometry
 // independently of the chart code bundled into public/index.html.
 import assert from 'node:assert/strict'
@@ -75,6 +76,7 @@ try{
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN',timezoneId:mobile?'Asia/Shanghai':'UTC'})
     await ctx.route('**/*',async route=>{
+      if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url()),url=u.origin+u.pathname,name=u.pathname.split('/').at(-1)
       if(req.method()==='GET'&&!req.postData()){
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})

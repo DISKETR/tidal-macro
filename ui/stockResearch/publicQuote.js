@@ -2,7 +2,8 @@ import {marketDetail} from '../watchMarketDetailModel.js'
 import {afterHoursQuote,dailyMove} from './afterHoursQuote.js'
 import {nextListedDay} from './usTradingDates.js'
 import {marketPhase} from './marketClock.js'
-import {validIexClose} from './postDirectory.js'
+import {completedDay} from './dailyFeed.js'
+import {validIexClose,validPostRow} from './postDirectory.js'
 import {quoteReference} from './quoteReference.js'
 
 function iexReference(symbol,q,history,directory,data){
@@ -17,7 +18,18 @@ function iexReference(symbol,q,history,directory,data){
 
 // Feed clocks and withdrawals are reconciled before this pure selection.
 // A chart's last bucket (or a sampled sparkline) is never a price fallback.
-export function selectPublicQuote({symbol,q,history,directory,data,state,delayedState,postRow,now=Date.now()}={}){
+export function selectPublicQuote({symbol,q,history,directory,data,state,delayedState,postRow,daily,now=Date.now()}={}){
+  const row=daily?.rows[symbol]
+  if(row&&row.tradeDate===completedDay(now)&&!(q?.tradingDate>row.tradeDate)){
+    const move=dailyMove(row.close,row.previousClose)
+    const values={price:row.close,low:row.low,high:row.high,open:row.open,volume:row.volume,
+      ...move,baselineDay:move.baseline?row.previousDate:null,day:row.tradeDate,observed:row.time,status:'SIP 收盘'}
+    const post=delayedState!=='offline'&&validPostRow(symbol,postRow,now)&&
+      postRow.tradeDate===row.tradeDate&&postRow.post
+    const settlement={post:post?{...post,...dailyMove(post.price,row.close)}:null}
+    return {values,settlement,source:'SIP',delayed:true,session:'regular',time:row.time,
+      reference:{label:'昨收',source:'SIP',price:move.baseline,time:null}}
+  }
   const quote=marketDetail(symbol,q)
   const ready=state==='synced'&&delayedState==='ready'
   const shared=postRow&&state!=='offline'&&delayedState!=='offline'

@@ -9,6 +9,7 @@ import {readFileSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {join} from 'node:path'
 import {chromium} from 'playwright'
+import {dailyRequest} from './dailyRequest.mjs'
 import {tradingCalendar} from '../ui/stockResearch/usTradingDates.js'
 
 const read=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8')
@@ -71,7 +72,9 @@ try{
     const mobile=width<650,normal=mobile?40:96,requests=[]
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN',timezoneId:'Asia/Shanghai'})
+    let gate
     await ctx.route('**/*',async route=>{
+      if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url()),name=u.pathname.split('/').at(-1),url=u.origin+u.pathname
       if(req.method()==='GET'&&!req.postData()){
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
@@ -82,6 +85,7 @@ try{
           const h=await req.allHeaders()
           if(h.referer||h.authorization||h.cookie)errors.push('Unexpected feed metadata')
           if(!quote)requests.push(name)
+          if(gate?.name===name)await gate.promise
           return route.fulfill({contentType:'text/plain',headers:{'access-control-allow-origin':'*'},
             body:quote?JSON.stringify(seed):files.get(url)})
         }
@@ -293,7 +297,7 @@ try{
         await p.waitForFunction(pages=>Number(document.querySelector('[data-history-pages][data-page-state="idle"]')?.dataset.historyPages)>pages,pages)
         const added=Number(await panel.getAttribute('data-iex-bars'))-total
         const need=Math.ceil(steps.at(-1)*size/r.width)
-        assert(added>=need&&added<need+10)
+        assert(added>=need&&added<need+(mode==='4Hour'?10:35))
       }else if(fit)await p.locator('[data-history-pages="'+(pages+1)+'"][data-page-state="idle"]').waitFor()
       await settle()
       const ends=await p.evaluate(()=>window.ends)
@@ -321,6 +325,92 @@ try{
       if(path.some((x,i)=>Math.abs(x-steps[i])>2||Math.abs(x-volume[i])>1)||
          Math.abs(release)>1||Math.abs(recovery-16)>2)errors.push(result)
       if(!fit)assert.equal(requests.length,count)
+    }
+    async function repeated(mode,distance){
+      // Hold the lookahead through two releases, then return it while the
+      // third contact is still down. Reconstruct the old origin in slots,
+      // even when all of the original bars have moved out of the plot.
+      await p.goto('about:blank')
+      gate={name:mode==='4Hour'?'AAPL.w5.json':'AAPL.w2.json',...Promise.withResolvers()}
+      try{
+        await hourly(mode)
+        await press(action('全图'))
+        const {move}=await position()
+        const trace=await svg.evaluateHandle(el=>{
+          const root=el.closest('[data-iex-bars]'),total=Number(root.dataset.iexBars)
+          const pitch=el.getBoundingClientRect().width/total
+          const middle=selector=>{
+            const r=el.querySelector(selector)?.getBoundingClientRect()
+            return r?r.left+r.width/2:NaN
+          }
+          const samples=[],start=middle('[data-market-candle]')
+          let raf
+          function read(){
+            const first=Number(root.querySelector('[data-visible-first]').dataset.visibleFirst)
+            const origin=start-(Number(root.dataset.iexBars)-total-first+1)*pitch
+            samples.push([performance.now(),middle('[data-market-candle]')-origin,middle('[data-market-volume]')-origin])
+            raf=requestAnimationFrame(read)
+          }
+          read()
+          return ()=>{cancelAnimationFrame(raf);return samples}
+        })
+        for(let i=0;i<3;i++){
+          await move('Start')
+          for(let dx=9;dx<=distance;dx+=9){
+            await move('Move',dx)
+            if(i===2&&dx===36)gate.resolve()
+          }
+          await move('End',distance)
+          await settle()
+          if(i<2)assert.equal(await panel.getAttribute('data-page-state'),'loading')
+        }
+        await p.locator('[data-page-state="idle"],[data-page-state="end"]').waitFor()
+        await settledMove()
+        const samples=await trace.evaluate(stop=>stop())
+        await trace.dispose()
+        const landing=round(samples.at(-1)[1])
+        const worst=round(Math.min(...samples.slice(1).map((s,i)=>s[1]-samples[i][1])))
+        const maxMs=round(Math.max(...samples.slice(1).map((s,i)=>s[0]-samples[i][0])))
+        console.log(JSON.stringify({width,mode,repeated:3,distance,landing,worst,maxMs}))
+        assert(samples.every(([,x,v])=>Number.isFinite(x)&&Math.abs(v-x)<1))
+        assert(worst>=-1&&Math.abs(landing-3*distance)<1)
+        assert.equal(requests.slice(requests.lastIndexOf('AAPL.json')).filter(name=>name===gate.name).length,1)
+      }finally{gate.resolve();gate=null}
+    }
+    async function cancelled(mode){
+      await p.goto('about:blank')
+      gate={name:mode==='4Hour'?'AAPL.w5.json':'AAPL.w2.json',...Promise.withResolvers()}
+      try{
+        await hourly(mode)
+        await press(action('全图'))
+        const {move}=await position()
+        const initial=await center(await chart.getAttribute('data-watch-first'))
+        async function check(distance,state){
+          await settledMove()
+          const mark=await center(initial.time)
+          assert(Math.abs(mark.x-initial.x-distance)<1&&Math.abs(mark.vol-mark.x)<1)
+          assert.equal(await panel.getAttribute('data-page-state'),state)
+        }
+        async function swipe(cancel){
+          await move('Start')
+          for(let dx=12;dx<=180;dx+=12)await move('Move',dx)
+          if(cancel)await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]})
+          else await move('End',180)
+        }
+        await swipe(true)
+        await check(0,'idle')
+        await swipe(false)
+        await check(180,'loading')
+        await swipe(true)
+        await check(180,'loading')
+        await move('Start')
+        await move('End')
+        await check(180,'loading')
+        gate.resolve()
+        await p.locator('[data-page-state="idle"]').waitFor()
+        await check(180,'idle')
+        console.log(JSON.stringify({width,mode,cancelled:true,tap:true,landing:180}))
+      }finally{gate.resolve();gate=null}
     }
     async function edge(size){
       await press(chart.locator('[data-watch-oldest]'))
@@ -360,7 +450,12 @@ try{
         for(const mode of ['1Hour','4Hour']){
           for(const keep of [1,2,0])await pinch(mode,keep)
           for(const keep of [1,2])await pinch(mode,keep,true)
-          if(mode==='4Hour'&&width===390)await pinch(mode,1,true,true)
+          if(width===390){
+            await cancelled(mode)
+            await repeated(mode,72)
+            await repeated(mode,180)
+            await pinch(mode,1,true,true)
+          }
         }
       }
       if(env.TIDAL_DRAG_PINCH_ONLY==='1')continue

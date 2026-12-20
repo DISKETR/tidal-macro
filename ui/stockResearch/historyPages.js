@@ -104,8 +104,14 @@ export function useEarlierWeeks(React,root,mode,enabled,onLoaded,refreshRoot){
     document.addEventListener('visibilitychange',hide)
     return ()=>{abort();document.removeEventListener('visibilitychange',hide)}
   },[root,mode,enabled])
-  function intent(){
-    if(pending.current)pending.current.pan=null
+  function intent(held){
+    const task=pending.current
+    if(!task)return
+    // A new contact pauses delivery. Keep the last completed edge swipe
+    // until another release replaces it. A tap or pointercancel contributes
+    // no motion. Explicit navigation, pinch and reversal invalidate it.
+    if(!held||!task.pan?.requiredBars)task.pan=null
+    if(held)task.held=held
   }
   function reset(){
     abort()
@@ -126,6 +132,10 @@ export function useEarlierWeeks(React,root,mode,enabled,onLoaded,refreshRoot){
       check(response.ok)
       const body=await response.text()
       check(pending.current===task&&!document.hidden&&body.length<=524288)
+      clearTimeout(task.timer) // The network deadline excludes an active contact.
+      // Do not parse and project a week in the middle of an hourly drag.
+      if(task.held)await task.held
+      check(pending.current===task&&!document.hidden)
       const raw=JSON.parse(body)
       if(raw?.symbol===root.symbol&&utcKey(raw.generatedAt)>utcKey(root.generatedAt))return {changed:true}
       const ready=inspectWeek(root,list,raw)
@@ -179,6 +189,8 @@ export function useEarlierWeeks(React,root,mode,enabled,onLoaded,refreshRoot){
       // Release all waiters immediately without promoting that late page.
       const cancelled=new Promise(resolve=>{task.cancel=resolve})
       const result=await Promise.race([task.result,cancelled])
+      // A response may already have been projected before the next press.
+      if(task.held)await Promise.race([task.held,cancelled])
       if(task!==pending.current||document.hidden)return
       check(result)
       if(result.changed){
@@ -192,11 +204,22 @@ export function useEarlierWeeks(React,root,mode,enabled,onLoaded,refreshRoot){
         check(added.rows.length>0)
         next.push(page)
         count+=added.rows.length
-        // Only an explicit 4h edge drag requests multiple weeks. Keep the
+        // Only an explicit hourly edge drag requests multiple weeks. Keep the
         // original viewport mounted and expose a single completion promise.
-        if(mode==='4Hour'&&task.pan?.requiredBars>count&&next.length<maxPages){
+        if((mode==='4Hour'||mode==='1Hour')&&task.pan?.requiredBars>count&&next.length<maxPages){
+          let pan=task.pan
+          // During repeated swipes, fill the exposed area with each verified
+          // batch. Rebase the outstanding distance on that batch's first bar.
+          if(pan.span){
+            for(const {page,lastDay} of verified)verifyOlderWeek(root,page.windows['1W'],lastDay)
+            const fraction=pan.fraction-count/pan.span
+            save({root,pages:next,end:false})
+            onLoaded({...pan,remaining:fraction,completion:task.completion})
+            pan={...pan,time:Date.parse(added.rows[0].time),fraction,requiredBars:pan.requiredBars-count}
+            count=0
+          }
           const more=request(next,false)
-          more.pan=task.pan
+          more.pan=pan
           more.completion=task.completion
           return commit(more,count,[...verified,result])
         }

@@ -1,3 +1,4 @@
+import {dailyRequest} from './dailyRequest.mjs'
 // Exercise the generated public site without connecting to a provider or GitHub.
 // Prices, volumes, cancellations and late responses exist only in this process.
 import assert from 'node:assert/strict'
@@ -55,6 +56,7 @@ try{
     let release,finished
     const slow=new Promise(done=>{release=done}),delivered=new Promise(done=>{finished=done})
     await ctx.route('**/*',async route=>{
+      if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url()),url=u.origin+u.pathname
       const name=u.pathname.split('/').at(-1),code=name.replace(/(?:\.previous)?\.json$/,'')
       if(req.method()==='GET'&&!req.postData()){

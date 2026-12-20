@@ -4,6 +4,7 @@ import {useCollectionReturn,visitIdentity,saveVisit} from '../visit.js'
 import {marketStamp} from '../watchMarketDetailModel.js'
 import {money} from '../watchlist.js'
 import {initialBoard,boardRows,boardInfo,boardSearch,shortName,tone,signed,changeSort,onPublicSite,rangePosition} from './boardModel.js'
+import {useDailyFeed} from './dailyFeed.js'
 import {useDirectoryFeed} from './directoryFeed.js'
 import {marketPhase} from './marketClock.js'
 import {boardIcons} from './boardIcons.jsx'
@@ -94,7 +95,7 @@ export function createMarketBoard(React,store,stockFilter){
       </button>
     </li>
   }
-  function MarketInfo({day,feed,onArchive,sip}){
+  function MarketInfo({day,feed,onArchive,sip,daily,settled}){
     const [now,setNow]=React.useState(Date.now)
     const [refreshing,busy]=React.useState(false)
     const about=React.useRef(null),timer=React.useRef(null)
@@ -119,9 +120,10 @@ export function createMarketBoard(React,store,stockFilter){
     },[])
     const phase=marketPhase(now)
     const delayed=day&&['pre','regular','post'].includes(phase)&&day<nyDate.format(now)
-    const syncing=feed.postState==='loading'
-    const sources=sip.length?'IEX + 延迟 SIP':'IEX'
-    const postWarning=feed.postState==='offline'?'延迟 SIP 同步失败':feed.postState==='older'?'已拦截较早的 SIP 行情':null
+    const syncing=!settled&&feed.postState==='loading'
+    const sources=settled?'SIP 收盘':sip.length?'IEX + 延迟 SIP':'IEX'
+    const postWarning=settled?null:feed.postState==='offline'?
+      (daily.generatedAt?'SIP 盘后摘要同步失败':'延迟 SIP 同步失败'):feed.postState==='older'?'已拦截较早的 SIP 盘后摘要':null
     const date=day?.replaceAll('-','/')||'—'
     return <>
       <div className="mb-context">
@@ -139,18 +141,20 @@ export function createMarketBoard(React,store,stockFilter){
           <button type="button" aria-label="SIP 快照" title="切换到 SIP 快照" onClick={onArchive}>SIP<span> 快照</span></button>
         </div>
       </div>
-      {(delayed||feed.state!=='synced'||postWarning)&&<div role="status" className="mb-warning">
-        {delayed&&<span>行情仍为 {date} 的成交</span>}{feed.state!=='synced'&&<span>{labels[feed.state]}</span>}
+      {(delayed||feed.state!=='synced'||postWarning||feed.missingDaily&&!settled)&&<div role="status" className="mb-warning">
+        {delayed&&<span>行情仍为 {date} 的成交</span>}{feed.state!=='synced'&&<span>{daily.generatedAt?'IEX 走势 · ':''}{labels[feed.state]}</span>}
+        {feed.missingDaily&&!settled&&<span>未标「SIP 收盘」的标的显示最近报价，可能含盘后成交</span>}
         {postWarning&&<span>{postWarning}</span>}
       </div>}
       <dialog className="mb-about" aria-label="行情说明" ref={about} onClick={e=>{if(e.target===about.current)about.current.close()}}>
         <div>
           <h2>行情说明<button type="button" aria-label="关闭行情说明" onClick={()=>about.current.close()}><Icon name="close"/></button></h2>
-          <p>美东交易日 {date}，美元计价。顶部时段按美东交易日历显示。Alpaca IEX 按分钟同步，可能延迟。SIP 补充盘后成交，延迟至少 15 分钟。</p>
+          <p>美东交易日 {date}，美元计价。顶部时段按美东交易日历显示。Alpaca IEX 按分钟同步，可能延迟。休市及盘后优先显示 SIP 常规日线收盘，缺失时标注最近可用报价。SIP 补充盘后成交，延迟至少 15 分钟。</p>
+          {daily.generatedAt&&<p>SIP 日线文件生成于 {marketStamp(daily.generatedAt)}，收盘后至少 16 分钟才可用。列表走势仍取自 IEX。</p>}
           {syncing&&<p>延迟 SIP 报价同步中，部分价格和排序可能更新。</p>}
           {sip.length>0&&<p className="mb-sip-symbols">当前列表中，{sip.join('、')} 使用延迟 SIP 报价，其余有效报价来自 IEX。</p>}
           <p>最新价可包含盘前、盘后成交，报价时间见个股详情。日涨跌按同源上一交易日常规收盘价计算。缺少可核实的基准时显示「—」。</p>
-          <p>成交量以股计。SIP 报价的成交量和区间仅计盘后。IEX 盘中走势取自常规时段，颜色按首末采样价比较。美股含美国市场股票和存托股，ETF 单列。涨跌家数只统计同日有效数据。</p>
+          <p>成交量以股计。SIP 收盘使用日线成交量和区间，盘后报价使用盘后统计。IEX 盘中走势取自常规时段，颜色按首末采样价比较。美股含美国市场股票和存托股，ETF 单列。涨跌家数只统计同日有效数据。</p>
           <p>IEX {labels[feed.state]}{feed.latestGeneratedAt&&<><br/>IEX 最新文件 {marketStamp(feed.latestGeneratedAt)}</>}
             {feed.checkedAt&&<><br/>最近核对 {marketStamp(feed.checkedAt)}</>}</p>
         </div>
@@ -164,7 +168,12 @@ export function createMarketBoard(React,store,stockFilter){
     const [held,hold]=React.useState(null)
     const viewAll=React.useRef(null)
     const favorites=store.useFavorites()
-    const feed=useDirectoryFeed(React,initial,active)
+    const base=useDirectoryFeed(React,initial,active)
+    const daily=useDailyFeed(React,active)
+    const quotes=React.useMemo(()=>Object.fromEntries(Object.entries(base.rows)
+      .map(([symbol,row])=>[symbol,{...row,daily}])),[base.rows,daily])
+    const feed={...base,rows:quotes,refresh(){base.refresh();daily.retry()},
+      missingDaily:daily.closed&&Object.keys(daily.rows).length<Object.keys(base.rows).length}
     const sorted=React.useMemo(()=>boardRows(feed.rows,settings,favorites.items),[settings,feed.rows,favorites.items])
     // Keep the order under the finger until click, without delaying withdrawals.
     const rows=held?held.map(s=>sorted.find(r=>r.symbol===s)).filter(Boolean):sorted
@@ -214,8 +223,8 @@ export function createMarketBoard(React,store,stockFilter){
         })
       }
     }
-    const days=Object.values(feed.rows).map(r=>r.quote?.tradingDate).filter(Boolean).sort()
-    const latestDay=days.at(-1)
+    const days=Object.values(quotes).map(r=>r.daily.rows[r.quote?.symbol]?.tradeDate??r.quote?.tradingDate).filter(Boolean).sort()
+    const latestDay=Object.keys(daily.rows).length?daily.day:days.at(-1)
     const sip=rows.filter(r=>r.selected?.source==='SIP').map(r=>r.symbol)
     const valid=rows.filter(r=>r.values.day===latestDay&&Number.isFinite(r.values.percent))
     const prior=rows.filter(r=>r.values.day&&r.values.day!==latestDay).length
@@ -249,7 +258,7 @@ export function createMarketBoard(React,store,stockFilter){
       <div className="mb-content">
         <header className="mb-title">
           <h2 id="stock-directory-title" data-page-title="" {...landing.heading}>股市</h2>
-          {active&&<MarketInfo day={latestDay} feed={feed} onArchive={onArchive} sip={sip}/>}
+          {active&&<MarketInfo day={latestDay} feed={feed} onArchive={onArchive} sip={sip} daily={daily} settled={rows.length>0&&rows.every(r=>r.selected.settlement)}/>}
           <div className="mb-filters" role="group" aria-label="股票范围">
             {filters.map(([id,label])=><button key={id} type="button" data-market-filter={id} aria-pressed={settings.filter===id}
               title={id==='favorites'?'自选只保存在当前浏览器':undefined}

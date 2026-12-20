@@ -1,3 +1,4 @@
+import {dailyRequest} from './dailyRequest.mjs'
 // Exercise the public host in Chromium. Route every request to an in-memory
 // response, with a dead proxy, disabled DNS and no network fallback.
 import assert from 'node:assert/strict'
@@ -80,6 +81,7 @@ try{
     let data=snapshot(1),offline=false,postOffline=false
     const pending=Promise.withResolvers()
     await ctx.route('**/*',async route=>{
+      if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url())
       if(req.method()==='GET'&&!req.postData()){
         if(u.origin===origin&&u.pathname===folder&&!u.search)
@@ -435,7 +437,7 @@ try{
       await waitPrice()
       await postState('synced')
       assert.equal(await source('SPCX'),'SIP')
-      assert.equal(await board.locator('.mb-warning').count(),0)
+      assert.equal(await board.locator('.mb-warning').innerText(),'未标「SIP 收盘」的标的显示最近报价，可能含盘后成交')
       assert.deepEqual(feedSince(4),['directory-v2','directory-v2'])
       assert.equal(postRequests.length,3)
       assert.equal(postRequests[1],postRequests[2])

@@ -531,13 +531,13 @@ class BlobContract(Offline):
         items = closing_batch()
         self.assertEqual(len(pub.FILES), 58)
         self.assertEqual(pub.DIRECTORY, "directory.json")
-        self.assertEqual(len(pub.PUBLIC_FILES), 59)
-        self.assertEqual(set(pub.PUBLIC_FILES), {*pub.FILES, "directory.json"})
+        self.assertEqual(len(pub.PUBLIC_FILES), 60)
+        self.assertEqual(set(pub.PUBLIC_FILES), {*pub.FILES, "directory.json", "daily.json"})
         full = {**items, pub.DIRECTORY: pub.directory(items)}
         listing = self.listing(full)
         blobs = [json.dumps(doc).encode() for doc in full.values()]
         self.git.side_effect = [listing, *blobs]
-        self.assertEqual(pub.read_tree("new", WEEKEND), items)
+        self.assertEqual(pub.read_tree("new", WEEKEND, allow_legacy=True), items)
         entry = listing[len(self.listing(items)):]
         for altered in (listing + entry, listing + entry.replace(b"directory.json", b"extra.json"),
                         listing.replace(b"AAPL.previous.json", b"other.json"),
@@ -566,11 +566,12 @@ class BlobContract(Offline):
     def test_uploaded_tree_is_checked_before_fixed_ref_push(self):
         items = pub.collect(provider, plans(), {})
         full = {**items, pub.DIRECTORY: pub.directory(items)}
+        summary = full[pub.DAILY] = pub.daily(provider, items, NOW, set())
         self.save.side_effect = None
         self.git.side_effect = [b"", b"", b"tree", self.listing(full),
                                 *(json.dumps(doc).encode() for doc in full.values()), b"commit", b"", b""]
-        pub.upload(Path("mock-only"), "parent", items, NOW)
-        self.assertEqual(self.save.call_count, 59)
+        pub.upload(Path("mock-only"), "parent", items, NOW, summary)
+        self.assertEqual(self.save.call_count, 60)
         self.assertEqual({call.args[0].name: call.args[1] for call in self.save.call_args_list}, full)
         self.assertEqual(set(self.git.call_args_list[1].args[2:]), set(pub.PUBLIC_FILES))
         self.assertEqual(self.git.call_args_list[-3].args[:4], ("commit-tree", "tree", "-p", "parent"))
@@ -579,7 +580,7 @@ class BlobContract(Offline):
         self.git.reset_mock()
         self.git.side_effect = [b"", b"", b"tree", b"100644 blob x 100\tundeclared.json\0"]
         with self.assertRaises(ValueError):
-            pub.upload(Path("mock-only"), "parent", items, NOW)
+            pub.upload(Path("mock-only"), "parent", items, NOW, summary)
         self.assertNotIn("push", [c.args[0] for c in self.git.call_args_list])
 
     def test_previous_ref_accepts_only_the_dedicated_branch(self):
@@ -725,6 +726,108 @@ class DirectoryMigration(Offline):
         self.git.assert_not_called()
         self.client.assert_not_called()
         self.save.assert_not_called()
+
+    def test_daily_short_and_normal_close_embargo_and_overnight(self):
+        for short, hour in ((True, 17), (False, 20)):
+            close = NOW.replace(hour=hour)
+            for delay in (0, 15, 16):
+                now = close + delay * MINUTE
+                items = closing_batch(now, short)
+                get = Mock(side_effect=provider)
+                data = pub.daily(get, items, now, set())
+                self.assertEqual(set(data["rows"]), set(pub.SYMBOLS))
+                self.assertEqual(pub.check_daily(data, items, now), data)
+                if delay < 16:
+                    get.assert_not_called()
+                    self.assertFalse(any(data["rows"].values()))
+                else:
+                    self.assertEqual(data["rows"][A]["tradeDate"], "2025-03-14")
+                    self.assertEqual(data["rows"][A]["close"], 12)
+                    self.assertEqual(get.call_args_list[0].kwargs["end"], pub.utc(close - dt.timedelta(seconds=1)))
+        items = pub.collect(provider, plans(ROLLOVER), {})
+        data = pub.daily(provider, items, ROLLOVER, set())
+        self.assertEqual(data["rows"][A]["tradeDate"], "2025-03-13")
+
+    def test_daily_pages_and_unavailable_previous_close(self):
+        items = closing_batch()
+        good = bar("2025-03-14T04:00:00Z")
+        first = {"bars": {A: [good]}, "next_page_token": "second"}
+        second = {"bars": {B: [good]}}
+        get = Mock(side_effect=[first, second, {"bars": {}}])
+        rows = pub.daily(get, items, WEEKEND, set())["rows"]
+        self.assertEqual({s for s, row in rows.items() if row}, {A, B})
+        self.assertIsNone(rows[A]["previousClose"])
+        self.assertEqual(get.call_args_list[1].kwargs["page_token"], "second")
+        for patch in (dict(isCached=True), dict(refreshError=True), dict(tradeUpdate="canceled"),
+                      dict(inProgress=True), dict(isPartial=True), dict(isStale=True), dict(withdrawn=True)):
+            with self.assertRaises(ValueError):
+                pub.daily(Mock(side_effect=[first, {**second, **patch}]), items, WEEKEND, set())
+            data = {"bars": {A: [{**good, **patch}]}}
+            self.assertIsNone(pub.daily(Mock(return_value=data), items, WEEKEND, set())["rows"][A])
+        for failure in ([first, pub.Denied], [second, pub.Denied]):
+            denied = set()
+            result = pub.daily(Mock(side_effect=failure), items, WEEKEND, denied)
+            self.assertEqual(denied, {"sip"})
+            self.assertFalse(any(result["rows"].values()))
+
+    def test_daily_snapshot_exact_shape_and_dates(self):
+        items = closing_batch()
+        data = pub.daily(provider, items, WEEKEND, set())
+        rows = data["rows"]
+        for changes in (dict(version=True), dict(extra=True), dict(feed="iex"), dict(rows={}),
+                        dict(generatedAt="2025-03-15T18:00:00.001Z"), dict(generatedAt="2025-03-15T18:00:00Z")):
+            with self.assertRaises(ValueError):
+                pub.check_daily({**data, **changes}, items, WEEKEND)
+        for changes in (dict(extra=True), dict(symbol=B), dict(previousDate="2025-03-12"),
+                        dict(tradeDate="2025-03-13"), dict(volume=0), dict(low=14), dict(previousClose=True)):
+            with self.assertRaises(ValueError):
+                pub.check_daily({**data, "rows": {**rows, A: {**rows[A], **changes}}}, items, WEEKEND)
+
+    def test_daily_bootstrap_keeps_all_59_blobs_and_rechecks_remote(self):
+        pub.publish(WEEKEND, directory_only=True)
+        original = self.trees[self.remote].copy()
+        self.client.side_effect = None
+        self.client.return_value = Mock(side_effect=provider)
+        self.rewrite = True
+        with self.assertRaises(ValueError):
+            pub.publish(WEEKEND, daily_only=True)
+        self.rewrite = False
+        self.assertEqual(pub.publish(WEEKEND, daily_only=True), "published")
+        staged = self.trees[self.remote].copy()
+        data = json.loads(self.objects[staged.pop(pub.DAILY)])
+        self.assertEqual(staged, original)
+        self.assertEqual(data, pub.daily(provider, self.items, WEEKEND, set()))
+        self.assertEqual(pub.previous(WEEKEND), (self.remote, self.items))
+        self.client.side_effect = AssertionError("already migrated")
+        self.assertEqual(pub.publish(WEEKEND, daily_only=True), "unchanged")
+        self.assertEqual(pub.publish(WEEKEND, directory_only=True), "unchanged")
+        self.trees[self.remote][pub.DAILY] = self.blob(json.dumps({**data, "account": "extra"}).encode())
+        with self.assertRaises(ValueError):
+            pub.publish(WEEKEND, daily_only=True)
+
+    def test_daily_denial_on_final_read_withdraws_all_sip(self):
+        def refuse(kind, **params):
+            if params.get("timeframe") == "1Day" and params["start"].startswith("2025-03-14"):
+                raise pub.Denied()
+            return provider(kind, **params)
+
+        self.client.side_effect = None
+        self.client.return_value = refuse
+        self.clock.datetime.now.return_value = WEEKEND + MINUTE
+        with self.assertRaises(ValueError):
+            pub.publish(WEEKEND, daily_only=True)
+        pub.publish(WEEKEND, directory_only=True)
+        with self.assertRaises(ValueError):
+            pub.publish(WEEKEND, daily_only=True)
+        self.assertEqual(pub.publish(WEEKEND), "published")
+        tree = self.trees[self.remote]
+        self.assertFalse(any(json.loads(self.objects[tree[pub.DAILY]])["rows"].values()))
+        _, items = pub.previous(WEEKEND + MINUTE)
+        for row in [items[A + ".json"], *items[A + ".previous.json"]]:
+            self.assertIsNone(row["previousClose"])
+            self.assertIsNone(row["sessions"]["regular"])
+            self.assertIsNotNone(row["sessions"]["overnight"])
+        self.assertIsNone(json.loads(self.mark.read_text()))
 
     def test_upgrade_exact_v1_directory_preserves_all_session_blobs(self):
         original = self.trees[self.remote].copy()

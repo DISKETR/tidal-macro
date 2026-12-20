@@ -27,7 +27,7 @@ export function boardRows(source,settings,favorites){
     return true
   }).map(row=>{
     const feed=source[row.symbol]
-    const selected=selectPublicQuote({symbol:row.symbol,q:feed?.quote,directory:feed,postRow:feed?.postRow})
+    const selected=selectPublicQuote({symbol:row.symbol,q:feed?.quote,daily:feed?.daily,directory:feed,postRow:feed?.postRow})
     return {...row,feed,selected,values:selected.values}
   })
   if(sort==='original')return items

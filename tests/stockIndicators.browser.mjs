@@ -1,3 +1,4 @@
+import {dailyRequest} from './dailyRequest.mjs'
 // Exercise the release HTML with local IEX snapshots. Calculate expected
 // points independently of the implementation bundled in the page.
 import assert from 'node:assert/strict'
@@ -71,6 +72,7 @@ try{
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN'})
     await ctx.route('**/*',async route=>{
+      if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url()),url=u.origin+u.pathname
       const name=u.pathname.split('/').at(-1),symbol=name.replace(/\.json$/,'')
       if(req.method()==='GET'&&!req.postData()){

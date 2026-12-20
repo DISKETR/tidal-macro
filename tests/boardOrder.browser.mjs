@@ -1,3 +1,4 @@
+import {dailyRequest} from './dailyRequest.mjs'
 // Exercise the public route shell offline, including keyboard search, touch,
 // same-visit in-place symbol changes and native Back.
 import assert from 'node:assert/strict'
@@ -28,6 +29,7 @@ try{
       reducedMotion:'reduce',locale:'zh-CN',serviceWorkers:'block'})
     await ctx.routeWebSocket('**/*',ws=>{blocked.push('WebSocket');ws.close()})
     await ctx.route('**/*',async route=>{
+      if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),url=req.url()
       if(req.method()==='GET'&&!req.postData()){
         if(url===site)return route.fulfill({contentType:'text/html;charset=utf-8',body:html})

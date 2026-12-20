@@ -1,3 +1,4 @@
+import {dailyRequest} from './dailyRequest.mjs'
 // Exercise the public chart with an in-memory archive and a newer rolling
 // history. The two sources deliberately disagree on overlapping prices.
 import assert from 'node:assert/strict'
@@ -104,6 +105,7 @@ try{
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN',timezoneId:mobile?'Asia/Shanghai':'UTC'})
     let fault,gate,scenario
     await ctx.route('**/*',async route=>{
+      if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url()),name=u.pathname.split('/').at(-1),url=u.origin+u.pathname
       if(req.method()==='GET'&&!req.postData()){
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})

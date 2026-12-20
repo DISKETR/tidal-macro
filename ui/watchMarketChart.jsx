@@ -78,19 +78,25 @@ const empty=[]
 function stopPress(g){
   if(!g)return
   clearTimeout(g.timer)
+  g.resume?.()
   if(g.raf!=null)cancelAnimationFrame(g.raf)
   g.raf=null
 }
 // Move only observed marks past a loaded edge. Follow short pulls exactly,
 // then ease into a bounded gap while awaiting a verified earlier week.
+function dampPull(pull,width,carry=0){
+  const linear=Math.max(width*.72,carry),extra=Math.max(.001,width*.86-linear)
+  return pull<=linear?pull:linear+extra*(1-Math.exp((linear-pull)/extra))
+}
 function edgeOffset(g,dx){
   if(!g.edge)return 0
   const pull=Math.max(0,dx-g.edge.start)
-  // A 4h week contains at most ten candles. Let a single pull span
+  // A single hourly pull on a zoomed-out chart can span
   // several weeks, while keeping some real marks visible at the limit.
   if(g.edge.multiWeek){
-    const linear=g.width*.72,extra=g.width*.14
-    return (pull<=linear?pull:linear+extra*(1-Math.exp((linear-pull)/extra)))*W/g.edge.width
+    // A reverse drag consumes the visible gap immediately, including when
+    // the previous pull ended deep in the damped region.
+    return dampPull(pull,g.width,g.carry)*W/g.edge.width
   }
   const extra=Math.max(1,Math.min(140,g.edge.width*.34)-40)
   return (pull<=40?pull:40+extra*(1-Math.exp((40-pull)/extra)))*W/g.edge.width
@@ -249,6 +255,19 @@ export function createMarketChart(React){
       stopPress(press.current);press.current=null
       edgeHold.current=null
     },[paneKey,sessionDay,suspend,total===0])
+    function holdEdge(g,completion){
+      edgeHold.current=g
+      const release=()=>{if(edgeHold.current===g){edgeHold.current=null;refresh(x=>x+1)}}
+      completion.then(release,release)
+    }
+    React.useLayoutEffect(()=>{
+      // A partial delivery has consumed some of the rubber-band gap. The
+      // chart is now at its new oldest bar, with only the remainder exposed.
+      if(!startPan?.remaining||!plot.current||!hourlyEdge||suspend)return
+      const distance=startPan.remaining*(R-L)
+      const offset=dampPull(distance,R-L)
+      holdEdge({edge:{key:paneKey},times:allTimes,offset,distance},startPan.completion)
+    },[paneKey,startPan])
     // Freeze the starting frame of a pinch. A live append during the gesture
     // must not change the reference distance or drop a historical time anchor.
     function zoomStart(pivot,atPointer=false,plotWidth=0){
@@ -306,7 +325,7 @@ export function createMarketChart(React){
         const [a,b]=e.touches,span=distance(a,b)
         if(span<8)return
         if(press.current)gesture.current.cancel({pointerId:press.current.id})
-        else gesture.current.intent()
+        gesture.current.intent()
         skipClick.current=true
         pinch={span,base:pointerStart((a.clientX+b.clientX)/2)}
       }
@@ -368,7 +387,8 @@ export function createMarketChart(React){
         remember(key,saved,true);refresh(x=>x+1)
       }
     },[allRows,key,pinned,saved,suspend])
-    React.useEffect(()=>{onPicked(saved!=null);return()=>onPicked(false)},[saved,key,onPicked])
+    const hasSelection=saved!=null
+    React.useEffect(()=>{onPicked(hasSelection);return()=>onPicked(false)},[hasSelection,key,onPicked])
     React.useEffect(()=>{
       if(clearSeen.current===clearToken)return
       clearSeen.current=clearToken;remember(key,null);preview(null);refresh(x=>x+1)
@@ -385,7 +405,7 @@ export function createMarketChart(React){
       const chip=band.querySelector('.watch-market-picked-time')
       const ticks=[...band.querySelectorAll('.watch-market-axis-date')]
       function arrange(){
-        for(const tick of ticks)tick.hidden=false
+        for(const tick of ticks)if(tick.hidden)tick.hidden=false
         if(!chip&&!measureTicks)return
         const box=chip?.getBoundingClientRect()
         const bounds=ticks.map(tick=>tick.getBoundingClientRect())
@@ -400,7 +420,13 @@ export function createMarketChart(React){
       }
       arrange()
       if((!chip&&!measureTicks)||!globalThis.ResizeObserver)return
-      const resize=new ResizeObserver(arrange)
+      // Initial layout was measured above. Recreating this observer during
+      // drag otherwise forces the same layout a second time before paint.
+      let initial=true
+      const resize=new ResizeObserver(()=>{
+        if(!initial)arrange()
+        initial=false
+      })
       resize.observe(band)
       if(chip)resize.observe(chip)
       return ()=>resize.disconnect()
@@ -630,12 +656,14 @@ export function createMarketChart(React){
         return
       }
       if(!e.isPrimary){
-        if(press.current?.touch)cancel({pointerId:press.current.id})
+        if(press.current?.touch){
+          cancel({pointerId:press.current.id})
+          intent()
+        }
         return
       }
       const touch=e.pointerType!=='mouse'
       if(e.button!==0||press.current)return
-      intent()
       skipClick.current=false
       begin(e,touch)
     }
@@ -644,7 +672,19 @@ export function createMarketChart(React){
       const pull=hourlyEdge&&continuous&&canExtend&&width>0
       const g={id:e.pointerId,touch,continued,x:e.clientX,y:e.clientY,frame,slots,times:allTimes,browse:canBrowse,
         width:canBrowse&&!pull?width:width*(R-L)/W,phase:'waiting',offset:0}
-      if(pull)g.edge={key:paneKey,width,multiWeek:interval==='4Hour'&&!archived,start:frame?g.width*frame.left/(frame.right-frame.left):0}
+      if(pull)g.edge={key:paneKey,width,multiWeek:!archived,start:frame?g.width*frame.left/(frame.right-frame.left):0}
+      // A second contact may precede the previous release's page commit.
+      // Carry the unfilled distance into the next drag. Keep the coordinate
+      // system stable until pointerup, even if that response is ready now.
+      if(g.edge?.multiWeek){
+        const held=edgeHold.current
+        if(held?.edge?.key===paneKey&&held.times[0]===allTimes[0]){
+          g.offset=held.offset
+          g.carry=held.offset/W*width
+          g.deferred=Math.max(0,held.distance-held.offset)*width/W
+        }
+        onViewportIntent?.(new Promise(resolve=>{g.resume=resolve}))
+      }else if(!continued)intent()
       press.current=g
       if(touch&&!continued){
         const pick=point(e),el=e.currentTarget
@@ -690,7 +730,10 @@ export function createMarketChart(React){
           }
         }else if(b>=8&&b>a){g.phase='blocked';skipClick.current=true;preview(null)}
       }
-      if((g.phase==='drag'||g.phase==='browse'&&g.edge)&&g.width>0)moveTo(g,dx)
+      if((g.phase==='drag'||g.phase==='browse'&&g.edge)&&g.width>0){
+        if(dx<0)g.deferred=0
+        moveTo(g,dx+(g.carry||0))
+      }
     }
     function finish(e){
       const g=press.current
@@ -699,14 +742,18 @@ export function createMarketChart(React){
       if(g.touch)skipClick.current=true // even when the compatibility click has no pointerType
       // Wait for release to measure the whole swipe and allow a second
       // finger or pointercancel to turn it into a pinch or a page scroll.
-      const dx=Math.abs(e.clientX-g.x),dy=Math.abs(e.clientY-g.y)
+      const travel=e.clientX-g.x
+      const dy=Math.abs(e.clientY-g.y)
+      const resume=g.carry&&(g.phase==='drag'||g.phase==='browse'||g.phase==='waiting'&&Math.abs(travel)>=8&&Math.abs(travel)>=1.3*dy)
+      const displacement=travel+(resume?g.carry:0),dx=Math.abs(displacement)
+      if(resume)intent()
       // A pointerup can arrive ahead of the queued frame, or beyond the
       // last pointermove. Commit its exact position before requesting a page.
       if(terminal&&g.frame&&g.width>0&&(g.phase==='drag'||g.phase==='waiting'&&dx>=8&&dx>=1.3*dy)){
         g.phase='drag'
         skipClick.current=true
         preview(null)
-        panTo(g,e.clientX-g.x)
+        panTo(g,displacement)
       }
       if(terminal&&g.phase==='picked'){
         pin(point(e))
@@ -716,23 +763,27 @@ export function createMarketChart(React){
         const remaining=g.frame?g.width*(g.slots.end-g.frame.right)/Math.max(1,g.frame.right-g.frame.left):0
         if(dx-remaining>=8)onReachEnd({capacity})
         skipClick.current=true;preview(null)
-      }else if(canExtend&&g.width>0&&g.phase!=='blocked'&&e.clientX>g.x&&dx>=8&&dx>=1.3*dy){
+      }else if(canExtend&&g.width>0&&g.phase!=='blocked'&&displacement>0&&(resume||dx>=8&&dx>=1.3*dy)){
         // Only the distance beyond the oldest visible sample belongs to the
         // preceding day. Anchor to a timestamp because feeds can be sparse.
         const width=g.frame?Math.max(1,g.frame.right-g.frame.left):Math.max(1,capacity-1)
         const over=dx/g.width-(g.frame?.left||0)/width
         if(archived&&terminalWeek?over*g.width>=8:over>0){
-          const fraction=g.edge?.multiWeek?edgeOffset(g,dx)*g.edge.width/W/g.width:Math.min(1,over)
+          // Damping bounds the blank region, never the requested bar count.
+          // A reversal starts at the visible edge and drops unshown motion.
+          const fraction=g.edge?.multiWeek?over+(resume&&travel>0?g.deferred/g.width:0):Math.min(1,over)
           const pan={time:g.times[0],capacity,fraction}
-          if(g.edge?.multiWeek)pan.requiredBars=Math.ceil(fraction*width)
+          if(g.edge?.multiWeek){
+            pan.requiredBars=Math.ceil(fraction*width)
+            if(resume||fraction>.72)pan.span=width
+            g.distance=fraction*g.width*W/g.edge.width
+          }
           const result=onReachStart(pan)
           if(g.edge&&result?.then){
             // Avoid a return to zero between release and the page commit.
             // A new viewport intent or any cancellation supersedes this hold.
             g.offset=edgeOffset(g,dx)
-            edgeHold.current=g
-            const release=()=>{if(edgeHold.current===g){edgeHold.current=null;refresh(x=>x+1)}}
-            result.then(release,release)
+            holdEdge(g,result)
           }
         }
         skipClick.current=true;preview(null)

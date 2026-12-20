@@ -1,3 +1,4 @@
+import {dailyRequest} from './dailyRequest.mjs'
 // Use the production host routing with local files. No outgoing requests, WS or saved feed fixtures.
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -47,6 +48,7 @@ try{
       reducedMotion:'reduce',serviceWorkers:'block',locale:'zh-CN'})
     let reply=null
     await ctx.route('**/*',async route=>{
+      if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url())
       if(req.method()==='GET'){
         if(u.origin===origin&&u.pathname===folder)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {chromium} from 'playwright'
+import {dailyRequest} from './dailyRequest.mjs'
 import {tradingCalendar} from '../ui/stockResearch/usTradingDates.js'
 
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
@@ -83,6 +84,7 @@ try{
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN'})
     let reply,gate,scenario,batch=files
     await ctx.route('**/*',async route=>{
+      if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url()),url=u.origin+u.pathname,name=u.pathname.split('/').at(-1)
       if(req.method()==='GET'&&!req.postData()){
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
@@ -313,10 +315,10 @@ try{
       if(next==='drag'){
         // Two swipes reach the loaded edge even on a 40-candle phone. A
         // second overshoot during the same pending fetch must not duplicate it.
-        await drag()
-        // The latest pull decides the requested distance. Keep it within
-        // one 4h week even on the 96-bar desktop viewport.
-        await drag(1,mode==='4Hour'?.08:.72)
+        // Reach the edge plus a small overshoot. Both pulls together
+        // should fit inside one week even at desktop zoom.
+        await drag(1,times(mode,hourPages).length/target-1+.04)
+        await drag(1,.04)
         const waiting=await shown(mode,hourPages,'loading')
         assert.equal(waiting.first,times(mode,hourPages)[0])
         assert.deepEqual(requests,expected)
@@ -334,8 +336,8 @@ try{
       expected.push('AAPL.w'+(page+1)+'.json')
       assert.deepEqual(requests,expected)
       if(next==='drag'){
-        if(mode==='4Hour')await press(chart.locator('[data-watch-oldest]'))
-        await drag(1,mode==='4Hour'?.08:.72)
+        await press(chart.locator('[data-watch-oldest]'))
+        await drag(1,mode==='4Hour'?.08:.2)
         const continued=await shown(mode,page+1)
         assert(continued.first<times(mode,page)[0])
         assert.equal(continued.times.length,target)
@@ -393,28 +395,38 @@ try{
         })
         const checkShift=(pair,dx,phase)=>assert(pair.every(v=>Math.abs(v-dx)<=1),
           scenario+' '+phase+' expected '+dx+'px price/volume, got '+pair.join('/')+'px')
-        for(const dx of [36,28]){
+        // Try both continuing the same direction and unwinding a held gap.
+        for(const [dx,distance,second] of [[full?12:44,full?12:44,false],[full?16:-16,28,true]]){
           if(touch){
-            if(!full||dx===28)await send('touchStart',{id:1,x,y})
-            for(const shift of [8,12,18,24,dx])await send('touchMove',{id:1,x:x+shift,y})
+            if(!full||second)await send('touchStart',{id:1,x,y})
+            for(const shift of [.25,.5,.75,1].map(f=>f*dx))await send('touchMove',{id:1,x:x+shift,y})
           }else{
             await p.mouse.move(x,y)
             await p.mouse.down()
             await p.mouse.move(x+dx,y,{steps:5})
           }
           await settle()
-          checkShift(await probe.evaluate(t=>t.read()),dx,'drag')
-          if(dx===28)await probe.evaluate(t=>t.record())
+          checkShift(await probe.evaluate(t=>t.read()),distance,'drag')
+          if(second){
+            await probe.evaluate(t=>t.record())
+            // Resolve mid-drag. The new page must not replace a live gesture.
+            if(full){
+              await release('AAPL.w'+(page+1)+'.json')
+              await p.waitForTimeout(120)
+              assert.deepEqual(await shown(mode,page-1,'loading'),before)
+            }
+          }
           if(touch)await send('touchEnd')
           else await p.mouse.up()
           await settle()
-          checkShift(await probe.evaluate(t=>t.read()),dx,'release')
-          await p.waitForTimeout(dx===36?260:420)
+          checkShift(await probe.evaluate(t=>t.read()),distance,'release')
+          if(full&&second)break
+          await p.waitForTimeout(second?420:260)
           assert.deepEqual(await shown(mode,page-1,'loading'),before)
-          checkShift(await probe.evaluate(t=>t.read()),dx,'pending')
+          checkShift(await probe.evaluate(t=>t.read()),distance,'pending')
           assert.deepEqual(requests,weekNames(page))
         }
-        await release(full?'AAPL.w'+(page+1)+'.json':undefined)
+        if(!full)await release()
         const after=await shown(mode,page)
         assert(after.first<before.first)
         assert.equal(Number(await chart.getAttribute('data-watch-capacity')),capacity)

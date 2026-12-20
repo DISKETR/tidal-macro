@@ -37,7 +37,9 @@ BRANCH = "public-sessions-v1"
 REF = "refs/heads/" + BRANCH
 FILES = {s + suffix: s for s in SYMBOLS for suffix in (".json", ".previous.json")}
 DIRECTORY = "directory.json"
-PUBLIC_FILES = (*FILES, DIRECTORY)
+DAILY = "daily.json"
+PUBLIC_FILES = (*FILES, DIRECTORY, DAILY)
+DAILY_META = dict(version=1, source="alpaca", feed="sip", adjustment="raw", currency="USD", timeframe="1Day")
 ENDPOINTS = {
     "calendar": ("paper-api.alpaca.markets", "/v2/calendar"),
     "bars": ("data.alpaca.markets", "/v2/stocks/bars"),
@@ -132,6 +134,7 @@ def minute_bars(get, source, start, end, frame="1Min"):
                   and page.get("isMock", False) is False and not page.get("invalidateQuote")
                   and not page.get("isPartial") and not page.get("refreshError")
                   and "symbol" not in page and "S" not in page)
+            check(frame != "1Day" or daily_status(page))
             data = page["bars"]
             if data is None:
                 data = {}
@@ -150,30 +153,93 @@ def minute_bars(get, source, start, end, frame="1Min"):
     raise ValueError("incomplete pagination")
 
 
-def baselines(get, plan):
-    day = dt.date.fromisoformat(plan["previousDate"])
-    midnight = dt.datetime.combine(day, dt.time(), model.NY)
-    limit = min(midnight + DAY, (feed.stamp(plan["generatedAt"]) - model.DELAY).astimezone(model.NY))
+def daily_status(row):
+    return (row.get("tradeUpdate") in (None, "corrected") and row.get("error") is None
+            and not any(row.get(k) for k in ("isPartial", "refreshError", "inProgress", "provisional",
+                                              "isCached", "stale", "isStale", "canceled", "withdrawn")))
+
+
+def daily_bars(get, date, generated):
+    midnight = dt.datetime.combine(dt.date.fromisoformat(date), dt.time(), model.NY)
+    limit = min(midnight + DAY, (generated - model.DELAY).astimezone(model.NY))
     rows = minute_bars(get, "sip", midnight, limit, "1Day")
-    prices = {}
+    result = {}
     for symbol, bars in rows.items():
-        if bars and len(bars) == 1:
-            row = bars[0]
-            try:
-                if (feed.stamp(row["t"]) == midnight and row.get("symbol", symbol) == symbol
-                        and row.get("S", symbol) == symbol and row.get("feed", "sip") == "sip"
-                        and row.get("source", "alpaca") == "alpaca" and row.get("timeframe", "1Day") == "1Day"
-                        and row.get("adjustment", "raw") == "raw" and not row.get("error")
-                        and row.get("currency", "USD") == "USD" and not row.get("inProgress")
-                        and not row.get("provisional") and feed.integer(row["v"]) >= 0
-                        and feed.price(row["l"]) <= feed.price(row["o"]) <= feed.price(row["h"])
-                        and not row.get("isMock") and not row.get("invalidateQuote")
-                        and row.get("tradeUpdate") in (None, "corrected")
-                        and feed.price(row["l"]) <= feed.price(row["c"]) <= feed.price(row["h"])):
-                    prices[symbol] = row["c"]
-            except (KeyError, TypeError, ValueError, OverflowError):
-                continue
-    return prices
+        if not bars or len(bars) != 1:
+            continue
+        row = bars[0]
+        try:
+            model._identity(row, symbol, "sip")
+            check(daily_status(row) and row.get("timeframe", "1Day") == "1Day"
+                  and row.get("tradeDate", date) == date and feed.stamp(row["t"]) == midnight)
+            model._prices(row["o"], row["h"], row["l"], row["c"])
+            volume = feed.integer(row["v"])
+            check(volume > 0)
+            result[symbol] = dict(open=row["o"], high=row["h"], low=row["l"], close=row["c"], volume=volume)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    return result
+
+
+def baselines(get, plan):
+    rows = daily_bars(get, plan["previousDate"], feed.stamp(plan["generatedAt"]))
+    return {symbol: row["close"] for symbol, row in rows.items()}
+
+
+def daily_layout(items, generated):
+    current = items[SYMBOLS[0] + ".json"]
+    selected = current if generated >= feed.stamp(current["close"]) else items[SYMBOLS[0] + ".previous.json"][-1]
+    for symbol in SYMBOLS:
+        row = (items[symbol + ".json"] if selected is current else items[symbol + ".previous.json"][-1])
+        check(all(row[k] == selected[k] for k in ("tradeDate", "previousDate", "close")))
+    return selected if generated >= feed.stamp(selected["close"]) + model.DELAY else None
+
+
+def daily(get, items, generated, denied):
+    rows = dict.fromkeys(SYMBOLS)
+    output = dict(**DAILY_META, generatedAt=model._iso(generated), rows=rows)
+    plan = daily_layout(items, generated)
+    if not plan or "sip" in denied:
+        return output
+
+    def tracked(kind, **params):
+        try:
+            return get(kind, **params)
+        except Denied:
+            denied.add("sip")
+            raise
+
+    today = daily_bars(tracked, plan["tradeDate"], generated)
+    if "sip" in denied:
+        return output
+    previous = daily_bars(tracked, plan["previousDate"], generated)
+    if "sip" not in denied:
+        for symbol, values in today.items():
+            rows[symbol] = dict(symbol=symbol, tradeDate=plan["tradeDate"], previousDate=plan["previousDate"],
+                                previousClose=previous.get(symbol, {}).get("close"), **values)
+    return output
+
+
+def check_daily(data, items, now):
+    check(type(data) is dict and data.keys() == {*DAILY_META, "generatedAt", "rows"})
+    check(type(data["version"]) is int and all(data[k] == v for k, v in DAILY_META.items()))
+    generated = model._public_time(data["generatedAt"])
+    check(feed.stamp(items[SYMBOLS[0] + ".json"]["generatedAt"]) <= generated <= now)
+    plan = daily_layout(items, generated)
+    rows = data["rows"]
+    check(type(rows) is dict and rows.keys() == set(SYMBOLS))
+    for symbol, row in rows.items():
+        if row is None:
+            continue
+        check(plan and type(row) is dict and row.keys() == {
+            "symbol", "tradeDate", "previousDate", "previousClose", "open", "high", "low", "close", "volume"})
+        check(row["symbol"] == symbol and row["tradeDate"] == plan["tradeDate"]
+              and row["previousDate"] == plan["previousDate"])
+        if row["previousClose"] is not None:
+            feed.price(row["previousClose"])
+        model._prices(row["open"], row["high"], row["low"], row["close"])
+        check(type(row["volume"]) is int and feed.integer(row["volume"]) > 0)
+    return data
 
 
 def references(get, plan=None):
@@ -229,7 +295,7 @@ def verify_file(name, obj):
     return obj
 
 
-def collect(get, plans, prior, refresh=False, quotes=None):
+def collect(get, plans, prior, refresh=False, quotes=None, denied=None):
     day = plans[-1]
     # Omission of a previously known exchange date must not change the
     # previous-close basis or drop a trading date from the four-day chain.
@@ -240,7 +306,8 @@ def collect(get, plans, prior, refresh=False, quotes=None):
                 d = old["tradeDate"]
                 if plans[0]["tradeDate"] <= d <= day["tradeDate"]:
                     check(d in selected and selected[d]["previousDate"] == old["previousDate"])
-    denied = set()
+    if denied is None:
+        denied = set()
 
     def tracked(kind, **params):
         try:
@@ -276,15 +343,19 @@ def collect(get, plans, prior, refresh=False, quotes=None):
                     current[s]["reference"] = baseline
         result[name] = current[s]
         result[archive] = prior[archive] if reuse else [snapshot[s] for snapshot in previous]
-        # A denial on any date supersedes successful reads of that same feed,
-        # including cached rows, other pages, and an apparently valid close.
-        for row in [current[s], *result[archive]]:
+    withdraw(result, denied)
+    return result
+
+
+def withdraw(items, denied):
+    # A denial supersedes successful reads of that feed, including cached rows.
+    for item in items.values():
+        for row in (item if type(item) is list else [item]):
             if "boats" in denied:
                 row["sessions"]["overnight"] = None
             if "sip" in denied:
                 row["previousClose"] = None
                 row["sessions"].update(pre=None, regular=None, post=None)
-    return result
 
 
 def directory(items, *, legacy=False):
@@ -312,8 +383,8 @@ def directory(items, *, legacy=False):
     return dict(version=1 if legacy else 2, rows=rows)
 
 
-def checked_snapshot(names, read, now, *, allow_legacy):
-    check(names == set(PUBLIC_FILES) or allow_legacy and names == FILES.keys())
+def checked_snapshot(names, read, now, *, allow_legacy, expected_daily=None):
+    check(names == set(PUBLIC_FILES) or allow_legacy and names in (FILES.keys(), {*FILES, DIRECTORY}))
     result = {}
     for name in FILES:
         data = read(name)
@@ -337,13 +408,19 @@ def checked_snapshot(names, read, now, *, allow_legacy):
         except ValueError:
             check(allow_legacy)
             transport.check_directory(raw, directory(result, legacy=True))
+    if DAILY in names:
+        raw = read(DAILY)
+        check(0 < len(raw) < 64000)
+        data = check_daily(json.loads(raw.decode(), object_pairs_hook=feed.unique), result, now)
+        if expected_daily is not None:
+            transport.check_directory(raw, expected_daily)
     return result
 
 
-def read_tree(oid, now, *, allow_legacy=False):
+def read_tree(oid, now, *, allow_legacy=False, expected_daily=None):
     blobs = transport.tree_blobs(git, oid, PUBLIC_FILES)
     return checked_snapshot(blobs.keys(), lambda name: git("cat-file", "blob", blobs[name]), now,
-                            allow_legacy=allow_legacy)
+                            allow_legacy=allow_legacy, expected_daily=expected_daily)
 
 
 def build_directory(folder, now):
@@ -362,20 +439,21 @@ def previous(now):
     return oid, read_tree(oid, now, allow_legacy=True)
 
 
-def upload(folder, parent, items, now):
+def upload(folder, parent, items, now, summary):
     check(items.keys() == FILES.keys())
     for name, obj in items.items():
         feed.save(folder / name, verify_file(name, obj))
     feed.save(folder / DIRECTORY, directory(items))
+    feed.save(folder / DAILY, check_daily(summary, items, now))
     git("read-tree", "--empty")
     git("add", "--", *PUBLIC_FILES)
     tree = git("write-tree").decode().strip()
-    check(read_tree(tree, now) == items)
+    check(read_tree(tree, now, expected_daily=summary) == items)
     transport.commit_tree(git, REF, parent, tree, "Update delayed US market sessions")
 
 
-def publish(now, force=False, *, directory_only=False):
-    check(not (force and directory_only))
+def publish(now, force=False, *, directory_only=False, daily_only=False):
+    check(sum((force, directory_only, daily_only)) <= 1)
     check(len(FILES) == 58 and all(re.fullmatch("[A-Z]+", s) for s in SYMBOLS))
     # Use the same pinned, non-interactive Git transport as the IEX job, in
     # its own repo. No worktree from the data branch is ever executed.
@@ -388,10 +466,25 @@ def publish(now, force=False, *, directory_only=False):
     check((folder / ".git").is_dir() and git("symbolic-ref", "HEAD").decode().strip() == REF)
     check(all(p.name == ".git" or p.name in PUBLIC_FILES and p.is_file() and not p.is_symlink()
               for p in folder.iterdir()))
-    if directory_only:
+    if directory_only or daily_only:
         parent, old = previous(now)
         check(parent)
-        return transport.add_directory(git, folder, REF, parent, PUBLIC_FILES, DIRECTORY, directory(old),
+        blobs = transport.tree_blobs(git, parent, PUBLIC_FILES)
+        if daily_only:
+            if DAILY in blobs:
+                return "unchanged"
+            check(DIRECTORY in blobs)
+            get = client()
+            plan = daily_layout(old, now)
+            calendar = layouts(get, now)
+            latest = next(day for day in reversed(calendar) if feed.stamp(day["close"]) <= now)
+            check(plan and all(plan[k] == latest[k] for k in ("tradeDate", "previousDate", "close")))
+            denied = set()
+            summary = check_daily(daily(get, old, now, denied), old, now)
+            check(not denied and any(summary["rows"].values()))
+            return transport.add_directory(git, folder, REF, parent, PUBLIC_FILES, DAILY, summary)
+        names = PUBLIC_FILES if DAILY in blobs else (*FILES, DIRECTORY)
+        return transport.add_directory(git, folder, REF, parent, names, DIRECTORY, directory(old),
                                        legacy=directory(old, legacy=True))
     get = client()
     # Capture the indicative quote before freezing this batch's cutoff. A
@@ -406,10 +499,14 @@ def publish(now, force=False, *, directory_only=False):
             and json.loads(mark.read_text()) == last["tradeDate"]):
         return "closed"
     parent, old = previous(now)
-    fresh = collect(get, plans, old, refresh=force, quotes=quotes)
-    upload(folder, parent, fresh, now)
+    denied = set()
+    fresh = collect(get, plans, old, refresh=force, quotes=quotes, denied=denied)
+    summary = daily(get, fresh, feed.stamp(last["generatedAt"]), denied)
+    withdraw(fresh, denied)
+    upload(folder, parent, fresh, now, summary)
     complete = all(v is not None for item in fresh.values()
                    for row in (item if type(item) is list else [item]) for v in row["sessions"].values())
+    complete = complete and all(row and row["previousClose"] is not None for row in summary["rows"].values())
     feed.save(mark, last["tradeDate"] if complete and last["through"] == last["end"] else None)
     return "published"
 
@@ -421,6 +518,8 @@ def main():
     mode.add_argument("--once", action="store_true", help="also refresh the previous four dates")
     mode.add_argument("--build-directory", type=Path, metavar="DIR",
                       help="verify a flat public snapshot offline and print directory.json")
+    mode.add_argument("--daily-only", action="store_true",
+                      help="add missing delayed SIP daily bars to a verified sessions branch")
     mode.add_argument("--directory-only", action="store_true",
                       help="publish only directory.json from the verified public branch, without collection")
     args = parser.parse_args()
@@ -433,11 +532,11 @@ def main():
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                if args.directory_only:
+                if args.directory_only or args.daily_only:
                     print("Session publisher busy.", file=sys.stderr)
                     return 1
                 return 0
-            print(publish(dt.datetime.now(UTC), args.once, directory_only=args.directory_only))
+            print(publish(dt.datetime.now(UTC), args.once, directory_only=args.directory_only, daily_only=args.daily_only))
         return 0
     except (ValueError, OverflowError, TypeError, KeyError, OSError, EOFError, Denied, RecursionError,
             subprocess.SubprocessError, http.client.HTTPException):

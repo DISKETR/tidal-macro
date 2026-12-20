@@ -1,3 +1,4 @@
+import {dailyRequest} from './dailyRequest.mjs'
 // Drive the generated public chart with actual Chromium input. All responses
 // are local, including a synthetic week with long gaps between IEX sessions.
 import assert from 'node:assert/strict'
@@ -42,6 +43,7 @@ try{
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN'})
     await ctx.route('**/*',async route=>{
+      if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url()),url=u.origin+u.pathname,name=u.pathname.split('/').at(-1)
       if(req.method()==='GET'&&!req.postData()){
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})

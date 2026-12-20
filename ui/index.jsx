@@ -4,7 +4,7 @@ import {createStockViews} from './stockDirectoryView.jsx'
 import {privateMode,symbolOK} from './watchlist.js'
 import {hasStudyDeparture,createVisitControls,backTo,factorReturnReceipt} from './visit.js'
 import {createAtlas} from './atlas.jsx'
-import {searchGroups,filterMarketRows,searchIdentity} from './search.js'
+import {searchGroups,filterMarketRows,searchIdentity,parseCalendarQuery} from './search.js'
 import {createEvidence} from './evidenceView.jsx'
 import {createReport} from './report.jsx'
 import {createReader,createSnapshotRefresh} from './refresh.js'
@@ -213,9 +213,20 @@ export function createViews(api) {
     </section>
   }
 
-  const findSearch=(series,stories,query)=>searchGroups({
-    links:api.links,series,indicators:api.indicators,stories,headlineTerms,
-  },query)
+  function findSearch(series,stories,query,context={}) {
+    const groups=searchGroups({links:api.links,series,indicators:api.indicators,stories,headlineTerms,
+      calendar:[...(api.events ?? []),...(context.calendar ?? [])],now:context.now},query)
+    // A date notice isn't a result: leave matching stories clickable and don't
+    // count the notice or give it a keyboard target in the paginated groups.
+    const {kind,words}=parseCalendarQuery(query)
+    let notice
+    if (kind==='invalid') notice='日期无效，请检查年月日'
+    else if (kind==='date' && !groups.some(group=>group.kind==='calendar'))
+      notice=context.loading || context.batchState==='pending' ? '正在读取日历…'
+        : words.length ? '当前日历未收录这一天与关键词匹配的事件' : '当前日历未收录这一天的事件'
+    if (notice) groups.push({kind:'calendar-notice',matches:[],notice,invalid:kind==='invalid'})
+    return groups
+  }
   return {BtcEvidence:createBtcEvidence(api),Watchlist,StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),

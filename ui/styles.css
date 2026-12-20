@@ -71,6 +71,12 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:var(--scrim); backd
 .searchBox .searchResult>small:first-child { color:var(--accent) }
 .searchBox .searchGroup h3 { font-size:12px; color:var(--mt); margin:8px 8px 2px }
 .searchBox .searchStatus { color:var(--mt); padding:8px }
+.searchBox .searchDateNotice { display:block }
+.searchBox .searchResult.searchEvent { grid-template-columns:minmax(0,1fr) auto; gap:3px 10px; padding:9px 8px }
+.searchBox .searchEventTitle { color:var(--text); font-size:14px; font-weight:600; line-height:1.45 }
+.searchBox .searchEventMeta { grid-area:2/1; color:var(--mt); font-size:12px; line-height:1.5; font-variant-numeric:tabular-nums }
+.searchBox .searchEventArrow { grid-area:1/2/3/3; color:var(--mt) }
+.searchBox .searchEvent + .searchEvent { border-top:1px solid var(--line) }
 .searchIdentity { color:var(--accent); font-size:12px }
 .searchBox .clearFilter,.app .clearFilter { min-height:44px }
 @media (max-width:470px) {

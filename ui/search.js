@@ -1,3 +1,5 @@
+import {calendarGroup,normalizeSearchTerm as normalize,parseCalendarQuery} from './calendarSearch.js'
+export {parseCalendarQuery} from './calendarSearch.js'
 import {stocks} from './market.js'
 import {stockNames} from './sectors.js'
 
@@ -25,7 +27,6 @@ const quotes={
 }
 const labels={nav:'导航',asset:'行情',atlas:'指标',story:'新闻'}
 const order={nav:0,asset:1,atlas:2,story:3}
-const normalize=value=>String(value ?? '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ')
 const exactCode=value=>normalize(value).replace(/^\^/,'')
 
 function yahooCode(href) {
@@ -97,7 +98,7 @@ function assetResults(series,term) {
   return records.values()
 }
 
-export function searchGroups({links,series,indicators,stories,headlineTerms},query) {
+export function searchGroups({links,series,indicators,stories,headlineTerms,calendar,now},query) {
   const term=normalize(query)
   const candidates=[
     ...links.map(([page,name])=>entry('nav',page,'',name,[page])),
@@ -113,7 +114,16 @@ export function searchGroups({links,series,indicators,stories,headlineTerms},que
   }).filter(group=>group.matches.length)
   // Grouping keeps ancillary research visible, but the best exact result
   // still owns the first slot, independently of catalog iteration order.
-  return groups.sort((a,b)=>a.matches[0].rank-b.matches[0].rank || order[a.kind]-order[b.kind])
+  groups.sort((a,b)=>a.matches[0].rank-b.matches[0].rank || order[a.kind]-order[b.kind])
+  if (!calendar?.length || !term) return groups
+  const parsed=parseCalendarQuery(term), scheduled=calendarGroup(calendar,parsed,now)
+  if (scheduled) {
+    // Preserve old rankings, including an exact news title. Only a complete
+    // date takes precedence over an exact match from an existing category.
+    const index=parsed.kind==='date' ? 0 : groups.findIndex(g=>g.kind==='story' && g.matches[0].rank>1)
+    groups.splice(index<0?groups.length:index,0,scheduled)
+  }
+  return groups
 }
 
 export function searchLimit(groups,limit) {

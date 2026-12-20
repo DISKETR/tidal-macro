@@ -1,5 +1,6 @@
 import {dialogOrigin,observeVisitChanges,focusTrigger,mayRestore,visitIdentity,watchRestore} from './visit.js'
 import {searchLimit} from './search.js'
+import {readRoute} from './state.js'
 import {filterStockDirectory,stockShortName} from './stockDirectory.js'
 import {fmt,pct,signed} from '../lib/research.ts'
 import {createChartRange} from './chartRange.jsx'
@@ -244,6 +245,22 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
       const {guard}=request
       if (!live(request) || guard.interacted) {request.stop();return}
       if (request.done || request.hash!==hash || request.entry!==entry) return
+      const [,focus]=readRoute(hash)
+      if (page==='calendar' && focus) {
+        // Calendar normally focuses its selected wide button itself. Native
+        // dialog close can instead restore the launcher; only hand it to the
+        // exact selected event, never the generic page title or another row.
+        const row=document.querySelector('.viewport .agenda article[aria-current="true"]')
+        const target=row?.dataset.event===focus && row.querySelector('button.wide')
+        if (target && document.activeElement!==target && mayRestore(guard,target)) {
+          guard.target=target
+          target.focus({preventScroll:true})
+          if (document.activeElement===target && !guard.interacted)
+            target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+        }
+        request.stop()
+        return
+      }
       const title=document.querySelector('.viewport [data-page-title]')
       if (title) {
         if (focusTrigger(title,undefined,guard)) {
@@ -373,15 +390,17 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
       choosing.current=true
       choose(item.page,item.id)
     }
+    const dateNotice=siteResults.find(group=>group.kind==='calendar-notice')
     const status=<p className="searchStatus" role="status">{count
       ? (query.trim() ? '匹配 ' : '可搜索 ') + count + ' 项' + (count>limit?' · 已显示 '+limit+' 项':'')
-      : '没有匹配的记录。试试名称、代码或其他关键词。'}</p>
+      : !dateNotice && '没有匹配的记录。试试名称、代码或其他关键词。'}
+      {dateNotice && <span className="searchDateNotice">{dateNotice.notice}</span>}</p>
     return <Modal name="站内搜索" kind="searchDialog" close={close}>
       <section className="panel searchBox" ref={box}>
         <div className="row">
           <SearchIcon size={18} aria-hidden="true"/>
           <input aria-label={inDirectory?"搜索股票或站内内容":"搜索资产、指标、新闻"} value={query}
-            placeholder={inDirectory?"股票代码、名称或站内内容":"输入 BTC、通胀、黄金…"}
+            placeholder={inDirectory?"股票代码、名称或站内内容":"输入代码、关键词或日期…"}
             onChange={e=>{
               if (!canInteract()) return
               const input=e.currentTarget, edit=searchEdits.get(input)
@@ -394,7 +413,7 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
               // Otherwise it can activate the restored search button again.
               e.preventDefault()
               e.stopPropagation()
-              if (!e.repeat) pick(results[0]?.matches[0])
+              if (!e.repeat && !dateNotice?.invalid) pick(results[0]?.matches[0])
             }}/>
           <button type="button" className="icon" aria-label="关闭搜索" onClick={close}><CloseIcon size={18}/></button>
         </div>
@@ -409,7 +428,15 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
         </div>:status}
         {searchLimit(results,limit).map(group=><div className={group.kind==='directory'?'searchGroup stock-search-results':'searchGroup'} key={group.kind} role="group" aria-label={group.label}>
           <h3 aria-hidden="true">{group.label}</h3>
-          {group.matches.map(item=><button type="button" className="searchResult" key={item.id||item.page}
+          {group.matches.map(item=>group.kind==='calendar'
+            ? <button type="button" className="searchResult searchEvent" key={item.id}
+                aria-label={item.name+'，北京时间 '+item.identity}
+                data-search-target={searchTarget(item)} onKeyDown={ignoreRepeatedEnter} onClick={()=>pick(item)}>
+                <span className="searchEventTitle">{item.name}</span>
+                <small className="searchEventMeta">{item.identity}</small>
+                <span className="searchEventArrow" aria-hidden="true">›</span>
+              </button>
+            : <button type="button" className="searchResult" key={item.id||item.page}
             data-search-target={searchTarget(item)} onKeyDown={ignoreRepeatedEnter} onClick={()=>pick(item)}>
             <small>{item.label}</small><span>{item.name}</span>
             {item.identity && <small className="searchIdentity">{item.identity}{item.missing && ' · 本批暂无行情'}</small>}

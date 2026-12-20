@@ -1,5 +1,6 @@
 import {diff, pct} from '../lib/research.ts'
 import {cachedAt} from './market.js'
+import {scheduleOrder} from './eventContext.js'
 import {freshness, day, previousWeekday, validDay, weekday, utcDate} from './freshness.js'
 
 function consecutive(start,end,session) {
@@ -41,6 +42,22 @@ export function riskContext(series, now) {
 export function nextEvent(events, now) {
   return events.filter(e=>e.score>=4 && Date.parse(e.iso)>now)
     .sort((a,b)=>Date.parse(a.iso)-Date.parse(b.iso))[0]
+}
+
+export function upcomingEventGroups(events, now) {
+  const seen=new Set(), byTime=new Map()
+  for (const event of events) {
+    const at=Date.parse(event.iso)
+    if (!Number.isFinite(at) || seen.has(event.id)) continue
+    // Calendar detail resolves an ID to its first valid record in feed order.
+    // Match that identity even when a later copy carries a conflicting schedule.
+    seen.add(event.id)
+    if (!(at>now && event.score>=4)) continue
+    if (!byTime.has(at)) byTime.set(at,[])
+    byTime.get(at).push(event)
+  }
+  return [...byTime].sort(([a],[b])=>a-b)
+    .map(([at,items])=>({at,items:items.sort(scheduleOrder)}))
 }
 
 const rules = [

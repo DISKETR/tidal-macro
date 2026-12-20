@@ -11,8 +11,8 @@ import {createHomeChart} from './homeChart.jsx'
 import {createGoldView} from './goldView.jsx'
 import {freshness,bjTime} from './freshness.js'
 import {createConditions} from './conditionCards.jsx'
-import {calendarSource,scheduleOrder} from './eventContext.js'
-import {observations, riskContext, nextEvent} from './insights.js'
+import {calendarSource} from './eventContext.js'
+import {observations, riskContext, upcomingEventGroups} from './insights.js'
 import {signedReadingClass} from './signedInk.js'
 
 const labels={nasdaq:'纳指',vix:'VIX',us10y:'10Y 美债',real:'10Y 实际利率',
@@ -180,41 +180,68 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       id:'schedule-'+event.id, 'data-evidence':'',
       onClick:trigger=>{rememberLink(trigger,undefined,{preserveScroll:true});go('calendar',event.id)}
     })
-    const scheduled=[...events,...calendar].sort(scheduleOrder)
-    const next=nextEvent(scheduled,now)
-    const later=[]
-    // Reuse the same importance threshold and chronology as the lead event.
-    // Exclude duplicate feeds while retaining distinct simultaneous releases.
-    if (next) {
-      const seen=new Set([next.iso+next.title])
-      while (later.length<2) {
-        const item=nextEvent(scheduled.filter(e=>!seen.has(e.iso+e.title)),now)
-        if (!item) break
-        seen.add(item.iso+item.title)
-        later.push(item)
-      }
+    const slots=[]
+    let count=0
+    for (const {at,items} of upcomingEventGroups([...events,...calendar],now)) {
+      const rows=items.map(event=>({event,source:calendarSource(event,now)}))
+      const first=rows[0]
+      const shared=first.source && first.event.source && rows.every(row=>
+        row.event.source===first.event.source && row.source?.href===first.source.href) ? first : null
+      // Preserve seconds when separate announcements fall within one displayed minute.
+      const when=bj(at,at%60000!==0)+(at%1000 ? new Date(at).toISOString().slice(19,23) : '')
+      slots.push({at,rows,when,shared})
+      count+=rows.length
+      if (count>=3) break // Never move the tail of a simultaneous group into another slot.
     }
-    const when=next && bj(next.iso)
-    const official=next && calendarSource(next,now)
-    const today=when && when.slice(0,10)===bj(now).slice(0,10)
+    const [lead,...following]=slots
+    const today=lead && lead.when.slice(0,10)===bj(now).slice(0,10)
+    const sourceLink=(row,individual=false)=>{
+      if (!row?.source) return null
+      const {event,source}=row
+      const label=event.source==='BEA' || !event.source ? source.label : event.source+' 排期'
+      return <a href={source.href} className="textlink" target="_blank" rel="noreferrer"
+        aria-label={individual ? event.title+' · '+label : undefined}>{label} ↗</a>
+    }
+    const group=(slot,featured)=>{
+      const {at,rows,when,shared}=slot
+      const multi=rows.length>1
+      const stampId='schedule-time-'+at
+      return <div className="scheduleGroup" key={at}>
+        {multi && <div className="row slotHead">
+          <small id={stampId}>{when} 北京时间 · 同时公布 {rows.length} 项</small>
+          {!featured && sourceLink(shared)}
+        </div>}
+        {rows.map((row,i)=>{
+          const e=row.event
+          const ownSource=!shared || (!featured && !multi)
+          return <div className="scheduleRow" key={e.id}>
+            {featured && !multi ? <button className="eventLink" {...link(e)}>
+              <time dateTime={e.iso}>{when.slice(11)}</time><b>{e.title} ↗</b>
+              <small>{when.slice(0,10)} 北京时间 · 未公布</small>
+            </button> : <button className={featured?'eventLink slotButton':multi?'slotButton':undefined}
+              {...link(e)} aria-describedby={multi?stampId:undefined}>
+              {/* Keep the first button's machine-readable time; its visible caption belongs to the group. */}
+              {multi && i===0 && <time dateTime={e.iso} hidden/>}
+              {!multi && <time dateTime={e.iso}>{when}</time>}
+              {featured ? <b>{e.title} ↗</b> : <span>{e.title}</span>}
+              {multi && <small>未公布</small>}
+            </button>}
+            {ownSource && sourceLink(row,true)}
+          </div>
+        })}
+        {featured && !multi && rows[0].event.before && <p>{rows[0].event.before}</p>}
+      </div>
+    }
     return <section className="panel nextEvent">
       <div className="row head">
-        <h2><CalendarIcon/>{today?'今日重要日程':'下一项重要日程'}</h2>
-        {official && <a href={official.href} className="textlink" target="_blank" rel="noreferrer">
-          {next.source==='BEA' ? official.label : next.source+' 排期'} ↗</a>}
+        <h2><CalendarIcon/>{today?'今日重要日程':lead?.rows.length>1?'下一时段重要日程':'下一项重要日程'}</h2>
+        {sourceLink(lead?.shared)}
       </div>
-      {next ? <>
-        <button className="eventLink" {...link(next)}>
-          <time dateTime={next.iso}>{when.slice(11)}</time>
-          <b>{next.title} ↗</b>
-          <small>{when.slice(0,10)} 北京时间 · 未公布</small>
-        </button>
-        {next.before && <p>{next.before}</p>}
-        {later.length>0 && <div className="following">
+      {lead ? <>
+        {group(lead,true)}
+        {following.length>0 && <div className="following">
           <small>后续重要日程 · 北京时间</small>
-          {later.map(e=><button key={e.id} {...link(e)}>
-            <time dateTime={e.iso}>{bj(e.iso).slice(5)}</time><span>{e.title}</span>
-          </button>)}
+          {following.map(slot=>group(slot,false))}
         </div>}
       </> : <button className="textlink" onClick={()=>go('calendar')}>暂无已收录日程 · 查看日历 ↗</button>}
     </section>

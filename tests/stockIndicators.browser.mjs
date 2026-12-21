@@ -1,3 +1,4 @@
+import {sessionRequest} from './sessionRequest.mjs'
 import {dailyRequest} from './dailyRequest.mjs'
 // Exercise the release HTML with local IEX snapshots. Calculate expected
 // points independently of the implementation bundled in the page.
@@ -72,6 +73,7 @@ try{
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN'})
     await ctx.route('**/*',async route=>{
+      if(await sessionRequest(route,['NVDA', 'AAPL'],['NVDA']))return route.abort('failed')
       if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url()),url=u.origin+u.pathname
       const name=u.pathname.split('/').at(-1),symbol=name.replace(/\.json$/,'')

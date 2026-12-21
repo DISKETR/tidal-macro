@@ -1,3 +1,4 @@
+import {chooseRegular} from './sessionRequest.mjs'
 import {dailyRequest} from './dailyRequest.mjs'
 // Hold the delayed file until the IEX chart has a user-selected candle.
 // Releasing, withdrawing or failing the quote must never move that chart.
@@ -36,7 +37,9 @@ try{
         if(path===site+'store/'+file&&/^(market|news|report|calendar|version)\.json$/.test(file))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+file)})
         const id=urls.indexOf(path)
-        if(id>=0&&/^\?v=\d+$/.test(url.search)){
+        if(id>=0&&req.frame().url()===site+'#market-stock?symbol=SPCX'&&/^\?v=\d+$/.test(url.search)){
+          const h=await req.allHeaders()
+          if(h.cookie||h.authorization||h.referer)blocked.push('Unexpected feed metadata')
           counts[id]++
           if(id===1)await hold.promise
           return route.fulfill({status:id===failed?503:200,contentType:'text/plain',
@@ -77,6 +80,7 @@ try{
     try{
       await p.goto(site+'#market-stock?symbol=SPCX')
       await p.locator('[data-iex-state="synced"]').waitFor()
+      await chooseRegular(p,mobile)
       await source('IEX','regular','153.97')
       assert.match(await stamp.innerText(),/盘中.*15:59:59 美东\s+IEX/)
       await press(graph.getByRole('button',{name:'放大图表',exact:true}))

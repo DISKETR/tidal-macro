@@ -34,9 +34,9 @@ export function candleMetrics(row,dateBucket){
   const valid=b.complete&&!gap&&!forming
   const change=valid?difference(b.close,b.open):null
   const status=b.provisional?'临时成交':!b.complete?'开高低收不完整':
-    [forming?'进行中':'',gap?'有缺口':''].filter(Boolean).join(' · ')||(row.shortSessionTail?'短尾段':'')
+    [forming?'进行中':'',gap?(row.sourceSessions?'部分分钟无记录':'有缺口'):''].filter(Boolean).join(' · ')||(row.shortSessionTail?'短尾段':'')
   return {
-    time:eastern(row.time,dateBucket),status,
+    time:dateBucket&&row.session==='all'?row.tradingDate:eastern(row.time,dateBucket),status,
     open:price(b.open),high:price(b.high),low:price(b.low),close:price(b.close),
     change:valid?sign(change)+price(Math.abs(change)):missing,
     percent:valid?percent(change/b.open*100,true):missing,

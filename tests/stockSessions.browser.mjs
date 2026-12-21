@@ -146,15 +146,17 @@ try{
     async function open(symbol,post=null){
       const n=requests.length
       await p.goto('about:blank')
-      const reference=['regular','pre'].includes(seed[symbol].quote.session)
-      const reply=reference&&p.waitForResponse(r=>r.url().startsWith(sessionFeed+symbol+'.json?'))
       await p.goto(site+'#market-stock?symbol='+symbol)
-      await regular(symbol,post)
-      if(reply){
-        await (await reply).finished()
-        await paint()
+      await p.locator('[data-iex-symbol="'+symbol+'"][data-iex-state="synced"]').waitFor()
+      await root.locator('xpath=self::*[@data-session-state="ready" or @data-session-state="offline"]').waitFor()
+      assert.deepEqual(requests.slice(n),[symbol])
+      if(symbol==='NVDA'||post){
+        await shown('all',symbol==='NVDA'?1440:1439)
+        const price=await root.locator('.iex-price strong').innerText()
+        await press(session('regular'))
+        await regular(symbol,post)
+        assert.equal(await root.locator('.iex-price strong').innerText(),price)
       }
-      assert.deepEqual(requests.slice(n),reference?[symbol]:[],'Only the indicated current-day reference may be fetched')
     }
     async function pick(key,expected){
       await svg.press(key)
@@ -185,6 +187,9 @@ try{
       assert.match(await root.innerText(),/SIP/)
       assert.match(await root.innerText(),/延迟/)
       await summary.waitFor()
+      assert((await chart.locator('[data-market-candle]').count())<=96)
+      assert.match(await summary.innerText(),/图至 .*19:59 美东/)
+      await press(action('全图'))
       const bands=await chart.locator('rect[data-session-band]').evaluateAll(els=>els.map(el=>{
         const box=el.getBoundingClientRect()
         return {name:el.dataset.sessionBand,x:box.left,width:box.width,height:box.height}
@@ -197,41 +202,70 @@ try{
       await shown('all',1440)
       const path=await chart.locator('[data-watch-price-line]').getAttribute('d')
       assert(path.split('M').length>=5,'The line must break at session boundaries')
-      // Each session has its own time origin. The final partial interval
-      // ends at the next session boundary, even for four-hour candles.
+      // All four phases share an origin at 20:00 ET.
       for(const [mode,step] of [['5Min',5],['15Min',15],['1Hour',60],['4Hour',240]]){
         await press(grain(mode))
-        const expected=keys.flatMap(k=>initial.sessions[k].filter((_,i)=>i%step===0).map(b=>Date.parse(b.time)))
+        if(step>=15&&await root.getAttribute('data-iex-range')==='1W')await press(root.locator('[data-lookback="1D"]'))
+        const expected=keys.flatMap(k=>initial.sessions[k]).filter((_,i)=>i%step===0).map(b=>Date.parse(b.time))
         await shown('all',expected.length)
+        if(step<=15)assert((await chart.locator('[data-market-candle]').count())<=96)
+        await press(action('全图'))
         for(const selector of ['[data-market-candle]','[data-market-volume]']){
           const painted=await chart.locator(selector).evaluateAll(els=>els.map(e=>Date.parse(e.dataset.bucketTime)))
           assert.deepEqual(painted,expected,mode+' '+selector)
         }
       }
-      assert.deepEqual(archives,[])
+      assert.deepEqual(archives,['NVDA','NVDA','NVDA'])
       const week=root.locator('button[data-lookback="1W"]')
       assert.match(await week.innerText(),/近\s*5\s*个交易日/)
       await press(week)
       await state('offline')
-      await shown('all',0)
+      await shown('all',6)
+      assert.match(await root.innerText(),/仅显示本交易日/)
       assert.deepEqual(requests,['NVDA'])
-      assert.deepEqual(archives,['NVDA'])
+      assert.deepEqual(archives,Array(4).fill('NVDA'))
       archive=previous
       await press(action('重试'))
       await state('ready')
-      await shown('all',35)
+      await shown('all',30)
+      assert((await chart.locator('[data-market-candle]').count())<30)
+      const capacity=Number(await chart.getAttribute('data-watch-capacity'))
+      await press(action('放大图表'))
+      assert(Number(await chart.getAttribute('data-watch-capacity'))<capacity)
+      await press(chart.locator('[data-watch-oldest]'))
+      assert.equal(await chart.getAttribute('data-watch-window'),'history')
+      await press(action('回到最新'))
+      assert.equal(await chart.getAttribute('data-watch-window'),'latest')
+      await press(action('全图'))
       assert.equal(await root.getAttribute('data-iex-range'),'1W')
       const days=[...previous,initial]
       assert.deepEqual(await chart.locator('[data-session-band]').evaluateAll(els=>els.map(el=>el.dataset.tradingDate)),
-        days.flatMap(d=>keys.map(()=>d.tradeDate)))
+        days.flatMap(d=>['overnight','pre','all','regular','post'].map(()=>d.tradeDate)))
       assert.equal(await chart.locator('[data-session-day]').count(),4)
       assert.equal(Date.parse(await chart.getAttribute('data-watch-first')),Date.parse(previous[0].nightStart))
+      await press(grain('1Hour'))
+      await shown('all',120)
+      assert((await chart.locator('[data-market-candle]').count())<120)
+      await press(grain('1Day'))
+      await shown('all',5)
+      assert.match(await root.innerText(),/全时段日K/)
+      const lineCommands=async()=>(await chart.locator('[data-watch-price-line]').getAttribute('d')).match(/[ML]/g).join('')
+      await press(action('切换为折线'))
+      assert.equal(await lineCommands(),'MLLLL')
+      await press(action('切换为K线'))
+      const minutes=keys.flatMap(k=>initial.sessions[k])
+      await pick('End',{time:initial.nightStart,open:100,high:162.44,low:99.95,close:162.4,volume:minutes.reduce((n,b)=>n+b.volume,0)})
+      assert.equal(await chart.locator('[data-metric=time]').innerText(),initial.tradeDate)
+      assert.equal(await chart.locator('.watch-market-picked-time').innerText(),initial.tradeDate)
       await press(grain('5Min'))
+      await press(week)
       await shown('all',1440)
+      assert((await chart.locator('[data-market-candle]').count())<=96)
+      await press(action('全图'))
       assert.equal(await chart.locator('[data-market-candle]').count(),1440)
       await press(root.locator('button[data-lookback="1D"]'))
       await shown('all',288)
-      assert.deepEqual(archives,['NVDA','NVDA'])
+      assert.deepEqual(archives,Array(5).fill('NVDA'))
       await press(grain('intraday'))
       for(const id of ['overnight','post','pre']){
         await press(session(id))
@@ -289,7 +323,13 @@ try{
       await shown('post',240)
       await pick('Home',responses.MU.sessions.post[0])
       await press(session('all'))
+      await shown('all',0)
+      assert.match(await root.innerText(),/交易日不符/)
+      await press(session('post'))
+      await p.clock.setFixedTime(new Date('2026-11-28T10:00:00Z'))
+      await press(session('all'))
       await shown('all',1260)
+      await p.clock.setFixedTime(new Date('2026-12-19T12:00:00Z'))
       await press(session('regular'))
       await regular('MU')
       assert.deepEqual(requests,['NVDA','NVDA','NVDA','NVDA','NVDA','SKHY','SKHY','AAPL','AAPL','MU','MU'])
@@ -310,11 +350,10 @@ try{
           assert.match(message,denied?unavailable:noTrades)
           assert.doesNotMatch(message,denied?noTrades:unavailable)
         }
-        assert.equal(await summary.locator('[data-session-price]').innerText(),'—')
-        assert.equal(await summary.locator('[data-session-volume]').innerText(),'—')
+        assert.equal(await root.locator('.iex-price strong').innerText(),seed[symbol].quote.price.toFixed(2))
       }
       assert.deepEqual(requests.slice(-2),['TSLA','AMZN'])
-      assert.deepEqual(archives,['NVDA','NVDA'])
+      assert.deepEqual(archives,Array(5).fill('NVDA'))
       // QA-056. Omit 19:58 ET from the final 5-minute candle, preserving
       // the actual close and a fully observed adjacent candle as a control.
       const sparse=fixture('RAM')
@@ -334,7 +373,7 @@ try{
         assert.equal(await root.getAttribute('data-iex-range'),range)
         await pick('End',{time:sparse.sessions.post.at(-4).time,open:162.35,high:162.44,low:162.3,close:162.4,volume:1107})
         assert.equal(await selected.getAttribute('data-bucket-state'),'partial')
-        assert.match(await selected.innerText(),/缺口/)
+        assert.match(await selected.innerText(),/部分分钟无记录/)
         assert.equal(await change.innerText(),'—')
         assert.equal(await percent.innerText(),'—')
         await pick('ArrowLeft',{time:sparse.sessions.post.at(-9).time,open:162.3,high:162.39,low:162.25,close:162.35,volume:1360})
@@ -343,11 +382,35 @@ try{
         assert.equal(await percent.innerText(),'+64.82%')
       }
       assert.equal(requests.at(-1),'RAM')
-      assert.deepEqual(archives,['NVDA','NVDA','RAM'])
+      assert.deepEqual(archives,[...Array(5).fill('NVDA'),'RAM'])
+      // A missing phase isolates a still-traded day. Sparse minutes on
+      // the current day do not sever its verified link to the prior day.
+      await press(grain('1Day'))
+      await press(action('切换为折线'))
+      assert.equal(await lineCommands(),'MLLLL')
+      archive[2]={...fixture('RAM',1,16),reference:null}
+      archive[2].sessions.pre=null
+      await p.evaluate(()=>window.dispatchEvent(new Event('online')))
+      await root.getByText(/2026-12-16 盘前数据暂不可用/).waitFor()
+      assert.equal(await lineCommands(),'MLMML')
+      assert.deepEqual(await chart.locator('[data-session-point]').evaluateAll(nodes=>nodes.map(el=>el.dataset.sessionPoint)),
+        [archive[2].nightStart])
+      // The third day lacks pre-market trading data. The first bucket
+      // containing regular trades is isolated because it straddles the open.
+      for(const [mode,normal,broken] of [
+        ['1Hour','M'+'L'.repeat(23),'M'+'L'.repeat(7)+'MM'+'L'.repeat(9)],
+        ['4Hour','MLLLLL','MLMML']
+      ]){
+        await press(grain(mode))
+        await press(action('全图'))
+        await press(action('切换为折线'))
+        assert.equal(await lineCommands(),normal.repeat(2)+broken+normal.repeat(2))
+        assert.equal(await chart.locator('[data-session-point]').count(),1)
+      }
       assert.deepEqual(blocked,[])
       assert.deepEqual(errors,[])
       console.log(JSON.stringify({width,regular:true,all:1440,earlyClose:1260,partial:15,quotes,requests,
-        periods:[288,96,25,7],fiveDays:[35,1440],disconnectedRejected:true,lateReplyIgnored:true,
+        dailyLine:true,isolatedDay:true,periods:[288,96,24,6],fiveDays:[30,120,1440,5],disconnectedRejected:true,lateReplyIgnored:true,
         referenceOnly:true,allUnavailableDistinctFromNoTrades:true,sparseMoveHiddenAcrossRanges:true}))
     }catch(error){
       console.error({width,quotes,requests,blocked,errors,panel:await root.evaluate(el=>({...el.dataset})).catch(()=>null),

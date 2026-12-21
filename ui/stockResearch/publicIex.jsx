@@ -11,7 +11,9 @@ import {maxPages,useEarlierWeeks,pageSeries} from './historyPages.js'
 import {useArchiveWindow,quarterText} from './archiveWindow.js'
 import {dismissesQuoteMenu} from './stockQuote.jsx'
 import {useSessionFeed} from './sessionFeed.js'
-import {useDailyFeed} from './dailyFeed.js'
+import {marketPhase} from './marketClock.js'
+import {nightDay} from './nightDirectory.js'
+import {completedDay,useDailyFeed} from './dailyFeed.js'
 import {selectPublicQuote,sessionValues} from './publicQuote.js'
 import {sessionName} from '../watchlist.js'
 import {sessionSeries,sessionWeek,sessionMeans} from './sessionModel.js'
@@ -34,17 +36,24 @@ const defaultRange=(id,regular)=>allowed[id]?.at(-1)??(regular&&(hourly(id)||id=
 const nyDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'})
 function domain(rows,mode){
   if(!rows.length)return ''
-  const format=row=>nyDay.format(Date.parse(row.time)).slice(0,mode==='1Month'?7:10)
+  const format=row=>mode==='1Day'&&row.tradingDate?row.tradingDate:nyDay.format(Date.parse(row.time)).slice(0,mode==='1Month'?7:10)
   const start=format(rows[0]),end=format(rows.at(-1))
   return start===end?start:start+' — '+end
 }
 
+function currentTradeDay(now){
+  const phase=marketPhase(now)
+  if(phase==='overnight')return nightDay(now)
+  if(phase==='closed')return completedDay(now)
+  return phase==='unknown'?null:nyDay.format(now)
+}
+const publicQuote=id=>['regular','auto','all'].includes(id)
 const empty=[]
 const {startingPoint,receive}=createIexCache(initial)
 export function createIexDisplay(React,Session){
   const Chart=createMarketChart(React)
   const Studies=studyPicker(React)
-  const {Picker,Summary,Empty,Quote,Choices}=sessionViews(React)
+  const {Picker,Summary,Coverage,Empty,Quote,Choices}=sessionViews(React)
   const {Icon}=boardIcons(React)
   const {useEffect,useMemo,useState}=React
   function useFeed(symbol,online,enabled){
@@ -94,30 +103,42 @@ export function createIexDisplay(React,Session){
   }
   function Interactive({symbol,data,state,preferences,active}){
     const {history,q,directory}=data
-    const {period:mode,setPeriod:choose,range,setRange,kind,setKind,indicators,setIndicators}=preferences
-    const {session,setSession}=preferences
-    const multi=session!=='regular'
-    const week=multi&&range==='1W'
-    const extended=!multi&&range!=='1D'
-    const daily=useDailyFeed(React,active&&!multi)
+    const {period:mode,setPeriod:choose,range:requestedRange,setRange,kind,setKind,indicators,setIndicators}=preferences
+    const {session:choice,setSession}=preferences
+    // Long history always has a separate, regular-session source. Keep the
+    // user's preference for the next interval that supports all sessions.
+    const long=allowed[mode]?.includes(requestedRange)
+    const requested=long?'regular':choice==='auto'?'all':choice
+    const combined=requested==='all',single=!publicQuote(requested)
+    const fetchWeek=requested!=='regular'&&requestedRange==='1W'
+    const daily=useDailyFeed(React,active&&!single)
     const needsToday=!daily.overnight&&state!=='initial'&&(daily.postPhase||daily.rows[symbol]||q?.session==='regular'||q?.session==='pre')
-    const previousFor=!week&&(session==='all'||session==='overnight')?session:null
-    const delayed=useSessionFeed(React,symbol,active&&(multi||needsToday),week,previousFor)
-    const current=useMemo(()=>multi?null:selectPublicQuote({symbol,daily,q,history,directory,state,
-      data:delayed.data,delayedState:delayed.state,postRow:delayed.postRow}),
-      [multi,daily,symbol,q,history,directory,state,delayed.data,delayed.state,delayed.postRow])
+    const previousFor=!fetchWeek&&requested==='overnight'?requested:null
+    const delayed=useSessionFeed(React,symbol,active&&(requested!=='regular'||needsToday),fetchWeek,previousFor)
+    const current=useMemo(()=>single?null:selectPublicQuote({symbol,daily,q,history,directory,state,
+      data:delayed.data,delayedState:delayed.currentState,postRow:delayed.postRow}),
+      [single,daily,symbol,q,history,directory,state,delayed.data,delayed.currentState,delayed.postRow])
+    const wrongDay=combined&&delayed.data&&delayed.data.tradeDate!==currentTradeDay(Date.now())
+    const selected=useMemo(()=>requested==='regular'?null:
+      fetchWeek&&!wrongDay&&(delayed.days||single)?sessionWeek(delayed.days,requested,mode):
+      sessionSeries(wrongDay?null:delayed.data,requested,mode),
+      [requested,mode,fetchWeek,single,wrongDay,delayed.days,delayed.data])
+    const fallback=combined&&choice==='auto'&&(wrongDay||!selected.rows.length&&delayed.state!=='loading')
+    const session=fallback?'regular':requested
+    const multi=session!=='regular',week=multi&&fetchWeek
+    const range=fallback&&mode==='1Day'?'1Y':requestedRange
+    const extended=!multi&&range!=='1D'
+    const full=session==='all',windowed=full&&mode!=='line'&&mode!=='1Day'
     const settlement=current?.settlement
     const after=current?.source==='SIP'&&!settlement
     const night=current?.source==='BOATS'
-    const selected=useMemo(()=>!multi?null:week?sessionWeek(delayed.days,session,mode):
-      sessionSeries(delayed.data,session,mode),[multi,week,delayed.days,delayed.data,session,mode])
     // The header and chart marker share the same quote. The plotted candles
     // and their statistics continue to come from the chosen chart source.
-    const latestQuote=useMemo(()=>multi?sessionValues({symbol,session,data:delayed.data,
+    const latestQuote=useMemo(()=>single?sessionValues({symbol,session,data:delayed.data,
       days:delayed.days,summary:selected.summary}):current.values,
-      [multi,symbol,session,delayed.data,delayed.days,selected,current])
+      [single,symbol,session,delayed.data,delayed.days,selected,current])
     const archive=useHistoryFeed(React,symbol,active&&extended)
-    const [all,showAll]=useState(multi||extended&&!allowed[mode]&&!regularViewport(mode,range))
+    const [all,showAll]=useState(multi&&!windowed||extended&&!allowed[mode]&&!regularViewport(mode,range))
     const [autoFill,fill]=useState(true)
     const [picked,pick]=useState(false)
     const reviewRef=React.useRef(null)
@@ -208,8 +229,8 @@ export function createIexDisplay(React,Session){
       rows.at(-1)?.tradingDate>outageDay&&!rows.some(row=>row.tradingDate===outageDay)
     const emptyRange=!rows.length
     React.useLayoutEffect(()=>{
-      if(emptyRange&&!startPan){reset();limit(null);showAll(multi||extended&&!allowed[mode]&&!regularViewport(mode,range))}
-    },[emptyRange,extended,multi,startPan,mode])
+      if(emptyRange&&!startPan){reset();limit(null);showAll(multi&&!windowed||extended&&!allowed[mode]&&!regularViewport(mode,range))}
+    },[emptyRange,extended,multi,startPan,mode,windowed])
     const breaks=useMemo(()=>multi||extended?result.breaks:regularBreaks(rows,result?.withheldBuckets),[multi,extended,rows,result])
     const mean=multi?sessionMeans:extended?longMeans:deskMeans
     const hours=hourly(mode)
@@ -226,19 +247,19 @@ export function createIexDisplay(React,Session){
     const compactView=React.useRef(narrow).current
     // The time span should change with the interval, not the candle width.
     const target=manualSize??(compactView?40:96)
-    const size=!multi&&regularViewport(mode,range)?target:mode==='1Month'?(compactView?35:60):allowed[mode]?(compactView?42:110):(compactView?64:120)
+    const size=windowed?(mode==='4Hour'?(compactView?14:22):target):!multi&&regularViewport(mode,range)?target:mode==='1Month'?(compactView?35:60):allowed[mode]?(compactView?42:110):(compactView?64:120)
     useEffect(()=>{
       if(!paging||!hours||!autoFill||older.state!=="idle"||archive.state!=="ready")return
       if(rows.length>0&&rows.length<target)older.load(null)
       else if(rows.length>=target&&rows.length<target*2)older.warm?.()
     },[paging,mode,hours,autoFill,rows.length,target,older.state,archive.state,archive.data])
     function viewportIntent(held){fill(false);older.intent(held);past.intent()}
-    const appendMinutes=onPublicSite()&&range==='1D'&&(mode==='5Min'||mode==='15Min')
+    const appendMinutes=!multi&&onPublicSite()&&range==='1D'&&(mode==='5Min'||mode==='15Min')
     const singleDay=extended&&regularViewport(mode,range)&&periods?.[interval]?.rows?.at(-1)
     // Compare a real minute's start with the end of the last complete
     // historical candle. Retrieval times alone do not prove a newer trade.
     const newerDay=!historical&&singleDay&&Date.parse(singleDay.lastSourceTime)>=Date.parse(rows.at(-1)?.endTime)
-    const browse=!historical&&hours&&onPublicSite()&&(range==='1D'||!older.pages.length&&rows.length>2)
+    const browse=!multi&&!historical&&hours&&onPublicSite()&&(range==='1D'||!older.pages.length&&rows.length>2)
     const panSize=Math.max(2,Math.min(mode==='4Hour'?5:12,Math.floor(rows.length*.6)))
     function browseHistory(fraction){
       fill(false)
@@ -246,17 +267,18 @@ export function createIexDisplay(React,Session){
       requestClear(n=>n+1);reset()
     }
     function changeSession(id){
-      if(id===session)return
+      if(id===choice&&!long)return
       past.reset();setArchived(false);rememberSize(null)
       fill(true)
       setStartPan(0)
       setSession(id)
-      // IEX history and extended-session history are independent feeds.
-      // The regular hourly default must not request five days of BOATS/SIP.
-      const next=allowed[mode]?'1D':(hours||mode==='15Min')&&(!multi||id==='regular')?defaultRange(mode,id==='regular'):range
-      if(allowed[mode]){choose('5Min');setKind('candles')}
+      const nextMode=allowed[mode]&&id!=='regular'&&!(mode==='1Day'&&id==='all')?'5Min':mode
+      if(mode!==nextMode){choose(nextMode);setKind('candles')}
+      const next=id==='all'&&mode==='1Day'?'1W':allowed[mode]||hours||mode==='15Min'?
+        (single&&!publicQuote(id)?range:defaultRange(nextMode,publicQuote(id))):range
       setRange(next)
-      showAll(id!=='regular'||next==='1W'&&!regularViewport(mode,next));limit(null);reset()
+      showAll(id==='all'?nextMode==='line':id!=='regular'||next==='1W'&&!regularViewport(nextMode,next))
+      limit(null);reset()
       requestClear(n=>n+1)
     }
     const select=(id,windowId,returnRecent=false)=>{
@@ -268,16 +290,19 @@ export function createIexDisplay(React,Session){
       const review=!windowId&&pageView&&ranges(id).includes('1W')?reviewRef.current:null
       fill(!review&&(!windowId||returnRecent))
       setStartPan(review?{review,capacity:review.capacity}:0)
-      if(multi&&allowed[id])setSession('regular')
-      const next=windowId??(range==='1W'&&ranges(id).includes('1W')?'1W':defaultRange(id,!multi))
+      const dailyAll=id==='1Day'&&choice!=='regular'&&!windowId
+      if(single&&allowed[id])setSession(dailyAll?'all':'regular')
+      const next=windowId??(dailyAll?'1W':range==='1W'&&mode!=='1Day'&&ranges(id).includes('1W')?'1W':defaultRange(id,!single))
+      const nextFull=!allowed[id]&&['all','auto'].includes(choice)&&!fallback
       choose(id);setRange(next)
       if(!windowId)setKind(id==='line'?'line':'candles')
-      showAll(!review&&!allowed[id]&&(multi||next!=='1D'&&(!!windowId&&!returnRecent||!regularViewport(id,next))));limit(null)
+      const fit=nextFull?id==='line':next!=='1D'&&(!!windowId&&!returnRecent||!regularViewport(id,next))
+      showAll(!review&&!allowed[id]&&(single||fit));limit(null)
       if(!review)requestClear(n=>n+1)
       reset()
     }
     const lookback=historical?(past.current.daily?'5年':quarterText(past.current.quarter)):
-      range!=='1W'?rangeNames[range]:multi?'近5个交易日':older.pages.length?'多周':'近7天'
+      range!=='1W'?rangeNames[range]:full&&!delayed.days?'仅本交易日':multi?'近5个交易日':older.pages.length?'多周':'近7天'
     const canLoad=paging&&rows.length>0&&older.state!=='end'
     const previousQuarter=historical&&!past.current.daily&&past.options[past.index+1]
     const nextQuarter=historical&&!past.current.daily&&past.options[past.index-1]
@@ -320,32 +345,37 @@ export function createIexDisplay(React,Session){
     }}/>
     const secondary=id=>narrow&&['5Min','1Week','1Month'].includes(id)
     const grain=([id,label])=><button key={id} type="button" data-grain={id} aria-pressed={mode===id}
-      title={multi&&allowed[id]?'切换至 IEX 历史图':id==='line'?'分时走势':'每根 '+findPeriod(id).span}
+      title={id==='1Day'&&choice!=='regular'?'全时段日K':multi&&allowed[id]?'切换至 IEX 历史图':id==='line'?'分时走势':'每根 '+findPeriod(id).span}
       onClick={()=>select(id)}>{label}</button>
     return <section ref={root} className={'watch watch-private-detail iex-public-detail'+(wide?' desk-wide':'')} aria-label={symbol+(multi?' · 分时段互动行情':night?' · BOATS 夜盘报价 · IEX 互动图表':settlement?' · SIP 常规收盘 · IEX 互动图表':after?' · SIP 盘后报价 · IEX 互动图表':daily.overnight?' · 夜盘待核实 · IEX 互动图表':' · Alpaca IEX 互动行情')}
       role={wide?'dialog':undefined} aria-modal={wide||undefined}
-      data-active-session={session} data-session-state={multi?delayed.state:'idle'}
+      data-active-session={session} data-session-state={multi||fallback?delayed.state:'idle'}
       data-hour-studies={weekHours||undefined}
       data-archive-window={past.current?.quarter??(historical?'daily':undefined)} data-archive-state={historic?past.state:undefined}
       data-history-pages={paging?older.pages.length:undefined} data-page-state={paging?older.state:undefined}
       data-iex-state={state} data-iex-symbol={symbol} data-iex-bars={rows.length} data-iex-generated={multi?delayed.data?.generatedAt:data.generatedAt}
       data-iex-mode={mode} data-iex-range={range} data-history-state={extended?archive.state:undefined}>
-      {multi?<Summary {...{symbol,session,wide,week}} data={delayed.data} days={delayed.days} summary={latestQuote}/>:<>
+      {single?<Summary {...{symbol,session,wide,week}} data={delayed.data} days={delayed.days} summary={latestQuote}/>:<>
         <Quote {...{symbol,wide}} reference={current.reference} values={latestQuote} delayed={current.delayed} post={after} night={night} settlement={settlement}/>
         <div className="iex-meta stock-stamp" data-quote-source={current.source} data-quote-session={current.session}>
           {night?<><span><b>夜盘分钟价</b> {marketStamp(current.time).replace(':00 美东',' 美东')}</span>
-            <span role="status"><b>BOATS 延迟至少 15 分钟</b> · 图表 IEX</span></>:
+            <span role="status"><b>BOATS 延迟至少 15 分钟</b>{!full&&' · 图表 IEX'}</span></>:
           daily.overnight?<><span><b>{daily.night?.rows[symbol]?.overnight===null?'夜盘暂无成交':'夜盘成交待核实'}</b></span>
-            <span role="status">{settlement?'沿用 '+latestQuote.day+' SIP 常规收盘':'SIP 收盘待核实'} · 图表 IEX</span></>:
+            <span role="status">{settlement?'沿用 '+latestQuote.day+' SIP 常规收盘':'SIP 收盘待核实'}{!full&&' · 图表 IEX'}</span></>:
           settlement?<><span><b>常规收盘</b> {marketStamp(current.time).replace(':00 美东',' 美东')}</span>
-            <span role="status">SIP 日线 · K 线开高低收来自 IEX</span></>:after?<><span title="SIP 盘后分钟价"><b>盘后<span className="stamp-basis">分钟价</span></b> {marketStamp(current.time).replace(':00 美东',' 美东')}</span>
-            <span role="status"><b>SIP 延迟至少 15 分钟</b> · 图表 IEX</span></>:
+            <span role="status">SIP 日线{!full&&' · K 线开高低收来自 IEX'}</span></>:after?<><span title="SIP 盘后分钟价"><b>盘后<span className="stamp-basis">分钟价</span></b> {marketStamp(current.time).replace(':00 美东',' 美东')}</span>
+            <span role="status"><b>SIP 延迟至少 15 分钟</b>{!full&&' · 图表 IEX'}</span></>:
             <><span>{latestQuote?.price!=null?<><b>{current.session==='regular'?'盘中':sessionName(current.session)}</b> {marketStamp(current.time)}{latestQuote.status&&' · '+latestQuote.status}</>:'成交待核实'}</span>
               <span role="status">IEX · {data.quoteFromDirectory?'行情榜 · ':''}{status} · 非逐笔</span></>}
         </div>
-      {!multi&&!daily.overnight&&daily.closed&&!settlement&&!current.reference?.daily&&<div className="iex-meta" role="status">SIP 日线收盘待核实 · 当前为最近可用报价</div>}
-      {!extended&&data.chartBehind&&<div className="iex-meta" role="status">{history?'图表待更新 · 已核实至 '+marketStamp(history.asOf):'正在等待对应的完整分钟数据'}</div>}
+      {!daily.overnight&&daily.closed&&!settlement&&!current.reference?.daily&&<div className="iex-meta" role="status">SIP 日线收盘待核实 · 当前为最近可用报价</div>}
+      {!multi&&!extended&&data.chartBehind&&<div className="iex-meta" role="status">{history?'图表待更新 · 已核实至 '+marketStamp(history.asOf):'正在等待对应的完整分钟数据'}</div>}
       </>}
+      {full&&<Coverage {...{mode,week,delayed,wrongDay}} coverage={selected.coverage} last={rows.at(-1)?.lastSourceTime}/>}
+      {fallback&&<div className="iex-meta" data-session-fallback="" role="status">
+        <span>{wrongDay?'全时段交易日不符':stale||selected.coverage?.some(d=>d.missingSessions.length)?
+          '全时段数据暂不可用':'全时段暂无可核实成交'}，已切至盘中 IEX</span>
+        <button className="textlink" type="button" onClick={delayed.retry}>重试全时段</button></div>}
       {multi&&stale&&rows.length>0&&<div className="desk-retry" role="status">
         {delayed.state==='older'?'已拦截旧数据':'时段更新失败'}，保留上次核实的数据
         <button type="button" onClick={delayed.retry}>重试</button></div>}
@@ -358,7 +388,7 @@ export function createIexDisplay(React,Session){
         </div>
         <div className="iex-tools desk-controls" role="group" aria-label="图窗与样式">
           <button type="button" title="切换图形" aria-label={kind==='line'?'切换为K线':'切换为折线'}
-            onClick={()=>{setKind(kind==='line'?'candles':'line');if(mode==='line')choose('intraday')}}>
+            onClick={()=>{setKind(kind==='line'?'candles':'line');if(mode==='line'){choose('intraday');if(full)showAll(false)}}}>
             <Icon name={kind==='line'?'candle':'line'}/></button>
           {menu}
           <button type="button" ref={expandButton} aria-label={wide?'退出展开':'展开图表'} title={wide?'退出展开 (Esc)':'展开图表'} onClick={toggleWide}>
@@ -371,7 +401,7 @@ export function createIexDisplay(React,Session){
       {paging&&older.state==='error'&&<div className="desk-retry" role="status">
         更早行情加载失败，已保留当前图表
         <button type="button" onClick={loadEarlier}>重试</button></div>}
-      {rows.length?<Chart terminal latestQuote={latestQuote} sessions={multi} symbol={symbol} bars={rows} range={range} interval={interval} memoryScope={instance+'-'+session+'-'+scope}
+      {rows.length?<Chart terminal latestQuote={latestQuote} sessions={multi} allSessions={full} symbol={symbol} bars={rows} range={range} interval={interval} memoryScope={instance+'-'+session+'-'+scope}
         view={kind} rangeLabel={extended||week?lookback:'单交易日'} bucketSpan={findPeriod(interval).span}
         moreHistory={!!(canLoad||appendMinutes||browse&&range==='1D'||previousQuarter||endOfWeeks||extendDay)}
         onBarCountChange={!multi&&regularViewport(mode,range)?rememberSize:undefined}
@@ -380,11 +410,11 @@ export function createIexDisplay(React,Session){
         onReturnRecent={nextQuarter?()=>select(mode,range,true):undefined}
         onViewportIntent={historic?viewportIntent:undefined} ignorePress={dismissesQuoteMenu}
         startPan={startPan} reviewRef={pageView?reviewRef:null} archived={historical}
-        exactBreaks={breaks} derived={['15Min','1Hour','4Hour'].includes(interval)||!extended&&interval==='5Min'} lastBars={all?null:startPan?startPan.capacity??panSize:localSize??size} viewportScope={viewport}
+        exactBreaks={breaks} derived={full&&mode==='1Day'||['15Min','1Hour','4Hour'].includes(interval)||!extended&&interval==='5Min'} lastBars={all?null:startPan?startPan.capacity??panSize:localSize??size} viewportScope={viewport}
         allExplicit={all} onWindowZoom={showAll} affectedDates={multi?empty:extended?result.affectedDates:history.historyAffectedTradingDates}
         overlays={means.price} volumeOverlays={means.volume} clearToken={clear} onPicked={pick}
         previousClose={multi?delayed.data?.previousClose:!extended&&q?quoteChartBaseline(history,q):null}/>:
-        multi?<Empty symbol={symbol} session={session} feed={delayed} week={week} back={()=>changeSession('regular')}/>:
+        multi?<Empty wrongDay={wrongDay} symbol={symbol} session={session} feed={delayed} week={week} back={()=>changeSession('regular')}/>:
         extended?<div className="iex-gap desk-gap" role="status"><span>{missing}</span>
           {failed&&<button type="button" onClick={archive.retry}>重试</button>}
           {archive.state==='local'&&<a href={'https://disketr.github.io/tidal-macro/#market-stock?symbol='+symbol}>打开公开站</a>}
@@ -396,8 +426,10 @@ export function createIexDisplay(React,Session){
       <Studies {...{indicators,setIndicators,picked}} clear={()=>requestClear(x=>x+1)}/>
       {ranges(mode).length>1&&<div className="desk-history">
         <div role="group" aria-label="回看范围"><span>回看</span>
+          {mode==='1Day'&&onPublicSite()&&<button type="button" aria-pressed={full} onClick={()=>changeSession('all')}>全时段近5日</button>}
+          {full&&mode!=='1Day'&&<button type="button" onClick={()=>changeSession('regular')}>盘中历史</button>}
           {ranges(mode).map(id=><button key={id} type="button" data-lookback={id} aria-pressed={!historical&&range===id&&!(paging&&older.pages.length)}
-            onClick={()=>select(mode,id)}>{multi&&id==='1W'?'近5个交易日':rangeNames[id]}</button>)}
+            onClick={()=>select(mode,id)}>{full&&mode==='1Day'&&'盘中'}{multi&&id==='1W'?'近5个交易日':rangeNames[id]}</button>)}
           {newerDay&&<span role="status">单日有更新，可切换到单日查看</span>}
           {paging&&rows.length>0&&<span className="earlier-weeks" role="status">
             {canLoad?<button type="button" data-load-older="" disabled={older.state==='loading'} onClick={loadEarlier}>
@@ -444,7 +476,7 @@ export function createIexDisplay(React,Session){
   return function IexDisplay({symbol,active,preferences}){
     const online=onPublicSite()
     const {interactive,selectSource:select}=preferences
-    const multi=preferences.session!=='regular'
+    const multi=!publicQuote(preferences.session)
     const feed=useFeed(symbol,online,online&&active&&interactive&&!multi)
     return <div className="iex-switch">
       {interactive?<Interactive symbol={symbol} {...feed} preferences={preferences} active={active}/>:<>

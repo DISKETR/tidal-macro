@@ -55,11 +55,31 @@ export function sessionViews(React){
     </div>
   }
 
-  function Empty({symbol,session,feed,week,back}){
+  function Coverage({mode,week,delayed,wrongDay,last,coverage=[]}){
+    const latest=coverage.at(-1)
+    const gaps=coverage.filter(day=>day.missingSessions.length)
+    return <div data-session-summary="">
+      <div className="iex-meta venue-meta">
+        <span>{mode==='1Day'?'全时段日K':'全时段'}{last&&<> · 图至 {marketStamp(last).replace(':00 美东',' 美东').slice(5)}</>}</span>
+        <span>BOATS + SIP · 延迟至少 15 分钟，可能与最新价格不同</span>
+        {mode==='1Day'&&<span>按全时段成交合成，区别于常规收盘价{latest?.inProgress&&' · 交易日未完'}</span>}
+      </div>
+      {!wrongDay&&<>
+        {week&&delayed.data&&!delayed.days&&<div className="venue-warning" role="status">
+          {delayed.state==='loading'?'正在读取前4日':'前4日暂不可用'}，仅显示本交易日</div>}
+        {gaps.length>0&&<div className="venue-warning" role="status">
+          {gaps.map(day=>day.tradingDate+' '+day.missingSessions.map(label).join('、')).join(' · ')}数据暂不可用，仅计可用成交</div>}
+        {latest&&!latest.sourceSessions.length&&!latest.missingSessions.length&&
+          <div className="venue-empty">本交易日暂无可发布的成交</div>}
+      </>}
+    </div>
+  }
+
+  function Empty({symbol,session,feed,week,back,wrongDay}){
     const {data,state}=feed
-    const failed=state==='offline'||state==='older'
+    const failed=wrongDay||state==='offline'||state==='older'
     const unavailable=(week?feed.days:[data])?.some(day=>day&&missingSessions(day,session).length)
-    const message=state==='local'?'请在公开站查看分时段行情':failed?'未能取得可核实的行情':
+    const message=wrongDay?'全时段文件与当前交易日不符':state==='local'?'请在公开站查看分时段行情':failed?'未能取得可核实的行情':
       state==='loading'||!data?'正在读取'+label(session)+'行情…':
       unavailable?'该时段数据暂不可用':(week?'近 5 个交易日':'本交易日')+'暂无'+label(session)+'成交记录'
     return <div className="iex-gap desk-gap" role="status"><span>{message}</span>
@@ -67,5 +87,5 @@ export function sessionViews(React){
       {state==='local'&&<a href={'https://disketr.github.io/tidal-macro/#market-stock?symbol='+symbol}>打开公开站</a>}
       <button type="button" onClick={back}>切回盘中</button></div>
   }
-  return {Picker,Summary,Empty,Quote,Choices}
+  return {Picker,Summary,Coverage,Empty,Quote,Choices}
 }

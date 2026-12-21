@@ -1,3 +1,4 @@
+import {sessionRequest} from './sessionRequest.mjs'
 import {dailyRequest} from './dailyRequest.mjs'
 // Exercise the public host in Chromium. Route every request to an in-memory
 // response, with a dead proxy, disabled DNS and no network fallback.
@@ -99,15 +100,7 @@ try{
           if(postOffline)return route.abort('failed')
           return route.fulfill({contentType:'text/plain',headers:{'access-control-allow-origin':'*'},body:JSON.stringify(posts)})
         }
-        // The current IEX quote may need today's earlier session. An
-        // unavailable reference must not disrupt the main quote or chart.
-        if(!req.postData()&&stocks.includes(key)&&['regular','pre'].includes(data.rows[key]?.quote?.session)&&
-          u.origin+u.pathname===postFeed+key+'.json'&&
-          /^\?v=\d+$/.test(u.search)&&new URL(req.frame().url()).hash==='#market-stock?symbol='+key){
-          const h=await req.allHeaders()
-          if(h.cookie||h.authorization||h.referer)blocked.push('Unexpected reference headers')
-          return route.abort('failed')
-        }
+        if(await sessionRequest(route,stocks,['TSLA', 'AAPL']))return route.abort('failed')
         // 15-minute candles now open a week. Verify the two expected
         // requests and use the existing single-day fallback in this test.
         if(['AAPL','TSLA'].includes(key)&&u.origin+u.pathname===historyFeed+key+'.json'&&/^\?v=\d+$/.test(u.search)){

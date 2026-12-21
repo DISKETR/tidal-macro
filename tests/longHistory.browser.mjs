@@ -1,3 +1,4 @@
+import {sessionRequest,chooseRegular} from './sessionRequest.mjs'
 // Real chart, synthetic history. The release host and both public data branches
 // are intercepted in Chromium. No dependency on a Mac, credentials or a provider.
 import assert from 'node:assert/strict'
@@ -96,6 +97,7 @@ try{
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
         if(url===site+'store/'+name&&/^(market|news|calendar|report|version)\.json$/.test(name))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+name)})
+        if(await sessionRequest(route,['NVDA','MU','AAPL']))return route.abort('failed')
         // SKHY has a regular-session trade. A missing pre-market reference
         // must not prevent an otherwise independent history request.
         if(url===repo+'public-sessions-v1/SKHY.json'&&/^\?v=\d+$/.test(u.search)){
@@ -310,6 +312,7 @@ try{
       await p.goto('about:blank')
       await p.goto(entry('NVDA'))
       await ready('NVDA')
+      await chooseRegular(p,mobile)
       await shown('intraday','1D',390)
       assert.equal(long.length,before)
       const times=await hourDefault(mode,count)
@@ -445,6 +448,7 @@ try{
       await p.goto('about:blank')
       await p.goto(entry('NVDA'))
       await ready('NVDA')
+      await chooseRegular(p,mobile)
       await shown('intraday','1D',390)
       await press(grain(mode))
       if(mode==='15Min'){
@@ -510,6 +514,7 @@ try{
     try{
       await p.goto(entry('NVDA'))
       await ready('NVDA')
+      await chooseRegular(p,mobile)
       await shown('intraday','1D',390)
       await press(grain('5Min'))
       await shown('5Min','1D',78)
@@ -568,6 +573,7 @@ try{
         await p.goto('about:blank')
         await p.goto(entry(symbol))
         await ready(symbol)
+        await chooseRegular(p,mobile)
         await shown('intraday','1D',seed[symbol].history.bars.length)
         const attempted=p.waitForRequest(req=>req.url().startsWith(historyFeed+symbol+'.json?'))
         await press(grain('1Day'))

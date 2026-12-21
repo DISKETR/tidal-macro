@@ -1,3 +1,4 @@
+import {sessionRequest} from './sessionRequest.mjs'
 // Offline release UI. TIDAL_NIGHT_FIXTURE may point to the public 2026-12-21 05:13 UTC sample.
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -32,7 +33,7 @@ try{
     if(scenario==='noBasis')Object.assign(packet.rows.AAPL,{previousClose:null,previousPost:null})
     const ctx=await browser.newContext({viewport:{width,height:880},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
     let manual=false
-    await ctx.route('**/*',route=>{
+    await ctx.route('**/*',async route=>{
       const url=new URL(route.request().url()),path=url.origin+url.pathname
       const send=json=>route.fulfill({json,headers:{'access-control-allow-origin':'*'}})
       const absent=()=>route.fulfill({status:404,headers:{'access-control-allow-origin':'*'}})
@@ -41,8 +42,11 @@ try{
       if(dailyRequest(route))return scenario==='missing'?absent():send(path.endsWith('/night.json')?packet:daily)
       if(path===repo+'public-iex-v1/AAPL.json')return send(seed.AAPL)
       if(path===repo+'public-iex-v1/directory-v2.json')return route.fulfill({status:503})
-      if(manual&&path===repo+'public-sessions-v1/AAPL.json')return send(sessions)
-      if(manual&&path===repo+'public-sessions-v1/AAPL.previous.json')return folder?send(fixture('AAPL.previous.json')):absent()
+      if(await sessionRequest(route,['AAPL'],manual?['AAPL']:[])){
+        if(!manual)return absent()
+        if(path.endsWith('/AAPL.json'))return send(sessions)
+        return folder?send(fixture('AAPL.previous.json')):absent()
+      }
       errors.push(path)
       return route.abort()
     })

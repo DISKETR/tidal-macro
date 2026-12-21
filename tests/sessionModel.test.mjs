@@ -5,7 +5,7 @@ import {readSessions,sessionSeries,sessionWeek,sessionMeans} from '../ui/stockRe
 const minute=60000
 const at=(time,n)=>new Date(Date.parse(time)+n*minute).toISOString()
 const names=['overnight','pre','regular','post']
-const point=(time,i=0)=>({time,open:99+i,high:101+i,low:98+i,close:100+i,volume:i})
+const point=(time,i=0)=>({time,open:99+i,high:101+i,low:98+i,close:100+i,volume:i||1})
 function sample(tradeDate='2026-12-18',previousDate='2026-12-17',offset=5,early=false){
   const midnight=tradeDate+'T00:00:00.000Z'
   const et=hour=>at(midnight,(hour+offset)*60)
@@ -30,10 +30,12 @@ test('validates ET calendars across DST, Monday nights, holidays and paired earl
     const early=p.close.includes('T18:00:')
     full(p)
     for(const [mode,counts] of Object.entries({line:[1440,1260],intraday:[1440,1260],
-      '5Min':[288,252],'15Min':[96,84],'1Hour':[25,22],'4Hour':[7,6]})){
+      '5Min':[288,252],'15Min':[96,84],'1Min':[1440,1260],'1Hour':[24,21],'4Hour':[6,6]})){
       const {rows,breaks,summary}=sessionSeries(p,'all',mode)
       assert.equal(rows.length,counts[Number(early)])
-      assert.deepEqual([...breaks],[p.preStart,p.open,p.close].map(t=>Date.parse(t)))
+      const boundaries=mode==='1Hour'?[p.preStart,at(p.open,-30),at(p.open,30),p.close]:
+        mode==='4Hour'?[p.preStart,at(p.open,-90),at(p.open,150),at(p.nightStart,1200)]:[p.preStart,p.open,p.close]
+      assert.deepEqual([...breaks],boundaries.map(t=>Date.parse(t)))
       assert.ok(rows.every(r=>r.tradingDate===p.tradeDate&&!r.inProgress&&!r.slotsMissing))
       assert.equal(rows[0].time,p.nightStart)
       assert.equal(rows[0].feed,'boats')
@@ -110,11 +112,13 @@ test('overnight reference is not a trade, even between the delayed through bound
 test('session boundaries, missing minutes and short tails restart the price and volume windows',()=>{
   const p=full()
   const hourly=sessionSeries(p,'all','1Hour').rows
-  assert.deepEqual(hourly.filter(r=>r.shortSessionTail).map(r=>[r.session,r.endTime]),[['pre',p.open],['regular',p.close]])
+  assert.ok(hourly.every(r=>!r.shortSessionTail))
+  assert.equal(sessionSeries(p,'pre','1Hour').rows.at(-1).endTime,p.open)
+  assert.equal(sessionSeries(p,'regular','1Hour').rows.at(-1).shortSessionTail,true)
   assert.deepEqual(sessionMeans(hourly,5).segments.map(s=>s.length),[4,1,2])
   const line=sessionSeries(p,'all','line').rows
   assert.deepEqual(sessionMeans(line,5).segments.map(s=>s.length),[476,326,386,236])
-  assert.deepEqual(sessionMeans(line,10,'volume').segments[0][0],{time:Date.parse(at(p.nightStart,9)),value:4.5})
+  assert.deepEqual(sessionMeans(line,10,'volume').segments[0][0],{time:Date.parse(at(p.nightStart,9)),value:4.6})
   assert.equal(sessionMeans(line,20).segments[0][0].value,109.5)
   p.sessions.regular.splice(26,1)
   const partial=sessionSeries(p,'regular','5Min')
@@ -171,4 +175,100 @@ test('strict document, date, venue, time and OHLCV checks reject invalid or priv
     fails((p,b)=>Object.assign(b,change))
   }
   assert.throws(()=>readSessions('000660.KS',{...sample(),symbol:'000660.KS'}))
+})
+
+test('09:00 ET bucket retains its time when either side is absent or arrives later',()=>{
+  const p=sample()
+  p.sessions.pre=[point(at(p.open,-1),9)]
+  p.through=p.open
+  p.generatedAt=at(p.open,16)
+  const hourly=()=>sessionSeries(p,'all','1Hour').rows
+  const [before]=hourly()
+  assert.equal(before.time,at(p.open,-30))
+  assert.equal(before.inProgress,true)
+  assert.equal(before.endTime,at(p.open,30))
+  p.sessions.regular=[point(p.open,3),point(at(p.open,29),6),point(at(p.open,30),1)]
+  p.through=at(p.open,31)
+  p.generatedAt=at(p.through,16)
+  const [mixed,next]=hourly()
+  assert.equal(mixed.time,before.time)
+  assert.equal(mixed.endTime,next.time)
+  assert.equal(mixed.session,'all')
+  assert.deepEqual(mixed.sourceSessions,['pre','regular'])
+  assert.deepEqual([mixed.open,mixed.high,mixed.low,mixed.close,mixed.volume],[108,110,101,106,18])
+  assert.equal(mixed.firstSourceTime,at(p.open,-1))
+  assert.equal(mixed.lastSourceTime,at(p.open,29))
+  assert.ok(mixed.intervalEnded&&mixed.slotsMissing&&next.inProgress)
+  p.sessions.pre=null
+  const [after]=hourly()
+  assert.equal(after.time,before.time)
+  assert.deepEqual(after.sourceSessions,['regular'])
+  assert.deepEqual(after.missingSessions,['pre'])
+  assert.deepEqual(hourly()[1].missingSessions,[])
+  assert.equal(sessionSeries(p,'regular','1Hour').rows[0].time,p.open)
+})
+
+test('daily aggregates use positive trades only and retain the exchange day across DST and early closes',()=>{
+  for(const p of [sample('2026-03-09','2026-03-06',4),sample('2026-11-02','2026-10-30'),
+    sample('2026-11-27','2026-11-25',5,true)]){
+    const early=p.end.includes('T22:')
+    p.reference={time:p.nightStart,bid:800,ask:900}
+    const zero=time=>({...point(time,500),volume:0})
+    p.sessions.overnight=[zero(p.nightStart),point(at(p.nightStart,1),4)]
+    p.sessions.pre=[point(p.preStart,2)]
+    p.sessions.regular=[point(p.open,10)]
+    p.sessions.post=[point(p.close,3),zero(at(p.end,-1))]
+    for(const mode of ['line','intraday','1Min','5Min','15Min','1Hour','4Hour','1Day']){
+      const {rows,summary}=sessionSeries(p,'all',mode)
+      assert.equal(rows.reduce((n,r)=>n+r.volume,0),19)
+      assert.ok(rows.every(r=>r.volume>0&&r.high<=111))
+      assert.deepEqual(summary,{open:103,high:111,low:100,price:103,time:p.close,volume:19,change:3,percent:3})
+    }
+    const {rows:[r],coverage}=sessionSeries(p,'all','1Day')
+    assert.equal(r.time,p.nightStart)
+    assert.equal(r.endTime,p.end)
+    assert.equal(r.tradingDate,p.tradeDate)
+    assert.equal(r.shortSessionTail,early)
+    assert.equal(r.baseSlotsExpected,early?1260:1440)
+    assert.equal(r.baseSlotsObserved,4)
+    assert.ok(r.intervalEnded&&r.slotsMissing&&coverage[0].slotsMissing)
+    assert.equal(r.feed,'boats+sip')
+    assert.deepEqual(r.sourceSessions,names)
+    assert.deepEqual([r.open,r.high,r.low,r.close,r.volume],[103,111,100,103,19])
+  }
+})
+
+test('week coverage distinguishes null, sparse, empty and still pending phases without fabricated days',()=>{
+  const a=full(),b=sample('2026-12-21','2026-12-18')
+  b.sessions={overnight:null,pre:[],regular:null,post:null}
+  b.through=at(b.open,1)
+  b.generatedAt=at(b.through,16)
+  const week=()=>sessionWeek([a,b],'all','1Day')
+  const empty=week()
+  assert.equal(empty.rows.length,1)
+  assert.equal(empty.summary,null)
+  assert.equal(empty.coverage[0].slotsMissing,false)
+  assert.deepEqual(empty.coverage[1].missingSessions,['overnight','regular'])
+  assert.ok(empty.coverage[1].inProgress&&empty.coverage[1].slotsMissing)
+  b.sessions.regular=[point(b.open,5)]
+  const live=week()
+  assert.equal(live.rows.length,2)
+  assert.equal(live.rows[1].feed,'sip')
+  assert.deepEqual(live.rows[1].missingSessions,['overnight'])
+  assert.equal(live.rows[1].previousClose,b.previousClose)
+  assert.ok(live.rows[1].inProgress)
+  assert.deepEqual([...live.breaks],[Date.parse(b.nightStart)])
+  assert.equal(live.summary.time,b.open)
+})
+
+test('daily line joins sparse Friday and Monday closes but never crosses an empty or unavailable day',()=>{
+  const fri=sample(),mon=sample('2026-12-21','2026-12-18'),tue=sample('2026-12-22','2026-12-21')
+  for(const day of [fri,mon,tue])day.sessions.regular=[point(day.open)]
+  const breaks=()=>[...sessionWeek([fri,mon,tue],'all','1Day').breaks]
+  assert.deepEqual(breaks(),[])
+  mon.sessions.overnight=null
+  assert.deepEqual(breaks(),[Date.parse(mon.nightStart),Date.parse(tue.nightStart)])
+  mon.sessions.overnight=[]
+  mon.sessions.regular=[]
+  assert.deepEqual(breaks(),[Date.parse(tue.nightStart)])
 })

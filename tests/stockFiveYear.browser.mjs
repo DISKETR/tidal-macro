@@ -1,3 +1,4 @@
+import {sessionRequest,chooseRegular} from './sessionRequest.mjs'
 import {dailyRequest} from './dailyRequest.mjs'
 // Exercise the public chart with an in-memory archive and a newer rolling
 // history. The two sources deliberately disagree on overlapping prices.
@@ -105,6 +106,7 @@ try{
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN',timezoneId:mobile?'Asia/Shanghai':'UTC'})
     let fault,gate,scenario
     await ctx.route('**/*',async route=>{
+      if(await sessionRequest(route,['AAPL']))return route.abort('failed')
       if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url()),name=u.pathname.split('/').at(-1),url=u.origin+u.pathname
       if(req.method()==='GET'&&!req.postData()){
@@ -237,6 +239,7 @@ try{
       await p.goto('about:blank')
       await p.goto(site+'#market-stock?symbol=AAPL')
       await p.locator('[data-iex-symbol="AAPL"][data-iex-state="synced"]').waitFor()
+      await chooseRegular(p,mobile)
       await press(grain('15Min'))
       await shown('15Min')
     }

@@ -53,7 +53,7 @@ try{
             return route.fulfill({contentType:'text/plain',headers:{'access-control-allow-origin':'*'},
               body:JSON.stringify(list?directory:seed[key])})
           }
-          if(selected&&['pre','regular'].includes(seed[key].quote?.session)&&
+          if(selected&&req.frame().url()===site+current&&
             url===root+'public-sessions-v1/'+key+'.json'+sessionVersion)return route.abort('failed')
         }
       }

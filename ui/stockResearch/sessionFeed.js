@@ -148,7 +148,8 @@ export function useSessionFeed(React,symbol,enabled,week,previousFor=null){
   React.useEffect(()=>{
     if(!enabled||!online)return
     let pending
-    const display=state=>setFeed({symbol,week,state})
+    // The optional archive cannot invalidate a verified current quote.
+    const display=(state,currentReady=false)=>setFeed({symbol,week,state,currentReady})
     function cancel(){
       if(!pending)return
       const task=pending
@@ -164,11 +165,11 @@ export function useSessionFeed(React,symbol,enabled,week,previousFor=null){
       const needPrior=file=>!week&&previousFor&&file?.data&&needsPreviousSession(previousFor,file.data)&&
         (!file.days||!fresh(file.archiveChecked,now))
       if(!current&&!previous&&!needPrior(cached)){display('ready');return}
-      const task={controller:new AbortController()}
+      const task={controller:new AbortController(),currentReady:!current}
       pending=task
       const live=()=>pending===task&&!document.hidden
-      task.timer=setTimeout(()=>{if(live()){cancel();if(!task.optional)display('offline')}},20_000)
-      if(!cached||week&&!cached.days)display('loading')
+      task.timer=setTimeout(()=>{if(live()){cancel();if(!task.optional)display('offline',task.currentReady)}},20_000)
+      if(!cached||week&&!cached.days)display('loading',task.currentReady)
       try{
         const get=prior=>request(symbol,prior,now,task.controller.signal)
         // Both requests start in parallel. Previous dates can be linked only
@@ -179,13 +180,14 @@ export function useSessionFeed(React,symbol,enabled,week,previousFor=null){
           const packet=await latest
           if(!live())return
           if(!acceptCurrent(symbol,packet,week)){display('older');return}
-          if(past)display('loading')
+          task.currentReady=true
+          if(past)display('loading',true)
         }
         if(past){
           const batch=await past
           if(!live())return
           check(batch)
-          if(!acceptArchive(symbol,batch)){display('older');return}
+          if(!acceptArchive(symbol,batch)){display('older',true);return}
         }
         // A single-day overnight quote can use the previous post-market
         // close. Its optional file must never block or fail today's chart.
@@ -197,7 +199,7 @@ export function useSessionFeed(React,symbol,enabled,week,previousFor=null){
           acceptArchive(symbol,batch)
         }
         display('ready')
-      }catch{if(live()&&!task.optional)display('offline')}
+      }catch{if(live()&&!task.optional)display('offline',task.currentReady)}
       finally{if(pending===task)cancel()}
     }
     const refresh=()=>load(true)
@@ -220,6 +222,7 @@ export function useSessionFeed(React,symbol,enabled,week,previousFor=null){
   const state=!enabled?'idle':!online?'local':
     feed?.symbol===symbol&&feed.week===week?feed.state:'loading'
   const includeDays=week||previousFor&&fresh(cached?.archiveChecked,Date.now())
-  return {state,data:cached?.data??null,postRow:online?currentPost(symbol):null,
+  const currentState=cached&&feed?.symbol===symbol&&feed.week===week&&feed.currentReady?'ready':state
+  return {state,currentState,data:cached?.data??null,postRow:online?currentPost(symbol):null,
     days:includeDays?cached?.days??null:null,retry:()=>retry.current?.()}
 }

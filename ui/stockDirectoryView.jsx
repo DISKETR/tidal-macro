@@ -144,7 +144,7 @@ export function createStockViews(React,stockFilter) {
     // this detail visit, never the old symbol's quote, crosshair or viewport.
     const entry=visitIdentity(),view=boardState.view(entry)
     const [period,setPeriod]=React.useState(()=>view?.period??'intraday')
-    const [session,setSession]=React.useState(()=>view?.session??'regular')
+    const [session,setSession]=React.useState(()=>view?.session??(onPublicSite()&&listedUS(focus)?'auto':'regular'))
     const [range,setRange]=React.useState(()=>view?.range??'1D')
     const [kind,setKind]=React.useState(()=>view?.kind??'candles')
     const [interactive,selectSource]=React.useState(()=>view?.interactive??source?.source??onPublicSite())

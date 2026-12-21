@@ -1,3 +1,4 @@
+import {sessionRequest,chooseRegular} from './sessionRequest.mjs'
 import {dailyRequest} from './dailyRequest.mjs'
 // Drive the generated public chart with actual Chromium input. All responses
 // are local, including a synthetic week with long gaps between IEX sessions.
@@ -43,6 +44,7 @@ try{
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN'})
     await ctx.route('**/*',async route=>{
+      if(await sessionRequest(route,['NVDA', 'AAPL'],['AAPL']))return route.abort('failed')
       if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url()),url=u.origin+u.pathname,name=u.pathname.split('/').at(-1)
       if(req.method()==='GET'&&!req.postData()){
@@ -202,6 +204,7 @@ try{
       await p.goto(site+'#market-stock?symbol=NVDA')
       await panel.locator('.watch-market-chart').waitFor()
       await p.locator('[data-iex-symbol="NVDA"][data-iex-state="synced"]').waitFor()
+      await chooseRegular(p,mobile)
       assert.equal(await chart.getAttribute('data-watch-interval'),'intraday')
       const moves=mobile?await trace():0
       const results=[await zoom(mobile?'pinch':'wheel')]
@@ -209,6 +212,7 @@ try{
         // A first wheel event should also anchor the minute on narrow screens.
         await p.reload()
         await p.locator('[data-iex-symbol="NVDA"][data-iex-state="synced"]').waitFor()
+        await chooseRegular(p,mobile)
         results.push(await zoom('wheel'))
       }
       results.push(await weekZoom())

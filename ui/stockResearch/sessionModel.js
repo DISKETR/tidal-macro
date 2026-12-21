@@ -4,7 +4,7 @@ import {listedUS} from './publicIexModel.js'
 const minute=60_000
 const bounds={overnight:['nightStart','preStart'],pre:['preStart','open'],regular:['open','close'],post:['close','end']}
 const names=Object.keys(bounds)
-const spans={'1Min':1,'5Min':5,'15Min':15,'1Hour':60,'4Hour':240}
+const spans={'1Min':1,'5Min':5,'15Min':15,'1Hour':60,'4Hour':240,'1Day':1440}
 const fields=['version','symbol','generatedAt','tradeDate','previousDate','previousClose','nightStart',
   'preStart','open','close','end','through','reference','sessions']
 const barFields=['time','open','high','low','close','volume']
@@ -75,17 +75,30 @@ export function readSessions(symbol,p){
   return p
 }
 
+function candleMode(session,mode){
+  return mode==='1Day'?session==='all':['1Min','5Min','15Min','1Hour','4Hour'].includes(mode)
+}
+
 export function sessionSeries(payload,session,mode){
   const rows=[],breaks=new Set()
   let summary=null
   if(!payload||session!=='all'&&!names.includes(session)||
-    !['line','intraday','5Min','15Min','1Hour','4Hour'].includes(mode))return {rows,breaks,summary}
+    !['line','intraday'].includes(mode)&&!candleMode(session,mode))return {rows,breaks,summary}
   const p=readSessions(payload.symbol,payload),through=Date.parse(p.through)
   const timeframe=mode==='line'||mode==='intraday'?'1Min':mode,span=spans[timeframe]*minute
-  for(const name of session==='all'?names:[session]){
-    const [start,end]=bounds[name].map(k=>Date.parse(p[k]))
-    let row=null
+  // The exchange day is a single timeline. In particular, the 09:00
+  // bucket continues across the 09:30 open even when either side is sparse.
+  const all=session==='all',phases=all?names:[session]
+  const [timeStart,endTime]=all?[p.nightStart,p.end]:bounds[session].map(k=>p[k])
+  const start=Date.parse(timeStart),end=Date.parse(endTime)
+  const missingSessions=phases.filter(name=>p.sessions[name]===null&&Date.parse(p[bounds[name][0]])<through)
+  const sourceSessions=[]
+  let row=null,observed=0
+  for(const name of phases){
     for(const b of p.sessions[name]??[]){
+      if(!b.volume)continue
+      observed++
+      if(sourceSessions.at(-1)!==name)sourceSessions.push(name)
       // The quote reference is never a trade. Keep the last observed minute
       // in the summary even when the display bucket starts much earlier.
       if(!summary)summary={open:b.open,high:b.high,low:b.low,volume:0}
@@ -99,11 +112,20 @@ export function sessionSeries(payload,session,mode){
         const left=start+Math.floor((time-start)/span)*span
         const right=Math.min(left+span,end),elapsed=(Math.min(right,through)-left)/minute
         row={time:iso(left),endTime:iso(right),nominalEndTime:iso(left+span),tradingDate:p.tradeDate,
-          session:name,feed:name==='overnight'?'boats':'sip',timeframe,previousClose:p.previousClose,
+          session:mode==='1Day'?'all':name,feed:name==='overnight'?'boats':'sip',timeframe,
+          sourceSessions:[name],previousClose:p.previousClose,
+          missingSessions:missingSessions.filter(phase=>{
+            const [a,z]=bounds[phase]
+            return Date.parse(p[a])<right&&Date.parse(p[z])>left
+          }),
           open:b.open,high:b.high,low:b.low,volume:0,firstSourceTime:b.time,
           intervalEnded:right<=through,inProgress:right>through,shortSessionTail:right<left+span,
           baseSlotsExpected:(right-left)/minute,baseSlotsElapsed:elapsed,baseSlotsObserved:0}
         rows.push(row)
+      }else if(row.sourceSessions.at(-1)!==name){
+        row.sourceSessions.push(name)
+        row.session='all'
+        if(row.feed==='boats')row.feed='boats+sip'
       }
       row.lastSourceTime=b.time
       row.close=b.close
@@ -121,27 +143,38 @@ export function sessionSeries(payload,session,mode){
   }
   for(let i=1;i<rows.length;i++){
     const a=rows[i-1],b=rows[i]
-    if(a.session!==b.session||a.endTime!==b.time||a.slotsMissing||b.slotsMissing)breaks.add(Date.parse(b.time))
+    if(a.session==='all'||a.session!==b.session||a.endTime!==b.time||a.slotsMissing||b.slotsMissing)breaks.add(Date.parse(b.time))
   }
-  return {rows,breaks,summary}
+  const elapsed=Math.max(0,Math.min(through,end)-start)/minute
+  const coverage=[{tradingDate:p.tradeDate,time:timeStart,endTime,through:p.through,
+    inProgress:through<end,slotsMissing:observed<elapsed,missingSessions,sourceSessions}]
+  return all?{rows,breaks,summary,coverage}:{rows,breaks,summary}
 }
 
 export function sessionWeek(payloads,session,mode){
   const rows=[],breaks=new Set()
   let summary=null
-  if(!payloads||!['5Min','15Min','1Hour','4Hour'].includes(mode))return {rows,breaks,summary}
+  const coverage=[]
+  if(!payloads||!candleMode(session,mode))return {rows,breaks,summary}
   check(Array.isArray(payloads)&&payloads.length<=5)
   let previous=null
   for(const payload of payloads){
     check(payload&&(!previous||payload.symbol===previous.symbol&&payload.tradeDate>previous.tradeDate))
     const day=sessionSeries(payload,session,mode)
-    if(rows.length&&day.rows.length)breaks.add(Date.parse(day.rows[0].time))
+    if(day.coverage)coverage.push(...day.coverage)
+    if(rows.length&&day.rows.length){
+      // Sparse minutes still define a traded daily close. Never bridge a
+      // missing phase or an intervening trading day with no observed trades.
+      const last=rows.at(-1),first=day.rows[0]
+      if(mode!=='1Day'||payload.previousDate!==previous.tradeDate||last.tradingDate!==previous.tradeDate||
+         last.missingSessions.length||first.missingSessions.length)breaks.add(Date.parse(first.time))
+    }
     for(const time of day.breaks)breaks.add(time)
     rows.push(...day.rows)
     summary=day.summary
     previous=payload
   }
-  return {rows,breaks,summary}
+  return session==='all'?{rows,breaks,summary,coverage}:{rows,breaks,summary}
 }
 
 function eligible(row){

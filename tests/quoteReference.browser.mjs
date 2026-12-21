@@ -1,3 +1,4 @@
+import {sessionRequest} from './sessionRequest.mjs'
 import {dailyRequest} from './dailyRequest.mjs'
 // A reference is a completed minute in another session, never the price
 // used as the baseline for the primary daily change.
@@ -28,6 +29,7 @@ try{
       serviceWorkers:'block',locale:'zh-CN',reducedMotion:'reduce'})
     const pending=Promise.withResolvers(),release=Promise.withResolvers()
     await ctx.route('**/*',async route=>{
+      if(await sessionRequest(route,['AAPL'],[]))return route.abort('failed')
       if(dailyRequest(route))return route.fulfill({status:404})
       const r=route.request(),url=new URL(r.url()),path=url.origin+url.pathname,file=url.pathname.split('/').at(-1)
       if(r.method()==='GET'&&!r.postData()){

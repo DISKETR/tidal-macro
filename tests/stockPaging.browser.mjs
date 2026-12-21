@@ -1,3 +1,4 @@
+import {sessionRequest,chooseRegular} from './sessionRequest.mjs'
 // Run the real release HTML in Chromium with a closed network and thirteen
 // in-memory trading weeks. No dependency on the Mac publisher or a live feed.
 import assert from 'node:assert/strict'
@@ -84,6 +85,7 @@ try{
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN'})
     let reply,gate,scenario,batch=files
     await ctx.route('**/*',async route=>{
+      if(await sessionRequest(route,['AAPL','INTC'],['AAPL','INTC','SPCX']))return route.abort('failed')
       if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url()),url=u.origin+u.pathname,name=u.pathname.split('/').at(-1)
       if(req.method()==='GET'&&!req.postData()){
@@ -197,6 +199,7 @@ try{
       await p.goto('about:blank')
       await p.goto(site+'#market-stock?symbol='+symbol)
       await p.locator('[data-iex-symbol="'+symbol+'"][data-iex-state="synced"]').waitFor()
+      await chooseRegular(p,mobile)
     }
     const initialPages={'1Hour':mobile?1:2,'4Hour':mobile?4:9}
     const weekNames=count=>Array.from({length:count},(_,i)=>'AAPL.w'+(i+1)+'.json')

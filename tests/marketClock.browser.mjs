@@ -35,14 +35,14 @@ try{
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
         if(url===site+'store/'+name&&/^(market|news|calendar|report|version)\.json$/.test(name))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+name)})
-        if(url===previous&&req.url()===expectedPrior&&requests.at(-1)===sessions){
+        if(req.frame().url()===entry('AAPL')&&url===previous&&req.url()===expectedPrior&&requests.at(-1)===sessions){
           expectedPrior=null
           const headers=await req.allHeaders()
           if(headers.cookie||headers.authorization||headers.referer)blocked.push('Unexpected prior-day metadata')
           requests.push(url)
           return route.fulfill({status:404,headers:{'access-control-allow-origin':'*'},body:''})
         }
-        if([quotes,sessions].includes(url)&&/^\?v=\d+$/.test(u.search)){
+        if(req.frame().url()===entry('AAPL')&&[quotes,sessions].includes(url)&&/^\?v=\d+$/.test(u.search)){
           const headers=await req.allHeaders()
           if(headers.cookie||headers.authorization||headers.referer)blocked.push('Unexpected feed metadata')
           requests.push(url)
@@ -174,12 +174,13 @@ try{
       await boundary('2026-11-27T22:00:00Z','post','closed')
       await boundary('2026-12-18T09:00:00Z','overnight','pre')
       await boundary('2026-12-18T14:30:00Z','pre','regular')
-      assert.deepEqual(requests,[quotes])
+      assert.deepEqual(requests,[sessions,quotes])
       // Wake the hidden page after the close without advancing its timers.
       await visibility(true)
       await p.clock.setSystemTime(new Date('2026-12-18T21:15:00Z'))
       // A post-market wake checks for a more recent SIP minute once.
-      const postRequest=p.waitForRequest(req=>req.url().startsWith(sessions+'?v='))
+      const postVersion=Math.floor(Date.parse('2026-12-18T21:15:00Z')/300000)
+      const postRequest=p.waitForRequest(req=>req.url()===sessions+'?v='+postVersion)
       await visibility(false)
       await check('post')
       await postRequest
@@ -198,7 +199,7 @@ try{
       assert(await menu.evaluate(el=>document.activeElement===el))
       await check('regular')
       await press(menu)
-      assert.equal(requests.filter(url=>url===sessions).length,1)
+      assert.deepEqual(requests,[sessions,quotes,sessions,quotes])
       // An actual overnight trade can request one previous post-market
       // reference after today's session file has been accepted.
       const referenceURL=previous+'?v='+await p.evaluate(()=>Math.floor(Date.now()/300000))
@@ -215,7 +216,7 @@ try{
       await check('regular')
       await boundary('2026-12-21T21:00:00Z','regular','post')
       assert.equal(await chart.getAttribute('data-active-session'),'overnight')
-      assert.equal(requests.filter(url=>url===sessions).length,2)
+      assert.equal(requests.filter(url=>url===sessions).length,3)
       assert.equal(requests.filter(url=>url===previous).length,1)
       const beforeKorea=requests.length
       await p.goto(entry('000660.KS'))

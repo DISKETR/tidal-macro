@@ -1,3 +1,4 @@
+import {sessionRequest} from './sessionRequest.mjs'
 import {dailyRequest} from './dailyRequest.mjs'
 // Offline MU regression, September 30 to October 1, 2026. The real public
 // rolling/ and export/ snapshots live outside Git. Override TIDAL_DRAG_DATA
@@ -66,6 +67,7 @@ for(const mode of ['1Hour','4Hour'])test('MU touch crosses Q3 and Q4 in both dir
   const blocked=[],errors=[]
   await ctx.routeWebSocket('**/*',s=>{blocked.push(s.url());s.close()})
   await ctx.route('**/*',async route=>{
+    if(await sessionRequest(route,['MU'],['MU']))return route.abort('failed')
     if(dailyRequest(route))return route.fulfill({status:404})
     const req=route.request(),u=new URL(req.url()),url=u.origin+u.pathname
     if(req.method()==='GET'&&!req.postData()){

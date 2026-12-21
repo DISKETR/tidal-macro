@@ -2,7 +2,7 @@ import {candleMetrics} from './candleMetrics.js'
 
 const fields=[['open','开'],['high','高'],['low','低'],['close','收'],
   ['change','涨跌额'],['percent','涨跌幅'],['amplitude','振幅'],['volume','成交量'],['amount','成交额']]
-const sessions={overnight:'夜盘',pre:'盘前',regular:'盘中',post:'盘后'}
+const sessions={all:'全时段',overnight:'夜盘',pre:'盘前',regular:'盘中',post:'盘后'}
 
 export function createCandleInfo(React){
   return function CandleInfo({row,x,dateBucket,halfWidth=0}){

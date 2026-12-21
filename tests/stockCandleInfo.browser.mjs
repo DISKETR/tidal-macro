@@ -1,3 +1,4 @@
+import {sessionRequest,chooseRegular} from './sessionRequest.mjs'
 import {dailyRequest} from './dailyRequest.mjs'
 // Chromium release-host simulation. Verify prices, quantities and geometry
 // independently of the chart code bundled into public/index.html.
@@ -82,15 +83,7 @@ try{
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
         if(url===site+'store/'+name&&/^(market|news|calendar|report|version)\.json$/.test(name))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+name)})
-        // The current IEX quote may need today's earlier session. An
-        // unavailable reference must not disrupt the main quote or chart.
-        if(!req.postData()&&['regular','pre'].includes(seed.quote?.session)&&
-          u.origin+u.pathname==='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-sessions-v1/TSLA.json'&&
-          /^\?v=\d+$/.test(u.search)&&new URL(req.frame().url()).hash==='#market-stock?symbol=TSLA'){
-          const h=await req.allHeaders()
-          if(h.cookie||h.authorization||h.referer)blocked.push('Unexpected reference headers')
-          return route.abort('failed')
-        }
+        if(await sessionRequest(route,['TSLA']))return route.abort('failed')
         if(url===repo+'public-history-v1/TSLA.w1.json'&&/^\?v=\d+$/.test(u.search)){
           const headers=await req.allHeaders()
           if(headers.authorization||headers.cookie||headers.referer)blocked.push('Unexpected extension headers')
@@ -285,6 +278,7 @@ try{
     try{
       await p.goto(site+'#market-stock?symbol=TSLA')
       await p.locator('[data-iex-symbol="TSLA"][data-iex-state="synced"]').waitFor()
+      await chooseRegular(p,mobile)
       await p.locator('[data-market-phase="regular"]').waitFor()
       for(const mode of ['1Hour','4Hour']){
         await press(grain('15Min'))

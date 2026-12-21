@@ -131,7 +131,10 @@ function studyLines(runs,kind,custom){
 // One verified sequence drives both panels. A short final bar counts once
 // at its actual close. No overnight prices or volume are interpolated.
 export function hourlyStudies(rows,indicators){
-  const runs=hourStudyRuns(rows)
+  return studiesForRuns(hourStudyRuns(rows),indicators)
+}
+
+export function studiesForRuns(runs,indicators){
   const {kind}=indicators
   const price=kind==='SMA'
     ? studyLines(runs,'MA',[5,10,20].filter(n=>indicators[n])).map(({n,segments})=>({n,segments}))

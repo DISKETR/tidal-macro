@@ -1,3 +1,4 @@
+import {historyServer} from './fullHistoryBrowser.mjs'
 import {dailyRequest} from './dailyRequest.mjs'
 // Exercise the generated public site without connecting to a provider or GitHub.
 // Prices, volumes, cancellations and late responses exist only in this process.
@@ -52,10 +53,12 @@ try{
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN'})
     const responses={NVDA:initial,AAPL:initial,MU:null,SKHY:fixture('SKHY')}
+    const history=historyServer()
     let archive=disconnected
     let release,finished
     const slow=new Promise(done=>{release=done}),delivered=new Promise(done=>{finished=done})
     await ctx.route('**/*',async route=>{
+      if(await history.handle(route))return
       if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url()),url=u.origin+u.pathname
       const name=u.pathname.split('/').at(-1),code=name.replace(/(?:\.previous)?\.json$/,'')
@@ -267,6 +270,7 @@ try{
       await shown('all',288)
       assert.deepEqual(archives,Array(5).fill('NVDA'))
       await press(grain('intraday'))
+      await history.verify({p,root,chart,svg,press,grain,action,shown,width})
       for(const id of ['overnight','post','pre']){
         await press(session(id))
         const bars=initial.sessions[id]
@@ -407,10 +411,31 @@ try{
         assert.equal(await lineCommands(),normal.repeat(2)+broken+normal.repeat(2))
         assert.equal(await chart.locator('[data-session-point]').count(),1)
       }
+      // A withdrawn venue must not remain visible via a loaded archive.
+      responses.NVDA=fixture('NVDA',4)
+      archive=previous
+      await p.goto('about:blank')
+      await p.goto(site+'#market-stock?symbol=NVDA')
+      await state('ready')
+      await press(grain('1Day'))
+      await shown('all',5)
+      await press(root.locator('[data-full-history]'))
+      await shown('all',18)
+      const noNight=fixture('NVDA',5)
+      noNight.sessions.overnight=null
+      responses.NVDA=noNight
+      await p.evaluate(()=>window.dispatchEvent(new Event('online')))
+      await p.locator('[data-full-state="withdrawn"]').waitFor()
+      assert.equal(await root.locator('[data-full-history]').count(),0)
+      assert.equal(await root.locator('[data-full-source]').count(),0)
+      await shown('all',5)
+      responses.NVDA=fixture('NVDA',6)
+      await press(action('重试来源'))
+      await root.locator('[data-full-history]').waitFor()
       assert.deepEqual(blocked,[])
       assert.deepEqual(errors,[])
       console.log(JSON.stringify({width,regular:true,all:1440,earlyClose:1260,partial:15,quotes,requests,
-        dailyLine:true,isolatedDay:true,periods:[288,96,24,6],fiveDays:[30,120,1440,5],disconnectedRejected:true,lateReplyIgnored:true,
+        fullHistory:true,sourceWithdrawal:true,dailyLine:true,isolatedDay:true,periods:[288,96,24,6],fiveDays:[30,120,1440,5],disconnectedRejected:true,lateReplyIgnored:true,
         referenceOnly:true,allUnavailableDistinctFromNoTrades:true,sparseMoveHiddenAcrossRanges:true}))
     }catch(error){
       console.error({width,quotes,requests,blocked,errors,panel:await root.evaluate(el=>({...el.dataset})).catch(()=>null),

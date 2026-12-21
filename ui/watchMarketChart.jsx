@@ -214,7 +214,7 @@ export function createMarketChart(React){
     // An hourly full view first opens a local pane. Only its next edge
     // gesture is a request for more data. Minute charts can page directly.
     const canExtend=terminal&&typeof onReachStart==='function'&&!(terminalWeek&&browseEnabled&&!frame)
-    const canAdvance=terminalWeek&&archived&&!sessions&&typeof onReachEnd==='function'
+    const canAdvance=terminalWeek&&archived&&typeof onReachEnd==='function'
     const canBrowse=(browseEnabled||canExtend||canAdvance)&&!frame
     const startTime=startPan?.time
     const fraction=startPan?.fraction??startPan

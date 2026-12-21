@@ -531,8 +531,8 @@ class BlobContract(Offline):
         items = closing_batch()
         self.assertEqual(len(pub.FILES), 58)
         self.assertEqual(pub.DIRECTORY, "directory.json")
-        self.assertEqual(len(pub.PUBLIC_FILES), 60)
-        self.assertEqual(set(pub.PUBLIC_FILES), {*pub.FILES, "directory.json", "daily.json"})
+        self.assertEqual(len(pub.PUBLIC_FILES), 61)
+        self.assertEqual(set(pub.PUBLIC_FILES), {*pub.FILES, "directory.json", "daily.json", "night.json"})
         full = {**items, pub.DIRECTORY: pub.directory(items)}
         listing = self.listing(full)
         blobs = [json.dumps(doc).encode() for doc in full.values()]
@@ -567,11 +567,12 @@ class BlobContract(Offline):
         items = pub.collect(provider, plans(), {})
         full = {**items, pub.DIRECTORY: pub.directory(items)}
         summary = full[pub.DAILY] = pub.daily(provider, items, NOW, set())
+        full[pub.NIGHT] = pub.night_directory(items)
         self.save.side_effect = None
         self.git.side_effect = [b"", b"", b"tree", self.listing(full),
                                 *(json.dumps(doc).encode() for doc in full.values()), b"commit", b"", b""]
         pub.upload(Path("mock-only"), "parent", items, NOW, summary)
-        self.assertEqual(self.save.call_count, 60)
+        self.assertEqual(self.save.call_count, 61)
         self.assertEqual({call.args[0].name: call.args[1] for call in self.save.call_args_list}, full)
         self.assertEqual(set(self.git.call_args_list[1].args[2:]), set(pub.PUBLIC_FILES))
         self.assertEqual(self.git.call_args_list[-3].args[:4], ("commit-tree", "tree", "-p", "parent"))
@@ -782,6 +783,80 @@ class DirectoryMigration(Offline):
                         dict(tradeDate="2025-03-13"), dict(volume=0), dict(low=14), dict(previousClose=True)):
             with self.assertRaises(ValueError):
                 pub.check_daily({**data, "rows": {**rows, A: {**rows[A], **changes}}}, items, WEEKEND)
+
+    def test_night_uses_only_positive_volume_and_the_last_completed_post(self):
+        now = ROLLOVER + 35 * MINUTE
+        schedule = plans(now)
+        items = pub.collect(provider, schedule, {})
+        quote = dict(t=pub.utc(now), bp=900, ap=910)
+        bars = [bar(pub.utc(ROLLOVER + i * MINUTE), **fields) for i, fields in (
+            (0, dict(v=0, h=700)), (2, dict(v=13, h=17)), (8, dict(v=5, o=12, l=8, c=11)),
+            (9, dict(v=0, l=1)), (19, dict(h=800)))]
+        items["AAPL.json"] = pub.model.build(A, schedule[-1], 95, quote, bars, [])
+        self.assertIsNotNone(items["AAPL.json"]["reference"])
+        previous = schedule[-2]
+        close = pub.feed.stamp(previous["close"])
+        post = [bar(pub.utc(close + i * MINUTE), v=v) for i, v in ((1, 4), (31, 8), (45, 0))]
+        items["AAPL.previous.json"][-1] = pub.model.build(A, previous, 88, None, [], post)
+        row = pub.night_directory(items)["rows"][A]
+        self.assertEqual(row["overnight"], dict(time="2025-03-14T00:08:00.000Z", price=11,
+                                               open=10, high=17, low=8, volume=18))
+        self.assertEqual(row["previousPost"], dict(time="2025-03-13T20:31:00.000Z", price=12, volume=8))
+        self.assertEqual(row["previousClose"], 95)
+        self.assertEqual(row["through"], schedule[-1]["through"])
+        for source in ("boats", "sip"):
+            changed = copy.deepcopy(items)
+            pub.withdraw(changed, {source})
+            revised = pub.night_directory(changed)["rows"][A]
+            for key in ("previousClose", "previousPost", "overnight"):
+                self.assertEqual(revised[key], None if (key == "overnight") == (source == "boats") else row[key])
+        for missing in ([], None, [bars[0]]):
+            items["AAPL.json"] = pub.model.build(A, schedule[-1], None, quote, missing, [])
+            self.assertIsNone(pub.night_directory(items)["rows"][A]["overnight"])
+        items["AAPL.previous.json"][-1]["tradeDate"] = "2025-03-12"
+        with self.assertRaises(ValueError):
+            pub.night_directory(items)
+
+    def test_night_previous_post_waits_for_embargo(self):
+        for minutes in (15, 16):
+            schedule = plans(ROLLOVER + minutes * MINUTE)
+            items = pub.collect(provider, schedule, {})
+            prior = schedule[-2]
+            items["AAPL.previous.json"][-1] = pub.model.build(A, prior, 12, None, [], [bar(prior["close"])])
+            self.assertEqual(pub.night_directory(items)["rows"][A]["previousPost"] is None, minutes < 16)
+
+    def test_night_normal_migration_and_strict_recomputation(self):
+        pub.publish(WEEKEND, directory_only=True)
+        self.client.side_effect = None
+        self.client.return_value = provider
+        pub.publish(WEEKEND, daily_only=True)
+        self.assertEqual(set(self.trees[self.remote]), set(pub.DAILY_FILES))
+        now = WEEKEND + dt.timedelta(days=1, hours=7)
+        self.clock.datetime.now.return_value = now
+        self.assertEqual(pub.publish(now), "published")
+        tree = self.trees[self.remote]
+        self.assertEqual(set(tree), set(pub.PUBLIC_FILES))
+        self.assertEqual(pub.publish(now, daily_only=True), "unchanged")
+        self.assertEqual(pub.publish(now, directory_only=True), "unchanged")
+        _, items = pub.previous(now)
+        raw = self.objects[tree[pub.NIGHT]]
+        data = json.loads(raw)
+        self.assertEqual(data, pub.night_directory(items))
+        self.assertEqual(len(data["rows"]), 29)
+        row = data["rows"][A]
+        self.assertIsNotNone(row["overnight"])
+        altered = [{**data, "feed": "sip"}, {**data, "version": True}, {**data, "rows": {}}]
+        for change in (dict(symbol=B), dict(previousClose=None), dict(extra=True), dict(previousPost={}),
+                       dict(overnight={**row["overnight"], "price": 88}), dict(through=row["generatedAt"])):
+            altered.append({**data, "rows": {**data["rows"], A: {**row, **change}}})
+        for invalid in [raw.ljust(64000), b'{"version":1,' + raw[1:], *(json.dumps(d).encode() for d in altered)]:
+            tree[pub.NIGHT] = self.blob(invalid)
+            with self.assertRaises(ValueError):
+                pub.previous(now)
+        tree[pub.NIGHT] = self.blob(raw)
+        del tree[pub.DAILY]
+        with self.assertRaises(ValueError):
+            pub.previous(now)
 
     def test_daily_bootstrap_keeps_all_59_blobs_and_rechecks_remote(self):
         pub.publish(WEEKEND, directory_only=True)

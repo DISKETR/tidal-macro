@@ -1,3 +1,4 @@
+import {marketPhase} from './marketClock.js'
 import {STOCK_CODES} from '../stockDirectory.js'
 import {utcKey} from '../watchHistoryControl.js'
 import {isDay,marketDetail} from '../watchMarketDetailModel.js'
@@ -269,7 +270,7 @@ export function useDirectoryFeed(React,initial,active){
     }
     async function loadPost(current){
       const now=Date.now()
-      if(post||document.hidden||!Object.values(current.rows).some(r=>r.quote?.session==='regular')||
+      if(post||document.hidden||marketPhase(now)!=='post'&&!Object.values(current.rows).some(r=>r.quote?.session==='regular')||
         now>=current.postChecked&&now-current.postChecked<postInterval)return
       const task={controller:new AbortController()}
       post=task

@@ -83,36 +83,47 @@ export function quoteControls(React){
       </div>
     </div>
   }
-  function Quote({symbol,wide,values:v,reference,delayed=false,post=false,settlement}){
+  function Quote({symbol,wide,values:v,reference,delayed=false,post=false,night=false,settlement}){
     const tone=v?.percent>0?'up':v?.percent<0?'down':'flat'
     const price=v?.price==null?'—':money(v.price)
     const daily=v?.baselineDay?'日涨跌按上一交易日常规收盘价计算（'+v.baselineDay+'，'+money(v.baseline)+' 美元）。':'缺少可核实的前收，日涨跌暂不可用。'
     const extended=settlement?.post
-    const referenceTitle=settlement?'SIP 常规日线，未复权。'+daily:reference&&((post?'最新价格为 SIP 盘后分钟价。':'')+(reference.price==null?reference.label+'参考价暂无可核实的成交。':
-      reference.source+' · 美东 '+marketStamp(reference.time).replace(':00 美东','')+' 起的 1 分钟收盘价。'+
-      (reference.source==='IEX'?'分钟快照可能延迟。':'成交延迟至少 15 分钟。')+
-      (reference.label==='收盘'?'非上市交易所官方收盘价。':''))+
-      daily)
+    const period=night?'夜盘':post?'盘后':''
+    const referencePrice=reference?.price==null?'—':money(reference.price)
+    const percent=extended?.percent==null?null:signed(extended.percent,'%')
+    function explain(){
+      if(!reference)return
+      const stamp=reference.time&&marketStamp(reference.time).replace(':00 美东',' 美东')
+      if(settlement){
+        const detail=extended?'SIP 盘后 '+stamp+' 起的 1 分钟收盘价为 '+referencePrice+' 美元，延迟至少 15 分钟。'+
+          '较当日收盘 '+price+' 美元变动 '+signed(extended.change)+' 美元（'+percent+'）。':'暂无可核实的同日 SIP 盘后成交。'
+        return detail+'主价为 SIP 常规日线收盘，未复权。'+daily
+      }
+      const latest=night?'最新价格为 BOATS 夜盘分钟价。':post?'最新价格为 SIP 盘后分钟价。':''
+      if(reference.daily)return latest+'参考价为 '+stamp+' 的 SIP 常规日线收盘，未复权。'+daily
+      if(reference.price==null)return latest+reference.label+'参考价暂无可核实的成交。'+daily
+      return latest+reference.source+' · 美东 '+marketStamp(reference.time).replace(':00 美东','')+' 起的 1 分钟收盘价。'+
+        (reference.source==='IEX'?'分钟快照可能延迟。':'成交延迟至少 15 分钟。')+
+        (reference.label==='收盘'?'非上市交易所官方收盘价。':'')+daily
+    }
+    const referenceTitle=explain()
     return <div className="iex-summary stock-quote">
       <div className="iex-price">
-        <div className="quote-top">{wide&&<b className="desk-wide-id">{symbol}</b>}<PriceSheet settlement={settlement}/></div>
+        <div className="quote-top">{wide&&<b className="desk-wide-id">{symbol}</b>}<PriceSheet/></div>
         <strong data-session-price={delayed?'':undefined} className={'quote-last '+tone+(price.length>8?' long-price':'')}>{price}</strong>
         <div className="quote-change"><span>USD</span>
-          {v?.percent!=null&&<b className={'watch-change '+tone} title={daily}>{signed(v.change)} <span>{signed(v.percent,'%')}</span></b>}</div>
+          {v?.percent!=null?<b className={'watch-change '+tone} title={daily}>{signed(v.change)} <span>{signed(v.percent,'%')}</span></b>:night?<b className="watch-change flat" title={daily}>—</b>:null}</div>
         {reference&&<Choices name="quote-reference" key={symbol+reference.label+delayed} description={referenceTitle}
           title={<><span data-reference-label="">{reference.label}</span>
-            <span data-reference-price="">{reference.price==null?'—':money(reference.price)}</span></>}>
+            <span data-reference-price="">{referencePrice}</span>
+            {percent&&<span data-reference-change="" data-long={referencePrice.length+percent.length>14||undefined}
+              className={extended.change>0?'up':extended.change<0?'down':'flat'}>{percent}</span>}</>}>
           {referenceTitle}
         </Choices>}
       </div>
-      {settlement&&<div className="iex-meta settlement-post" data-post-price={extended?.price??''}>
-        <span>盘后 {extended?<><b>{money(extended.price)} USD</b> <span className={extended.change>0?'up':extended.change<0?'down':'flat'}>
-          {signed(extended.change)} ({signed(extended.percent,'%')})</span></>:'—'}</span>
-        <span>{extended?'较收盘 · SIP 延迟 ≥15 分钟 · '+marketStamp(extended.time).replace(':00 美东',' 美东'):'暂无可核实的 SIP 盘后成交'}</span>
-      </div>}
-      <dl>{[[post?'盘后最高':'最高价',v?.high],[post?'盘后最低':'最低价',v?.low],[post?'盘后开盘':'开盘价',v?.open]].map(([name,value])=>
+      <dl>{[[period?period+'最高':'最高价',v?.high],[period?period+'最低':'最低价',v?.low],[period?period+'开盘':'开盘价',v?.open]].map(([name,value])=>
         <div key={name}><dt>{name}</dt><dd>{value==null?'—':money(value)}</dd></div>)}
-        <div><dt>{post?'盘后量(股)':'成交量(股)'}</dt><dd data-session-volume={delayed?'':undefined}>{v?.volume==null?'—':chartAmount(v.volume)}</dd></div>
+        <div><dt>{period?period+'量(股)':'成交量(股)'}</dt><dd data-session-volume={delayed?'':undefined}>{v?.volume==null?'—':chartAmount(v.volume)}</dd></div>
       </dl>
     </div>
   }

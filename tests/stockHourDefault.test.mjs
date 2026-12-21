@@ -5,7 +5,7 @@ import {build} from 'esbuild'
 import {hookFixture} from './reactHookFixture.mjs'
 
 // Render the actual public control handlers in memory. Only the history
-// requests are recorded. Simulate a missing SIP daily directory separately.
+// requests are recorded. Simulate missing daily and overnight directories separately.
 const {outputFiles:[entry]}=await build({bundle:true,write:false,format:'esm',target:'es2022',
   entryPoints:[fileURLToPath(new URL('../ui/stockResearch/publicIex.jsx',import.meta.url))]})
 const {createIexDisplay}=await import('data:text/javascript;base64,'+Buffer.from(entry.text).toString('base64'))
@@ -22,7 +22,7 @@ function mount(t,{symbol='TSLA',online=true,width=1280,reply}={}){
   const globals={location:new URL(online?'https://disketr.github.io/tidal-macro/':'http://localhost/'),
     document:new EventTarget(),window:Object.assign(new EventTarget(),{innerWidth:width}),
     fetch:async (url,{signal,credentials,redirect,referrerPolicy,cache})=>{
-      if(/^https:\/\/raw\.githubusercontent\.com\/DISKETR\/tidal-macro\/public-sessions-v1\/daily\.json\?v=\d+$/.test(url)&&
+      if(/^https:\/\/raw\.githubusercontent\.com\/DISKETR\/tidal-macro\/public-sessions-v1\/(?:daily|night)\.json\?v=\d+$/.test(url)&&
         online&&credentials==='omit'&&redirect==='error'&&referrerPolicy==='no-referrer'&&cache==='no-store')
         return {ok:false,status:404}
       requests.push(url)

@@ -54,8 +54,8 @@
 .stock-paper .iex-public-detail .iex-meta{color:var(--wb-muted);font-size:12px;line-height:1.45;padding:0 18px 7px;gap:1px 6px}
 .stock-paper .iex-public-detail :is(.stock-stamp,.venue-meta){font-variant-numeric:tabular-nums;border-bottom:5px solid #f5f6f8}
 .stock-paper .stock-stamp b{font-weight:600;color:var(--wb-ink)}
-.stock-paper .stock-stamp[data-quote-source=SIP] b{color:#845400}
-.stock-paper .iex-public-detail .stock-stamp[data-quote-source=SIP]{justify-content:flex-start;column-gap:clamp(5px,2vw,18px)}
+.stock-paper .stock-stamp:is([data-quote-source=SIP],[data-quote-source=BOATS]) b{color:#845400}
+.stock-paper .iex-public-detail .stock-stamp:is([data-quote-source=SIP],[data-quote-source=BOATS]){justify-content:flex-start;column-gap:clamp(5px,2vw,18px)}
 .stock-paper .iex-meta.iex-note{padding-block:8px}
 .stock-paper .stock-quote :is(.venue-empty,.desk-retry),.stock-paper :is(.venue-warning,.venue-empty,.desk-retry,.desk-gap){color:#8a5a07}
 .stock-paper :is(.venue-empty,.venue-reference){font-size:13px;margin:0 14px 6px}
@@ -148,7 +148,7 @@
 }
 @media(max-width:383px){
   .stock-paper .stock-stamp .stamp-basis{display:none}
-  .stock-paper .iex-public-detail .stock-stamp[data-quote-source=SIP]{letter-spacing:-.02em;column-gap:5px}
+  .stock-paper .iex-public-detail .stock-stamp:is([data-quote-source=SIP],[data-quote-source=BOATS]){letter-spacing:-.02em;column-gap:5px}
 }
 @media(max-width:360px){
   .stock-paper .iex-switch .stock-quote{padding-inline:10px;gap:4px}
@@ -236,8 +236,10 @@ body:has(.stock-paper dialog[open]){overflow:hidden}
 
 .stock-paper .study-gap{font-size:12px;line-height:1.5;margin:4px 12px;color:#68707c}
 .stock-paper .desk-strip .desk-grain button:hover,.stock-paper .desk-strip .desk-controls>button:hover{background:#f5f6f8;color:#191d25}
-.stock-paper .stock-quote .settlement-post{
-  grid-column:1/-1;grid-row:2;display:flex;flex-wrap:wrap;justify-content:space-between;
-  padding:0;gap:2px 8px;font-variant-numeric:tabular-nums
+.stock-paper .quote-reference [data-reference-change]{font-variant-numeric:tabular-nums;font-size:.94em}
+@media(max-width:360px){
+  .stock-paper .stock-quote .quote-reference .quote-close:has([data-reference-change]){font-size:12px;gap:3px}
 }
-.stock-paper .settlement-post b{color:var(--wb-ink)}
+@media(max-width:390px){
+  .stock-paper .quote-reference [data-reference-change][data-long]{display:none}
+}

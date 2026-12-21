@@ -49,6 +49,9 @@ function records(symbol){
   }catch{}
   return {}
 }
+export function nightWithdrawn(symbol,tradeDate,generatedAt){
+  return records(symbol)[tradeDate]?.stops?.nightTrade>=generatedAt
+}
 function remember(symbol,next){
   // Keep the five latest trading dates, with no quotes or candles in storage.
   const days=Object.keys(next).sort().slice(-5)
@@ -101,6 +104,8 @@ function acceptCurrent(symbol,{day,clock},joining){
   const stops=clock.stops={...marks[last]?.stops}
   if(day.sessions.overnight===null)stops.boats=day.generatedAt
   if(sipMissing(day))stops.sip=day.generatedAt
+  // Retain a withdrawal watermark even after the full session is evicted.
+  if(!day.sessions.overnight?.some(b=>b.volume>0))stops.nightTrade=day.generatedAt
   const keep=(!changed||joining)&&connected(archive,day)
   const days=keep?[...archive.map(d=>filterArchive(d,stops)),day]:null
   // The new day takes effect immediately, including null phases. Do not

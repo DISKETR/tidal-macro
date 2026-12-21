@@ -100,7 +100,7 @@ export function createIexDisplay(React,Session){
     const week=multi&&range==='1W'
     const extended=!multi&&range!=='1D'
     const daily=useDailyFeed(React,active&&!multi)
-    const needsToday=state!=='initial'&&(daily.rows[symbol]||q?.session==='regular'||q?.session==='pre')
+    const needsToday=!daily.overnight&&state!=='initial'&&(daily.postPhase||daily.rows[symbol]||q?.session==='regular'||q?.session==='pre')
     const previousFor=!week&&(session==='all'||session==='overnight')?session:null
     const delayed=useSessionFeed(React,symbol,active&&(multi||needsToday),week,previousFor)
     const current=useMemo(()=>multi?null:selectPublicQuote({symbol,daily,q,history,directory,state,
@@ -108,6 +108,7 @@ export function createIexDisplay(React,Session){
       [multi,daily,symbol,q,history,directory,state,delayed.data,delayed.state,delayed.postRow])
     const settlement=current?.settlement
     const after=current?.source==='SIP'&&!settlement
+    const night=current?.source==='BOATS'
     const selected=useMemo(()=>!multi?null:week?sessionWeek(delayed.days,session,mode):
       sessionSeries(delayed.data,session,mode),[multi,week,delayed.days,delayed.data,session,mode])
     // The header and chart marker share the same quote. The plotted candles
@@ -321,7 +322,7 @@ export function createIexDisplay(React,Session){
     const grain=([id,label])=><button key={id} type="button" data-grain={id} aria-pressed={mode===id}
       title={multi&&allowed[id]?'切换至 IEX 历史图':id==='line'?'分时走势':'每根 '+findPeriod(id).span}
       onClick={()=>select(id)}>{label}</button>
-    return <section ref={root} className={'watch watch-private-detail iex-public-detail'+(wide?' desk-wide':'')} aria-label={symbol+(multi?' · 分时段互动行情':settlement?' · SIP 常规收盘 · IEX 互动图表':after?' · SIP 盘后报价 · IEX 互动图表':' · Alpaca IEX 互动行情')}
+    return <section ref={root} className={'watch watch-private-detail iex-public-detail'+(wide?' desk-wide':'')} aria-label={symbol+(multi?' · 分时段互动行情':night?' · BOATS 夜盘报价 · IEX 互动图表':settlement?' · SIP 常规收盘 · IEX 互动图表':after?' · SIP 盘后报价 · IEX 互动图表':daily.overnight?' · 夜盘待核实 · IEX 互动图表':' · Alpaca IEX 互动行情')}
       role={wide?'dialog':undefined} aria-modal={wide||undefined}
       data-active-session={session} data-session-state={multi?delayed.state:'idle'}
       data-hour-studies={weekHours||undefined}
@@ -330,15 +331,19 @@ export function createIexDisplay(React,Session){
       data-iex-state={state} data-iex-symbol={symbol} data-iex-bars={rows.length} data-iex-generated={multi?delayed.data?.generatedAt:data.generatedAt}
       data-iex-mode={mode} data-iex-range={range} data-history-state={extended?archive.state:undefined}>
       {multi?<Summary {...{symbol,session,wide,week}} data={delayed.data} days={delayed.days} summary={latestQuote}/>:<>
-        <Quote {...{symbol,wide}} reference={current.reference} values={latestQuote} delayed={current.delayed} post={after} settlement={settlement}/>
+        <Quote {...{symbol,wide}} reference={current.reference} values={latestQuote} delayed={current.delayed} post={after} night={night} settlement={settlement}/>
         <div className="iex-meta stock-stamp" data-quote-source={current.source} data-quote-session={current.session}>
-          {settlement?<><span><b>常规收盘</b> {marketStamp(current.time).replace(':00 美东',' 美东')}</span>
+          {night?<><span><b>夜盘分钟价</b> {marketStamp(current.time).replace(':00 美东',' 美东')}</span>
+            <span role="status"><b>BOATS 延迟至少 15 分钟</b> · 图表 IEX</span></>:
+          daily.overnight?<><span><b>{daily.night?.rows[symbol]?.overnight===null?'夜盘暂无成交':'夜盘成交待核实'}</b></span>
+            <span role="status">{settlement?'沿用 '+latestQuote.day+' SIP 常规收盘':'SIP 收盘待核实'} · 图表 IEX</span></>:
+          settlement?<><span><b>常规收盘</b> {marketStamp(current.time).replace(':00 美东',' 美东')}</span>
             <span role="status">SIP 日线 · K 线开高低收来自 IEX</span></>:after?<><span title="SIP 盘后分钟价"><b>盘后<span className="stamp-basis">分钟价</span></b> {marketStamp(current.time).replace(':00 美东',' 美东')}</span>
             <span role="status"><b>SIP 延迟至少 15 分钟</b> · 图表 IEX</span></>:
             <><span>{latestQuote?.price!=null?<><b>{current.session==='regular'?'盘中':sessionName(current.session)}</b> {marketStamp(current.time)}{latestQuote.status&&' · '+latestQuote.status}</>:'成交待核实'}</span>
               <span role="status">IEX · {data.quoteFromDirectory?'行情榜 · ':''}{status} · 非逐笔</span></>}
         </div>
-      {!multi&&daily.closed&&!settlement&&<div className="iex-meta" role="status">SIP 日线收盘待核实 · 当前为最近可用报价</div>}
+      {!multi&&!daily.overnight&&daily.closed&&!settlement&&!current.reference?.daily&&<div className="iex-meta" role="status">SIP 日线收盘待核实 · 当前为最近可用报价</div>}
       {!extended&&data.chartBehind&&<div className="iex-meta" role="status">{history?'图表待更新 · 已核实至 '+marketStamp(history.asOf):'正在等待对应的完整分钟数据'}</div>}
       </>}
       {multi&&stale&&rows.length>0&&<div className="desk-retry" role="status">

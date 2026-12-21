@@ -1,10 +1,11 @@
+import {acceptNight,nightSnapshot,clearNight} from './nightDirectory.js'
 import {STOCK_CODES} from '../stockDirectory.js'
 import {marketPhase} from './marketClock.js'
 import {nextListedDay,tradingCalendar} from './usTradingDates.js'
 import {utcKey} from '../watchHistoryControl.js'
 
 const symbols=STOCK_CODES.filter(s=>s!=='000660.KS')
-const endpoint='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-sessions-v1/daily.json?v='
+const endpoint='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-sessions-v1/'
 const metadata={version:1,source:'alpaca',feed:'sip',adjustment:'raw',currency:'USD',timeframe:'1Day'}
 const fields=['symbol','tradeDate','previousDate','previousClose','open','high','low','close','volume']
 const keys=(o,k)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===k.length&&k.every(f=>Object.hasOwn(o,f))
@@ -69,15 +70,41 @@ export function acceptDaily(input,now=Date.now()){
 }
 
 function snapshot(){
-  const day=completedDay(Date.now())
-  return available&&day&&latest?.day===day?latest:{closed:!!day,day,rows:{}}
+  const now=Date.now(),day=completedDay(now)
+  const daily=available&&day&&latest?.day===day?latest:{closed:!!day,day,rows:{}}
+  return {...daily,...nightSnapshot(now),postPhase:marketPhase(now)==='post'}
 }
 export function useDailyFeed(React,active){
   const [feed,set]=React.useState(snapshot),manual=React.useRef(null)
   const retry=React.useCallback(()=>manual.current?.(),[])
   React.useEffect(()=>{
     if(!active)return
-    let timer,request,lastCheck=0
+    let timer
+    const pending=new Map(),checked=new Map()
+    async function load(name,batch,accept,clear){
+      if(pending.has(name)||checked.get(name)===batch)return
+      checked.set(name,batch)
+      const controller=new AbortController()
+      pending.set(name,controller)
+      const timeout=setTimeout(()=>controller.abort(),15000)
+      try{
+        const response=await fetch(endpoint+name+'.json?v='+batch,{credentials:'omit',redirect:'error',
+          referrerPolicy:'no-referrer',cache:'no-store',signal:controller.signal})
+        check(response.ok)
+        const body=await response.text()
+        check(body.length<64000)
+        if(pending.get(name)!==controller)return
+        await accept(JSON.parse(body))
+      }catch{
+        if(pending.get(name)===controller)clear()
+      }finally{
+        clearTimeout(timeout)
+        if(pending.get(name)===controller){
+          pending.delete(name)
+          set(snapshot())
+        }
+      }
+    }
     function refresh(){
       clearTimeout(timer)
       const now=Date.now()
@@ -85,30 +112,20 @@ export function useDailyFeed(React,active){
       if(document.hidden)return
       const next=snapshot()
       set(next)
-      if(!next.closed||location.origin!=='https://disketr.github.io'||!location.pathname.startsWith('/tidal-macro/')||
-        request||Math.floor(now/(5*minute))===lastCheck)return
-      lastCheck=Math.floor(now/(5*minute))
-      const controller=request=new AbortController()
-      const timeout=setTimeout(()=>controller.abort(),15000)
-      fetch(endpoint+lastCheck,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',signal:controller.signal})
-        .then(async response=>{
-          check(response.ok)
-          const body=await response.text()
-          check(body.length<64000)
-          if(request===controller)set(acceptDaily(JSON.parse(body)))
-        }).catch(()=>{
-          if(request===controller){available=false;set(snapshot())}
-        }).finally(()=>{clearTimeout(timeout);request=null})
+      if(!next.closed||location.origin!=='https://disketr.github.io'||!location.pathname.startsWith('/tidal-macro/'))return
+      const batch=Math.floor(now/(5*minute))
+      load('daily',batch,acceptDaily,()=>{available=false})
+      if(next.overnight)load('night',batch,acceptNight,clearNight)
     }
-    manual.current=()=>{lastCheck=0;refresh()}
+    manual.current=()=>{checked.clear();refresh()}
     refresh()
     document.addEventListener('visibilitychange',refresh)
     return ()=>{
       clearTimeout(timer)
       document.removeEventListener('visibilitychange',refresh)
       manual.current=null
-      request?.abort()
-      request=null
+      for(const controller of pending.values())controller.abort()
+      pending.clear()
     }
   },[active])
   return React.useMemo(()=>({...feed,retry}),[feed,retry])

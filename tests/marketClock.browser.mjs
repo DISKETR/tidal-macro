@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {chromium} from 'playwright'
+import {dailyRequest} from './dailyRequest.mjs'
 
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
 const html=read('public/index.html'),seed=JSON.parse(read('content/stock-iex-start.json')).AAPL
@@ -28,6 +29,7 @@ try{
     const ctx=await browser.newContext({viewport:{width,height:mobile?844:960},isMobile:mobile,hasTouch:mobile,
       serviceWorkers:'block',reducedMotion:'reduce',locale:'zh-CN',timezoneId:mobile?'Asia/Shanghai':'UTC'})
     await ctx.route('**/*',async route=>{
+      if(dailyRequest(route))return route.fulfill({status:404})
       const req=route.request(),u=new URL(req.url()),url=u.origin+u.pathname,name=u.pathname.split('/').at(-1)
       if(req.method()==='GET'&&!req.postData()){
         if(url===site)return route.fulfill({contentType:'text/html; charset=utf-8',body:html})
@@ -176,8 +178,11 @@ try{
       // Wake the hidden page after the close without advancing its timers.
       await visibility(true)
       await p.clock.setSystemTime(new Date('2026-12-18T21:15:00Z'))
+      // A post-market wake checks for a more recent SIP minute once.
+      const postRequest=p.waitForRequest(req=>req.url().startsWith(sessions+'?v='))
       await visibility(false)
       await check('post')
+      await postRequest
       await boundary('2026-12-19T01:00:00Z','post','closed')
       await at('2026-12-19T16:00:00Z','closed')
       await boundary('2026-12-21T01:00:00Z','closed','overnight')
@@ -193,7 +198,7 @@ try{
       assert(await menu.evaluate(el=>document.activeElement===el))
       await check('regular')
       await press(menu)
-      assert(!requests.includes(sessions))
+      assert.equal(requests.filter(url=>url===sessions).length,1)
       // An actual overnight trade can request one previous post-market
       // reference after today's session file has been accepted.
       const referenceURL=previous+'?v='+await p.evaluate(()=>Math.floor(Date.now()/300000))
@@ -210,7 +215,7 @@ try{
       await check('regular')
       await boundary('2026-12-21T21:00:00Z','regular','post')
       assert.equal(await chart.getAttribute('data-active-session'),'overnight')
-      assert.equal(requests.filter(url=>url===sessions).length,1)
+      assert.equal(requests.filter(url=>url===sessions).length,2)
       assert.equal(requests.filter(url=>url===previous).length,1)
       const beforeKorea=requests.length
       await p.goto(entry('000660.KS'))

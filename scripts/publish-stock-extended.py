@@ -38,7 +38,9 @@ REF = "refs/heads/" + BRANCH
 FILES = {s + suffix: s for s in SYMBOLS for suffix in (".json", ".previous.json")}
 DIRECTORY = "directory.json"
 DAILY = "daily.json"
-PUBLIC_FILES = (*FILES, DIRECTORY, DAILY)
+NIGHT = "night.json"
+DAILY_FILES = (*FILES, DIRECTORY, DAILY)
+PUBLIC_FILES = (*DAILY_FILES, NIGHT)
 DAILY_META = dict(version=1, source="alpaca", feed="sip", adjustment="raw", currency="USD", timeframe="1Day")
 ENDPOINTS = {
     "calendar": ("paper-api.alpaca.markets", "/v2/calendar"),
@@ -383,8 +385,36 @@ def directory(items, *, legacy=False):
     return dict(version=1 if legacy else 2, rows=rows)
 
 
+def night_directory(items):
+    """Project verified session bars only. Never use indicative bid/ask quotes."""
+    check(items.keys() == FILES.keys())
+    rows = {}
+    for symbol in SYMBOLS:
+        current = items[symbol + ".json"]
+        previous = items[symbol + ".previous.json"][-1]
+        check(current["symbol"] == previous["symbol"] == symbol
+              and previous["tradeDate"] == current["previousDate"])
+        row = {k: current[k] for k in ("symbol", "generatedAt", "tradeDate", "previousDate",
+                                       "nightStart", "preStart", "through", "previousClose")}
+        row.update(overnight=None, previousPost=None)
+        bars = [b for b in current["sessions"]["overnight"] or () if b["volume"] > 0]
+        if bars:
+            row["overnight"] = dict(time=bars[-1]["time"], price=bars[-1]["close"], open=bars[0]["open"],
+                                    high=max(b["high"] for b in bars), low=min(b["low"] for b in bars),
+                                    volume=sum(b["volume"] for b in bars))
+        # Immediately after rollover the ending minutes may still be embargoed.
+        if previous["through"] == previous["end"]:
+            for bar in reversed(previous["sessions"]["post"] or ()):
+                if bar["volume"] > 0:
+                    row["previousPost"] = dict(time=bar["time"], price=bar["close"], volume=bar["volume"])
+                    break
+        rows[symbol] = row
+    return dict(version=1, source="alpaca", feed="boats", timeframe="1Min", rows=rows)
+
+
 def checked_snapshot(names, read, now, *, allow_legacy, expected_daily=None):
-    check(names == set(PUBLIC_FILES) or allow_legacy and names in (FILES.keys(), {*FILES, DIRECTORY}))
+    check(names == set(PUBLIC_FILES) or allow_legacy and names in (
+        FILES.keys(), {*FILES, DIRECTORY}, set(DAILY_FILES)))
     result = {}
     for name in FILES:
         data = read(name)
@@ -414,6 +444,10 @@ def checked_snapshot(names, read, now, *, allow_legacy, expected_daily=None):
         data = check_daily(json.loads(raw.decode(), object_pairs_hook=feed.unique), result, now)
         if expected_daily is not None:
             transport.check_directory(raw, expected_daily)
+    if NIGHT in names:
+        raw = read(NIGHT)
+        check(0 < len(raw) < 64000)
+        transport.check_directory(raw, night_directory(result))
     return result
 
 
@@ -445,6 +479,7 @@ def upload(folder, parent, items, now, summary):
         feed.save(folder / name, verify_file(name, obj))
     feed.save(folder / DIRECTORY, directory(items))
     feed.save(folder / DAILY, check_daily(summary, items, now))
+    feed.save(folder / NIGHT, night_directory(items))
     git("read-tree", "--empty")
     git("add", "--", *PUBLIC_FILES)
     tree = git("write-tree").decode().strip()
@@ -482,8 +517,8 @@ def publish(now, force=False, *, directory_only=False, daily_only=False):
             denied = set()
             summary = check_daily(daily(get, old, now, denied), old, now)
             check(not denied and any(summary["rows"].values()))
-            return transport.add_directory(git, folder, REF, parent, PUBLIC_FILES, DAILY, summary)
-        names = PUBLIC_FILES if DAILY in blobs else (*FILES, DIRECTORY)
+            return transport.add_directory(git, folder, REF, parent, DAILY_FILES, DAILY, summary)
+        names = set(blobs) | {DIRECTORY}
         return transport.add_directory(git, folder, REF, parent, names, DIRECTORY, directory(old),
                                        legacy=directory(old, legacy=True))
     get = client()

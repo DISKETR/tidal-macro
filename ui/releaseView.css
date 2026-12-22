@@ -1,0 +1,81 @@
+.app .agenda .releaseActions {gap:2px 14px}
+.app .agenda .releaseActions .textlink,
+.app .releaseStudy .textlink {
+  min-height:44px;display:inline-flex;align-items:center;white-space:normal;
+  text-align:left;line-height:1.5;overflow-wrap:anywhere
+}
+.app .agenda .releaseActions [data-release-open],
+.app .releaseStudy [data-release-peer] {color:var(--action);font-weight:600}
+
+.app .releaseStudy {display:grid;gap:14px;min-width:0;line-height:1.55;overflow-wrap:anywhere}
+.app .releaseStudy>*,.app .releaseStudy .panel {min-width:0}
+.app .releaseStudy :is(button,a,textarea,h2) {scroll-margin-block:80px 12px}
+.app .releaseStudy :is(h2,h3,p,dl,dd) {margin:0}
+.app .releaseStudy p {margin-top:6px;line-height:1.55}
+.app .releaseStudy .releaseSummary>h2 {display:block;font-size:20px;line-height:1.4}
+.app .releaseStudy [data-page-title]:focus-visible {outline:2px solid var(--focus);outline-offset:2px}
+.app .releaseStudy .releaseTop,
+.app .releaseStudy .releaseMeta,
+.app .releaseStudy .releaseSources,
+.app .releaseStudy .releaseLinks {display:flex;align-items:center;flex-wrap:wrap;gap:0 18px}
+.app .releaseStudy .releaseTop {justify-content:space-between;margin:-8px 0 4px}
+.app .releaseStudy .releaseTop strong {font-size:14px;color:var(--emphasis)}
+.app .releaseStudy .releaseMeta {color:var(--mt);font-size:14px;margin:6px 0 12px}
+.app .releaseStudy .releaseMeta time {color:var(--text);font-family:var(--number-font)}
+.app .releaseStudy .releaseLead {
+  display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px;font-size:14px;
+  padding:8px 10px;background:var(--surface);border-radius:6px
+}
+.app .releaseStudy .releaseLead span {color:var(--mt)}
+.app .releaseStudy .releaseLead strong {color:var(--text);font-family:var(--number-font);font-size:16px}
+.app .releaseStudy .releaseLogic {
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;
+  border-block:1px solid var(--line);padding:12px 0;margin:10px 0
+}
+.app .releaseStudy .releaseLogic dt {color:var(--action);font-weight:600;font-size:14px;margin-bottom:3px}
+.app .releaseStudy .releaseLogic dd {font-size:15px}
+.app .releaseStudy .releasePeers p {font-weight:500}
+.app .releaseStudy .releaseLinks {gap:0 16px}
+.app .releaseStudy .releaseLinks :is(button,a) {text-decoration:underline;text-underline-offset:4px}
+.app .releaseStudy .releaseAttempt {border-top:1px solid var(--line);padding-top:12px}
+.app .releaseStudy .releaseAttempt label {display:block;font-size:15px;font-weight:600}
+.app .releaseStudy .releaseAttempt textarea {
+  display:block;margin:8px 0;padding:8px 12px;border-radius:6px;
+  width:100%;font:400 16px/1.5 var(--ui-font);color:var(--text);resize:vertical
+}
+.app .releaseStudy .releaseAttempt button {display:block;min-height:44px;margin:10px 0 0}
+.app .releaseStudy .releaseMarket table {
+  width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px;text-align:right;margin-top:12px
+}
+.app .releaseStudy .releaseMarket :is(th,td) {padding:6px 4px;line-height:1.45}
+.app .releaseStudy .releaseMarket th:first-child {width:32%;text-align:left}
+.app .releaseStudy .releaseMarket th {font-weight:500}
+.app .releaseStudy .releaseMarket a {text-decoration:underline;text-underline-offset:4px}
+.app .releaseStudy .releaseMarket a::after {content:'↗';margin-left:4px}
+.app .releaseStudy .releaseMarket :is(thead,.releaseGap) {color:var(--mt);font-size:13px}
+.app .releaseStudy .releaseMarket tbody {border-top:1px solid var(--line)}
+.app .releaseStudy .releaseMarket .releaseGap {text-align:left;padding-top:0}
+.app .releaseStudy .releaseMarket td:nth-child(2),
+.app .releaseStudy .releaseMarket td:nth-child(3) {font-family:var(--number-font);font-weight:600}
+.app .releaseStudy .releaseMeasures {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr));gap:12px 24px;margin:14px 0 6px}
+.app .releaseStudy .releaseMeasures article {border-top:1px solid var(--line);padding:10px 0 0}
+.app .releaseStudy .releaseMeasures h3 {font-size:15px;font-weight:600}
+.app .releaseStudy .releaseMeasures dl {display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.app .releaseStudy .releaseMeasures dt {font-size:13px;color:var(--mt)}
+.app .releaseStudy .releaseMeasures dd {font-size:16px;font-family:var(--number-font);font-weight:600}
+.app .releaseStudy .releaseMeasures small {display:block}
+.app .releaseStudy .releaseSources {border-top:1px solid var(--line);margin-top:12px;padding-top:6px}
+.app .releaseStudy .releaseSources a {font-size:13px}
+@media(max-width:850px) {
+  .app .releaseStudy .releaseLogic {grid-template-columns:1fr;gap:9px}
+  .app .releaseStudy .releaseLogic>div {display:grid;grid-template-columns:3.5em 1fr;font-size:14px}
+  .app .releaseStudy .releaseLogic dd {font-size:14px}
+}
+@media(max-width:540px) {
+  .app .releaseStudy {gap:10px}
+  .app .releaseStudy .releaseSummary>h2 {font-size:18px}
+  .app .releaseStudy .releaseMarket :is(th,td) {font-size:13px;padding-inline:2px}
+  .app .releaseStudy .releaseMarket th:first-child {width:26%}
+  .app .releaseStudy .releaseMarket .textlink {font-size:13px}
+  .app .releaseStudy .releaseMarket a::after {display:none}
+}

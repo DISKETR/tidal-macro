@@ -12,6 +12,8 @@ import {chartLock} from './chartContext.js'
 export const ranges = new Map([[7,'7日'],[30,'1月'],[90,'3月'],[365,'1年'],[1095,'3年'],[1825,'5年']])
 export const windows = [5,10,20,30,60,90]
 const unique = items => [...new Set(items)]
+const releaseRoute=(page,focus)=>['graph','replay'].includes(page) && focus?.startsWith('release:')
+const scenarioRoute=(page,focus)=>page==='graph' && !focus?.startsWith('cpi:') && !releaseRoute(page,focus)
 export function readRoute(hash) {
   const [path,...rest] = hash.slice(1).split('?')
   const query=rest.join('?')
@@ -26,7 +28,10 @@ export function readRoute(hash) {
       const symbol=(new URLSearchParams(query).get('symbol')??decodeURIComponent(encoded||'')).toUpperCase()
       return [page,symbolOK(symbol)?symbol:'','']
     }
-    return [page || 'home', decodeURIComponent(encoded || ''), query]
+    const focus=decodeURIComponent(encoded || '')
+    // A malformed deep link must not select the release before the extra slash.
+    if (releaseRoute(page,focus) && path.split('/').length!==2) return [page,'release:',query]
+    return [page || 'home', focus, query]
   } catch {
     return ['home', '', '']
   }
@@ -62,7 +67,7 @@ export function comparisonState(page, focus, query, series, observed) {
   const through = q.get('through')
   const sectorDays=Number(q.get('sectorDays'))
   const node=Number(q.get('node'))
-  const scenario=page==='graph' && !focus?.startsWith('cpi:')
+  const scenario=scenarioRoute(page,focus)
   const span = Number(q.get('span'))
   const days = Number(q.get('days'))
   const window = Number(q.get('window'))
@@ -80,7 +85,7 @@ export function comparisonState(page, focus, query, series, observed) {
     ...(page==='replay' && focus==='similar' && q.has('date') ? {matchDate:q.get('date')} : {}),
     ...(page==='replay' && focus==='similar' && q.get('mode')==='btc' ? {btcOnly:true} : {}),
     ...(page==='replay' && focus==='similar' && q.get('mode')==='relative' ? {relative:true} : {}),
-    ...([5,60,240,1440,10080].includes(span) ? {span} : {}),
+    ...(!releaseRoute(page,focus) && [5,60,240,1440,10080].includes(span) ? {span} : {}),
     ...(selectedHypothesis ? {hypothesis:selectedHypothesis,...(selectedHypothesis==='lower'?{lower:true}:{})} : {}),
     ...(validDay(through) ? {through} : {}),
     ...chartLock(q.get('chartFrom'),q.get('chartTo'),mainDays),
@@ -122,11 +127,11 @@ export function routeHash(page, focus, state) {
       if (state.btcOnly) q.set('mode','btc')
       else if (state.relative) q.set('mode','relative')
     } else if (['graph','replay','calendar'].includes(page)) {
-      if (page==='graph' && !focus?.startsWith('cpi:')) {
+      if (scenarioRoute(page,focus)) {
         if (state.node) q.set('node',state.node)
         if (state.reverse) q.set('direction','reverse')
       }
-      if (state.span) q.set('span',state.span)
+      if (state.span && !releaseRoute(page,focus)) q.set('span',state.span)
       const chosen=hypothesis(state.hypothesis) || (state.lower?'lower':null)
       if (chosen && cpiCaseOn(page,focus)) q.set('hypothesis',chosen)
     }
@@ -256,6 +261,7 @@ export function createRouter(React, pages) {
       const study=reportArrival && page==='learn' && learning && key
       const prepared=study && prepareStudyVisit(key,hash,learning.puzzle??null)
       const from=!study && key && rememberVisit(page,key,source)
+      if (from && releaseRoute(page,focus)) from.release=focus.slice(8)
       if (from && page==='market-stock' && sectors && key==='stock-sector:'+focus) from.stock=focus
       if (from && page==='cross' && focus==='sectors' && key==='sector-context') from.sectorContext=true
       const start=location.hash, currentEntry=visitIdentity()

@@ -6,7 +6,8 @@ import {rememberLink} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {calendarValues,readRoute} from './state.js'
 import {createPractice} from './practice.jsx'
-import {calendarRowAnchor,mayRestore,saveVisit,useEntryField,visitIdentity,watchRestore} from './visit.js'
+import {releaseIdentity} from './releaseStudy.js'
+import {calendarRowAnchor,mayRestore,restoringCalendarRow,saveVisit,useEntryField,visitIdentity,watchRestore} from './visit.js'
 
 // Coverage describes the whole calendar, independently of the active tab and score filter.
 export function calendarCoverage({calendarData,calendar,events,now,batchState,loading}) {
@@ -34,8 +35,24 @@ export function calendarCoverage({calendarData,calendar,events,now,batchState,lo
 }
 
 export function createCalendar(api) {
-  const {React,events,replay,Countdown,CalendarIcon}=api
+  const {React,events,replay,Countdown,CalendarIcon,calendarRows=rows=>rows}=api
   const Practice=createPractice(api)
+  function ReleaseActions({event,go,future,official}) {
+    const action=(page,label)=>{
+      const key=calendarRowAnchor(event.id,page)
+      return <button className="textlink" data-return={key}
+        data-release-open={page==='graph'?'':undefined} data-release-replay={page==='replay'?'':undefined}
+        aria-label={event.title+' · '+label}
+        onClick={()=>go(page,'release:'+event.id,undefined,key)}>{label} ↗</button>
+    }
+    return <div className="wrap releaseActions">
+      {action('graph',future?'本次传导与依据':'查看本次发布与反应')}
+      {!future && action('replay','盲复盘')}
+      {future && <small>实际　未公布</small>}
+      {future && official && official.href.startsWith('https://www.bea.gov/news/schedule') &&
+        <a className="textlink" href={official.href} target="_blank" rel="noreferrer">{official.label} ↗</a>}
+    </div>
+  }
   function ScheduleDetail({event,go,future}) {
     const {scope,related,release}=scheduleDetail(event)
     return <section className="scheduleDetail" aria-label={event.title+' · 日程详情'}>
@@ -55,7 +72,7 @@ export function createCalendar(api) {
   function Calendar({now,go,calendar,calendarData,batchState,loading,compact,focus=''}) {
     const reading=loading || batchState==='pending'
     const coverage=!compact && calendarCoverage({calendarData,calendar,events,now,batchState,loading})
-    const items=[...events,...calendar].filter(e=>Number.isFinite(Date.parse(e.iso)))
+    const items=[...events,...calendarRows(calendar)].filter(e=>Number.isFinite(Date.parse(e.iso)))
     const target=!compact && focus && items.find(e=>e.id===focus)
     const entry=visitIdentity(), hash=location.hash
     const [stored,save]=useEntryField(React,'calendarView',null)
@@ -80,7 +97,7 @@ export function createCalendar(api) {
       pending.current={entry,hash,focus,guard}
     }
     React.useLayoutEffect(()=>{
-      if (!compact && focus) requestLocate()
+      if (!compact && focus && !restoringCalendarRow()) requestLocate()
       return clearLocate
     },[entry,focus,compact])
     // The feed may arrive after this history entry, including an equal URL.
@@ -179,7 +196,7 @@ export function createCalendar(api) {
               </div>
               {!compact && <>
                 <p>{cpi ? cpiLabel(event) : event.before}</p>
-                <div className="wrap">
+                {releaseIdentity(event) ? <ReleaseActions {...{event,go,future,official}}/> : <div className="wrap">
                   <small>预期　{cpi ? prior.forecast || '未核实' : forecast}</small>
                   {cpi && !future && <button className="textlink" aria-expanded={visible}
                     onClick={()=>update({disclosed:visible?'':event.id})}>{visible?'隐藏公布值':'揭晓公布值'}</button>}
@@ -194,7 +211,7 @@ export function createCalendar(api) {
                   {sourceUrl(event.forecastUrl) && (!cpi || prior.forecast) && <a className="textlink" href={event.forecastUrl} target="_blank" rel="noreferrer">预期来源 ↗</a>}
                   {hasReplay && cpi && <button className="textlink"
                     onClick={()=>go('graph','cpi:'+event.id)}>传导图 ↗</button>}
-                </div>
+                </div>}
                 {expanded && <ScheduleDetail {...{event,go,future}}/>}
               </>}
             </article>

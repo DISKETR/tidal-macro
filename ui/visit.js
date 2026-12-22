@@ -129,10 +129,10 @@ function atlasRecordedDeparture(from,hash) {
     id && atlasPath(source.hash) && hash.split('?')[0]==='#atlas/'+id ? source : null
 }
 
-// A full calendar row offers distinct title and detail/replay controls.
+// A full calendar row offers distinct title, detail, study and replay controls.
 // Neither compact entry nor another visit can claim one of these controls.
 export const calendarRowAnchor=(id,slot)=>'calendar-row:'+id+':'+slot
-const calendarRowId=key=>typeof key==='string' && /^calendar-row:([a-z0-9_-]{1,128}):(wide|num)$/.exec(key)?.[1]
+const calendarRowId=key=>typeof key==='string' && /^calendar-row:([a-z0-9_-]{1,128}):(wide|num|graph|replay)$/.exec(key)?.[1]
 const calendarPath=hash=>typeof hash==='string' && /^#calendar(?:\/[a-z0-9_-]+)?(?:\?|$)/.test(hash)
 const sameCalendarOrigin=(a,b)=>!!a && !!b && a.entry===b.entry && a.hash===b.hash &&
   a.key===b.key && sameNative(a.native,b.native)
@@ -148,7 +148,16 @@ function calendarRecordedDeparture(from,active) {
       !active.entry || active.entry===source.entry || !calendarPath(source.hash) ||
       !nextNative(source.native,active.native)) return null
   const path=active.hash.split('?')[0]
+  const slot=source.key.split(':')[2]
+  if (slot==='graph' || slot==='replay')
+    return path==='#'+slot+'/release%3A'+id || path==='#'+slot+'/release:'+id ? source : null
   return path==='#calendar/'+id || path==='#replay/'+id ? source : null
+}
+
+// A verified Back owns the exact button, even on a deep-linked calendar
+// that normally focuses its expanded event title as soon as the feed arrives.
+export function restoringCalendarRow() {
+  return !!observed?.calendarReturn && observed.entry===visitIdentity() && observed.hash===location.hash
 }
 
 function calendarCanReturn() {
@@ -497,7 +506,7 @@ function pushAssetVisit(fields,url,stillWanted) {
 export function rememberVisit(page,key,url) {
   const target=trigger(key)
   if (!target) return
-  const top=target.getBoundingClientRect().top
+  const box=target.getBoundingClientRect(),top=box.top
   const open=Array.from(document.querySelectorAll('details[open][data-panel]'),el=>el.dataset.panel)
   const collection=page==='news' && key!=='global-search' ? 'news' : key.startsWith('match:') ? 'matches'
     : page==='watchlist' && key.startsWith('watch-') ? 'watchlist'
@@ -517,7 +526,9 @@ export function rememberVisit(page,key,url) {
   const calendar=page==='calendar' && calendarRowId(key) && target.closest('.agenda') &&
     visitIdentity() && calendarPath(location.hash) ? {entry:visitIdentity(),hash:location.hash,key,native:studyNative()} : null
   if (calendarRowId(key) && !calendar) return
-  const tidalSpot={key,top,open,collection,...(mark ? {[kind.field]:mark} : {}),
+  const news=collection==='news' && target.matches?.('.feed .newsline') && visibleNewsRow(target,box)
+    ? {doc:docId,entry:visitIdentity(),native:studyNative()} : null
+  const tidalSpot={key,top,open,collection,...(news ? {news} : {}),...(mark ? {[kind.field]:mark} : {}),
     ...(atlas ? {atlas,atlasTop:list.scrollTop,atlasLeft:list.scrollLeft} : {}), ...(calendar ? {calendar} : {})}
   if (!saveVisit({tidalSpot,evidenceLink:null,evidenceTop:null},url)) return
   const source=mark && readAssetSource(history.state?.tidalSpot,assetVisit())
@@ -592,13 +603,32 @@ export function useRestoreGuard(React,key) {
   return reference
 }
 
+// A complete headline can touch the screen edge. Check the actual visible
+// area, including the sticky header, before and after restoring its position.
+function visibleNewsRow(target,box) {
+  const view=window.visualViewport
+  const top=view?.offsetTop ?? 0,left=view?.offsetLeft ?? 0
+  const header=document.querySelector('header.top')?.getBoundingClientRect().bottom ?? 0
+  if (box.top<Math.max(header,top) || box.bottom>top+(view?.height ?? innerHeight) ||
+      box.left<left || box.right>left+(view?.width ?? innerWidth)) return false
+  return [box.left+6,box.left+box.width/2,box.right-6].every(x=>
+    [box.top+1,box.top+box.height/2,box.bottom-1].every(y=>target.contains(document.elementFromPoint(x,y))))
+}
+
 // Anchor to a stable instance, not just the original pixel offset. Quotes,
 // feeds and case lists may have moved between visits or changed on reload.
-export function focusTrigger(target,top,guard) {
+export function focusTrigger(target,top,guard,exactNews=false) {
   if (guard && !mayRestore(guard,target)) return false
   if (guard) guard.target=target
   const position=()=>{
     const box=target.getBoundingClientRect()
+    if (exactNews && Number.isFinite(top)) {
+      if (guard.interacted) return
+      window.scrollBy({top:box.top-top,behavior:'instant'})
+      if (!visibleNewsRow(target,target.getBoundingClientRect()))
+        target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+      return
+    }
     const header=document.querySelector('header.top')?.getBoundingClientRect().bottom ?? 0
     const row=target.closest?.('.market-board[data-active-board] [data-stock-code]')
     const columns=row?.closest('.market-board').querySelector('.mb-head')
@@ -727,7 +757,9 @@ export function useCollectionReturn(React,scope,visible,all,pending,returnKey) {
     if (!target || !mayRestore(state,target)) return
     if (document.activeElement===target && target===state.target && outcome.index===state.index) return
     if (found) openPanels(root.current,spot.open)
-    if (focusTrigger(target,found?spot.top:undefined,state)) state.index=outcome.index
+    const exactNews=found && scope==='news' && spot.news?.doc===docId && spot.news.entry===visitIdentity() &&
+      sameNative(spot.news.native,studyNative()) && target.matches('.feed .newsline')
+    if (focusTrigger(target,found?spot.top:undefined,state,exactNews)) state.index=outcome.index
   })
 
   return {

@@ -9,13 +9,14 @@ import {chromium,webkit} from 'playwright'
 import {site} from './site.mjs'
 import {storedPublication,storeFixture} from './storeFixture.mjs'
 import {events,bj,cpiProfiles} from '../lib/events.ts'
+import {historicalReleases} from '../ui/releaseStudy.js'
 
 const {root,read,clock,cleanup}=site(process.env.TIDAL_SNAPSHOT)
 const calendar=read('calendar').items
 // For the audit fixture use the Dec 16 morning clock. For a newer same-day
 // snapshot its acquisition must also be earlier than the viewing clock.
 const at=Math.max(Date.parse('2026-12-16T03:00:00Z'),clock+300000)
-const all=[...events,...calendar]
+const all=[...events,...calendar,...historicalReleases]
 const upcoming=all.filter(e=>Date.parse(e.iso)>at)
 const past=all.filter(e=>Date.parse(e.iso)<=at)
 const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
@@ -35,8 +36,26 @@ const server=http.createServer((req,res)=>{
   res.end(readFileSync(join(root,'public',path)))
 })
 
+// On macOS WebKit, Option+Tab inverts the user's keyboard navigation
+// preference. Check it once on plain controls, independent of the app.
+async function buttonNavigationKey(browser) {
+  if (process.platform!=='darwin' || browser.browserType().name()!=='webkit') return 'Tab'
+  const probe=await browser.newPage()
+  try {
+    await probe.setContent('<select autofocus><option>Start</option></select><button>Next</button><input>')
+    await probe.locator('select:focus').waitFor()
+    await probe.keyboard.press('Tab')
+    const focused=await probe.evaluate(()=>document.activeElement.tagName)
+    assert(['BUTTON','INPUT'].includes(focused),'Unexpected WebKit focus in keyboard probe: '+focused)
+    const key=focused==='BUTTON'?'Tab':'Alt+Tab'
+    console.log('macOS WebKit button navigation',key)
+    return key
+  } finally { await probe.close() }
+}
+
 async function run(browser,base,width) {
   const phone=width===390
+  const buttonKey=!phone && await buttonNavigationKey(browser)
   const page=await browser.newPage({viewport:{width,height:phone?844:936},isMobile:phone,hasTouch:phone})
   page.setDefaultTimeout(20000)
   const errors=[]
@@ -339,7 +358,7 @@ async function run(browser,base,width) {
         await inspect(second)
         if(!phone) {
           await choice.focus()
-          await page.keyboard.press('Tab')
+          await page.keyboard.press(buttonKey)
           await focus(button('回到本篇事件'))
         }
         console.log(width,'E02: identical-URL news entries restore both directions without hashchange; reload and keyboard')
@@ -413,6 +432,10 @@ async function run(browser,base,width) {
     }
     await click(button('历史回放'))
     assert.equal(await page.locator('.agenda article').count(),past.length)
+    for (const id of ['bea-gdp-2026-11-25','bea-pce-2026-11-25']) {
+      assert.equal(await row(id).count(),1)
+      assert.equal(await row(id).locator('[data-release-replay]').count(),1)
+    }
     await click(row('ppi12').locator('.num'))
     await target(all.find(e=>e.id==='ppi12'))
     assert.match(await row('ppi12').locator('.scheduleDetail a').getAttribute('href'),/ppi_12152026.htm$/)

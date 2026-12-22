@@ -416,6 +416,7 @@ export function createReplay(api) {
 
   const Similar=createSimilar({React,catalog,pickerTitle})
   function Replay(props) {
+    if (props.focus?.startsWith('release:')) return <api.ReleaseView {...props} mode="replay"/>
     if (props.focus==='similar') return <Similar {...props}/>
     const event=catalog.find(e=>e.id===(props.focus || 'cpi26'))
     if (!event) return <section className="panel caseHeader" data-unavailable-case="">
@@ -431,6 +432,7 @@ export function createReplay(api) {
 
   function Graph(props) {
     const {focus,go}=props
+    if (focus.startsWith('release:')) return <api.ReleaseView {...props} mode="graph"/>
     if (!focus.startsWith('cpi:')) return <Scenario {...props} focus={focus||'cpi'}/>
     const event=cases.find(e=>e.id===focus.slice(4))
     if (!event) return <section className="panel">未收录该 CPI 案例。

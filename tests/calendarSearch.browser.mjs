@@ -4,6 +4,7 @@ import {readFileSync,mkdirSync} from 'node:fs'
 import {join} from 'node:path'
 import {chromium} from 'playwright'
 import {storeFixture,storedPublication} from './storeFixture.mjs'
+import {historicalReleases} from '../ui/releaseStudy.js'
 const pub=storedPublication(), cal=JSON.parse(pub.raw.calendar), html=readFileSync('public/index.html')
 const base='http://127.0.0.1/tidal-macro/', frozen='2026-12-20T02:00:00Z'
 const dec=['auto-gdp-2026-12-23','auto-pce-2026-12-23'], jan=['auto-fed-2027-01-27','auto-gdp-2027-01-28','auto-pce-2027-01-28']
@@ -54,7 +55,7 @@ const focus=async target=>{await target.waitFor();await target.evaluate(el=>new 
 const expectedDay=async(p,q,expected)=>{await box(p).fill(q);await sleepFrames(p);assert.deepEqual(await ids(p),expected,q)}
 const withPage=async(opts,fn)=>{const p=await page(opts);try{await fn(p)}finally{await close(p)}}
 const savedHash='#home?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
-const getEvent=id=>cal.items.find(e=>e.id===id)
+const getEvent=id=>cal.items.find(e=>e.id===id) || historicalReleases.find(e=>e.id===id)
 const labels=['美国 2026 年第 3 季度 GDP 第三次估算','美国 2026 年 11 月个人收入与 PCE']
 async function texts(p,strings){for(const [i,t] of strings.entries())assert((await rows(p).nth(i).innerText()).includes(t),t)}
 async function firstMatch(){
@@ -106,16 +107,19 @@ async function history(){
 }
 async function pagination(){
  const expected=cal.items.filter(e=>e.source==='BEA').map(e=>e.id);assert.equal(expected.length,38)
+ expected.push(...historicalReleases.map(e=>e.id))
+ assert(expected.includes('bea-pce-2026-11-25')&&expected.includes('bea-gdp-2026-11-25'))
  const timestamp=e=>Date.parse(getEvent(e).iso),now=Date.parse(frozen)
  expected.sort((a,b)=>{const ta=timestamp(a),tb=timestamp(b);const af=ta>now,bf=tb>now;return Number(bf)-Number(af)||(af?ta-tb:tb-ta)||(a<b?-1:a>b?1:0)})
  await withPage({w:1440,h:900},async p=>{await open(p,'BEA')
   const n=+(await dialog(p).getByRole('status').innerText()).match(/匹配\s*(\d+)/)[1]
-  assert.equal(await all(p).count(),30);assert(n>=38);const seen=await ids(p)
+  assert.equal(await all(p).count(),30);assert(n>=expected.length);const seen=await ids(p)
   await shot(p,'desktop-bea-first');while(await more(p).count()){const was=await all(p).count();await more(p).click();assert.equal(await all(p).count(),Math.min(was+30,n))}
   const targets=await all(p).evaluateAll(es=>es.map(e=>e.dataset.searchTarget))
   assert.equal(new Set(targets).size,n);assert.deepEqual(await ids(p),expected);assert.deepEqual(seen,expected.slice(0,seen.length))
   await shot(p,'desktop-bea-expanded');console.log('BEA',JSON.stringify({all:n,calendar:expected.length,tail:expected.at(-1)}))
   await expectedDay(p,'2026-12-23',dec);await box(p).fill('BEA');assert.equal(await all(p).count(),30)
+  await expectedDay(p,'2026-11-25',['bea-gdp-2026-11-25','bea-pce-2026-11-25'])
   await box(p).fill('');assert.equal(await all(p).first().getAttribute('data-search-target'),'home')
   await box(p).press('Escape');await open(p,'');assert.equal(await box(p).inputValue(),'');assert.equal(await all(p).first().getAttribute('data-search-target'),'home')
  })

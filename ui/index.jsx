@@ -27,6 +27,9 @@ import {storyRelease} from './eventContext.js'
 import {createStoryRelease} from './storyRelease.jsx'
 import {createStoryMarket} from './storyMarket.jsx'
 import {createReplay} from './replay.jsx'
+import {releaseCalendar} from './releaseStudy.js'
+import {createReleaseView} from './releaseView.jsx'
+import {createReleaseNews,createStoryReleaseLink} from './releaseNews.jsx'
 import {createHistoryChart} from './historyChart.jsx'
 export {events} from '../lib/events.ts'
 export {expandFrozenMarket} from './frozenMarket.js'
@@ -146,7 +149,9 @@ export function createViews(api) {
   const {StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory}=createStockViews(React,stockFilter)
   const Atlas=createAtlas({...api,useValue:visits.useValue})
   const Comparison = createComparison({...api,ChartDialog})
-  const Calendar = createCalendar(api)
+  const Calendar = createCalendar({...api,calendarRows:releaseCalendar})
+  const ReleaseView=createReleaseView({...api,ReleaseNews:createReleaseNews(React)})
+  const StoryReleaseLink=createStoryReleaseLink(React)
   const StoryMarket = createStoryMarket(api)
   const StoryRelease = createStoryRelease(React)
   const LiveSpot=createLiveSpot({React,Modal})
@@ -185,7 +190,7 @@ export function createViews(api) {
     const stored=history.state?.tidalFrom, from=stored?.page
     const needsFactorProof=!!stored && Object.hasOwn(stored,'factor')
     const factor=needsFactorProof ? factorReturnReceipt() : null
-    const label=labels[from]
+    const label=stored?.release && from==='replay' ? '历史复盘' : labels[from]
     // The news, replay, sector and archived-evidence views already provide
     // contextual return controls with safe fallbacks for direct entry.
     if (!label || (from==='learn' && !hasStudyDeparture()) ||
@@ -207,6 +212,7 @@ export function createViews(api) {
       </details>}
       <StorySource key={story.url} story={story}/>
       <span className="tag">{story.label || label || '综合'}</span>
+      <StoryReleaseLink story={story} go={go}/>
       <p className="desc">仅收录标题，全文待核验。</p>
       {terms && <p className="headlineTerms"><strong>缩写常见释义</strong>　{terms}</p>}
       {story.check && <><h2>核验要点</h2><p>{story.check}</p></>}
@@ -215,7 +221,7 @@ export function createViews(api) {
 
   function findSearch(series,stories,query,context={}) {
     const groups=searchGroups({links:api.links,series,indicators:api.indicators,stories,headlineTerms,
-      calendar:[...(api.events ?? []),...(context.calendar ?? [])],now:context.now},query)
+      calendar:[...(api.events ?? []),...releaseCalendar(context.calendar)],now:context.now},query)
     // A date notice isn't a result: leave matching stories clickable and don't
     // count the notice or give it a keyboard target in the paginated groups.
     const {kind,words}=parseCalendarQuery(query)
@@ -230,5 +236,5 @@ export function createViews(api) {
   return {BtcEvidence:createBtcEvidence(api),Watchlist,StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),
-    ...createStudy(api),...createReplay({...api,Modal}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
+    ...createStudy(api),...createReplay({...api,Modal,ReleaseView}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
 }

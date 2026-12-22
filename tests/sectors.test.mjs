@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import archive from '../content/sector-closes.json' with {type:'json'}
-import {compareStocks,sectorOptions} from '../ui/sectors.js'
+import {compareStocks,sectorOptions,sectorComparison} from '../ui/sectors.js'
 import {dailyPrices,stockDay} from '../ui/closed.js'
 import {readMarketSeries,stocks} from '../ui/market.js'
 import {comparisonState,readRoute,routeHash} from '../ui/state.js'
@@ -69,8 +69,12 @@ test('all five legacy symbols share the archived daily close basis on overlappin
   assert.deepEqual(result.rows.map(r=>r.symbol),['NVDA','XLK','QQQ'])
   assert.equal(result.dates[0],'2026-11-11')
   assert.equal(result.dates.at(-1),'2026-12-11')
-  assert.equal(result.rows[0].industry,null)
-  assert(read({...tech,group:'crypto'}).rows)
+  assert.equal(result.benchmark,'XLK')
+  approx(result.rows[0].industry,result.rows[0].change-result.rows[1].change)
+  assert.equal(result.rows[1].industry,null)
+  const crypto=read({...tech,group:'crypto'})
+  assert.equal(crypto.benchmark,'IBIT')
+  approx(crypto.rows[0].industry,crypto.rows[0].change-crypto.rows[1].change)
   assert.match(read({...tech,group:'crypto',days:1825}).issue,/共同历史不足/)
   const older=read({...tech,through:'2026-11-06'})
   assert.equal(older.dates.at(-1),'2026-11-06')
@@ -135,5 +139,29 @@ test('sector links retain the conventional comparison and isolate group, event a
   const actual=comparisonState(...readRoute(hash),m)
   assert.deepEqual(actual,{...original,...options})
   assert.deepEqual(comparisonState(...readRoute(routeHash('cross','nasdaq',actual)),m),original)
-  assert.deepEqual(sectorOptions(new URLSearchParams('group=__proto__&basis=bogus&sessions=3')),memory)
+  assert.deepEqual(sectorOptions(new URLSearchParams('group=__proto__&basis=bogus&sessions=3')),
+    {group:'memory',basis:'snapshot',sectorDays:30,sessions:5})
+})
+
+test('a bare link defaults to 30 calendar days and never borrows the CPI archive for old snapshots',()=>{
+  const route=query=>comparisonState('cross','sectors',query,m)
+  const state=route('')
+  assert.equal(state.group,'memory')
+  assert.equal(state.basis,'snapshot')
+  assert.equal(state.sectorDays,30)
+  const result=sectorComparison(m,now,state)
+  assert.equal(result.fixed,false)
+  assert.equal(result.current,false)
+  assert.match(result.issue,/MU.*SNDK.*SOXX/)
+  assert.equal(result.rows,undefined)
+  const techResult=sectorComparison(m,now,route('group=tech'))
+  assert.equal(techResult.dates[0],'2026-11-11')
+  assert.equal(techResult.dates.at(-1),'2026-12-11')
+  assert.equal(techResult.historyOnly,true)
+  const fixed=sectorComparison({},now,route('group=memory&basis=cpi26&sessions=5&through=2026-11-16'))
+  assert.equal(fixed.fixed,true)
+  assert.equal(fixed.current,false)
+  assert.deepEqual(fixed.rows,read(memory).rows)
+  assert(!sectorComparison({},now,route('basis=cpi26&sessions=5&through=2026-11-13')).rows)
+  assert.deepEqual(sectorComparison({},now,route('basis=nov26&sessions=1')).dates,['2026-12-09','2026-12-10'])
 })

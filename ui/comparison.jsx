@@ -1,4 +1,5 @@
 import {createSectors} from './sectorView.jsx'
+import {backTo} from './visit.js'
 import {comparisonInputs,comparisonNote} from './observation.js'
 import {createObservationView} from './observationView.jsx'
 import {detailAxes} from './chartWindow.js'
@@ -194,6 +195,8 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
       <section className="panel compare" tabIndex={-1} aria-label="多资产联动图表" onFocus={e=>revealFocus(e.target)}>
         <div className="row head">
           <h2><CompareIcon/>多资产联动</h2>
+          {full && globalThis.history?.state?.tidalFrom?.sectorContext && <button type="button" className="textlink"
+            onClick={()=>backTo('cross')}>← 返回行业对照</button>}
           {backToBrief && (query || briefReturnLabel) && <button type="button" className="textlink backToBrief" onClick={backToBrief}>
             {briefReturnLabel || '回到研判 ↑'}
           </button>}
@@ -283,7 +286,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           <button className="textlink" data-return={similarReturn}
             onClick={()=>go('replay','similar',{matchDate:through},similarReturn)}>历史相似行情 ↗</button>
           <button className="textlink" data-return="sectors"
-            onClick={()=>go('cross','sectors',undefined,'sectors')}>美股行业对照 ↗</button>
+            onClick={()=>go('cross','sectors',{basis:'snapshot',sectorDays:!full&&!query?30:days},'sectors')}>美股行业对照 ↗</button>
           {full ? <label><input type="checkbox" checked={marks} onChange={()=>setMarks(!marks)}/> 事件标记</label>
             : <button className="textlink" data-return={correlationReturn}
               onClick={()=>go('cross',undefined,undefined,correlationReturn)}>相关性分析 ↗</button>}

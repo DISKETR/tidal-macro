@@ -18,6 +18,23 @@ UTC = dt.timezone.utc
 NOW = dt.datetime.now(UTC)
 DAY = NOW.date()
 START = dt.date(DAY.year - 5, 1, 1).isoformat()
+# The stock directory's other US listings. Daily research series only.
+SECTOR_STOCKS = {
+    'aapl': '苹果', 'spcx': 'SpaceX', 'goog': 'Alphabet', 'intc': '英特尔', 'cohr': 'Coherent',
+    'tsm': '台积电 ADS', 'skhy': 'SK 海力士 ADS', 'nok': '诺基亚 ADS', 'amzn': '亚马逊',
+    'pltr': 'Palantir', 'amd': '超威半导体', 'asts': 'AST SpaceMobile', 'crcl': 'Circle',
+    'orcl': '甲骨文', 'soxl': '半导体 3 倍日目标 ETF', 'ram': 'DRAM 2 倍日目标 ETF',
+    'smci': '超微电脑', 'frvo': 'Fervo Energy', 'tem': 'Tempus AI', 'tsla': '特斯拉',
+    'mrvl': 'Marvell', 'avgo': '博通', 'meta': 'Meta', 'crwv': 'CoreWeave', 'ant': 'Anthropic',
+}
+STOCK_KEYS = SECTOR_STOCKS.keys() | {'mu', 'sndk', 'soxx', 'qqq', 'nvda', 'tech', 'mstr', 'ibit'}
+# First dates for the current securities, excluding pre-separation SNDK
+# when-issued quotes and prior issuers using the same tickers (SPCX, RAM).
+LISTED_FROM = {
+    'sndk': '2025-02-24', 'ibit': '2024-01-11', 'spcx': '2026-06-12', 'ram': '2026-06-24',
+    'ant': '2026-11-19', 'crcl': '2025-06-05', 'crwv': '2025-03-28', 'frvo': '2026-05-13',
+    'skhy': '2026-07-10', 'tem': '2024-06-14',
+}
 Y = {
     "zqg27": ("ZQG27.CBT", "2027 年 2 月联邦基金期货", "报价"),
     "btc": ("BTC-USD", "比特币", "USD"), "eth": ("ETH-USD", "以太坊", "USD"),
@@ -31,7 +48,8 @@ Y = {
     "mu": ("MU", "美光科技 MU", "USD"), "sndk": ("SNDK", "闪迪 SNDK", "USD"),
     "soxx": ("SOXX", "iShares 半导体 ETF SOXX", "USD"),
     "tech": ("XLK", "科技板块 ETF", "USD"), "nvda": ("NVDA", "英伟达", "USD"),
-    "mstr": ("MSTR", "Strategy", "USD"), "ibit": ("IBIT", "IBIT 份额价格", "USD")
+    "mstr": ("MSTR", "Strategy", "USD"), "ibit": ("IBIT", "IBIT 份额价格", "USD"),
+    **{k: (k.upper(), title+' '+k.upper(), 'USD') for k, title in SECTOR_STOCKS.items()},
 }
 BLS = {
     "cpi": ("CUUR0000SA0", "CPI 同比"), "corecpi": ("CUUR0000SA0L1E", "核心 CPI 同比"),
@@ -99,14 +117,22 @@ def sources():
         urls[k] = (CM+metrics+f'&frequency=1d&start_time={start}&page_size=4000', 360)
     for k,(code,_) in BLS.items():
         urls[k] = ('https://api.bls.gov/publicAPI/v1/timeseries/data/'+code, 1440)
+    # Keep the original fetch queue first. Refresh the extra daily series
+    # more often around the US close (20 or 21 UTC) than during the day.
+    stock_urls = {}
+    ttl = 30 if NOW.weekday() < 5 and 20 <= NOW.hour < 23 else 360
     for k,(symbol,_,_) in Y.items():
-        urls['us' if k=='usd' else k] = ('https://query1.finance.yahoo.com/v8/finance/chart/'
-                                        +quote(symbol,safe='=')+'?interval=1d&range=5y', 15)
+        url = 'https://query1.finance.yahoo.com/v8/finance/chart/'+quote(symbol,safe='=')+'?interval=1d&range=5y'
+        if k in SECTOR_STOCKS:
+            stock_urls[k] = (url, ttl)
+        else:
+            urls['us' if k=='usd' else k] = (url, 15)
     for y in range(DAY.year-5,DAY.year+1):
         for prefix,extra in [('treas',''), ('real','real_')]:
             name = 'daily_treasury_'+extra+'yield_curve'
             urls[prefix+str(y)] = (TREAS+f'daily-treasury-rates.csv/{y}/all?type={name}'
                                    f'&field_tdr_date_value={y}&page&_format=csv',120 if y==DAY.year else 43200)
+    urls.update(stock_urls)
     return urls
 
 
@@ -136,18 +162,21 @@ def parse(key, raw):
         m = r['meta']
         if m['symbol'].lower() != symbol.lower():
             raise ValueError('行情代码不符')
-        if sym in ('mu', 'sndk', 'soxx'):
-            kind = 'ETF' if sym == 'soxx' else 'EQUITY'
+        if sym in STOCK_KEYS:
+            kind = 'ETF' if sym in ('soxx', 'qqq', 'tech', 'ibit', 'soxl', 'ram') else 'EQUITY'
             if (m['currency'], m['dataGranularity'], m['instrumentType'], m['exchangeTimezoneName']) != (
                     'USD', '1d', kind, 'America/New_York'):
                 raise ValueError('美股日线口径不符')
+            if sym in SECTOR_STOCKS and sym in LISTED_FROM and iso(m['firstTradeDate']) != LISTED_FROM[sym]:
+                raise ValueError('美股上市日期不符')
         close = r['indicators']['quote'][0]['close']
         points = [(iso(t),v) for t,v in zip(r['timestamp'],close) if v is not None]
-        if sym == 'sndk':
-            # Regular trading after separation. Exclude earlier when-issued quotes.
-            points = [(date, v) for date, v in points if date >= '2025-02-24']
-            if not points:
-                raise ValueError('缺少独立上市后的 SNDK 交易日')
+        if sym in STOCK_KEYS:
+            points = [(date,v) for date,v in points if date >= LISTED_FROM.get(sym, START)]
+            if (not points or len(r['timestamp']) != len(close) or
+                    any(date <= prior for (prior,_),(date,_) in zip(points,points[1:])) or
+                    any(type(v) not in (int,float) or not math.isfinite(v) or v <= 0 for _,v in points)):
+                raise ValueError('美股收盘价或日期无效')
         when = epoch(m['regularMarketTime'])
         # Daily timestamps use the trading date. Avoid treating an overnight futures tick as a second day.
         asof = stamp(when) if points[-1][0] == when.date().isoformat() else points[-1][0]
@@ -375,6 +404,11 @@ def assemble(runs,previous):
             continue
         # Store the most recent published version, never forward-fill missing days.
         p=dict(old['points'])
+        if k in STOCK_KEYS:
+            # Retain only history preceding the refreshed range. Reusing an
+            # older intraday quote for a gap would promote it to a close.
+            first = result[k]['points'][0][0]
+            p = {d:v for d,v in p.items() if LISTED_FROM.get(k, START) <= d < first}
         p.update(result[k]['points'])
         result[k]['points']=[(day,p[day]) for day in sorted(p) if day>=START]
     def common(*labels):

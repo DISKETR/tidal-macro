@@ -352,6 +352,15 @@ async function check(width) {
         changed.asOf=new Date(Date.parse(market.asOf)+1000*++revision).toISOString()
         changed.fedwatch.meetings=rows
         servedMarket=changed
+        // snapshotWatch rejects a batch newer than the viewing clock. Advance
+        // both the publication and the reader, keeping the FedWatch source
+        // clocks and the real per-file receipt checks intact.
+        const fixture=storeFixture(publication)
+        fixture.set('market',changed)
+        const built=Math.max(Date.parse(originalVersion.built),Date.parse(market.asOf))+1000*revision
+        fixture.setBuilt(new Date(built).toISOString())
+        servedVersion=JSON.parse(fixture.body('version'))
+        await page.clock.setFixedTime(new Date(built+1000))
         const response=page.waitForResponse(async r=>r.url().startsWith(entry+'store/market.json') &&
           (await r.json()).asOf===changed.asOf)
         await fire(button('同步缓存'))
@@ -369,16 +378,18 @@ async function check(width) {
         assert.equal(await widget.locator('.probbar').count(),0)
         assert.doesNotMatch(await widget.innerText(),/加息\s*[0-9]/)
       }
-      await select(meeting,choice.meeting)
-      await quote(choice)
-      await refresh(rest)
-      await missing()
-      await refresh([...original.meetings].reverse())
-      await quote(choice)
-      await refresh(rest)
-      await missing()
-      await select(meeting,first.meeting)
-      await quote(first)
+      try {
+        await select(meeting,choice.meeting)
+        await quote(choice)
+        await refresh(rest)
+        await missing()
+        await refresh([...original.meetings].reverse())
+        await quote(choice)
+        await refresh(rest)
+        await missing()
+        await select(meeting,first.meeting)
+        await quote(first)
+      } finally {await page.clock.setFixedTime(new Date(Date.parse(market.asOf)+1000))}
       console.log('Fed meeting: removed '+choice.meeting+', no substituted probabilities; restored by identity; explicit reselection works')
     })
 
@@ -1102,14 +1113,15 @@ async function check(width) {
       const frame=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
       await installEvidencePoll()
       function serveCalendar(base) {
-        const body=JSON.stringify(base)
-        const before=['market','news'].map(name=>readFileSync(join(store,name+'.json')))
-        const report=readFileSync(join(store,'report.json'))
-        const digest=hash(Buffer.concat([...before,Buffer.from(body),report]))
-        servedVersion={...originalVersion,hash:digest,snapshot:digest.slice(0,40),marketAt:market.asOf,
-          newsAt:originalNews.checked,calendarAt:base.checked,freshAt:base.checked,
-          built:new Date((Date.parse(originalVersion.built)||Date.parse(market.asOf))+revision*1000).toISOString(),
-          files:{market:hash(before[0]),news:hash(before[1]),calendar:hash(body)},reportHash:hash(report)}
+        // Calendar updates change the release digest. freshAt remains the
+        // earlier of the market and news clocks, regardless of the event.
+        const fixture=storeFixture(publication)
+        fixture.set('calendar',base)
+        const built=Math.max(Date.parse(originalVersion.built),Date.parse(base.checked))+revision*1000
+        fixture.setBuilt(new Date(built).toISOString())
+        servedVersion=JSON.parse(fixture.body('version'))
+        servedVersion.snapshot=servedVersion.hash.slice(0,40)
+        servedVersion.calendarAt=base.checked
         servedCalendar=base
       }
       async function publish(withdrawn,action,formatSentinel=false) {
@@ -1227,7 +1239,10 @@ async function check(width) {
             sample(){
               const anchorBox=anchor.getBoundingClientRect()
               const candidate=agenda.querySelector('[data-event="'+target+'"]')
-              const missing=agenda.querySelector('[role=status]')
+              // The calendar's separate coverage notice remains visible
+              // whether or not this particular publication is present.
+              const missing=[...agenda.querySelectorAll('[role=status]')]
+                .find(node=>node.textContent.includes('当前日历未收录指定事件'))
               const current=agenda.querySelector('[data-event="'+anchor.dataset.event+'"]')
               return {id:anchor.dataset.event,existing:current===anchor&&anchor.isConnected,
                 visible:visible(anchor),top:anchorBox.top,bottom:anchorBox.bottom,y:scrollY,
@@ -1255,7 +1270,16 @@ async function check(width) {
         // Two genuine clicks on the focused live schedule card, with Home
         // between them, and native traversal (no history writes from the test).
         await lead.waitFor()
-        assert.equal(await lead.locator('time').getAttribute('datetime'),archived.iso)
+        // GDP and PCE share a visible timestamp. The group carries one
+        // machine-readable instant, referenced by both event controls.
+        const slot=loc('.nextEvent .scheduleGroup').filter({has:lead})
+        const caption=slot.locator('.slotHead small')
+        const stampId=await caption.getAttribute('id')
+        assert(stampId)
+        assert.equal(await lead.getAttribute('aria-describedby'),stampId)
+        assert.equal(await slot.locator('#schedule-auto-gdp-2026-12-23').getAttribute('aria-describedby'),stampId)
+        assert.equal(await caption.innerText(),bj(archived.iso)+' 北京时间 · 同时公布 2 项')
+        assert.equal(await slot.locator('time').getAttribute('datetime'),archived.iso)
         await fire(lead)
         await focus(selected)
         assert.equal(page.url(),calendar)

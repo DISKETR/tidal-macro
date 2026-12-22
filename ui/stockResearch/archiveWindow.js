@@ -65,10 +65,10 @@ export function projectWindow(window,mode,live){
   return {rows,asOf:manifest.asOf,breaks:regularBreaks(rows),affectedDates:[...blocked]}
 }
 
-export function useArchiveWindow(React,root,mode,enabled,live,onChange){
+export function useArchiveWindow(React,root,mode,enabled,live,onChange,resume=null){
   const {useState,useRef,useLayoutEffect,useMemo}=React
   const daily=mode==='1Day'
-  const [loaded,set]=useState(null),[state,status]=useState('idle')
+  const [loaded,set]=useState(resume),[state,status]=useState('idle')
   const task=useRef(null)
   // A newer rolling snapshot can update the overlap without changing the
   // selected quarter. Never keep an old projection after a withdrawal.

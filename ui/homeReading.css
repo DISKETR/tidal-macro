@@ -1,0 +1,96 @@
+/* Read from left to right within a quote. The second line pairs the level
+   and change, the third pairs the observation date and its actual base. */
+.brief .marketStrip {
+  grid-template-columns:minmax(0,2fr) minmax(0,1fr)
+}
+.brief .coreFacts { grid-column:1/-1; grid-template-columns:repeat(6,minmax(0,1fr)) }
+.brief .facts .observation { gap:3px; padding:11px clamp(10px,1vw,18px) }
+.brief .facts .observation:first-child { border-left:0 }
+.brief .facts :is(.readingName,.readout,.factDate) {
+  display:flex; width:100%; flex-flow:row wrap; justify-content:space-between;
+  align-items:baseline; gap:1px 6px
+}
+.brief .readingName>span { padding:0; color:var(--accent); font-size:14px }
+.brief .readingName>span>span { font-size:12px; color:var(--mt) }
+.brief .facts .readingName small { font-weight:400 }
+.brief .facts .readout { font:600 13px/1.35 var(--number-font) }
+.brief .facts .readout strong { font-size:clamp(20px,1.55vw,25px); margin:0 }
+.brief .facts .factDate { font-family:var(--number-font) }
+.brief .facts .factDate span,.brief .facts .readout>span { white-space:nowrap }
+.brief .facts .factDate .attention { white-space:normal }
+.brief .facts .observation[href]:hover .readingName>span>span { color:var(--action) }
+
+/* Separate clocks for the two live quotes and the disclosed ETF flow. */
+.brief .spotGroup,.brief .flowFact { border-top:1px solid var(--line) }
+.brief .spotGroup:empty { min-height:78px }
+.brief .spotGroup .liveSpot:not(.localQuote) {
+  grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1fr); grid-template-rows:auto
+}
+.brief .spotGroup .liveSpotLabel {
+  grid-row:1; grid-column:3; flex-direction:column; justify-content:center;
+  align-items:flex-start; padding:8px 12px; border-left:1px solid var(--line); line-height:1.5
+}
+.brief .spotGroup .liveSpotLabel b { color:var(--accent) }
+.brief .spotGroup .liveSpot .spotButton {
+  display:flex; flex-direction:row; align-content:center; align-items:baseline;
+  justify-content:space-between; flex-wrap:wrap; padding:10px clamp(10px,1vw,18px); gap:2px 6px
+}
+.brief .spotGroup .liveSpot .spotButton strong { font-size:20px; margin:0 }
+.brief .spotGroup .liveSpot .spotButton small { flex-basis:100%; font-size:12px }
+.brief .flowFact {
+  grid-template-columns:1fr; border-left:1px solid var(--line); background:var(--input);
+  border-end-end-radius:inherit
+}
+.brief .flowFact .observation {
+  display:grid; grid-template-columns:auto auto; justify-content:space-between; align-content:center;
+  align-items:baseline; padding-block:8px; gap:3px 8px
+}
+.brief .flowFact .readout { width:auto; justify-content:flex-end }
+.brief .flowFact .readout strong { font-size:20px }
+.brief .flowFact .readout .flowUnit { display:inline; font:400 12px/1.5 var(--ui-font) }
+.brief .flowFact .factDate { grid-column:1/-1 }
+.brief .commodityFacts {
+  grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1fr);
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--corner); margin-top:var(--sp)
+}
+.brief .commodityFacts .textlink { padding:10px; border-left:1px solid var(--line); min-height:44px }
+.brief .commodityFacts .textlink:hover:not(:disabled) { background:var(--surface) }
+
+@media (max-width:1260px) {
+  .brief .coreFacts { grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .brief .coreFacts .observation:nth-child(4) { border-left:0 }
+  .brief .coreFacts .observation:nth-child(n+4) { border-top:1px solid var(--line) }
+}
+@media (max-width:950px) {
+  .brief .marketStrip { grid-template-columns:1fr 1fr }
+  .brief .spotGroup .liveSpot:not(.localQuote) { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .brief .spotGroup .liveSpotLabel {
+    grid-row:2; grid-column:1/-1; flex-direction:row; justify-content:flex-start;
+    padding:0 10px 8px; border-left:0; gap:0 8px
+  }
+  .brief .spotGroup .liveSpot .spotButton { flex-direction:column; align-content:stretch; padding:8px 10px 3px }
+  .brief .spotGroup .liveSpot .spotButton small { flex-basis:auto }
+  .brief .flowFact .observation { padding-inline:12px }
+}
+@media (max-width:670px) {
+  .brief .marketStrip { grid-template-columns:minmax(0,1fr) }
+  .brief .facts { border-top:0 }
+  .brief .coreFacts,.brief .commodityFacts { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .brief .facts .observation { padding:7px 10px; gap:1px }
+  .brief .coreFacts .observation:nth-child(4) { border-left:1px solid var(--line) }
+  .brief .readingName>span { font-size:13px }
+  .brief .facts .readout strong { font-size:20px }
+  .brief .spotGroup .liveSpot .spotButton { align-items:flex-start; gap:0 }
+  .brief .flowFact { border-left:0; border-top:1px solid var(--line); border-end-start-radius:inherit }
+  .brief .flowFact .observation { gap:2px 6px }
+  .brief .commodityFacts { margin-top:12px; border-top:1px solid var(--line) }
+  .brief .commodityFacts .textlink { grid-column:1/-1; border-left:none; border-top:1px solid var(--line) }
+}
+@media (max-width:400px) {
+  .brief .facts .readout strong,.brief .spotGroup .liveSpot .spotButton strong { font-size:19px }
+}
+@media (max-width:360px) {
+  .brief .facts .observation { padding-inline:7px }
+  .brief .facts :is(.readingName,.readout,.factDate) { column-gap:3px }
+  .brief .facts .readout { font-size:12px }
+}

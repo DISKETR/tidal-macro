@@ -80,6 +80,9 @@ try {
     }
 
     await click(/美股行业对照/,compare)
+    await sector.locator('.sectorNote').filter({hasText:'行情快照'}).waitFor()
+    assert.equal(await sector.getByRole('button',{name:'快照区间'}).getAttribute('aria-pressed'),'true')
+    await click('2026-11-10 CPI',sector)
     await sector.locator('.sectorNote').filter({hasText:'固定历史档案'}).waitFor()
     await click('快照区间',sector)
     for (const group of [/存储芯片/,/科技与算力/,/加密相关/]) {

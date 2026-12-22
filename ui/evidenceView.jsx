@@ -1,7 +1,8 @@
 import {change,fmt,last,signed} from '../lib/research.ts'
 import {bjTime,freshness,validDay} from './freshness.js'
+import {expiredCollection} from './homeReading.js'
 import {stamp} from './closed.js'
-import {evidenceHref,hasPin,matchesRecord,snapshotRecord} from './evidence.js'
+import {evidenceHref,hasPin,matchesRecord,provisionalQuote,snapshotRecord} from './evidence.js'
 import {backTo,focusTrigger,saveVisit,useRestoreGuard,visitIdentity} from './visit.js'
 import {revealFocus} from './focus.js'
 import {observation} from './observation.js'
@@ -41,7 +42,7 @@ export function rememberLink(event,origin,{preserveScroll=false}={}) {
 function homeEvidenceReturnId(key,params) {
   const fields=['observed','snapshot','hash']
   const date=params.get('observed'), snapshot=stamp(params.get('snapshot'))
-  if (!['nasdaq','vix','real','etf'].includes(key) ||
+  if (!['us2y','real','usd','vix','nasdaq','spx','etf','gold','oil'].includes(key) ||
       !fields.every(field=>params.getAll(field).length===1) ||
       [...params.keys()].some(field=>{
         const lower=field.toLowerCase()
@@ -173,21 +174,25 @@ export function createEvidence({React,OriginalAsset}) {
     }
     const status=freshness(key,item,now)
     const flow=key==='etf'
+    const expired=expiredCollection(item,now)
+    const snapshot=provisionalQuote(key)
     const reading=n=>fmt(last(item,n),flow?1:2)+' '+item.unit
     return <Evidence title={item.name+' · 首页快照'} back={back} returnId={'brief-'+key} label="返回首页研判">
-      <p>当前快照的自动描述 · {status.label} · 以下时刻均为北京时间</p>
+      <p>{snapshot?'快照参考，未确认收盘':flow?'日终净额':'日线观测'} · {status.label}
+        {expired && ' · 采集已过期'} · 以下时刻均为北京时间</p>
       <dl>
         <dt>{flow?'已披露交易日':'观测日'}</dt><dd>{record.observed}</dd>
         <dt>{flow?'日终净流量':'本期读数'}</dt><dd><strong>{flow?signed(last(item),1,' '+item.unit):reading(0)}</strong></dd>
         {!flow && <>
           <dt>前一观测</dt><dd>{item.points.at(-2)[0]} · {reading(1)}</dd>
-          <dt>相邻变动</dt><dd>{change(item)}{key==='real' && '（基点）'}</dd>
+          <dt>{expired || !status.usable?'历史变动':'相邻变动'}</dt><dd>{change(item)}{item.unit==='%' && '（基点）'}</dd>
         </>}
         <Origin item={item}/>
         <dt>采集标记</dt><dd>{bjTime(item.retrievedAt)}</dd>
         <dt>行情批次</dt><dd>{bjTime(record.snapshot)}</dd>
       </dl>
       <p>{flow?'披露日期可能晚于交易日，不能据此推断盘中流向。':'按相邻观测计算，展示值经过舍入。不同市场收盘时刻可能不同。'}</p>
+      {key==='vix' && <p>VIX 为 Yahoo Finance 收盘时点快照，不能代替 Cboe 官方收盘记录。</p>}
       <Provider item={item}/>
       <a className="textlink" href={evidenceHref('asset',key,selection)} onClick={openAtTop}>查看当前行情与完整序列 ↗</a>
     </Evidence>

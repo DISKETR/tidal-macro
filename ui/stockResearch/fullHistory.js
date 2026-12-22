@@ -56,8 +56,8 @@ export async function loadFullHistory(symbol,mode,quarter,signal,previous){
 
 // Leave the displayed window intact until its replacement has passed all
 // checks. A cancelled selection cannot move the viewport or change periods.
-export function useFullHistory(React,symbol,enabled,apply){
-  const [loaded,set]=React.useState(null),[status,update]=React.useState(null)
+export function useFullHistory(React,symbol,enabled,apply,resume=null){
+  const [loaded,set]=React.useState(resume),[status,update]=React.useState(null)
   const task=React.useRef(null)
   const current=enabled&&loaded?.manifest.symbol===symbol?loaded:null
   function cancel(){
@@ -71,7 +71,7 @@ export function useFullHistory(React,symbol,enabled,apply){
   function intent(){cancel();update(null)}
   function reset(){cancel();set(null);update(null)}
   React.useLayoutEffect(()=>{
-    reset()
+    if(!current)reset()
     const hide=()=>{if(document.hidden)intent()}
     document.addEventListener('visibilitychange',hide)
     return ()=>{cancel();document.removeEventListener('visibilitychange',hide)}

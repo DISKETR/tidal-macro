@@ -1,5 +1,5 @@
 import {day,newYork,closeMinutes,marketCloseMinutes,weekday,previousWeekday,utcDate,validDay} from './freshness.js'
-import {stocks} from './market.js'
+import {sectorStocks as stocks,stockListedOn} from './market.js'
 
 const instruments = {btc:'BTC-USD', eth:'ETH-USD', vix:'^VIX', nasdaq:'^IXIC', spx:'^GSPC', ...stocks}
 export function stockDay(time) {
@@ -45,8 +45,7 @@ export function dailyPrices(key, series, end, now=end) {
     if (!Array.isArray(row)) continue
     const [date,value]=row
     if (typeof date!=='string' || !validDay(date) || date>last || (!crypto && !weekday(date))) continue
-    // SNDK also has earlier when-issued quotes. Use regular trading only.
-    if (key==='sndk' && date<'2025-02-24') continue
+    if (!stockListedOn(key,date)) continue
     const t=Date.parse(date)
     if (seen.has(t) || !Number.isFinite(value) || value<=0) prices.delete(t)
     else prices.set(t,value)

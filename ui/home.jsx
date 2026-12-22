@@ -1,4 +1,5 @@
-import {evidenceHref,snapshotRecord,sourceUrl} from './evidence.js'
+import {evidenceHref,headlineKeys,homeKeys,matchesInstrument,sourceUrl} from './evidence.js'
+import {homeReading} from './homeReading.js'
 import {marketSource} from '../lib/sourceRecords.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {focusForExplicitScroll,revealFocus} from './focus.js'
@@ -9,18 +10,17 @@ import {fmt, last, signed, change, names} from '../lib/research.ts'
 import {createDashboard} from './dashboardView.jsx'
 import {createHomeChart} from './homeChart.jsx'
 import {createGoldView} from './goldView.jsx'
-import {freshness,bjTime} from './freshness.js'
+import {freshness,bjTime,validDay} from './freshness.js'
 import {createConditions} from './conditionCards.jsx'
 import {calendarSource} from './eventContext.js'
 import {observations, riskContext, upcomingEventGroups} from './insights.js'
 import {signedReadingClass} from './signedInk.js'
 
-const labels={nasdaq:'纳指',vix:'VIX',us10y:'10Y 美债',real:'10Y 实际利率',
-  oi:'OKX 名义持仓额',etf:'BTC ETF 净流量',usd:'美元指数',btc:'BTC'}
+const labels={nasdaq:'纳指综合',spx:'标普 500',vix:'VIX 波动率',us2y:'2Y 美债',us10y:'10Y 美债',real:'10Y 实际利率',
+  oi:'OKX 名义持仓额',etf:'BTC ETF 净流量',usd:'美元 DXY',btc:'BTC',gold:'黄金期货',oil:'WTI 原油期货'}
 const keyName = key => labels[key] || names[key] || key
 const factorAnalysisAnchor='home:factor-analysis'
-const evidenceKeys = ['nasdaq','vix','real','etf','us10y','btc','eth','usd','gold','spx',
-  'oi','longliq','fear','liquidity','m2','cpi']
+const evidenceKeys = [...homeKeys,'us10y','btc','eth','oi','longliq','fear','liquidity','m2','cpi']
 
 // A pinch-zoomed visual viewport can stay panned even after a layout scroll.
 // Only the explicit home shortcut owns this synchronous native alignment.
@@ -101,8 +101,8 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       <summary>查看数据来源、观测期与采集时间</summary>
       <p className="desc">时刻均为北京时间。没有时刻的日期只标记观测期。周度和月度数据按统计期列示，
         ETF 按交易日列示，日终披露无法确认时标为待核实。重新采集不代表有新数据。来源刷新失败或快照标明沿用旧值时，相关观测标记为缓存并跳过判断。</p>
-      <p className="desc">首页的纳指、VIX 和实际利率均与上次日线观测比较。ETF 为已披露的日终净额，不能推断盘中流向。
-        纳指和 VIX 若没有已核实的收盘读数，顶部标为「—」，不计涨跌，不参与研判。缺测不代表零。</p>
+      <p className="desc">日线变动按各自前一次观测计算，收益率之差用基点（bp）表示。美元指数与黄金、原油期货采用快照，日线仍可能变化。
+        美股指数和 VIX 须确认收盘时点后才列示点位。采集超过 48 小时暂停比较。ETF 按已披露交易日列示日终净额，不能推断盘中流向。缺测不代表零。</p>
       <div className="sourceLedger">
         {evidenceKeys.map(key=>{
           const s=m[key]
@@ -112,7 +112,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
           return <div key={key} data-series={key}>
             <div>
               <b>{s.name}</b>
-              {s.source && sourceUrl(s.url)
+              {s.source && sourceUrl(s.url) && (!homeKeys.includes(key) || matchesInstrument(key,s))
                 ? <a className="textlink" href={source?.url || s.url} rel="noreferrer" target="_blank">{source?.title || s.source} ↗</a>
                 : <small>{s.source || '来源未收录'} · 暂无可靠链接</small>}
             </div>
@@ -141,35 +141,38 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     </section>
   }
 
-  function Fact({id,s,record,selection,now}) {
-    const status=freshness(id,s,now)
+  function Fact({id,s,reading,selection}) {
+    const {record,status,kind,missing,label,from,delta}=reading
     const flow=id==='etf'
-    const value=last(s)
-    const missing=!Number.isFinite(value)
-    const amount=flow ? signed(value,1,'') : fmt(value)+(id==='real'?'%':'')
-    const delta=flow ? '' : status.usable ? change(s) : '—'
+    const value=record && last(s)
+    const amount=flow ? signed(value,1,'') : fmt(value)+(s?.unit==='%'?'%':'')
+    const basis=from && (from.slice(0,4)===status.date.slice(0,4) ? from.slice(5) : from)
+    const unit=id==='gold' ? '美元/盎司' : id==='oil' ? '美元/桶' : ''
     const body=<>
-      <span className="readingName">{keyName(id)}{record && <span aria-hidden="true">↗</span>}</span>
+      <span className="readingName">
+        <span>{flow && record?'BTC ETF 日终净额':keyName(id)}{record && <span aria-hidden="true"> ↗</span>}</span>
+        {record && !flow && <small>{kind}</small>}
+      </span>
       <span className="readout">
         <strong className={flow && record?signedReadingClass(amount):undefined}>
           {record ? amount : '—'}
-          {flow && record && <span> 百万美元</span>}
+          {record && unit && <span> {unit}</span>}
         </strong>
-        {record ? <span className={flow?'flowUnit':signedReadingClass(delta)}>{flow?'日终净额':delta}</span> :
-          <span className="attention">{missing?'缺测':'待核实'}</span>}
+        {record && <span className={flow?'flowUnit':signedReadingClass(delta)}>{flow?'百万美元':delta}</span>}
       </span>
-      {!missing && <small className="factDate">
-        <span>{status.date && status.period.endsWith(status.date) ?
-          <>{status.period.slice(0,-status.date.length)}<time dateTime={status.date}>{status.date}</time></> : status.period}</span>
-        <span className={!record || status.label.includes('缓存') || (!flow && !status.usable) ? 'attention':''}>{status.label}</span>
-      </small>}
+      <small className="factDate">
+        {!missing && validDay(status.date) && <span>{flow && (record ? '已披露交易日 ' : '待核实日期 ')}
+          <time dateTime={status.date}>{status.date}</time></span>}
+        {basis && <span>较 <time dateTime={from}>{basis}</time></span>}
+        {label && <span className={label==='日终披露'?'':'attention'}>{label}</span>}
+      </small>
     </>
     // Keeping the same node also keeps focus when a refresh withdraws the
     // evidence. Without href this is a readable card, not a tab-stop or link.
     const evidenceId='brief-'+id
     return <a className="observation" data-series={id} id={record ? evidenceId : 'unavailable-'+evidenceId}
       tabIndex={record ? 0 : -1} role={record ? undefined : 'group'}
-      aria-label={record ? undefined : keyName(id)+(missing?'：缺测':'：待核实')}
+      aria-label={record ? undefined : keyName(id)+' · '+label}
       data-evidence={record ? '' : undefined} data-evidence-fallback={record ? undefined : evidenceId}
       href={record ? evidenceHref('asset',id,selection,record) : undefined}
       onClick={record ? e=>rememberLink(e) : undefined}>{body}</a>
@@ -266,19 +269,18 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       if (trigger && document.activeElement===trigger) revealZoomedHomeAnchor(trigger,true)
       if (manualChart) setManualChart(false)
     }
-    const keys=['nasdaq','vix','real','etf']
     // Use the same verified snapshot for the headline, link and assessment.
-    const pins=new Map(loading ? [] : keys.map(key=>[key,snapshotRecord(key,m[key],now)]))
+    const readings=Object.fromEntries(loading ? [] : homeKeys.map(key=>[key,homeReading(key,m[key],now)]))
+    const fact=id=><Fact key={id} id={id} s={m[id]} reading={readings[id]} selection={selection}/>
     const asOf=bjTime(Object.values(m).find(s=>s?.snapshotAt)?.snapshotAt)
-    const verified=keys.filter(key=>pins.get(key))
+    const verified=['nasdaq','vix','real'].filter(key=>readings[key]?.usable)
     const {summary,check}=riskContext(Object.fromEntries(verified.map(key=>[key,m[key]])),now)
-    const dates=new Set(verified.map(key=>pins.get(key).observed))
-    const stockCheck=['nasdaq','vix'].map(key=>freshness(key,m[key],now))
-    const reason=stockCheck.some(status=>!status.date) ? '纳指或 VIX 缺测，暂不合并解读。'
-      : stockCheck.every(status=>status.label==='当日参考 · 暂不比较')
-        ? '纳指与 VIX 尚无可比的收盘读数。' : check
-    const rate=pins.get('real') && freshness('real',m.real,now).usable
-    const rateChange=rate && change(m.real)
+    const dates=new Set(homeKeys.flatMap(key=>readings[key]?.record ? [readings[key].record.observed] : []))
+    const stockCheck=[readings.nasdaq,readings.vix]
+    const reason=stockCheck.some(r=>!r || r.missing) ? '纳指或 VIX 缺测，暂不合并解读。'
+      : stockCheck.some(r=>!r.record) ? '纳指与 VIX 尚无可比的收盘读数。'
+      : stockCheck.some(r=>!r.usable) ? '纳指或 VIX 未更新，暂不合并解读。' : check
+    const rateChange=readings.real?.delta
     return <div className={loading?'deskPending':'brief'} onFocus={e=>revealFocus(e.target)}
       ref={root} tabIndex={-1} role="region" aria-label="行情与今日研判">
       {loading ? <HomeLoading/> : <div className="deskStampRow">
@@ -288,9 +290,12 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
         </button>
       </div>}
       <div className="marketStrip">
+        {!loading && <div className="facts coreFacts" role="group" aria-label="利率、美元、波动率与美股指数">
+          {headlineKeys.map(fact)}
+        </div>}
         <div className="spotGroup"><LiveSpot go={go}/></div>
-        {!loading && <div className="facts" role="group" aria-label="日线观测与日终净额">
-          {keys.map(id=><Fact key={id} id={id} s={m[id]} record={pins.get(id)} selection={selection} now={now}/>)}
+        {!loading && <div className="facts flowFact" role="group" aria-label="BTC ETF 日终净额">
+          {fact('etf')}
         </div>}
       </div>
       {!loading && <>
@@ -303,13 +308,20 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
               </div>
               <h3>{summary}</h3>
               <p>{reason}</p>
-              <small>{rate && rateChange!=='—' ?
+              <small>{rateChange!=='—' ?
                 '10Y 实际利率较前次观测 '+rateChange+'。' : '日线变化以上次观测为基准。'}
                 ETF 为日终净额，不代表盘中流向。</small>
             </section>
             <Event now={now} calendar={calendar} go={go}/>
           </div>
           <Comparison {...props} homeDrilldowns backToBrief={backToBrief} briefReturnLabel={manualChart?'返回顶部 ↑':undefined}/>
+        </div>
+        <div className="facts commodityFacts" role="group" aria-label="黄金和原油期货">
+          {fact('gold')}{fact('oil')}
+          <button type="button" className="textlink" data-return="home:commodities"
+            disabled={!['usd','gold','oil'].every(key=>readings[key].record)}
+            onClick={()=>go('cross','',{assets:['usd','gold','oil'],days:30,hidden:[],through:null,lag:0},'home:commodities')}>
+            黄金、原油与美元联动 ↗</button>
         </div>
         <div className="briefSources">
           <Provenance m={m} now={now}/>

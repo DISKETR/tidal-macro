@@ -1,5 +1,5 @@
 import {change, names, tickers} from '../lib/research.ts'
-import {cachedAt,marketSeriesName,stocks} from './market.js'
+import {cachedAt,marketSeriesName,sectorStocks as stocks,stockListedOn} from './market.js'
 import {stamp} from './closed.js'
 import {isCpiMonthStart} from './compareReadiness.js'
 import {day, freshness, validDay, dayTime, weekday, cashSession, utcDate, newYork, closeMinutes, confirmedClose, flowIssue} from './freshness.js'
@@ -9,7 +9,7 @@ import {day, freshness, validDay, dayTime, weekday, cashSession, utcDate, newYor
 const quotes={
   ...Object.fromEntries(Object.entries(stocks).map(([key,symbol])=>[key,[symbol,'USD']])),
   btc:['BTC-USD','USD'],eth:['ETH-USD','USD'],nasdaq:['^IXIC','点'],spx:['^GSPC','点'],
-  vix:['^VIX','点'],usd:['DX-Y.NYB','点'],gold:['GC=F','USD/盎司']
+  vix:['^VIX','点'],usd:['DX-Y.NYB','点'],gold:['GC=F','USD/盎司'],oil:['CL=F','USD/桶']
 }
 
 function matches(key,s) {
@@ -117,7 +117,7 @@ export function observation(key,s,now) {
     const [d,v]=row
     return dayTime(d)<=historyLimit && !duplicates.has(d) && (!cpi || isCpiMonthStart(d)) &&
       Number.isFinite(v) && (!price || v>0) && (!close || session(d)) &&
-      (key!=='sndk' || d>='2025-02-24')
+      stockListedOn(key,d)
   })
   const paired=!!(usableRows.length>=2 && usableRows.at(-1)===last && usableRows.at(-2)===prior)
   const delta=paired && !dateOnly ? change(s) : '—'

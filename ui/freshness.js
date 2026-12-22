@@ -143,7 +143,7 @@ export function freshness(key, s, now) {
     if (age>45*minute) return status('延迟')
     return status('近 45 分钟快照',true)
   }
-  if (key==='usd' || key==='gold' || key==='oi') {
+  if (key==='usd' || key==='gold' || key==='oil' || key==='oi') {
     if (ageDays>1) return status('较早观测')
     if (sourceTime===null) return status('时刻未收录')
     if (now-sourceTime>=day) return status('已过期')

@@ -11,10 +11,14 @@ import {createDirectorySearchMemory} from './directory/visitSearch.js'
 import {createPublicStockDisplay,hasPublicStockDisplay} from './publicStockDisplay.jsx'
 import {createPublicStockWorkbench} from './publicStockWorkbench.jsx'
 import {createPublicStockDirectoryQuotes,keepPublicStockDirectory} from './publicStockDirectoryQuotes.jsx'
+import {sectorBasket,sectorGroupForSymbol} from './sectors.js'
 
 export function createStockViews(React,stockFilter) {
   const directorySearch=createDirectorySearchMemory()
   const boardState=createBoardState(React)
+  // A chart can include several validated pages or a whole quarter. Keep
+  // only recent departures in memory, never in the URL or serialized history.
+  const sectorReturns=new Map()
   const {Star}=boardIcons(React)
   const MarketBoard=createMarketBoard(React,boardState,stockFilter)
   const DeskNavigation=createDeskNavigation(React,boardState)
@@ -153,8 +157,23 @@ export function createStockViews(React,stockFilter) {
       boardState.rememberView(entry,{period,range,session,kind,indicators,interactive})
       if(source?.source&&row)source.returnKey=stockDirectoryAnchor(row.symbol)
     },[entry,period,range,session,kind,indicators,source,row,interactive])
-    const preferences={period,setPeriod,range,setRange,session,setSession,kind,setKind,indicators,setIndicators,interactive,selectSource}
+    const group=sectorGroupForSymbol(focus)
+    const returnKey='stock-sector:'+focus
+    const returning=group && history.state?.tidalSpot?.key===returnKey
+    const saved=returning&&sectorReturns.get(entry)
+    const chart=React.useRef(null)
+    const preferences={period,setPeriod,range,setRange,session,setSession,kind,setKind,indicators,setIndicators,interactive,selectSource,
+      chart,resume:saved?.symbol===focus?saved:null}
+    function compare(){
+      if(entry&&chart.current){
+        sectorReturns.delete(entry)
+        sectorReturns.set(entry,chart.current)
+        if(sectorReturns.size>3)sectorReturns.delete(sectorReturns.keys().next().value)
+      }
+      go('cross','sectors',{basis:'snapshot',group,subject:focus,days:30},returnKey)
+    }
     function changeSymbol(symbol){
+      sectorReturns.delete(entry)
       if(source?.source&&source.full&&(!order?.includes(symbol)||
         source.settings.filter==='favorites'&&!boardState.favorites().includes(symbol))){
         // A choice outside the original scope explicitly opens the full list.
@@ -165,11 +184,12 @@ export function createStockViews(React,stockFilter) {
     }
     const heading=React.useRef(null)
     React.useLayoutEffect(()=>{
-      if(document.activeElement===document.body)heading.current?.focus({preventScroll:true})
+      if(!returning&&document.activeElement===document.body)heading.current?.focus({preventScroll:true})
     },[focus])
     if(row)return <Workbench key={row.symbol} row={row} heading={heading} macroNotice={macroNotice}
       desk={!hasPublicStockDisplay()} order={order} onSymbol={changeSymbol}
-      preferences={preferences} onBack={()=>backTo('stocks')||go('stocks')}/>
+      preferences={preferences} onBack={()=>backTo('stocks')||go('stocks')}
+      sector={group?{compare,returnKey,basket:sectorBasket(group,focus)}:null}/>
     return <section className="panel stock-directory stock-dir-detail"  aria-labelledby="stock-directory-detail-title">
       <button type="button" className="textlink stock-dir-back" onClick={()=>backTo('stocks')||go('stocks')}>← 返回股市目录</button>
       <header className="stock-dir-head">

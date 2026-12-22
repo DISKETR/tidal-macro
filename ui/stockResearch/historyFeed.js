@@ -202,7 +202,7 @@ function dayRecords(h,generation){
 
 // Both the page number and its ending date move. Compare observations per
 // trading day, committing clocks only after every session on this page passes.
-export function verifyOlderWeek(root,h,lastDay){
+export function verifyOlderWeek(root,h,lastDay,{commit=true}={}){
   const state=lastClock(root.symbol),generation=utcKey(root.generatedAt)
   const main=state.windows?.['1W']
   if(state.generation!==generation||!main||main.empty||main.generation!==generation)
@@ -225,6 +225,7 @@ export function verifyOlderWeek(root,h,lastDay){
       intraday[day]=record
     }
   }
+  if(!commit)return
   state.intraday=intraday
   try{sessionStorage.setItem(clockKey(root.symbol),JSON.stringify(state))}catch{}
 }

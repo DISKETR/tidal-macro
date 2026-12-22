@@ -14,12 +14,18 @@ const treasury=(name,kind)=>[name,'美国财政部',
 const contracts={
   btc:yahoo('比特币','BTC-USD','USD'), eth:yahoo('以太坊','ETH-USD','USD'),
   nasdaq:yahoo('纳斯达克综合','^IXIC'), spx:yahoo('标普 500','^GSPC'),
-  gold:yahoo('黄金期货','GC=F','USD/盎司'), usd:yahoo('美元指数 DXY','DX-Y.NYB'), vix:yahoo('VIX','^VIX'),
+  gold:yahoo('黄金期货','GC=F','USD/盎司'), oil:yahoo('WTI 原油期货','CL=F','USD/桶'),
+  usd:yahoo('美元指数 DXY','DX-Y.NYB'), vix:yahoo('VIX','^VIX'),
+  us2y:treasury('美国2年期国债收益率','daily_treasury_yield_curve'),
   us10y:treasury('美国10年期国债收益率','daily_treasury_yield_curve'),
   real:treasury('美国10年期实际收益率','daily_treasury_real_yield_curve'),
   etf:['美国现货 BTC ETF 净流量','Farside · Bitcoin Almanack',
     'https://bitcoinalmanack.com/etfs/bitcoin-etf-flow-tracker/','百万美元','美股交易日']
 }
+
+export const headlineKeys=['us2y','real','usd','vix','nasdaq','spx']
+export const homeKeys=[...headlineKeys,'etf','gold','oil']
+export const provisionalQuote=key=>['usd','gold','oil'].includes(key)
 
 export function sourceUrl(url) {
   if (typeof url!=='string' || !/^https?:\/\/[^\s<>\\]+$/i.test(url)) return ''
@@ -44,7 +50,7 @@ export function matchesInstrument(key,data) {
 
 function traceable(key,data,date,cutoff) {
   if (!matchesInstrument(key,data) || !validDay(date) || !(Date.parse(date)<=cutoff)) return false
-  if (key==='real' || key==='us10y') {
+  if (key==='real' || key==='us10y' || key==='us2y') {
     return data.asOf===date && weekday(date) && date<=researchDate(cutoff)
   }
   if (data.asOf===date) return true // Only the observation day is known.
@@ -60,19 +66,31 @@ export function evidenceHref(page,id,selection,params={}) {
 }
 
 export function snapshotRecord(key,s,now) {
-  if (!['nasdaq','vix','real','etf'].includes(key)) return
-  const points=s?.points
-  const [date,value]=points?.at(-1) || []
-  const snapshot=stamp(s?.snapshotAt), retrieved=stamp(s?.retrievedAt)
+  if (!homeKeys.includes(key) || s?.derived || !Array.isArray(s?.points)) return
+  const points=s.points
+  if (!Array.isArray(points.at(-1))) return
+  const [date,value]=points.at(-1)
+  const snapshot=stamp(s.snapshotAt), retrieved=stamp(s.retrievedAt)
   if (!Number.isFinite(value) || !(retrieved<=snapshot && snapshot<=now) ||
       !traceable(key,s,date,retrieved)) return
-  if (key==='etf' && (s.asOf!==date || flowIssue(s,now))) return
+  if (key==='etf' && (s.asOf!==date || flowIssue(s,now) ||
+      points.some((row,i)=>i<points.length-1 && row?.[0]>=date))) return
+  // An undated intraday price cannot establish a quote clock, even if the
+  // batch was just downloaded. These markets have no verified close here.
+  if (provisionalQuote(key) && !Number.isFinite(stamp(s.asOf))) return
   if (Object.hasOwn(closeMinutes,key)) {
     const time=stamp(s.asOf)
     if (!Number.isFinite(time) || date>researchDate(now) || !confirmedClose(key,date,newYork(time))) return
   }
-  const [start,prior]=points.at(-2) || []
-  if (key!=='etf' && (!validDay(start) || start>=date || !Number.isFinite(prior))) return
+  if (key!=='etf') {
+    const previous=points.at(-2)
+    if (!Array.isArray(previous)) return
+    const [start,prior]=previous
+    if (!validDay(start) || start>=date || !Number.isFinite(prior)) return
+    if (s.frequency==='日线' && (value<=0 || prior<=0)) return
+    if (s.frequency==='交易日' && !weekday(start)) return
+    if (points.some((row,i)=>i<points.length-2 && row?.[0]>=start)) return
+  }
   // Bind the key, origin, cache flags and exact inputs to both the level
   // and the change. Do not invalidate on unrelated older price revisions.
   const hash=version('asset',[key,{...s,points:points.slice(-2)}])
@@ -92,7 +110,7 @@ export function issueRecord(report) {
 // legitimately postdate that marker. The dated issue itself is the bound
 // for a value actually stored in that issue, never for the homepage.
 export function validMetric(report,metric) {
-  return !!metric && validIssue(report) && !['etf','real'].includes(metric.key) &&
+  return !!metric && validIssue(report) && !['etf','real','us2y','oil'].includes(metric.key) &&
     traceable(metric.key,metric,metric.date,stamp(report.created)) &&
     Array.isArray(report.metrics) && report.metrics.includes(metric) &&
     report.metrics.filter(m=>m?.key===metric.key || m?.url===metric.url).length===1 &&

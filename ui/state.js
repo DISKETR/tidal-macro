@@ -114,6 +114,7 @@ export function routeHash(page, focus, state) {
     if (page==='cross' && focus==='sectors') {
       if (state.sectorDays) q.set('sectorDays',state.sectorDays)
       if (state.group) q.set('group',state.group)
+      if (state.subject) q.set('subject',state.subject)
       if (state.basis) q.set('basis',state.basis)
       if (state.sessions) q.set('sessions',state.sessions)
     } else if (page==='replay' && focus==='similar') {
@@ -255,6 +256,8 @@ export function createRouter(React, pages) {
       const study=reportArrival && page==='learn' && learning && key
       const prepared=study && prepareStudyVisit(key,hash,learning.puzzle??null)
       const from=!study && key && rememberVisit(page,key,source)
+      if (from && page==='market-stock' && sectors && key==='stock-sector:'+focus) from.stock=focus
+      if (from && page==='cross' && focus==='sectors' && key==='sector-context') from.sectorContext=true
       const start=location.hash, currentEntry=visitIdentity()
       const newVisit=start!==hash || !!from
       const stillWanted=()=>turn===navigationTurn.current

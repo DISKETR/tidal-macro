@@ -2,6 +2,16 @@ import {comparisonDeclaredUnit,comparisonIssues} from './compareReadiness.js'
 
 export const stocks={mu:'MU',sndk:'SNDK',soxx:'SOXX',qqq:'QQQ',nvda:'NVDA',tech:'XLK',mstr:'MSTR',ibit:'IBIT'}
 
+// The board's existing configurable cards and search fallbacks stay small.
+// These additional daily closes are optional, including on older snapshots.
+const extraStocks='AAPL SPCX GOOG INTC COHR TSM SKHY NOK AMZN PLTR AMD ASTS CRCL ORCL SOXL RAM SMCI FRVO TEM TSLA MRVL AVGO META CRWV ANT'
+export const sectorStocks=Object.freeze({...stocks,
+  ...Object.fromEntries(extraStocks.split(' ').map(symbol=>[symbol.toLowerCase(),symbol]))})
+// Keep in step with feeds/market.py. Only regular SNDK shares qualify.
+const listedFrom={sndk:'2025-02-24',ibit:'2024-01-11',spcx:'2026-06-12',ram:'2026-06-24',
+  ant:'2026-11-19',crcl:'2025-06-05',crwv:'2025-03-28',frvo:'2026-05-13',skhy:'2026-07-10',tem:'2024-06-14'}
+export const stockListedOn=(key,date)=>!Object.hasOwn(listedFrom,key) || date>=listedFrom[key]
+
 // Stable identities published by feeds/market.py (sources, outputs and
 // derived series), not the subset that happened to arrive in one batch.
 // Register new feed outputs here for links that must work even before their
@@ -37,7 +47,7 @@ const publishedNames=Object.freeze({
 })
 
 export function marketSeriesName(id) {
-  if (Object.hasOwn(stocks,id)) return stocks[id]
+  if (Object.hasOwn(sectorStocks,id)) return sectorStocks[id]
   return Object.hasOwn(publishedNames,id) ? publishedNames[id] : ''
 }
 

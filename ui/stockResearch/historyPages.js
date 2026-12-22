@@ -82,9 +82,16 @@ export function pageSeries(root,pages,mode){
 // Hourly views can fill their initial viewport and warm one more page.
 // Repeated edge hits share that request. Other gestures cancel automatic
 // panning without discarding a validated response.
-export function useEarlierWeeks(React,root,mode,enabled,onLoaded,refreshRoot){
+export function useEarlierWeeks(React,root,mode,enabled,onLoaded,refreshRoot,resume=null){
   const {useState,useRef,useLayoutEffect}=React
-  const [loaded,save]=useState(null),pending=useRef(null)
+  const [loaded,save]=useState(()=> {
+    if(!resume || resume.root!==root)return null
+    try{
+      checkChain(root,resume.pages)
+      for(const page of resume.pages)verifyOlderWeek(root,page.windows['1W'],null,{commit:false})
+      return resume
+    }catch{return null}
+  }),pending=useRef(null)
   const [status,show]=useState('idle')
   const hasRoot=Boolean(root?.windows['1W'])
   const pages=hasRoot&&loaded?.root===root?loaded.pages:empty
@@ -240,5 +247,5 @@ export function useEarlierWeeks(React,root,mode,enabled,onLoaded,refreshRoot){
       if(task===pending.current)pending.current=null
     }
   }
-  return {pages,load,warm,intent,reset,state:done?'end':status}
+  return {pages,load,warm,intent,reset,loaded:loaded?.root===root?loaded:null,state:done?'end':status}
 }

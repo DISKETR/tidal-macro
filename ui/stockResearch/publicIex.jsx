@@ -107,8 +107,14 @@ export function createIexDisplay(React,Session){
   }
   function Interactive({symbol,data,state,preferences,active}){
     const {history,q,directory}=data
+    // A sector round-trip reuses the chart's existing zoom/pan and cursor
+    // memory. Restore only the last painted view, never an in-flight gesture.
     const {period:mode,setPeriod:choose,range:requestedRange,setRange,kind,setKind,indicators,setIndicators}=preferences
     const {session:choice,setSession}=preferences
+    const [resume]=useState(()=>{
+      const saved=preferences.resume
+      return saved?.symbol===symbol&&saved.mode===mode&&saved.choice===choice&&saved.requestedRange===requestedRange?saved:null
+    })
     // Explicit regular history has a separate source. Keep the
     // user's preference for the next interval that supports all sessions.
     const long=allowed[mode]?.includes(requestedRange)
@@ -124,7 +130,7 @@ export function createIexDisplay(React,Session){
     const packet=delayed.data
     const withdrawn=packet&&(packet.sessions.overnight===null||
       packet.previousClose===null&&['pre','regular','post'].every(id=>packet.sessions[id]===null))
-    const fullPast=useFullHistory(React,symbol,active&&onPublicSite()&&!withdrawn,applyFull)
+    const fullPast=useFullHistory(React,symbol,active&&onPublicSite()&&!withdrawn,applyFull,resume?.full)
     const view=fullPast.current
     const current=useMemo(()=>single?null:selectPublicQuote({symbol,daily,q,history,directory,state,
       data:delayed.data,delayedState:delayed.currentState,postRow:delayed.postRow}),
@@ -134,7 +140,14 @@ export function createIexDisplay(React,Session){
       fetchWeek&&!wrongDay&&(delayed.days||single)?sessionWeek(delayed.days,requested,mode):
       sessionSeries(wrongDay?null:delayed.data,requested,mode),
       [requested,mode,fetchWeek,single,wrongDay,delayed.days,delayed.data])
-    const fallback=!view&&combined&&choice==='auto'&&(wrongDay||!selected.rows.length&&delayed.state!=='loading')
+    // A returning IEX chart can render immediately from its verified cache.
+    // An empty all-session placeholder during revalidation would discard its
+    // zoom and selection. Switch back to all sessions as soon as verified.
+    const priorFallback=React.useRef(!!resume?.fallback)
+    React.useLayoutEffect(()=>{
+      if(delayed.state!=='loading'||selected?.rows.length)priorFallback.current=false
+    },[delayed.state,selected])
+    const fallback=!view&&combined&&choice==='auto'&&(wrongDay||!selected.rows.length&&(delayed.state!=='loading'||priorFallback.current))
     const session=fallback?'regular':requested
     const multi=session!=='regular',week=multi&&fetchWeek
     const range=fallback&&mode==='1Day'?'1Y':requestedRange
@@ -149,8 +162,8 @@ export function createIexDisplay(React,Session){
       days:delayed.days,summary:selected.summary}):current.values,
       [single,symbol,session,delayed.data,delayed.days,selected,current])
     const archive=useHistoryFeed(React,symbol,active&&extended)
-    const [all,showAll]=useState(multi&&!windowed||extended&&!allowed[mode]&&!regularViewport(mode,range))
-    const [autoFill,fill]=useState(true)
+    const [all,showAll]=useState(resume?.all??(multi&&!windowed||extended&&!allowed[mode]&&!regularViewport(mode,range)))
+    const [autoFill,fill]=useState(resume?.autoFill??true)
     const [picked,pick]=useState(false)
     const reviewRef=React.useRef(null)
     const [clear,requestClear]=useState(0)
@@ -162,24 +175,24 @@ export function createIexDisplay(React,Session){
       expand(!wide)
     }
     const [narrow,setNarrow]=useState(()=>window.innerWidth<650)
-    const [scope,reset]=React.useReducer(n=>n+1,0)
-    const [viewport,resetViewport]=React.useReducer(n=>n+1,0)
-    const [localSize,limit]=useState(null)
-    const [manualSize,rememberSize]=useState(null)
-    const [startPan,setStartPan]=useState(0)
+    const [scope,reset]=React.useReducer(n=>n+1,resume?.scope??0)
+    const [viewport,resetViewport]=React.useReducer(n=>n+1,resume?.viewport??0)
+    const [localSize,limit]=useState(resume?.localSize??null)
+    const [manualSize,rememberSize]=useState(resume?.manualSize??null)
+    const [startPan,setStartPan]=useState(resume?.startPan??0)
     // A transfer belongs to the first render of the new period only. Never
     // replay a cleared selection when the feed or the chart later remounts.
     React.useLayoutEffect(()=>{
       if(startPan?.review)setStartPan({capacity:startPan.capacity})
     },[startPan])
-    const [archived,setArchived]=useState(false)
+    const [archived,setArchived]=useState(!!resume?.past)
     const online=active&&extended&&onPublicSite()
     const pageView=online&&range==='1W'
     const historic=online&&(pageView||mode==='1Day'&&range==='1Y')
     const paging=pageView&&!archived
     const older=useEarlierWeeks(React,archive.data,mode,paging,pan=>{
       setStartPan(pan);showAll(false);limit(null);resetViewport()
-    },archive.retry)
+    },archive.retry,resume?.older)
     const currentSeries=useMemo(()=>!extended?null:range==='1W'?pageSeries(archive.data,older.pages,mode):
       longSeries(archive.data,mode,range),[extended,archive.data,mode,range,older.pages])
     const quarterPan=React.useRef(null)
@@ -190,11 +203,19 @@ export function createIexDisplay(React,Session){
         choice==='back'?earlierPan():choice==='first'?{time:0,capacity:size,fraction:.25}:0
       setArchived(true);fill(false);setStartPan(pan);showAll(false);limit(null)
       requestClear(x=>x+1);reset();resetViewport()
-    })
+    },resume?.past)
     const historical=!!past.data
     React.useLayoutEffect(()=>{if(!historical)setArchived(false)},[historical])
     const source=past.data??currentSeries
-    const instance=React.useId()
+    const fresh=React.useId(),instance=resume?.instance??fresh
+    React.useLayoutEffect(()=>{
+      const chart=preferences.chart
+      if(!chart||!active)return
+      chart.current={symbol,mode,choice,requestedRange,fallback,instance,scope,viewport,all,autoFill,localSize,manualSize,
+        startPan:startPan?.capacity?{capacity:startPan.capacity}:0,
+        full:view,past:past.current,older:older.loaded}
+      return ()=>{chart.current=null}
+    })
     useEffect(()=>{
       const measure=()=>setNarrow(window.innerWidth<650)
       window.addEventListener('resize',measure)
@@ -411,7 +432,8 @@ export function createIexDisplay(React,Session){
       {!multi&&!extended&&data.chartBehind&&<div className="iex-meta" role="status">{history?'图表待更新 · 已核实至 '+marketStamp(history.asOf):'正在等待对应的完整分钟数据'}</div>}
       </>}
       {view?<FullHistorySource view={view} data={merged} delayed={delayed} wrongDay={wrongDay}/>:full&&<Coverage {...{mode,week,delayed,wrongDay}} coverage={selected.coverage} last={rows.at(-1)?.lastSourceTime}/>}
-      {fallback&&<div className="iex-meta" data-session-fallback="" role="status">
+      {fallback&&delayed.state==='loading'&&!wrongDay?<div className="iex-meta" role="status">全时段数据核验中，暂时显示盘中 IEX</div>:
+      fallback&&<div className="iex-meta" data-session-fallback="" role="status">
         <span>{wrongDay?'全时段交易日不符':stale||selected.coverage?.some(d=>d.missingSessions.length)?
           '全时段数据暂不可用':'全时段暂无可核实成交'}，已切至盘中 IEX</span>
         <button className="textlink" type="button" onClick={delayed.retry}>重试全时段</button></div>}

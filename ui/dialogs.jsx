@@ -2,6 +2,7 @@ import {dialogOrigin,observeVisitChanges,focusTrigger,mayRestore,saveVisit,visit
 import {searchLimit} from './search.js'
 import {readRoute} from './state.js'
 import {filterStockDirectory,stockShortName} from './stockDirectory.js'
+import {sectorStocks} from './market.js'
 import {fmt,pct,signed} from '../lib/research.ts'
 import {createChartRange} from './chartRange.jsx'
 import {detailAxes} from './chartWindow.js'
@@ -129,14 +130,23 @@ function visibleSearchLauncher(doc,hit=false) {
   if (!hit || launcher.contains(doc.elementFromPoint((left+right)/2,(top+bottom)/2))) return launcher
 }
 
-function directoryResults(query,groups,inScope) {
+export function directoryResults(query,groups,inScope) {
   const term=query.normalize('NFKC').trim().toUpperCase()
   if(!term||query.length>80)return groups
   const matches=filterStockDirectory(query)
     .sort((a,b)=>Number(b.symbol===term)-Number(a.symbol===term))
     .map(row=>({page:'market-stock',id:row.symbol,name:stockShortName(row),label:row.symbol,
       identity:inScope&&!inScope(row.symbol)?row.market+' · 在全部中打开':row.market}))
-  return matches.length?[{kind:'directory',label:'股票与 ETF',matches},...groups]:groups
+  if (!matches.length) return groups
+  // The directory owns the stock shortcut here. Keep other search routes,
+  // including news and calendar entries mentioning that same ticker.
+  const shown=new Set(matches.map(row=>row.id))
+  const rest=groups.flatMap(group=>{
+    if (group.kind!=='asset') return [group]
+    const other=group.matches.filter(item=>!shown.has(sectorStocks[item.id]))
+    return other.length ? [{...group,matches:other}] : []
+  })
+  return [{kind:'directory',label:'股票与 ETF',matches},...rest]
 }
 
 export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {

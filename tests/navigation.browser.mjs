@@ -515,12 +515,18 @@ async function check(width) {
 
     await group('N06',async()=>{
       await nav('每日研报')
+      await page.waitForURL(entry+'#report'+query)
       const picker=page.getByLabel('历史日报')
+      // The route precedes the archive read. evaluateAll does not wait for a match.
+      await picker.waitFor()
+      await picker.locator('option:enabled').first().waitFor({state:'attached'})
       const dates=await picker.locator('option').evaluateAll(all=>all.map(el=>el.value))
       assert(dates.length>0)
       const releaseLinks=[]
       for(const day of dates) {
         await select(picker,day)
+        await page.waitForURL(entry+'#report/'+day+query)
+        await loc('.rp-asof a[href^="#report/'+day+'?"]').waitFor()
         const refs=await loc('.rp-links a[href^="#report/"]').evaluateAll(links=>links.map(el=>[el.id,el.hash]))
         assert(refs.length>0)
         for(const [id,hash] of refs) {

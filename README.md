@@ -1,5 +1,7 @@
 # 潮汐 Macro
 
+**全球市场**　从市场总览或侧栏进入[美债](https://disketr.github.io/tidal-macro/#asset/desk-us10y)、[美元](https://disketr.github.io/tidal-macro/#asset/desk-usd)、[贵金属与铜](https://disketr.github.io/tidal-macro/#asset/desk-gold)和[原油](https://disketr.github.io/tidal-macro/#asset/desk-oil)。点选趋势图核对某日读数，查看同组市场在相同起止日的变化。[查看报价和比较说明](docs/global-markets.md)
+
 宏观新闻与 BTC 研究工具。页面从当前项目子目录读取公开快照，浏览器另从 OKX 读取 BTC/USDT 和 ETH/USDT 现货报价。行情来源、日期、延迟及分析条件可在应用内查看。
 
 **[股市工作台](docs/market-workbench.md)**　从[股市目录](https://disketr.github.io/tidal-macro/#stocks)筛选、排序和关注股票。进入[英伟达详情](https://disketr.github.io/tidal-macro/#market-stock?symbol=NVDA)，可以连续切股，查看分时、分钟、小时、日、周和月 K 线、成交量和均线。标的下方只显示当前交易时段，点「最新价格」从底部选择价格类型。图表时段和来源在周期栏的调节按钮内。轻点蜡烛或量柱弹出明细，长按滑动逐根查价，双指或滚轮缩放。

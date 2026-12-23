@@ -1,6 +1,7 @@
 import {createSectors} from './sectorView.jsx'
 import {backTo} from './visit.js'
 import {comparisonInputs,comparisonNote} from './observation.js'
+import {globalInfo,globalSeriesCheck} from './globalMarkets.js'
 import {createObservationView} from './observationView.jsx'
 import {detailAxes} from './chartWindow.js'
 import {createHomeChart} from './homeChart.jsx'
@@ -20,6 +21,32 @@ const modeText=(mode,unit)=>{
   return '当期净流量'+(unit?'（'+unit+'）':'')
 }
 
+// Validate the original batch, including both legs of a spread, before
+// applying a saved cutoff. The chart, daily reader and correlations must
+// agree even when a discarded point is in the middle of a locked window.
+function checkedInputs(market,keys,now,through) {
+  const {series,records}=comparisonInputs(market,keys,now,through)
+  for (const key of keys) {
+    const checked=globalSeriesCheck(market,key,now)
+    if (!checked?.issue) continue
+    const {points,issue}=checked
+    const {name,unit,source,frequency}=globalInfo(key)
+    series[key]={name,unit,source,frequency,points:through ? points.filter(([day])=>day<=through) : points}
+    records[key]={...records[key],name,points,seriesIssue:issue,usable:false,label:issue,delta:'—'}
+  }
+  return {series,records}
+}
+
+function checkedNote(records,keys,dates) {
+  const notes=[comparisonNote(records,keys,dates)]
+  for (const key of keys) {
+    const r=records[key]
+    if (r.seriesIssue && r.seriesIssue!==r.issue)
+      notes.push(r.name+' '+r.seriesIssue+(r.points.length?'，已剔除异常观测':''))
+  }
+  return notes.filter(Boolean).join(' · ')
+}
+
 export function createComparison({React, Chart, ChartDialog, Source, CompareIcon, events}) {
   const HomeChart=createHomeChart({React,events})
   const {useSeriesFocus,SeriesFocus}=createChartSeriesFocus(React)
@@ -33,7 +60,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     const rollingCount=rollingDates.length
     const years=rollingCount>1 ? historyYearMarks(dates) : []
     const extent=rollingCount>1 ? rollingExtent(rolling) : null
-    const note=comparisonNote(records,pair,dates)
+    const note=checkedNote(records,pair,dates)
     const small=count<20
     const rollingControl=React.useRef(null)
     function recover(trigger,patch,moveFromRetained=false) {
@@ -142,7 +169,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     const wasOpen=React.useRef(false)
     const {assets,hidden,days,through,chartFrom,chartTo}=state
     const locked=!!chartFrom && !!chartTo
-    const {series,records}=React.useMemo(()=>comparisonInputs(market,assets,now,through),
+    const {series,records}=React.useMemo(()=>checkedInputs(market,assets,now,through),
       [market,assets.join(),now,through])
     const visible = visibleAssets(state)
     const name = key => names[key] || series[key].name
@@ -157,7 +184,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
       [series,assets.join(),days,hidden.length,dates,completeBasket])
     const originalSpan=locked ? [chartFrom,chartTo] : dateSpan(all)
     const changed=!locked && hidden.length>0 && !!originalSpan && dates.length>=2 && dates.join()!==all.join()
-    const note=comparisonNote(records,visible,dates)
+    const note=checkedNote(records,visible,dates)
     const calendarNote=calendarDependencyNote(records,hidden,dates,locked,name)
     const mixed = !hold && !lockMissing && visible.some(key => metricMode(key,series[key]) !== 'ret')
     const chart=React.useMemo(()=>plotValues(values,mixed),[values,mixed])
@@ -261,7 +288,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
             <select aria-label="添加联动指标" value="" onChange={e=>update({assets:[...assets,e.target.value]})}>
               <option value="" disabled>添加指标</option>
               {Object.entries(series).filter(([key,s])=>!assets.includes(key) && s?.points?.length>1 && isKnownMarketSeries(key,market))
-                .map(([key,s])=><option key={key} value={key}>{s.name}</option>)}
+                .map(([key,s])=><option key={key} value={key}>{globalInfo(key)?.name || s.name}</option>)}
             </select>
           </label>}
         </div>
@@ -296,12 +323,13 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           <summary>数据来源与频率</summary>
           <small>普通联动按共同观测日截取，未必是收盘；行业快照只用收盘序列。下列为各源末次标记，不代表图中每一点的采集时刻。</small>
           {(locked ? assets : visible).map(key=>{
-            const unit=!series[key]?.points?.length && comparisonDeclaredUnit(market[key])
+            const unverified=records[key].seriesIssue && !records[key].points.length
+            const unit=!unverified && !series[key]?.points?.length && comparisonDeclaredUnit(market[key])
             return <div key={key}>
               {locked && hidden.includes(key) && <small>未绘制 · 仅约束锁定日历</small>}
-              <Provenance record={records[key]}/>
+              {unverified ? <small>{name(key)} · {records[key].seriesIssue}</small> : <Provenance record={records[key]}/>}
               {unit && <small>快照标注单位：{unit} · 暂无有效读数，不参与计算</small>}
-              {market[key] && <Source m={market} id={key}/>}
+              {!unverified && market[key] && <Source m={market} id={key}/>}
             </div>
           })}
         </details>

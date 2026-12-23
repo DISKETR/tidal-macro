@@ -50,7 +50,7 @@ function revealZoomedHomeAnchor(focused,returning=false) {
   })
 }
 
-export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, CalendarIcon, LiveSpot,
+export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, CalendarIcon, LiveSpot, GlobalGroups,
   Comparison, Calendar, News, FedWatch, FlowIcon, DerivativesIcon, Stats, Scenario}) {
   const HomeChart=createHomeChart({React})
   const GoldPair=createGoldView(React)
@@ -283,12 +283,15 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const rateChange=readings.real?.delta
     return <div className={loading?'deskPending':'brief'} onFocus={e=>revealFocus(e.target)}
       ref={root} tabIndex={-1} role="region" aria-label="行情与今日研判">
-      {loading ? <HomeLoading/> : <div className="deskStampRow">
-        <small className="deskStamp">快照采集 · {asOf} 北京时间</small>
-        <button type="button" className="homeChartJump" ref={jumpButton} onClick={visitChart}>
-          跳到联动图 <span aria-hidden="true">↓</span>
-        </button>
-      </div>}
+      <div className="globalHome">
+        {loading ? <HomeLoading/> : <div className="deskStampRow">
+          <small className="deskStamp">快照采集 · {asOf} 北京时间</small>
+          <button type="button" className="homeChartJump" ref={jumpButton} onClick={visitChart}>
+            跳到联动图 <span aria-hidden="true">↓</span>
+          </button>
+        </div>}
+        <GlobalGroups go={go} selection={selection}/>
+      </div>
       <div className="marketStrip">
         {!loading && <div className="facts coreFacts" role="group" aria-label="利率、美元、波动率与美股指数">
           {headlineKeys.map(fact)}

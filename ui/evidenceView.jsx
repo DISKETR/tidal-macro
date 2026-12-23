@@ -8,6 +8,7 @@ import {revealFocus} from './focus.js'
 import {observation} from './observation.js'
 import {createObservationView} from './observationView.jsx'
 import {isKnownMarketSeries,marketSeriesName} from './market.js'
+import {globalInfo,globalSeriesCheck} from './globalMarkets.js'
 
 export function openAtTop(event) {
   if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false
@@ -90,7 +91,7 @@ export function useReturnFocus(React,ready,revision,context) {
   },[ready,hash,id,entry,revision,context,pending])
 }
 
-export function createEvidence({React,OriginalAsset}) {
+export function createEvidence({React,OriginalAsset,MarketLink}) {
   const {Reading}=createObservationView(React)
   function Evidence({title,children,back,label,returnId}) {
     const heading=React.useRef(null)
@@ -154,15 +155,23 @@ export function createEvidence({React,OriginalAsset}) {
     },[entry,key,recognized,item?.name])
     const sameDynamic=entry && prior.current?.entry===entry && prior.current?.key===key
     if (recognized || sameDynamic) {
-      const unavailable=!recognized || !Array.isArray(item?.points) || !item.points.length
+      // The legacy export contains the raw series, including dates outside
+      // the selected window. Validate that complete series before exposing it.
+      const present=recognized && Array.isArray(item?.points) && item.points.length
+      const check=present ? globalSeriesCheck(m,key,now) : null
+      const unavailable=!present || !!check?.issue
       const record=unavailable ? null : observation(key,item,now)
+      const history=check?.points ?? record?.points ?? []
       const missing=unavailable ? {label:registered || (recognized && item?.name) || prior.current?.label || key,
-        reason:(item ? '本批未收录此标的的有效观测' : '本批未收录此标的')+'，暂无可核对的读数或变化。'} : null
+        reason:check?.issue ? check.issue+'，暂停展示与导出完整序列。'+
+          (history.length ? '仅展示截至 '+history.at(-1)[0]+' 的已核实观测（'+globalInfo(key).unit+'）。' : '') :
+          (item ? '本批未收录此标的的有效观测' : '本批未收录此标的')+'，暂无可核对的读数或变化。'} : null
       // Keep the original detail and its local reader mounted through a
       // data gap. The inactive branch must not substitute e.btc or offer
       // data-dependent links, values, units, or export for an absent row.
-      return <OriginalAsset {...props} key={key} missing={missing} historyPoints={record?.points ?? []}
-        reading={record && <Reading record={record} item={item}/>}/>
+      const reading=record && <Reading record={record} item={item}/>
+      return <OriginalAsset {...props} key={key} missing={missing} historyPoints={history}
+        reading={reading && MarketLink ? <>{reading}<MarketLink id={key} go={props.go} selection={selection}/></> : reading}/>
     }
     const back=evidenceHref('home','',selection)
     const record=snapshotRecord(key,item,now)

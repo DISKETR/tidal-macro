@@ -8,10 +8,19 @@ import {validDay} from './freshness.js'
 import {bj,cpiProfiles} from '../lib/events.ts'
 import {common, association} from '../lib/research.ts'
 import {chartLock} from './chartContext.js'
+import {globalInfo} from './globalMarkets.js'
+import {hasPin} from './evidence.js'
 
 export const ranges = new Map([[7,'7日'],[30,'1月'],[90,'3月'],[365,'1年'],[1095,'3年'],[1825,'5年']])
 export const windows = [5,10,20,30,60,90]
 const unique = items => [...new Set(items)]
+// Market cursors only belong to an unpinned desk. Never interpret an
+// incomplete or malformed evidence citation as a current market link.
+export function deskId(focus,query) {
+  if (!focus?.startsWith('desk-') || hasPin(query)) return null
+  const id=focus.slice(5)
+  return globalInfo(id) ? id : null
+}
 const releaseRoute=(page,focus)=>['graph','replay'].includes(page) && focus?.startsWith('release:')
 const scenarioRoute=(page,focus)=>page==='graph' && !focus?.startsWith('cpi:') && !releaseRoute(page,focus)
 export function readRoute(hash) {
@@ -29,6 +38,7 @@ export function readRoute(hash) {
       return [page,symbolOK(symbol)?symbol:'','']
     }
     const focus=decodeURIComponent(encoded || '')
+    if (page==='asset' && focus.startsWith('desk-') && path.split('/').length!==2) return [page,'',query]
     // A malformed deep link must not select the release before the extra slash.
     if (releaseRoute(page,focus) && path.split('/').length!==2) return [page,'release:',query]
     return [page || 'home', focus, query]
@@ -65,6 +75,7 @@ export function comparisonState(page, focus, query, series, observed) {
   const q = new URLSearchParams(query)
   const selectedHypothesis=cpiCaseOn(page,focus) && hypothesis(q.get('hypothesis'))
   const through = q.get('through')
+  const deskDay=page==='asset' && deskId(focus,query) && q.getAll('on').length===1 && q.get('on')
   const sectorDays=Number(q.get('sectorDays'))
   const node=Number(q.get('node'))
   const scenario=scenarioRoute(page,focus)
@@ -78,6 +89,7 @@ export function comparisonState(page, focus, query, series, observed) {
     ? ['btc', valid(focus) && focus !== 'btc' ? focus : 'nasdaq']
     : ['btc','nasdaq','gold','usd']
   return {
+    ...(validDay(deskDay) ? {deskDay} : {}),
     ...(page==='cross' && focus==='sectors' ? sectorOptions(q) : {}),
     ...(page==='cross' && focus==='sectors' && ranges.has(sectorDays) ? {sectorDays} : {}),
     ...(scenario && Number.isSafeInteger(node) && node>0 ? {node} : {}),
@@ -105,6 +117,7 @@ export function routeHash(page, focus, state) {
   const q = new URLSearchParams()
   if (state) {
     q.set('days', state.days)
+    if (page==='asset' && deskId(focus) && validDay(state.deskDay)) q.set('on',state.deskDay)
     if (state.through) q.set('through',state.through)
     q.set('assets', state.assets.join(','))
     if (state.hidden.length) q.set('hidden', state.hidden.join(','))
@@ -308,7 +321,7 @@ export function createRouter(React, pages) {
 
 export function metricMode(key, series) {
   if (key === 'etf' || key.endsWith('Flow')) return 'level'
-  return series?.unit === '%' || series?.points?.some(([,v]) => v <= 0) ? 'diff' : 'ret'
+  return series?.unit === '%' || series?.unit === 'bp' || series?.points?.some(([,v]) => v <= 0) ? 'diff' : 'ret'
 }
 
 export function paired(series, keys, {days, pairDays, window, lag}) {

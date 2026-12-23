@@ -10,7 +10,11 @@ export function signed(n:number,d=2,unit='%'){return Number.isFinite(n)?(n>0?'+'
 export function pct(a:number,b:number){return !Number.isFinite(a)||!Number.isFinite(b)||!a?NaN:100*(b-a)/Math.abs(a)}
 export function last(s:Series,k=0){return s?.points.at(-1-k)?.[1]??NaN}
 export function diff(s:Series){return pct(last(s,1),last(s))}
-export function change(s:Series){let d=last(s)-last(s,1);return s?.unit==='%'?signed(d*100,2,' bp'):signed(diff(s))}
+export function change(s:Series){
+ const d=last(s)-last(s,1)
+ if(s?.unit==='%' || s?.unit==='bp')return signed(s.unit==='%'?d*100:d,2,' bp')
+ return signed(diff(s))
+}
 export function common(series:Series[],days:number) {
  if(!series.length||series.some(s=>!s?.points.length))return {dates:[] as string[],values:[] as number[][]}
  const maps=series.map(s=>new Map(s.points.filter(([,value])=>Number.isFinite(value))))

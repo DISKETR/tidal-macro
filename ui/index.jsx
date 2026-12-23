@@ -16,10 +16,11 @@ import {fedLiquidityState,fedRatePoints,readMarketSeries} from './market.js'
 import {createLiveSpot} from './spotView.jsx'
 import {createBtcEvidence} from './btcEvidence.jsx'
 import {createHome} from './home.jsx'
+import {createGlobalMarkets} from './globalMarketsView.jsx'
 import {createNavigation} from './navigation.jsx'
 import {createStudy} from './study.jsx'
 import {observeGoldDollar,currentGoldDollar,interruptGoldDollar} from './goldDollar.js'
-import {createRouter, replayAxis} from './state.js'
+import {createRouter,deskId,replayAxis} from './state.js'
 import {createDialogs} from './dialogs.jsx'
 import {createComparison} from './comparison.jsx'
 import {createCalendar} from './calendar.jsx'
@@ -155,9 +156,14 @@ export function createViews(api) {
   const StoryMarket = createStoryMarket(api)
   const StoryRelease = createStoryRelease(React)
   const LiveSpot=createLiveSpot({React,Modal})
-  const Home=createHome({...api,Comparison,Calendar,LiveSpot})
+  const {GlobalMarkets,GlobalGroups,MarketLink}=createGlobalMarkets(React)
+  const Home=createHome({...api,Comparison,Calendar,LiveSpot,GlobalGroups})
   const Navigation=createNavigation({...api,Modal})
-  const evidence=createEvidence(api)
+  const evidence=createEvidence({...api,MarketLink})
+  function Asset(props) {
+    const id=deskId(props.focus,props.query)
+    return id ? <GlobalMarkets {...props} id={id}/> : <evidence.Asset {...props}/>
+  }
   const readStore=createReader()
   const useSnapshotRefresh=createSnapshotRefresh(React,readStore)
   const Report=createReport({...api,readStore},evidence)
@@ -236,5 +242,5 @@ export function createViews(api) {
   return {BtcEvidence:createBtcEvidence(api),Watchlist,StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),
-    ...createStudy(api),...createReplay({...api,Modal,ReleaseView}),reviewStory, headlineTerms, Report, Asset:evidence.Asset}
+    ...createStudy(api),...createReplay({...api,Modal,ReleaseView}),reviewStory, headlineTerms, Report, Asset}
 }

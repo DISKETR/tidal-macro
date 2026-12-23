@@ -1,0 +1,207 @@
+/* The same four destinations stay within a single row on every screen. */
+.globalGroups,.globalInstruments,.globalRanges { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr) }
+.globalGroups { border:1px solid var(--line); background:var(--panel); border-radius:var(--corner); margin-bottom:12px }
+.globalGroups a,.globalInstruments a,.globalMarketLink,.globalRows a {
+  text-decoration:none; display:flex; min-height:44px; align-items:center; color:var(--accent)
+}
+.globalGroups a {
+  position:relative; padding:5px clamp(10px,1.1vw,18px); flex-wrap:wrap; gap:0 10px;
+  line-height:1.45; font-size:14px; justify-content:flex-start
+}
+.globalGroups a:first-child { border-radius:9px 0 0 9px }
+.globalGroups a:last-child { border-radius:0 9px 9px 0 }
+.globalGroups a+a { border-inline-start:1px solid var(--line) }
+.globalGroups a b { font-weight:580; color:var(--text) }
+.globalGroups a span { margin-left:auto; color:var(--mt) }
+.globalGroups a small,.globalInstruments a small { color:var(--mt); font-size:12px }
+.globalInstruments {
+  max-width:620px; background:var(--input); border-radius:7px; padding:3px; margin:0 0 12px; border:1px solid var(--line)
+}
+.globalInstruments a {
+  justify-content:center; border-radius:6px; font-size:14px; line-height:1.45; flex-wrap:wrap; gap:0 8px; padding:4px 1px
+}
+.globalInstruments [aria-current],.globalGroups [aria-current] { color:var(--text); background:var(--selected) }
+.globalGroups [aria-current]::after {
+  content:''; position:absolute; bottom:0; height:2px; left:12px; right:12px; background:var(--emphasis)
+}
+.globalGroups [aria-current] span { visibility:hidden }
+.globalGroups a:not([aria-current]):hover,.globalInstruments a:not([aria-current]):hover { background:var(--surface) }
+.globalGroups a:hover span { color:var(--action) }
+.app .globalMarketLink { width:fit-content; text-decoration:underline; text-underline-offset:3px }
+.globalMarkets,.globalBoard,.globalTrend,.globalSide { min-width:0; overflow-wrap:anywhere }
+:is(.globalGroups,.globalMarkets) :is(a,button,[role=slider]),.globalMarketLink { scroll-margin-block:80px 10px }
+.globalMarkets :is(a,button,[role=slider]):focus-visible,.globalGroups a:focus-visible {
+  outline:2px solid var(--focus); outline-offset:2px
+}
+.globalMarkets { font-variant-numeric:tabular-nums }
+.globalBoard { display:grid; grid-template-columns:minmax(0,1fr) minmax(322px,31%); gap:var(--sp); align-items:start }
+.app .globalBoard>.panel { margin:0; padding:18px 20px; line-height:1.55 }
+.globalTrend { --chart-height:clamp(235px,32vh,370px); --chart-font:12px }
+.globalTitle,.globalValue,.globalBasis,.globalStatus,.globalMove,.globalActions {
+  display:flex; align-items:baseline; flex-wrap:wrap; gap:3px 14px; line-height:1.55
+}
+.app .globalTitle h2,.globalSide h3 { margin:0; font-size:16px; font-weight:600; color:var(--text) }
+.globalTitle span,.globalBasis,.globalStatus,.globalHint,.globalSide small { font-size:13px; color:var(--mt) }
+.globalValue strong { font:600 26px/1.5 var(--number-font); letter-spacing:-.02em }
+.globalMove { font:500 15px/1.45 var(--number-font); gap:2px 10px }
+.globalMove b { font-weight:580 }
+.app .globalMove .pos { color:var(--market-up) }
+.app .globalMove .neg { color:var(--market-down); background:var(--market-down-surface); border-radius:2px }
+.globalStatus { margin-top:3px; font-size:12px; gap:2px 4px }
+.globalWarning { color:var(--attention); font-size:13px }
+.globalQuote button { min-height:44px }
+.globalRanges {
+  margin:14px 0 8px; background:var(--input); border-radius:7px; max-width:395px;
+  padding:2px; border:1px solid var(--line)
+}
+.globalRanges button,.globalCheck button {
+  display:flex; justify-content:center; align-items:center; min-height:44px; padding:0;
+  color:var(--mt); font-size:14px; border-radius:6px
+}
+.globalRanges button[aria-pressed=true] { color:var(--text); font-weight:600; background:var(--selected) }
+.globalRanges button:hover:not([aria-pressed=true]),.globalCheck button:hover:not([aria-disabled=true]) {
+  background:var(--surface); color:var(--text)
+}
+.globalPlot {
+  cursor:crosshair; display:flex; touch-action:pan-y pinch-zoom; user-select:none;
+  gap:9px; padding:12px 0 33px; font:400 var(--chart-font)/1.2 var(--number-font); color:var(--mt)
+}
+.globalScale { display:flex; flex-direction:column; justify-content:space-between; text-align:right; margin-block:-.6em; white-space:nowrap }
+.globalScale [data-zero] { color:var(--text); font-weight:600 }
+.globalTrace { position:relative; flex:1; min-width:0; height:var(--chart-height); container-type:inline-size; --gutter:8px }
+.globalTrace>svg { display:block; overflow:visible; width:calc(100% - var(--gutter)) }
+.globalTrace :is(.globalCursor,i) { left:calc((100% - var(--gutter)) * var(--sample)) }
+.globalTrace i {
+  border-radius:50%; width:6px; height:6px; position:absolute; transform:translate(-50%,-50%);
+  background:var(--series); pointer-events:none
+}
+.globalTrace .globalPoint { width:11px; height:11px; border:2px solid var(--panel); box-shadow:0 0 0 1px var(--series) }
+.globalPreview {
+  position:absolute; top:4px; padding:5px 8px; border:1px solid var(--control-edge); border-radius:7px;
+  background:var(--input); pointer-events:none; font-size:12px; line-height:1.5; max-width:85%
+}
+.globalPreview b { display:block; color:var(--text) }
+.globalCursor { position:absolute; inset-block:0; border-inline-start:1px dashed var(--mt); pointer-events:none }
+.globalDates { position:absolute; bottom:-10px; inset-inline:0 var(--gutter) }
+.globalDates time { position:absolute; white-space:nowrap; transform:translateX(-50%) }
+.globalDates .edge:first-child:not(:only-child) { transform:none }
+.globalDates .edge:last-child:not(:only-child) { transform:translateX(-100%) }
+@container (max-width:570px) {
+  .globalDates .quarter { display:none }
+}
+@container (max-width:315px) {
+  .globalDates .middle { top:1.25em }
+}
+.globalCheck {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px;
+  border-top:1px solid var(--line); padding:10px 0 4px
+}
+.globalCheck button { min-width:44px; padding:0 6px; background:var(--input); color:var(--text) }
+.globalCheck button[aria-label] { font:400 24px/1 var(--number-font) }
+.globalCheck button[aria-disabled=true] { color:var(--mt); background:transparent; cursor:default }
+.globalCheck>div { text-align:center; flex:1; font:400 14px/1.4 var(--number-font) }
+.globalCheck small,.globalCheck strong { display:block }
+.globalCheck strong { font-weight:600 }
+.globalCheck small { font-size:12px; color:var(--mt); display:flex; justify-content:center; flex-wrap:wrap; gap:0 8px }
+.globalCheck small span { white-space:nowrap }
+.globalHint { display:block; text-align:center; font-size:12px; text-wrap:balance }
+.globalHint span { white-space:nowrap }
+.globalEmpty { display:grid; place-content:center; min-height:160px; font-size:14px; color:var(--mt) }
+.globalSide { font-size:14px }
+.globalSide p,.globalSource dl { margin:5px 0; color:var(--accent) }
+.globalSide small { display:block; font-size:12px }
+.globalRows { border-top:1px solid var(--line); margin:10px 0 8px }
+.globalRows>div { border-bottom:1px solid var(--line); display:flex; align-items:center; gap:4px; justify-content:space-between }
+.globalRows>div>div { text-align:right; padding:5px 0 }
+.globalRows .globalMove { justify-content:flex-end; font-size:14px }
+.globalRows a { flex:none; font-size:14px }
+.globalRows a[aria-current] { font-weight:600; color:var(--text) }
+.globalRows a:not([aria-current]):hover { text-decoration:underline; text-underline-offset:3px }
+.globalActions { gap:2px 14px; margin-top:10px; align-items:center }
+.globalActions button { min-height:44px; font-size:14px }
+.globalActions .primary { margin:0; padding:6px 12px }
+.globalSource { border-top:1px solid var(--line); margin-top:14px; padding-top:14px }
+.globalSource,.globalSource p { color:var(--mt); font-size:13px }
+.globalSource a { color:var(--accent); text-underline-offset:3px }
+.globalSource>a { display:inline-flex; align-items:center; min-height:44px; font-size:14px }
+.globalSource p:first-of-type { margin-top:0 }
+.globalSource dl { display:grid; grid-template-columns:auto 1fr; gap:3px 12px; margin-bottom:0 }
+.globalSource dd { text-align:right; margin:0; font-family:var(--number-font) }
+.globalSource dt { color:var(--mt) }
+.globalSource>small { margin-top:10px }
+
+@media(max-width:1260px) {
+  .globalGroups a small { display:none }
+  .globalGroups a { justify-content:center }
+  .globalGroups a span { margin:0 }
+}
+@media(max-width:960px) {
+  .globalBoard { grid-template-columns:minmax(0,1fr) }
+  .globalTrend { --chart-height:clamp(202px,30vh,310px) }
+  .globalSide { display:grid; grid-template-columns:1fr 1fr; gap:20px }
+  .globalSource { margin:0; padding:0; border:0 }
+}
+@media(max-width:670px) {
+  .brief .globalHome {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 6px; align-items:center; margin-bottom:5px
+  }
+  .brief .globalHome .deskStampRow { display:contents }
+  .globalHome .deskStamp { grid-column:1/-1 }
+  .app .globalHome .homeChartJump { grid-row:2; grid-column:2; max-width:none }
+  .globalHome .globalGroups { grid-row:2; grid-column:1; margin:0 }
+  .globalHome .globalGroups span { display:none }
+  .globalGroups { margin-bottom:8px }
+  .globalGroups a { gap:2px; padding:2px 0 }
+  .globalGroups a span { font-size:12px }
+  .globalInstruments { margin-bottom:8px }
+  .globalInstruments a { flex-direction:column; padding:1px; font-size:13px; flex-wrap:nowrap }
+  .globalInstruments a small { font-size:11px }
+  .globalBoard { gap:10px }
+  .app .globalBoard>.panel { padding:12px }
+  .globalSide { display:block }
+  .globalSource { margin-top:12px; padding-top:12px; border-top:1px solid var(--line) }
+  .globalTrend { --chart-height:clamp(160px,26vh,270px) }
+  .globalPlot { padding-bottom:44px }
+  .globalValue { gap:2px 8px }
+  .globalValue strong { font-size:22px }
+  .globalMove { font-size:14px }
+  .globalBasis { gap:1px 10px }
+  .globalRanges { margin:10px 0 5px; max-width:none }
+  .globalRanges button { font-size:13px }
+  .globalCheck { padding-top:6px }
+  .globalCheck button { padding:0 3px }
+}
+@media(max-width:370px) {
+  .app .globalBoard>.panel { padding:10px }
+  .globalInstruments a { font-size:12px }
+  .globalValue strong { font-size:20px }
+  .globalTrend { --chart-font:11px }
+  .globalCheck>div { font-size:13px }
+  .globalCheck small { font-size:11px; gap:0 4px }
+  .globalCheck { gap:2px }
+  .brief .globalHome { margin-bottom:3px }
+  .app .globalHome .homeChartJump { padding-inline:5px }
+  .globalHome .globalGroups a { font-size:13px }
+  /* Keep the next event visible alongside the quote and sync status,
+     including the longer notice when only the embedded store is usable. */
+  .brief .facts .observation { padding-block:5px }
+  .brief .deskLead { margin-top:8px }
+  .app .brief .deskAside .nextEvent { padding:8px }
+  .brief .nextEvent .head { column-gap:4px }
+  .brief .nextEvent .head .textlink { font-size:12px }
+  .app .viewport>.store-notice:has(+ .brief) { font-size:12px; line-height:1.35; margin-bottom:4px }
+  .store-notice+.brief .facts .observation { gap:0; padding-block:4px; line-height:1.3 }
+  .store-notice+.brief .facts .readout strong { line-height:1.2 }
+  .store-notice+.brief .facts .factDate { line-height:1.3 }
+  .store-notice+.brief .spotGroup .liveSpotLabel { line-height:1.3; padding-block-end:4px }
+}
+@media(max-height:450px) {
+  .globalTrend { --chart-height:150px }
+}
+@media(forced-colors:active) {
+  .globalMarkets :is(a[aria-current],button[aria-pressed=true]) { text-decoration:underline; text-underline-offset:3px }
+  .globalTrace path[stroke] { stroke:CanvasText }
+  .globalTrace path:not([stroke]) { fill:none }
+  .globalTrace line { stroke:GrayText }
+  .globalTrace i { background:Highlight; forced-color-adjust:none }
+}

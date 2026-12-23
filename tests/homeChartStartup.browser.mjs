@@ -49,7 +49,7 @@ async function check(browser,base,width,local) {
         const flow=document.querySelector('.etfPanel .homePlot svg')
         probe.result=[
           !!plot?.querySelector('path[fill="none"][d]'),
-          !!flow?.querySelector('rect[fill="#fc7185"],rect[fill="#38d5b3"]'),
+          !!flow?.querySelector('rect[fill="var(--market-up)"],rect[fill="var(--market-down)"]'),
         ]
       }
       requestAnimationFrame(frame)
@@ -91,7 +91,7 @@ async function check(browser,base,width,local) {
       const i=last?etf.length-1:0,[date,value]=etf[i]
       point=await flow.evaluate((host,last)=>{
         const svg=host.querySelector('svg')
-        const bars=[...svg.querySelectorAll('rect[fill="#fc7185"],rect[fill="#38d5b3"]')]
+        const bars=[...svg.querySelectorAll('rect[fill="var(--market-up)"],rect[fill="var(--market-down)"]')]
         const bar=last?bars.at(-1):bars[0],r=bar.getBoundingClientRect()
         const x=Math.round(r.left+r.width*(last ? .88 : .12)), y=Math.round(r.top+r.height/2)
         if(r.height>0&&r.width>2) {

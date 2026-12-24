@@ -7,7 +7,7 @@ import {revealFocus} from './focus.js'
 const {profile,cases}=__TIDAL_PUBLIC_STUDY__
 const casesTab=2
 
-export function createStudy({React,indicators}) {
+export function createStudy({React,indicators,openTracking}) {
   const visits=createStudyVisits()
   function useStudyTab(focus,go) {
     const entry=visitIdentity(),hash=location.hash
@@ -30,6 +30,10 @@ export function createStudy({React,indicators}) {
         redraw(value=>value+1)
     }
     function select(index) {
+      if (index==='tracking') {
+        if (owns()) openTracking(go,active===notesTab?'notes':'watches')
+        return
+      }
       if (index===casesTab || index===notesTab) {
         if (index!==active) follow(index===casesTab?'cases':'notes')
       } else if (active===null) {if (index!==saved.tab && owns()) forgetStudyVisit();remember({tab:index})}
@@ -63,7 +67,7 @@ export function createStudy({React,indicators}) {
   }
 
   function StudyTabs({tabs,index,select}) {
-    return <div className="lr-tabs" role="group" aria-label="学习栏目" onFocus={e=>revealFocus(e.target)}>
+    return <><div className="lr-tabs" role="group" aria-label="学习栏目" onFocus={e=>revealFocus(e.target)}>
       {tabs.map((tab,i)=>{
         const [title,Icon]=tab || ['熬鹰案例']
         return <button key={title} type="button" aria-pressed={i===index} onClick={()=>select(i)}>
@@ -72,6 +76,12 @@ export function createStudy({React,indicators}) {
         </button>
       })}
     </div>
+      {(index===3 || index===4) && <div className="studyTracking">
+        <span>{index===3?'设定自己的观察目标':'对照笔记，记录判断'}</span>
+        <button type="button" data-return="tracking-from-study" onClick={()=>select('tracking')}
+            onFocus={e=>revealFocus(e.target)}>研究跟踪 <span aria-hidden="true">↗</span></button>
+      </div>}
+    </>
   }
 
   function PublicCases() {

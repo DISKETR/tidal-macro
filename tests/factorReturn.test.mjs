@@ -18,6 +18,7 @@ const componentStart=indexSource.indexOf('  const labels={graph:')
 const componentEnd=indexSource.indexOf('  function Headline(',componentStart)
 assert(componentStart>=0 && componentEnd>componentStart,'locate actual production ReturnLink JSX')
 const result=await build({stdin:{loader:'jsx',resolveDir:process.cwd(),contents:[
+  "import {isTrackingRoute} from './ui/navigation.jsx';",
   "export {createHome} from './ui/home.jsx';",
   "export {createRouter} from './ui/state.js';",
   "export {createDashboard} from './ui/dashboardView.jsx';",
@@ -522,4 +523,15 @@ test('X01b an older draft factor visit without the binding keeps native Back but
   f.traverse(-1)
   assert.equal(f.location.href,home)
   assert.equal(f.active,f.control(anchor('fear')))
+}))
+
+test('X01b the tracking workspace owns Back without a duplicate generic Home return',()=>scenario(f=>{
+  assert.equal(f.oldContext('tracking').page,'asset')
+  assert.equal(f.location.hash,'#asset/tracking'+q)
+  assert.equal(f.history.state.tidalFrom.page,'home')
+  assert.equal(f.context(),null)
+  f.site()
+  assert.equal(f.location.href,home)
+  f.oldContext('vix')
+  assert.equal(words(f.context().children).join(''),'← 返回市场总览')
 }))

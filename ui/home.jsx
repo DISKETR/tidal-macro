@@ -307,6 +307,8 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
             <section className="panel assessment">
               <div className="head row">
                 <h2><LogicIcon/>今日市场研判</h2>
+                <button type="button" className="textlink homeTracking" data-return="home:tracking"
+                  onClick={()=>go('asset','tracking',undefined,'home:tracking')}>研究跟踪 <span aria-hidden="true">↗</span></button>
                 <small>{bj(now).slice(0,10)} 北京时间{dates.size>1 && ' · 跨日参考'}</small>
               </div>
               <h3>{summary}</h3>

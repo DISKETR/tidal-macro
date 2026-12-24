@@ -2,7 +2,7 @@ import {createWatchlist} from './watchlistView.jsx'
 import {stockFrames} from './stockResearch/marketPanels.jsx'
 import {createStockViews} from './stockDirectoryView.jsx'
 import {privateMode,symbolOK} from './watchlist.js'
-import {hasStudyDeparture,createVisitControls,backTo,factorReturnReceipt} from './visit.js'
+import {hasStudyDeparture,createVisitControls,backTo,factorReturnReceipt,visitIdentity} from './visit.js'
 import {createAtlas} from './atlas.jsx'
 import {searchGroups,filterMarketRows,searchIdentity,parseCalendarQuery} from './search.js'
 import {createEvidence} from './evidenceView.jsx'
@@ -17,7 +17,8 @@ import {createLiveSpot} from './spotView.jsx'
 import {createBtcEvidence} from './btcEvidence.jsx'
 import {createHome} from './home.jsx'
 import {createGlobalMarkets} from './globalMarketsView.jsx'
-import {createNavigation} from './navigation.jsx'
+import {createNavigation,isTrackingRoute} from './navigation.jsx'
+import {createTracking} from './trackingView.jsx'
 import {createStudy} from './study.jsx'
 import {observeGoldDollar,currentGoldDollar,interruptGoldDollar} from './goldDollar.js'
 import {createRouter,deskId,replayAxis} from './state.js'
@@ -142,6 +143,10 @@ export function createViews(api) {
       api.links.splice(start<0?api.links.length:start,0,['stocks','股市',api.CompareIcon])
     }
   }
+  // The shell reads its heading from this table on each route render.
+  const assetTitle=pages.asset
+  if (assetTitle) Object.defineProperty(pages,'asset',{enumerable:true,configurable:true,
+    get:()=>isTrackingRoute(globalThis.location?.hash) ? '研究跟踪' : assetTitle})
   const useRoute = createRouter(React, pages)
   // Only a mounted stock list can offer its in-memory filter to the site search.
   const stockFilter={current:null}
@@ -160,7 +165,9 @@ export function createViews(api) {
   const Home=createHome({...api,Comparison,Calendar,LiveSpot,GlobalGroups})
   const Navigation=createNavigation({...api,Modal})
   const evidence=createEvidence({...api,MarketLink})
+  const {Tracking,openTracking}=createTracking({React,Modal})
   function Asset(props) {
+    if (isTrackingRoute(location.hash)) return <Tracking key={visitIdentity()} go={props.go} calendar={props.calendar}/>
     const id=deskId(props.focus,props.query)
     return id ? <GlobalMarkets {...props} id={id}/> : <evidence.Asset {...props}/>
   }
@@ -193,6 +200,7 @@ export function createViews(api) {
   const labels={graph:'传导图',atlas:'原指标',fed:'联储政策',asset:'行情详情',
     btc:'比特币分析',replay:'相似案例',sources:'数据与来源',story:'新闻详情',home:'市场总览',learn:'交易学习'}
   function ReturnLink({page,focus}) {
+    if (page==='asset' && isTrackingRoute(location.hash)) return null
     const stored=history.state?.tidalFrom, from=stored?.page
     const needsFactorProof=!!stored && Object.hasOwn(stored,'factor')
     const factor=needsFactorProof ? factorReturnReceipt() : null
@@ -242,5 +250,5 @@ export function createViews(api) {
   return {BtcEvidence:createBtcEvidence(api),Watchlist,StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),
-    ...createStudy(api),...createReplay({...api,Modal,ReleaseView}),reviewStory, headlineTerms, Report, Asset}
+    ...createStudy({...api,openTracking}),...createReplay({...api,Modal,ReleaseView}),reviewStory, headlineTerms, Report, Asset}
 }

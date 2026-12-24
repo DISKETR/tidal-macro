@@ -9,7 +9,7 @@ const detailsId='stock-directory-detail-title'
 
 export function createPublicStockWorkbench(React,PublicStockDisplay,Official,DeskNavigation){
   const {RelatedNews,IssuerResearch}=createStockResearchPanels(React)
-  function PublicStockWorkbench({row,heading,onBack,macroNotice,research,desk,order,onSymbol,preferences,sector}){
+  function PublicStockWorkbench({row,heading,onBack,onTrack,macroNotice,research,desk,order,onSymbol,preferences,sector}){
     const archive=useStockArchive(React)
     const [tab,setTab]=React.useState('price')
     const [more,setMore]=React.useState(false)
@@ -46,6 +46,8 @@ export function createPublicStockWorkbench(React,PublicStockDisplay,Official,Des
         </div>
         {sector&&tab==='price'&&<button type="button" className="stock-sector-link" data-return={sector.returnKey}
           onClick={sector.compare}>{sector.basket.benchmark?'行业对照':'与 QQQ 对照'} <span aria-hidden="true">↗</span></button>}
+        {onTrack&&tab==='price'&&<button type="button" data-tracking-source="stock" data-return="tracking:stock"
+          onClick={onTrack}>记录判断</button>}
       </div>
       <div className="stock-workbench-pane" id="work-panel-price" role="tabpanel" aria-labelledby="work-tab-price" hidden={tab!=='price'}>
         <PublicStockDisplay key={row.symbol} symbol={row.symbol} active={tab==='price'} preferences={preferences}/>

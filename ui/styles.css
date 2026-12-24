@@ -1,6 +1,7 @@
 @import "./desk.css";
 @import "./homeReading.css";
 @import "./globalMarkets.css";
+@import "./tracking.css";
 @import "./sectorWorkspace.css";
 @import "./homeChart.css";
 @import "./observation.css";
@@ -21,6 +22,7 @@
 @import "./stockResearch/stockHeading.css";
 @import "./stockResearch/stockPaper.css";
 @import "./stockResearch/candleInfo.css";
+@import "./trackingSource.css";
 
 /* Touch targets shared by the shell, comparison and report. */
 .top :is(.icon,.searchBtn,.status),.side nav button,.daily-report .rp-tools button,

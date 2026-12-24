@@ -1,0 +1,144 @@
+/* The public launchers carry no titles, counts or personal data. */
+.deskAside .assessment .homeTracking { min-height:44px; margin-block:-8px; font-size:13px }
+.studyTracking {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0 8px;
+  padding:0 12px; margin:0 0 12px; background:var(--panel); border-radius:var(--corner); color:var(--mt); font-size:13px
+}
+.studyTracking button { font-size:14px; color:var(--accent); min-height:44px; scroll-margin-block:76px 12px }
+.tracking,.trackingEditor {
+  --trackSpace:clamp(12px,2vw,22px);
+  min-width:0; overflow-wrap:anywhere; color:var(--text); line-height:1.55; font-size:14px
+}
+.tracking { max-width:1060px; margin-inline:auto }
+.tracking :is(button,input) { scroll-margin-block:76px 12px }
+.tracking :is(input:not([type=checkbox]),textarea) {
+  display:block; width:100%; min-width:0; min-height:44px; max-width:100%; border-radius:7px;
+  border:1px solid var(--control-edge); padding:9px 10px; line-height:1.45; font-size:14px; color:var(--text)
+}
+.tracking ::placeholder { color:var(--mt); opacity:1 }
+.tracking button { font-size:14px; color:var(--accent); min-width:44px; min-height:44px }
+.tracking button:disabled { opacity:.6 }
+.tracking :is(.trackingPrimary,.trackingActions button,.trackingSubmit button,[role=alert] button) {
+  border-radius:7px; padding:8px 14px; background:var(--surface); border:1px solid var(--line)
+}
+.tracking :is(.trackingActions,.trackingSubmit,[role=alert]) button:hover:not(:disabled) { background:var(--selected) }
+.tracking button.trackingPrimary { color:var(--action-ink); background:var(--action); font-weight:620; border-color:transparent }
+.tracking button.trackingPrimary:hover:not(:disabled) { color:var(--action-ink); background:var(--action-hover) }
+.tracking button.trackingLink:hover,.studyTracking button:hover { color:var(--text); text-decoration:underline; text-underline-offset:3px }
+.tracking>.trackingLink { display:block; margin:-8px 0 8px }
+.tracking :is(h2,h3,p,dl,dt,dd,ol) { margin:0 }
+.tracking :is(h2,h3) { color:var(--text); font-size:16px; line-height:1.5 }
+.tracking small { color:var(--mt); font-size:13px; font-weight:400 }
+.tracking small.trackingNotice { color:var(--attention) }
+.tracking [role=alert] { color:var(--red); margin:8px 0 }
+.tracking [role=status] { color:var(--accent); font-size:13px; padding:8px var(--trackSpace); border-top:1px solid var(--line) }
+.trackingBar,.trackingFilters,.trackingSubmit {
+  display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px
+}
+.trackingBar { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; margin-bottom:16px }
+.trackingTabs { display:flex; gap:24px }
+.trackingTabs button {
+  position:relative; min-width:0; display:flex; gap:8px; align-items:center; justify-content:center;
+  font-size:16px; color:var(--mt)
+}
+.trackingTabs button span { font-size:13px; font-weight:400; color:var(--mt) }
+.trackingTabs [aria-pressed=true] { font-weight:600; color:var(--text) }
+.trackingTabs [aria-pressed=true]::after {
+  content:""; position:absolute; inset:auto 0 -9px; height:3px; background:var(--emphasis); border-radius:3px
+}
+.trackingInfo {
+  display:flex; grid-column:1/-1; align-items:flex-start; gap:6px; padding-top:12px;
+  border-top:1px solid var(--line); color:var(--mt); font-size:13px
+}
+.trackingInfo svg { width:16px; height:16px; flex:none; margin-block-start:2px }
+.trackingPanel { background:var(--panel); border:1px solid var(--line); border-radius:var(--corner) }
+.trackingFilters { padding:14px var(--trackSpace) }
+.tracking .trackingFilters input { max-width:220px }
+.trackingChoice { display:flex; align-items:center; gap:3px; padding:3px; border-radius:8px; background:var(--input) }
+.trackingChoice button { flex:1 0 auto; color:var(--mt); border-radius:6px; padding:5px 12px }
+.trackingChoice button b { color:var(--attention); margin-left:5px; font-weight:500 }
+.trackingChoice button[aria-pressed=true] { color:var(--text); background:var(--selected); font-weight:600 }
+.trackingChoice button:hover,.trackingTabs button:hover { color:var(--text) }
+.trackingEmpty { padding:40px 10px 64px; border-top:1px solid var(--line); text-align:center; color:var(--mt) }
+.trackingEmpty svg { display:block; width:36px; height:36px; margin:0 auto 12px }
+.trackingEmpty p { margin-top:6px }
+.trackingRow { border-top:1px solid var(--line) }
+.trackingRow:last-child { border-radius:0 0 var(--corner) var(--corner) }
+.trackingRow>button {
+  width:100%; border-radius:inherit; text-align:left; display:flex; gap:16px; align-items:center;
+  padding:16px var(--trackSpace)
+}
+.trackingRow>button:is([aria-expanded=true],:hover) { background:var(--surface) }
+.trackingRow>button[aria-expanded=true] { border-radius:0 }
+.trackingRow>button strong { font-size:16px; min-width:0; flex:1; font-weight:600; color:var(--text) }
+.trackingRow>button svg { flex:none; width:16px; height:16px }
+.trackingRow>button[aria-expanded=true] svg { transform:rotate(180deg) }
+.trackingStatus { color:var(--mt); font-size:13px }
+.trackingStatus[data-status=due] { color:var(--attention); font-weight:600 }
+.trackingStatus[data-status=open] { color:var(--accent) }
+.trackingRow>button small { min-width:0 }
+.trackingDetail { padding:14px var(--trackSpace) 18px }
+.trackingDetail h3,.trackingEditor details h3 { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px }
+.trackingDetail small { display:inline-block }
+.trackingFacts { display:grid; grid-template-columns:80px minmax(0,1fr); gap:10px; line-height:1.65; padding-block:14px }
+.trackingFacts dt { font-size:14px; color:var(--mt) }
+.trackingFacts dd,.trackingText,.trackingHistory p { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--text) }
+.trackingHistory { list-style:none; padding:0 }
+.trackingHistory li { padding-block:10px; border-bottom:1px solid var(--line) }
+.trackingHistory li:last-child { border-bottom:0 }
+.trackingHistory p { margin-top:4px }
+.trackingActions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px }
+.trackingActions .trackingRemove { margin-left:auto; color:var(--red); border:0; background:transparent }
+.trackingSubmit button.trackingDanger { color:var(--red); border-color:var(--red) }
+
+dialog.trackingEditor {
+  width:min(552px,calc(100% - 24px)); max-width:none; max-height:calc(100dvh - 24px);
+  margin:auto; inset:0; overflow:auto; overscroll-behavior:contain;
+  background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:0
+}
+dialog.trackingEditor::backdrop { background:var(--scrim) }
+.trackingEditor form { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:var(--trackSpace) }
+.trackingEditor h2 { font-size:19px }
+.trackingEditor form>p:not([role]) { color:var(--mt); font-size:13px }
+.trackingEditor form label { display:block; color:var(--accent); font-size:14px }
+.trackingEditor :is(input,textarea) { margin-top:5px; scroll-margin-block:12px }
+.trackingEditor form .trackingAssociation { display:flex; gap:8px; align-items:center; min-height:44px; font-size:13px }
+.trackingAssociation input[type=checkbox] { margin:0; width:18px; height:18px; flex:none }
+.trackingEditor textarea { resize:vertical }
+.trackingEditor summary { cursor:pointer; color:var(--accent); min-height:44px; padding:10px 0 }
+.trackingEditor details[open] { padding-bottom:8px; border-bottom:1px solid var(--line) }
+.trackingEditor button { scroll-margin-block:12px }
+.trackingSubmit { justify-content:flex-end; margin-top:4px }
+.trackingSubmit button { min-width:88px }
+@media(max-width:780px) {
+  .tracking :is(input:not([type=checkbox]),textarea) { font-size:16px }
+}
+@media(max-width:670px) {
+  .trackingBar { gap:8px; margin-bottom:10px }
+  .trackingTabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-column:1/-1; gap:10px; border-bottom:1px solid var(--line) }
+  .trackingTabs button { font-size:14px; gap:5px }
+  .trackingTabs [aria-pressed=true]::after { bottom:-1px }
+  .trackingBar>.trackingPrimary { grid-column:2; grid-row:2; padding-inline:10px }
+  .tracking>.trackingLink { margin:0 }
+  .trackingInfo { grid-column:1; grid-row:2; padding-top:0; border:0; font-size:12px; line-height:1.45 }
+  .trackingFilters { padding:10px }
+  .tracking .trackingFilters input { max-width:none; flex:1 1 126px; min-width:0 }
+  .trackingFilters .trackingChoice { width:100%; gap:1px }
+  .trackingChoice button { font-size:13px; padding-inline:3px }
+  .trackingEmpty { padding:32px 14px 40px }
+  .trackingRow>button { display:grid; grid-template-columns:minmax(0,1fr) auto 16px; gap:5px 8px; padding-block:12px }
+  .trackingRow>button strong { font-size:15px }
+  .trackingRow>button svg { grid-row:1; grid-column:3 }
+  .trackingRow>button small { grid-row:2; grid-column:1/-1; font-size:12px }
+  .trackingDetail { padding:12px }
+  .trackingFacts { grid-template-columns:1fr; gap:3px; padding-block:10px }
+  .trackingFacts dt { font-size:13px }
+  .trackingFacts dd+dt { margin-top:8px }
+  .trackingActions button { padding-inline:9px }
+  .trackingEditor form { gap:10px }
+  .trackingEditor input[type=datetime-local] { appearance:none; text-align:left }
+  .trackingEditor input::-webkit-date-and-time-value { text-align:left }
+}
+@media(forced-colors:active) {
+  .tracking [aria-pressed=true] { text-decoration:underline }
+}

@@ -5,6 +5,7 @@ import {sourceUrl} from './evidence.js'
 import {revealFocus} from './focus.js'
 import {historicalReleases,releaseCalendar,releaseIdentity,releaseStudy} from './releaseStudy.js'
 import {signedReadingClass} from './signedInk.js'
+import {releaseSeed,startTracking} from './trackingSource.js'
 import {backToCalendarRow,visitIdentity} from './visit.js'
 
 // One BEA announcement can cover several measures, several vintages and
@@ -154,6 +155,8 @@ export function createReleaseView({React,events,ReleaseNews}) {
           <button className="textlink" data-release-calendar="" data-return={'release-calendar:'+id}
             onClick={()=>backToCalendarRow() || go('calendar',id,undefined,'release-calendar:'+id)}>
             {fromRow?'返回日历':'查看日历'} ↗</button>
+          {mode==='graph' && <button type="button" className="textlink" data-tracking-source="release"
+            data-return="tracking:release" onClick={()=>startTracking(go,releaseSeed(event,batchState))}>记录判断</button>}
         </div>
         <h2 data-page-title="" tabIndex={-1} ref={heading}>{study.title}</h2>
         <div className="releaseMeta">

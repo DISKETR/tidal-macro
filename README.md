@@ -1,5 +1,7 @@
 # 潮汐 Macro
 
+**[研究跟踪](https://disketr.github.io/tidal-macro/#asset/tracking)**　保存个人观察和研究笔记，写下判断、证据、比较基准、失效条件与复查时间。复查时可以续跟或结案，原始判断和历次结论分别保留。记录只存在当前浏览器。[使用方法与保存范围](docs/research-tracking.md)
+
 **全球市场**　从市场总览或侧栏进入[美债](https://disketr.github.io/tidal-macro/#asset/desk-us10y)、[美元](https://disketr.github.io/tidal-macro/#asset/desk-usd)、[贵金属与铜](https://disketr.github.io/tidal-macro/#asset/desk-gold)和[原油](https://disketr.github.io/tidal-macro/#asset/desk-oil)。点选趋势图核对某日读数，查看同组市场在相同起止日的变化。[查看报价和比较说明](docs/global-markets.md)
 
 宏观新闻与 BTC 研究工具。页面从当前项目子目录读取公开快照，浏览器另从 OKX 读取 BTC/USDT 和 ETH/USDT 现货报价。行情来源、日期、延迟及分析条件可在应用内查看。

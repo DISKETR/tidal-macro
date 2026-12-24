@@ -1,0 +1,23 @@
+.app [data-tracking-source] {min-height:44px;font-size:14px;font-weight:600;white-space:nowrap}
+.app [data-tracking-source]:hover {text-decoration:underline;text-underline-offset:4px}
+.app .globalQuote [data-tracking-source] {float:right;margin-left:6px}
+.app .releaseStudy[data-release-mode="graph"] .releaseTop {column-gap:12px}
+.app .releaseStudy[data-release-mode="graph"] .releaseTop strong {margin-right:auto}
+.app .stock-workbench .stock-sector-nav [data-tracking-source] {
+  color:var(--wb-accent);background:transparent;border:0;padding-inline:8px 16px;flex:none
+}
+.app .stock-workbench .stock-sector-nav .stock-sector-link {margin-left:auto}
+@media(max-width:460px){
+  .app .stock-workbench .stock-sector-nav:has([data-tracking-source]) .stock-workbench-tabs {
+    gap:clamp(9px,calc(20vw - 56px),26px);padding-inline:10px 2px
+  }
+  .app .stock-workbench .stock-sector-nav:has([data-tracking-source]) .stock-workbench-tabs button {
+    min-width:0;padding-inline:0
+  }
+  .app .stock-workbench .stock-sector-nav :is(.stock-sector-link,[data-tracking-source]) {
+    font-size:13px;padding-inline:6px
+  }
+}
+@media(max-width:365px){
+  .stock-sector-nav:has([data-tracking-source]) .stock-sector-link span {display:none}
+}

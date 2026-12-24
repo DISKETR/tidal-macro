@@ -6,6 +6,7 @@ import {lineGeometry} from './homeChartPaths.js'
 import {revealFocus} from './focus.js'
 import {ranges,routeHash} from './state.js'
 import {signedReadingClass} from './signedInk.js'
+import {marketSeed,startTracking} from './trackingSource.js'
 
 const sections={
   rates:['us10y','美债','国债收益率 · 实际利率 · 利差'],
@@ -273,6 +274,8 @@ export function createGlobalMarkets(React) {
         <div className="globalBoard">
           <section className="panel globalTrend">
             <div className="globalQuote">
+              <button type="button" className="textlink" data-tracking-source="market" data-return="tracking:market"
+                onClick={()=>startTracking(go,marketSeed(m,id,days,selected))}>记录判断</button>
               <div className="globalTitle"><h2 data-page-title="" tabIndex={-1}>{row.name}</h2><span>{row.symbol}</span></div>
               <div className="globalValue"><strong>{level(row,row.value)}</strong>
                 {current && <Move row={row} change={current}/>}</div>

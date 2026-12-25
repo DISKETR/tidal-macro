@@ -26,6 +26,18 @@ const server=createServer((req,res)=>{
 await new Promise(ok=>server.listen(0,'127.0.0.1',ok))
 const origin='http://127.0.0.1:'+server.address().port
 const home='#home?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
+async function checkNavigation(nav,stockTitle) {
+  const groups=await nav.evaluate(n=>[...n.children].map(el=>[
+    el.querySelector('small')?.textContent,...[...el.querySelectorAll('button')].map(b=>b.textContent)
+  ]))
+  assert.deepEqual(groups,[
+    ['交易工作台','市场总览','研究跟踪','每日研报','财经新闻','经济日历'],
+    ['市场行情',stockTitle,'全球市场','比特币分析'],
+    ['宏观分析','美联储政策','跨市场联动','事件传导图'],
+    ['研究与复盘','历史复盘','交易学习','宏观指标库'],
+    ['系统','数据与来源']
+  ])
+}
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||process.env.CHROMIUM_PATH||undefined,headless:true,
   args:['--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']})
 const widths=process.argv.length>2?process.argv.slice(2).map(Number):[320,390,1440]
@@ -206,8 +218,7 @@ try{
     const menu=p.getByRole('button',{name:'打开菜单',exact:true})
     if(touch)await menu.tap()
     const nav=p.getByRole('navigation',{name:'主要导航'})
-    const groups=await nav.evaluate(n=>[...n.children].filter(el=>el.querySelector('small')).map(el=>[el.querySelector('small').textContent,el.querySelector('button').textContent]))
-    assert.deepEqual(groups,[['市场','市场总览'],['分析','比特币分析'],['研究与学习','宏观指标库'],['系统','数据与来源']])
+    await checkNavigation(nav,'股市')
     const navStocks=nav.getByRole('button',{name:'股市',exact:true})
     if(touch)await navStocks.tap();else await navStocks.click()
     await section.waitFor()
@@ -234,6 +245,7 @@ try{
   const p=await checked.newPage()
   await p.goto(origin+privatePath+'#watchlist')
   await p.getByRole('heading',{name:'我的自选',exact:true}).waitFor()
+  await checkNavigation(p.getByRole('navigation',{name:'主要导航'}),'自选股')
   assert.equal(await p.getByRole('navigation',{name:'主要导航'}).getByRole('button',{name:'股市',exact:true}).count(),0)
   assert.ok(paths.includes('/api/v1/watchlist'))
   records.push({privateExistingRoute:'#watchlist',privateListStubRead:true,newNavCount:0})

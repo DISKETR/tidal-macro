@@ -617,7 +617,7 @@ function visibleNewsRow(target,box) {
 
 // Anchor to a stable instance, not just the original pixel offset. Quotes,
 // feeds and case lists may have moved between visits or changed on reload.
-export function focusTrigger(target,top,guard,exactNews=false) {
+export function focusTrigger(target,top,guard,exactNews=false,missingMatch=false) {
   if (guard && !mayRestore(guard,target)) return false
   if (guard) guard.target=target
   const position=()=>{
@@ -651,6 +651,25 @@ export function focusTrigger(target,top,guard,exactNews=false) {
   target.focus({preventScroll:true})
   if (document.activeElement!==target) return false
   position()
+  if (missingMatch) {
+    // Back can restore the vanished row's scroll offset after popstate,
+    // leaving the already focused query heading offscreen until a frame runs.
+    const entry=visitIdentity(),url=location.href,native=studyNative()
+    const yieldToReader=()=>{guard.interacted=true}
+    const recheck=()=>{
+      if (entry && entry===visitIdentity() && url===location.href && sameNative(native,studyNative()) &&
+          target.isConnected && target===document.activeElement && target===guard.target &&
+          mayRestore(guard,target)) position()
+    }
+    window.addEventListener('hashchange',recheck,{once:true})
+    document.addEventListener('touchstart',yieldToReader,{capture:true,passive:true})
+    requestAnimationFrame(()=>{
+      window.removeEventListener('hashchange',recheck)
+      document.removeEventListener('touchstart',yieldToReader,true)
+      recheck()
+    })
+    return true
+  }
   // Some browsers finish their native scroll restoration after popstate.
   requestAnimationFrame(()=>{
     if (target===document.activeElement && !guard?.interacted) position()
@@ -759,7 +778,8 @@ export function useCollectionReturn(React,scope,visible,all,pending,returnKey) {
     if (found) openPanels(root.current,spot.open)
     const exactNews=found && scope==='news' && spot.news?.doc===docId && spot.news.entry===visitIdentity() &&
       sameNative(spot.news.native,studyNative()) && target.matches('.feed .newsline')
-    if (focusTrigger(target,found?spot.top:undefined,state,exactNews)) state.index=outcome.index
+    const missingMatch=scope==='matches' && outcome.status==='missing'
+    if (focusTrigger(target,found?spot.top:undefined,state,exactNews,missingMatch)) state.index=outcome.index
   })
 
   return {

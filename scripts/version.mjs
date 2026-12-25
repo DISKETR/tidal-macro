@@ -55,3 +55,20 @@ if (carried) {
  try {meta.reportCarry=await carried.write(meta)} catch(error) {stopCarry(error)}
 } else await fs.writeFile(dir+'version.json',JSON.stringify(meta))
 console.log('Checked all snapshots',meta)
+
+// Only the disposable Pages checkout gets the smaller delivery copy. Keep
+// npm run check, the offline dashboard and the Mac importer byte-identical.
+const env=process.env
+if(env.GITHUB_ACTIONS==='true' && env.GITHUB_REPOSITORY==='DISKETR/tidal-macro' &&
+   env.GITHUB_REPOSITORY_ID==='1496372932' && env.GITHUB_REF==='refs/heads/main' &&
+   env.GITHUB_WORKFLOW_REF==='DISKETR/tidal-macro/.github/workflows/pages.yml@refs/heads/main' &&
+   env.GITHUB_WORKFLOW==='Refresh and publish Macro' && env.GITHUB_JOB==='build' &&
+   ['schedule','workflow_dispatch'].includes(env.GITHUB_EVENT_NAME) && env.GITHUB_WORKSPACE===process.cwd()) {
+ const {pagesHTML}=await import('./pages-html.mjs')
+ const path='public/index.html'
+ const stat=await fs.lstat(path)
+ assert(stat.isFile() && stat.nlink===1,'Expected a regular checkout of the dashboard')
+ const html=pagesHTML(await fs.readFile(path,'utf8'))
+ await fs.writeFile(path,html)
+ console.log('Pages index.html',Buffer.byteLength(html),'bytes, sha256',createHash('sha256').update(html).digest('hex'))
+}

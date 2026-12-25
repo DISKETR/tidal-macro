@@ -1,0 +1,107 @@
+/* Keep the close button out of the scrolling list, even in a short drawer. */
+.app .side { overflow:hidden }
+.app .side nav {
+  min-height:0; overflow:auto; overscroll-behavior:contain;
+  padding:4px 12px 10px; scroll-padding-block:4px
+}
+.app .side nav small { margin:10px 10px 3px; line-height:18px }
+.app .side nav button { padding-block:6px; scroll-margin-block:4px }
+.app .side nav button svg { flex:none }
+.app .side nav button.active svg { color:var(--action) }
+.app .sideFoot { padding:12px 22px; flex:none }
+.app .sideFoot small { color:var(--text) }
+.app .side nav button:focus-visible,.siteQuick button:focus-visible { outline-offset:-3px }
+.siteQuick { display:none }
+
+@media (max-height:865px) {
+  .app .side:not(.on) .sideFoot { padding-block:8px }
+  .app .side:not(.on) .sideFoot div { display:flex; align-items:center; gap:8px }
+  .app .side:not(.on) .sideFoot small { font-size:13px }
+}
+@media (max-width:1130px) {
+  .app .menuDrawer { width:min(392px,92vw); overflow:hidden }
+  .app .menuDrawer .side.on {
+    height:100%; padding-block:env(safe-area-inset-top) env(safe-area-inset-bottom);
+    padding-inline:env(safe-area-inset-left) env(safe-area-inset-right)
+  }
+  .app .drawerHead {
+    flex:none; padding:4px 10px 4px 18px; font-size:16px; border-bottom:1px solid var(--line)
+  }
+  .app .side.on nav { padding:2px 10px 8px }
+  .side.on nav [role=group] {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:4px
+  }
+  .app .side.on nav small { grid-column:1/-1; margin:10px 8px 4px }
+  .app .side.on nav button { padding-inline:9px; gap:9px; line-height:1.4 }
+  .app .side.on .sideFoot { padding:9px 18px }
+  .app .side.on .sideFoot div { display:flex; align-items:center; gap:10px }
+
+  /* Reserve a single row below the sticky header. The row scrolls away
+     with the page, so it cannot cover charts, forms or bottom actions. */
+  .app { --quick-top:58px; --quick-size:max(44px,2.75rem) }
+  .siteQuick + .work > .top { margin-bottom:var(--quick-size) }
+  .siteQuick {
+    position:absolute; inset:var(--quick-top) 0 auto; z-index:1; display:grid;
+    grid-template-columns:repeat(4,minmax(0,1fr)); height:var(--quick-size);
+    padding-inline:max(4px,env(safe-area-inset-left)) max(4px,env(safe-area-inset-right));
+    background:var(--panel); color:var(--mt); box-shadow:inset 0 -1px var(--line)
+  }
+  .siteQuick button {
+    position:relative; display:flex; gap:7px; align-items:center; justify-content:center;
+    min-height:44px; font-size:14px; line-height:1.25; color:inherit; scroll-margin-top:var(--quick-top)
+  }
+  .siteQuick svg { width:17px; height:17px; flex:none }
+  .siteQuick button:not(:disabled):hover,.siteQuick button.active { color:var(--text) }
+  .siteQuick button.active { font-weight:600 }
+  .siteQuick button.active svg { color:var(--action) }
+  .siteQuick button.active::after {
+    content:""; position:absolute; bottom:0; width:32px; border-bottom:3px solid var(--emphasis)
+  }
+  .siteQuick:has(+ .work .market-board[data-active-board][data-board-theme=light]) {
+    --panel:white; --line:#e8ebef; --mt:#586376; --text:#161b22;
+    --action:#946303; --emphasis:#946303
+  }
+}
+@media (max-width:670px) {
+  .app { --quick-top:56px }
+}
+@media (max-width:370px) {
+  .app .side.on nav { padding-inline:7px }
+  .app .side.on nav button { gap:6px; padding-inline:7px }
+  .siteQuick button { gap:5px; font-size:13px }
+  /* On a 320px home screen the offline notice takes three lines. Keep
+     the next event visible without removing any dates or status labels. */
+  .siteQuick + .work .viewport:has(> .brief) { padding-block-start:5px }
+  .siteQuick + .work .store-notice + .brief { margin-block-start:4px }
+  .siteQuick + .work .brief .facts .observation { padding-block:3px }
+  /* A system font with wide digits can push the freshness label onto a
+     second line in each row. Keep the full ISO date and allow real wraps. */
+  .siteQuick + .work .brief .coreFacts .factDate time { font-family:Arial,var(--ui-font) }
+  .siteQuick + .work .brief .marketStrip small { line-height:1.3 }
+  .siteQuick + .work .brief .spotGroup .liveSpot .spotButton { padding-block:5px 2px }
+  .siteQuick + .work .brief .deskLead { margin-block-start:6px }
+}
+@media (max-height:700px) {
+  .app .side.on nav small { margin-block:5px 1px }
+  .app .side.on .sideFoot {
+    position:absolute; top:env(safe-area-inset-top); left:50%; transform:translateX(-50%);
+    height:52px; padding:0; border:0; white-space:nowrap
+  }
+  .app .side.on .sideFoot svg { display:none }
+  .app .side.on .sideFoot small { font-size:13px }
+}
+@media (min-width:600px) and (max-height:520px) {
+  .app .menuDrawer { width:min(688px,94vw) }
+  .app .side.on nav { padding:4px 12px }
+  .app .side.on nav [role=group] {
+    grid-template-columns:94px repeat(3,minmax(0,1fr)); padding-block:4px
+  }
+  .app .side.on nav [role=group]+[role=group] { border-top:1px solid var(--line) }
+  .app .side.on nav small { grid-area:1/1/3/2; align-self:start; margin-block:13px 0 }
+  .app .side.on nav small::after { display:none }
+}
+@media (forced-colors:active) {
+  .app .side nav .active,.siteQuick .active { text-decoration:underline; text-underline-offset:3px }
+  .siteQuick { border-bottom:1px solid CanvasText }
+  .siteQuick button.active::after { border-color:Highlight }
+}

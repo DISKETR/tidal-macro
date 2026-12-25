@@ -1,5 +1,9 @@
 # 潮汐 Macro
 
+**手机上切换栏目**　页头下方可以直接打开[总览](https://disketr.github.io/tidal-macro/#home)、[股市](https://disketr.github.io/tidal-macro/#stocks)、[日历](https://disketr.github.io/tidal-macro/#calendar)和[跟踪](https://disketr.github.io/tidal-macro/#asset/tracking)。快捷栏会随正文滚走，个股详情和历史复盘保留完整阅读空间。左上角菜单与桌面侧栏使用相同分组。查美债、美元、金属或原油，选「市场行情」中的「全球市场」。复查个人判断，选「交易工作台」中的「研究跟踪」。
+
+正式站使用设备系统字体以减少首次下载量。仓库里的 `public/index.html` 仍包含离线字体。复核发布版本时，用 `scripts/pages-html.mjs` 的 `pagesHTML` 转换单文件副本后再比对线上摘要。运行 `node tests/siteNavigation.browser.mjs` 和 `node tests/siteNavigation.browser.mjs --webkit` 可检查快捷入口、完整菜单、键盘、触屏和返回行为。
+
 **[研究跟踪](https://disketr.github.io/tidal-macro/#asset/tracking)**　保存个人观察和研究笔记，写下判断、证据、比较基准、失效条件与复查时间。复查时可以续跟或结案，原始判断和历次结论分别保留。记录只存在当前浏览器。[使用方法与保存范围](docs/research-tracking.md)
 
 **全球市场**　从市场总览或侧栏进入[美债](https://disketr.github.io/tidal-macro/#asset/desk-us10y)、[美元](https://disketr.github.io/tidal-macro/#asset/desk-usd)、[贵金属与铜](https://disketr.github.io/tidal-macro/#asset/desk-gold)和[原油](https://disketr.github.io/tidal-macro/#asset/desk-oil)。点选趋势图核对某日读数，查看同组市场在相同起止日的变化。[查看报价和比较说明](docs/global-markets.md)

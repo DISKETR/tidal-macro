@@ -199,7 +199,16 @@ function inconsistentError(error) {
 async function readSnapshotVersion(read,url,signal) {
   if (!read.consume) return snapshotReceipt(await read(url,signal),undefined)
   return read.consume(url,signal,async response=>{
-    try {return snapshotReceipt(await response.json(),response.headers?.get('Date'))}
+    // A network interruption can reject the body after headers arrived.
+    // Keep parse failures and all receipt validation outside the retry path.
+    if (response.bodyUsed || response.body?.locked) throw inconsistent('Unreadable release')
+    let meta
+    try {meta=await response.json()}
+    catch(error) {
+      if (signal?.aborted || error?.name==='TypeError' || error?.name==='NetworkError') throw error
+      throw inconsistentError(error)
+    }
+    try {return snapshotReceipt(meta,response.headers?.get('Date'))}
     catch(error) {throw inconsistentError(error)}
   })
 }
@@ -477,14 +486,57 @@ export function snapshotMessage(error,previous) {
   return (rateMessage(error) || releaseMessage(error) || '服务暂不可用，')+snapshotContext(previous)
 }
 
+// Only a lost connection or the shared startup deadline can interrupt the
+// initial signal this way. A normal completion also aborts that signal.
+export const startupInterrupted=Symbol('startup interrupted')
+const startupDelays=[1500,4000]
+const available=()=>!document.hidden && navigator.onLine!==false
+
+function waitForRecovery(delay,lifetime,run) {
+  const watch=new AbortController()
+  const options={signal:watch.signal}
+  let timer
+  function stop() {
+    clearTimeout(timer)
+    watch.abort()
+  }
+  function arm() {
+    clearTimeout(timer)
+    if (!available()) return
+    timer=setTimeout(()=>{
+      if (!available() || watch.signal.aborted) return
+      stop()
+      run()
+    },delay)
+  }
+  lifetime.addEventListener('abort',stop,options)
+  document.addEventListener('visibilitychange',arm,options)
+  window.addEventListener('online',arm,options)
+  window.addEventListener('offline',arm,options)
+  arm()
+  return stop
+}
+
+// Release the busy slot on deadline even when an old fetch or digest
+// finishes late. readBatch independently checks both signal and generation.
+function interruptible(batch,signal) {
+  return Promise.race([batch,new Promise((_,reject)=>{
+    const aborted=()=>reject(signal.reason)
+    if (signal.aborted) aborted()
+    else signal.addEventListener('abort',aborted,{once:true})
+  })])
+}
+
 export function createSnapshotRefresh(React,read) {
   const RateNotice=createRateNotice(React,read)
   return function useSnapshotRefresh({pages,url,initial,commit,beginSync,setLocal,notify,strict=false}) {
     const current=React.useRef({previous:initial,id:0})
     const [notice,setNotice]=React.useState('')
-    async function refresh(manual=false) {
+    async function refresh(manual=false,attempt=0) {
       const state=current.current
-      if (state.busy && !manual) return
+      if ((state.busy || state.waiting) && !manual) return
+      state.waiting?.()
+      state.waiting=undefined
       if (location.protocol==='file:') {
         setLocal(true)
         if (manual) notify('这里显示本地快照。可在市场总览开启 BTC 与 ETH 联网报价。')
@@ -493,22 +545,43 @@ export function createSnapshotRefresh(React,read) {
       const id=++state.id
       const sync=beginSync()
       const active=()=>state.id===id && sync.active()
+      const startup=!manual && (id===1 || attempt>0) && pages && sync.lifetime && requiresFileReceipts(location)
+      function retry() {
+        if (!startup || attempt>=startupDelays.length || sync.lifetime.aborted) return
+        state.waiting=waitForRecovery(startupDelays[attempt],sync.lifetime,()=>{
+          if (state.id!==id || sync.lifetime.aborted) return
+          state.waiting=undefined
+          refresh(false,attempt+1)
+        })
+      }
       // A manual refresh cancels the previous generation, not the shared
       // startup clock. Keep the original 8s first-batch and 20s later limits.
       state.cancel?.()
       const controller=new AbortController()
       const cancel=()=>controller.abort()
+      let interrupted=false
+      const interrupt=()=>{interrupted=true;cancel()}
+      const onStartupEnd=()=>sync.signal.reason===startupInterrupted ? interrupt() : cancel()
       state.cancel=cancel
-      sync.signal?.addEventListener('abort',cancel,{once:true})
-      if (sync.signal?.aborted) cancel()
-      const timer=sync.signal ? null : setTimeout(cancel,20000)
+      sync.signal?.addEventListener('abort',onStartupEnd,{once:true})
+      if (sync.signal?.aborted) onStartupEnd()
+      if (startup) {
+        const options={signal:controller.signal}
+        sync.lifetime.addEventListener('abort',cancel,options)
+        if (attempt) {
+          window.addEventListener('offline',interrupt,options)
+          document.addEventListener('visibilitychange',()=>{if (document.hidden) interrupt()},options)
+        }
+      }
+      const timer=sync.signal ? null : setTimeout(interrupt,20000)
       let waitingForRate=false
       state.busy=true
       try {
         if (navigator.onLine===false) throw Error('Offline')
-        const next=await readBatch({read,url,pages,signal:controller.signal,active,
+        const batch=readBatch({read,url,pages,signal:controller.signal,active,
           previous:state.previous,force:manual || state.failed,strict,
           onStableBuild:(version,proved)=>{ state.previous={...state.previous,...proved,version} }})
+        const next=await (startup?interruptible(batch,controller.signal):batch)
         if (!active() || controller.signal.aborted) return
         const previous=state.previous
         const updated=files.some(key=>previous[key]!==next[key])
@@ -525,16 +598,25 @@ export function createSnapshotRefresh(React,read) {
           window.dispatchEvent(new Event('tidal:read-report'))
         }
       } catch(error) {
+        if (startup && (state.id!==id || sync.lifetime.aborted)) return
+        if (startup && interrupted) {
+          state.failed=true
+          retry()
+          return
+        }
         if (!active()) return
         waitingForRate=!!error?.retryAt
         state.failed=true
         setLocal(true)
         setNotice(error?.retryAt ? {retryAt:error.retryAt,text:snapshotContext(state.previous)}
           : snapshotMessage(error,state.previous))
+        if (startup && !waitingForRate && !error?.inconsistent &&
+            (navigator.onLine===false || error?.name==='TypeError' || error?.name==='NetworkError' ||
+              error?.status===408 || error?.status>=500 && error.status<600)) retry()
         if (manual) notify(error?.retryAt?'服务限流（429），以页面提示的时间为准。':
           (releaseMessage(error) || '服务暂不可用。')+'继续显示已保存的快照。')
       } finally {
-        sync.signal?.removeEventListener('abort',cancel)
+        sync.signal?.removeEventListener('abort',onStartupEnd)
         // An in-flight sibling can still report a longer cooldown. It keeps
         // the original deadline, cannot update this generation, and is never
         // left pending indefinitely when the first slice has already failed.

@@ -7,7 +7,7 @@ import {createAtlas} from './atlas.jsx'
 import {searchGroups,filterMarketRows,searchIdentity,parseCalendarQuery} from './search.js'
 import {createEvidence} from './evidenceView.jsx'
 import {createReport} from './report.jsx'
-import {createReader,createSnapshotRefresh} from './refresh.js'
+import {createReader,createSnapshotRefresh,startupInterrupted} from './refresh.js'
 import {reviewStory} from '../lib/news.js'
 import {headlineTerms} from '../lib/headlines.js'
 import {revealFocus} from './focus.js'
@@ -49,18 +49,19 @@ export function createViews(api) {
     const [nowAtSync,setClock]=useBrowserTime()
     const [loading,setLoading]=React.useState(()=>!offline())
     const initial=React.useRef(null)
+    const lifetime=React.useRef(null)
     const generation=React.useRef(0)
     // Responses from a request begun before an interruption may arrive
     // after a successful retry. Discard them before committing any data.
     function beginSync() {
       const id=generation.current
       const signal=initial.current?.signal
-      return {signal,generation:id,active:()=>id===generation.current && !signal?.aborted}
+      return {signal,lifetime:lifetime.current?.signal,generation:id,active:()=>id===generation.current && !signal?.aborted}
     }
-    const setLocal=React.useCallback(failed=>{
+    const setLocal=React.useCallback((failed,reason)=>{
       // One initial deadline, even if a manual sync overlaps startup. Only
       // the first completion can commit. Subsequent refreshes keep the UI.
-      initial.current?.abort()
+      initial.current?.abort(reason)
       initial.current=null
       setLoading(false)
       const local=failed || offline()
@@ -87,9 +88,14 @@ export function createViews(api) {
       save({snapshot,series,local,goldWindow})
 
     React.useEffect(()=>{
-      const lost=()=>setLocal(true)
+      const mounted=new AbortController()
+      lifetime.current=mounted
+      const lost=()=>setLocal(true,startupInterrupted)
       window.addEventListener('offline',lost)
-      return ()=>window.removeEventListener('offline',lost)
+      return ()=>{
+        window.removeEventListener('offline',lost)
+        mounted.abort()
+      }
     },[setLocal])
 
     // Arm before the app's first sync effect. Bound version lookup, body
@@ -99,7 +105,7 @@ export function createViews(api) {
       const controller=new AbortController()
       initial.current=controller
       const timer=setTimeout(()=>{
-        if (initial.current===controller) setLocal(true)
+        if (initial.current===controller) setLocal(true,startupInterrupted)
       },8000)
       return ()=>{
         clearTimeout(timer)

@@ -154,6 +154,8 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 .deskAside { display:grid; gap:var(--sp); min-width:0; grid-column:2; grid-row:1; align-self:stretch; grid-template-rows:auto 1fr }
 .deskLead>.compare { grid-column:1; grid-row:1; min-width:0; align-self:stretch; display:flex; flex-direction:column }
 .deskLead>.compare>[role=img] { margin-block:auto }
+/* Fit the previous viewBox until ResizeObserver updates the plot. */
+.deskLead>.compare .homePlot>svg,.etfPanel>.homePlot>svg { max-width:100% }
 .deskAside .head { margin-bottom:11px; gap:4px 10px }
 .deskAside .assessment .head small { flex-basis:100% }
 .deskAside .assessment h3 { font-size:clamp(18px,1.45vw,24px); line-height:1.4; color:var(--text); font-weight:620 }

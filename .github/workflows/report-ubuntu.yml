@@ -1,0 +1,85 @@
+name: P5-134 Ubuntu report verification
+
+'on':
+  push:
+    branches:
+      - qa/p5-134-report-macos
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p5-134-report-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  report:
+    name: 日报签版回归
+    if: ${{ github.event_name == 'push' && github.repository == 'DISKETR/tidal-macro' && github.repository_id == '1496372932' && github.ref == 'refs/heads/qa/p5-134-report-macos' && github.event.deleted == false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.22.2'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: 检查真实临时路径和 /proc/self/fd 目录访问
+        run: |
+          TMPDIR="$(realpath -e "$RUNNER_TEMP")"
+          export TMPDIR
+          python3 -I -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import fs from 'node:fs'
+          import os from 'node:os'
+          import {join} from 'node:path'
+          assert.equal(process.platform, 'linux')
+          assert.equal(process.version, 'v22.22.2')
+          const tmp = os.tmpdir()
+          assert.equal(fs.realpathSync(tmp), tmp)
+          const dir = fs.mkdtempSync(join(tmp, 'rolling-fd-'))
+          try {
+            const c = fs.constants
+            const fd = fs.openSync(dir, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW)
+            try {
+              const path = '/proc/self/fd/' + fd
+              const id = fs.fstatSync(fd, {bigint: true})
+              const via = fs.statSync(path, {bigint: true})
+              assert(via.isDirectory() && id.dev === via.dev && id.ino === via.ino)
+              fs.writeFileSync(join(dir, 'probe'), 'ok', {flag: 'wx', mode: 0o600})
+              fs.renameSync(join(path, 'probe'), join(path, 'moved'))
+              fs.fsyncSync(fd)
+              assert.equal(fs.readFileSync(join(dir, 'moved'), 'utf8'), 'ok')
+            } finally {
+              fs.closeSync(fd)
+            }
+          } finally {
+            fs.rmSync(dir, {recursive: true, force: true})
+          }
+          NODE
+          printf 'TMPDIR=%s\n' "$TMPDIR" >> "$GITHUB_ENV"
+
+      - name: 日报全文件回归（含正向签版与异常目标）
+        run: |
+          set -eo pipefail
+          env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" LANG=C.UTF-8 \
+            node --experimental-strip-types --test --test-reporter=tap tests/reportCarryBackend.test.mjs 2>&1 |
+            awk '/^not ok [0-9]+ / {print $1, $2, $3}
+                 /^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$/ {print; seen[$2]++; n[$2]=$3}
+                 END {
+                   split("tests pass fail cancelled skipped todo", fields, " ")
+                   for (i in fields) if (seen[fields[i]] != 1) exit 1
+                   exit !(n["tests"] >= 108 && n["pass"] == n["tests"] &&
+                          n["fail"] == 0 && n["cancelled"] == 0 && n["skipped"] == 0 && n["todo"] == 0)
+                 }'

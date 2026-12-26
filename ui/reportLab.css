@@ -1,0 +1,83 @@
+.daily-report .report-lab {
+  --lab-pad:clamp(12px,2vw,22px);
+  margin:0 0 16px; border:1px solid var(--line); border-radius:var(--corner);
+  background:var(--panel); color:var(--text); font-size:14px; line-height:1.65;
+  min-width:0; overflow-wrap:anywhere
+}
+.report-lab summary {
+  cursor:pointer; color:var(--accent); min-height:44px; padding:10px 0
+}
+.report-lab>summary { padding:12px var(--lab-pad) }
+.report-lab>summary b { font-size:16px }
+.report-lab>summary span { color:var(--mt); margin-inline-start:14px }
+.report-lab[open]>summary { border-bottom:1px solid var(--line) }
+.report-lab :is(h3,h4,ul,p,dl,dt,dd) { margin:0; padding:0 }
+.report-lab :is(h3,h4) { color:var(--text); line-height:1.5; font-size:17px; scroll-margin-block:86px 12px }
+.report-lab :is(p,small,.lab-meta span) { color:var(--mt); font-size:13px; line-height:1.65 }
+.report-lab .lab-work {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:10px; padding:var(--lab-pad)
+}
+.report-lab .lab-meta,.report-lab .lab-row {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px
+}
+.report-lab .lab-meta,.report-lab .lab-reading .lab-row { justify-content:space-between }
+.report-lab :is(.lab-id,.lab-unit) { white-space:nowrap }
+.report-lab .lab-facts {
+  list-style:none; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px;
+  font-variant-numeric:tabular-nums
+}
+.report-lab .lab-facts li {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 4px;
+  padding:10px 12px; border-radius:8px; background:var(--input); align-items:baseline
+}
+.report-lab .lab-facts li>span:first-child,.report-lab .lab-facts small { grid-column:1/-1; text-wrap:balance }
+.report-lab .lab-facts strong { font-size:15px }
+.report-lab .lab-move { color:var(--accent); font-size:13px }
+.report-lab .lab-reading,.report-lab .lab-transfer {
+  padding-top:16px; margin-top:6px; border-top:1px solid var(--line)
+}
+.report-lab .lab-views {
+  margin-top:10px; display:grid; gap:12px;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,345px),1fr))
+}
+.report-lab .lab-views article { border-radius:9px; background:var(--surface); padding:var(--lab-pad) }
+.report-lab .lab-views dl { display:grid; gap:10px; grid-template-columns:4em minmax(0,1fr); margin-top:12px }
+.report-lab .lab-views dt { font-weight:600; color:var(--accent) }
+.report-lab .lab-views [data-ref] { font-variant-numeric:tabular-nums; font-size:13px }
+.report-lab .lab-empty { margin-top:6px; color:var(--text) }
+.report-lab>.lab-empty { padding:var(--lab-pad) }
+.report-lab .lab-transfer label { display:block; font-weight:600; margin-top:8px }
+.report-lab .lab-transfer .lab-row { margin-top:10px }
+.report-lab button {
+  min-height:44px; min-width:54px; border:1px solid var(--control-edge); border-radius:8px;
+  padding:8px 14px; background:var(--input); color:var(--accent); font-size:14px; cursor:pointer
+}
+.report-lab button:hover { border-color:var(--accent) }
+.report-lab button.lab-primary { color:var(--action-ink); background:var(--action); border-color:transparent; font-weight:600 }
+.report-lab button.lab-primary:hover { background:var(--action-hover) }
+.report-lab textarea {
+  box-sizing:border-box; display:block; width:100%; min-width:0; margin-top:8px; padding:10px 12px;
+  font:14px/1.55 ui-monospace,monospace; color:var(--text); background:var(--input);
+  border:1px solid var(--control-edge); border-radius:8px; resize:vertical; scroll-margin-block:86px 12px
+}
+.report-lab textarea:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.report-lab [role=status]:not(:empty) { color:var(--accent); margin-top:8px }
+.report-lab [role=alert] { color:var(--attention); margin-top:6px; font-size:14px }
+@media(max-width:1060px) {
+  .report-lab .lab-facts { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media(max-width:640px) {
+  .report-lab>summary span { margin-left:8px; font-size:13px }
+  .report-lab .lab-facts li { display:flex; flex-direction:column; padding:8px }
+  .report-lab .lab-facts small { font-size:12px }
+  .report-lab .lab-views dl { display:block }
+  .report-lab .lab-views dt { margin-top:10px }
+  .report-lab .lab-transfer button { flex:1 1 auto; padding-inline:9px }
+  .report-lab textarea { font-size:16px }
+}
+
+/* Leave both icons outside the full date and sample label. */
+.daily-report .rp-tools label.lab-date { min-width:min(100%,240px) }
+@media(max-width:440px) {
+  .daily-report .rp-tools label.lab-date { flex:1 1 100% }
+}

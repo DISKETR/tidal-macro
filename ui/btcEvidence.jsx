@@ -1,6 +1,7 @@
 import {diagnose,fmt,last,signed} from '../lib/research.ts'
 import {bjTime,validDay,btcEvidenceIssue} from './freshness.js'
 import {cachedAt,marketSeriesName} from './market.js'
+import {etfComparison} from './etfComparison.js'
 
 const missing=['whales','lth','miners','sopr','heatmap','social','trends']
 const checks={
@@ -22,6 +23,47 @@ export function scoreExplanation({btcIssue,evidence,best,threshold}) {
 }
 
 export function createBtcEvidence({React,indicators}){
+  function FlowSource({id,label,flow}) {
+    return <div data-etf-source={id} data-state={flow.status}>
+      <strong>{label}</strong>
+      {flow.date && <span>截至 {flow.date}</span>}
+      {flow.value!==null && <b>{fmt(flow.value,id==='etfTftc'?1:2)} 百万美元</b>}
+      <small>{flow.issue || '已核对交易日'}</small>
+      {flow.retrievedAt && <small>采集于 {bjTime(flow.retrievedAt)} 北京时间</small>}
+    </div>
+  }
+
+  function EtfComparison({m,now}) {
+    const {primary,reference,rows,gap,cutoff}=etfComparison(m,now)
+    const days=gap===null ? null : Math.abs(Date.parse(reference.date)-Date.parse(primary.date))/86400000
+    return <aside data-etf-comparison="" aria-label="ETF 净流量独立对照">
+      <h3>ETF 净流量对照 <span>不计入归因</span></h3>
+      <div className="etf-sources">
+        <FlowSource id="etf" label="Farside · Bitcoin Almanack" flow={primary}/>
+        <FlowSource id="etfTftc" label="TFTC 合计" flow={reference}/>
+      </div>
+      <p>{gap===null ? '缺少可比日期。' : gap===0 ? '两项截至同一交易日。'
+        : 'TFTC 比原来源'+(gap>0?'晚 ':'早 ')+Math.abs(gap)+' 个交易日（'+days+' 个自然日）。'}
+        不补原来源缺口，也不推算 IBIT 或 FBTC。</p>
+      {reference.date && rows.length>0 && <details>
+        <summary>近期交易日对照 · 百万美元</summary>
+        <table>
+          <caption>截至 {cutoff} · 美东交易日，— 表示缺测</caption>
+          <thead><tr><th scope="col">日期</th><th scope="col">Farside</th><th scope="col">TFTC</th></tr></thead>
+          <tbody>{rows.map(row=><tr key={row.date}>
+            <th scope="row">{row.date}</th><td>{fmt(row.primary)}</td><td>{fmt(row.reference,1)}</td>
+          </tr>)}</tbody>
+        </table>
+      </details>}
+      <div className="etf-credit">
+        <a href="https://www.tftc.io/bitcoin-etf-flows" target="_blank" rel="noreferrer">The Commoner Bitcoin ETF Tracker by TFTC</a>
+        <span>Data provided by SoSoValue</span>
+        <span>仅使用 TFTC 自算合计，按 <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a> 授权。
+          截取近期交易日，将美元换算为百万美元并四舍五入。数据可能修订，无法确认首次披露时刻。</span>
+      </div>
+    </aside>
+  }
+
   function Reading({m,id,group,go}){
     const s=m[id],date=s?.points.at(-1)?.[0],key='btc-card:'+group.id+':'+id
     const used=group.used.includes(id)
@@ -83,6 +125,7 @@ export function createBtcEvidence({React,indicators}){
           target="_blank" rel="noreferrer">对照 Farside 原表（未核验行不计分） ↗</a>}
         <button className="textlink" data-return={'condition:'+group.id}
           onClick={()=>go('graph',group.id,undefined,'condition:'+group.id)}>查看传导条件 →</button>
+        {group.id==='etf' && <EtfComparison m={m} now={now}/>}
       </section>)}
       <section className="panel">
         <h2>尚缺直接观测</h2>

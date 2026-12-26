@@ -26,6 +26,7 @@ const publishedNames=Object.freeze({
   // Digital asset spot, derivatives, flows and network.
   btc:'比特币', eth:'以太坊', fear:'恐惧与贪婪指数',
   stable:'美元稳定币流通量', etf:'美国现货 BTC ETF 净流量', ibitFlow:'IBIT 净流量',
+  etfTftc:'美国现货 BTC ETF 净流量（TFTC 对照）',
   fbtcFlow:'FBTC 净流量', mstrbtc:'Strategy 持币', dvol:'BTC 隐含波动率 DVOL',
   oi:'BTC 合约持仓量', lsr:'BTC 多空账户比', funding:'BTC 永续资金费率',
   liquidations:'BTC 24h 爆仓', longliq:'BTC 多头爆仓', shortliq:'BTC 空头爆仓',
@@ -35,6 +36,8 @@ const publishedNames=Object.freeze({
   fees:'链上手续费', inflow:'交易所流入', outflow:'交易所流出',
   netflow:'交易所净流入',
   // Scheduled official economic releases.
+  pce:'个人消费支出价格指数（季调）', corepce:'核心个人消费支出价格指数（季调）',
+  gdp:'实际 GDP（季调年率）',
   cpi:'CPI 同比', corecpi:'核心 CPI 同比', ppi:'最终需求 PPI 同比',
   unemployment:'美国失业率', jobs:'非农新增就业', jolts:'职位空缺',
   claims:'初请失业金人数（季调）', retail:'零售及餐饮销售额（季调）',

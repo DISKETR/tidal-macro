@@ -250,7 +250,16 @@ function checkCatalog(market) {
 
 test('C01/C03/Q07 current market inventory provides stable identities without catalog-only metrics',()=>{
   checkCatalog(snapshot)
-  for (const id of ['constructor','prototype','__proto__','toString','pce','ZZZNOASSET']) assert(!isKnownMarketSeries(id))
+  for (const id of ['constructor','prototype','__proto__','toString','pmi','ZZZNOASSET']) assert(!isKnownMarketSeries(id))
+  assert.equal(marketSeriesName('pmi'),'')
+  for (const [id,name] of Object.entries({
+    pce:'个人消费支出价格指数（季调）',corepce:'核心个人消费支出价格指数（季调）',
+    gdp:'实际 GDP（季调年率）',etfTftc:'美国现货 BTC ETF 净流量（TFTC 对照）'
+  })) {
+    assert(isKnownMarketSeries(id),id)
+    assert.equal(marketSeriesName(id),name)
+    assert(!Object.hasOwn(readMarketSeries({series:{}}),id))
+  }
   assert.equal(marketSeriesName('cpi'),'CPI 同比')
   assert.match(marketSeriesName('gold'),/黄金/)
   assert.equal(marketSeriesName('sndk'),'SNDK')

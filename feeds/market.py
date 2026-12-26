@@ -7,6 +7,7 @@ marks failed feeds and preserves each series' last valid history and timestamp.
 """
 import argparse, csv, datetime as dt, gzip, io, json, math, os, re, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -61,11 +62,17 @@ BLS = {
     "jobs": ("CES0000000001", "非农新增就业"), "jolts": ("JTS000000000000000JOL", "职位空缺")
 }
 # Original levels, not the announcement-day vintage or rates of change.
+PCE_NOTE = '月初代表统计月。季调价格指数水平，非公告日或环比、同比增速，含后续修订'
+BEA_LEVELS = {'pce', 'corepce', 'gdp'}
 FRED = {
     'claims': ('ICSA', '初请失业金人数（季调）', '人', '美国劳工部', '周度',
                '按周六结束的统计周，非公告日。季调人数，含后续修订'),
     'retail': ('RSAFS', '零售及餐饮销售额（季调）', '百万美元', '美国人口普查局', '月度',
                '月初代表统计月。季调名义销售额，未剔除价格变化，含后续修订'),
+    'pce': ('PCEPI', '个人消费支出价格指数（季调）', '指数（2017=100）', '美国经济分析局', '月度', PCE_NOTE),
+    'corepce': ('PCEPILFE', '核心个人消费支出价格指数（季调）', '指数（2017=100）', '美国经济分析局', '月度', PCE_NOTE),
+    'gdp': ('GDPC1', '实际 GDP（季调年率）', '十亿链式2017年美元', '美国经济分析局', '季度',
+            '季初代表统计季。实际 GDP 季调年率水平，非公告日或季环比折年增速，含后续修订'),
 }
 FED = 'https://www.federalreserve.gov/'
 NY = 'https://markets.newyorkfed.org/api/'
@@ -98,6 +105,10 @@ def atomic(path, data):
     os.replace(f.name, path)
 
 
+def fred_csv(code):
+    return 'https://fred.stlouisfed.org/graph/fredgraph.csv?id='+code
+
+
 def sources():
     """Map cache keys to URL and minimum fetch interval, in minutes."""
     start = f'{DAY.year-5}-01-01'
@@ -114,6 +125,7 @@ def sources():
         'fedrate': (NY+'rates/unsecured/effr/search.json'+span, 120),
         'fear': ('https://api.alternative.me/fng/?limit=0', 360),
         'stable': ('https://stablecoins.llama.fi/stablecoincharts/all', 240),
+        'etfTftc': (TFTC+'/data.json', 60),
         'etfnew': ('https://bitcoinalmanack.com/api/etf-flows', 60),
         'ms2': ('https://bitbo.io/treasuries/microstrategy/', 720),
         'dvol': ('https://www.deribit.com/api/v2/public/get_volatility_index_data?currency=BTC'
@@ -144,7 +156,7 @@ def sources():
             urls[prefix+str(y)] = (TREAS+f'daily-treasury-rates.csv/{y}/all?type={name}'
                                    f'&field_tdr_date_value={y}&page&_format=csv',120 if y==DAY.year else 43200)
     for k,(code,*_) in FRED.items():
-        urls[k] = ('https://fred.stlouisfed.org/graph/fredgraph.csv?id='+code, 360)
+        urls[k] = (fred_csv(code), 360)
     urls.update(stock_urls)
     return urls
 
@@ -164,12 +176,130 @@ def series(key, title, unit, src, url, frequency, delay, pairs, asof=None):
                      points=sorted(clean.items()), asOf=asof or max(clean))
 
 
-def parse(key, raw):
+def bea_level(key, rows, day):
+    """FRED dates label a completed period, not its announcement or vintage."""
+    code,title,unit,agency,frequency,note=FRED[key]
+    step=3 if key=='gdp' else 1
+    current=day.replace(month=day.month-(day.month-1)%step,day=1)
+    pairs=[]
+    prior=''
+    for date,value in rows:
+        period=dt.date.fromisoformat(date)
+        if (period.isoformat()!=date or date<=prior or period>=current or
+                period.day!=1 or (period.month-1)%step):
+            raise ValueError('FRED 统计期未结束、错位或重复')
+        prior=date
+        if value in ('','.'):
+            continue
+        if not re.fullmatch(r'(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,3})?',value) or float(value)<=0:
+            raise ValueError('FRED 水平读数无效')
+        pairs.append((date,value))
+    return series(key,title,unit,agency+' · FRED '+code,
+                  'https://fred.stlouisfed.org/series/'+code,frequency,note,pairs)
+
+
+TFTC = 'https://www.tftc.io/bitcoin-etf-flows'
+TFTC_FUNDS = set('IBIT FBTC BITB BTCO EZBC BRRR HODL BTCW MSBT GBTC BTC'.split())
+# Same verified NYSE exceptions as ui/stockResearch/usTradingDates.js.
+TFTC_CLOSED = set("""
+2026-11-26 2026-12-25
+2027-01-01 2027-01-18 2027-02-15 2027-03-26 2027-05-31 2027-06-18 2027-07-05 2027-09-06 2027-11-25 2027-12-24
+2028-01-17 2028-02-21 2028-04-14 2028-05-29 2028-06-19 2028-07-04 2028-09-04 2028-11-23 2028-12-25
+""".split())
+
+
+def unique_fields(fields):
+    obj=dict(fields)
+    if len(obj)!=len(fields):
+        raise ValueError('重复字段')
+    return obj
+
+
+def tftc_series(points,through,at):
+    first=(dt.date.fromisoformat(through)-dt.timedelta(days=29)).isoformat()
+    if not points or points[-1][0]!=through or through+'T22:00:00Z'>at or at>stamp(NOW):
+        raise ValueError('TFTC 截止时间异常')
+    prior=''
+    for date,value in points:
+        day=dt.date.fromisoformat(date)
+        if (not '2026-11-25'<=date<='2028-12-31' or day.isoformat()!=date or
+                date<first or date<=prior or day.weekday()>4 or date in TFTC_CLOSED or
+                type(value) not in (int,float) or not abs(value)<1000000 or round(value,1)!=value):
+            raise ValueError('TFTC 交易日或合计异常')
+        prior=date
+    return series('etfTftc','美国现货 BTC ETF 净流量（TFTC 对照）','百万美元',
+                  'The Commoner Bitcoin ETF Tracker by TFTC · Data provided by SoSoValue',
+                  TFTC,'美股交易日','TFTC 合计 · CC BY 4.0 · 截取近期交易日，美元换算为百万美元并四舍五入，可能修订，不计入归因',
+                  points)
+
+
+def tftc_totals(raw):
+    # Only the calculated totals are licensed. Never cache the breakdown.
+    doc=json.loads(raw,parse_float=Decimal,parse_int=Decimal,object_pairs_hook=unique_fields)
+    # The verified feed carries no batch status. Fail closed on new fields
+    # (including estimated, partial or preliminary flags) before caching.
+    if doc.keys()-{'attribution','dataProvider','dataUrl','dateModified','days','description',
+                   'latestUrl','license','licenseNote','methodologyUrl','name','sources','sponsor',
+                   'totalDefinition','trackerName','units','updatedThrough','url'}:
+        raise ValueError('TFTC 批次状态或字段未经核验')
+    through=doc['updatedThrough']
+    if (doc['units']!='USD' or doc['dataUrl']!=TFTC+'/data.json' or
+            doc['license']!='https://creativecommons.org/licenses/by/4.0/' or
+            not doc['licenseNote'].startswith("CC BY 4.0 covers TFTC's own work: the calculated Totals,") or
+            doc['trackerName']!='The Commoner Bitcoin ETF Tracker' or
+            doc['dataProvider']['credit']!='Data provided by SoSoValue' or
+            not doc['totalDefinition'].startswith('netFlowUsd sums the listed perEtfUsd funds;') or
+            doc['dateModified']!=through+'T22:00:00Z' or doc['days'][-1]['date']!=through):
+        raise ValueError('TFTC 数据口径异常')
+    first=dt.date.fromisoformat(through)-dt.timedelta(days=29)
+    prior=''
+    points=[]
+    for row in doc['days']:
+        date=row['date']
+        day=dt.date.fromisoformat(date)
+        if date!=day.isoformat() or date<=prior:
+            raise ValueError('TFTC 日期异常')
+        prior=date
+        if day<first:
+            continue
+        funds=row['perEtfUsd']
+        expected=TFTC_FUNDS|{'TBIT' if date>='2026-12-14' else 'ARKB'}
+        if (set(row)!={'date','netFlowUsd','vendorNetFlowUsd','totalNetAssetsUsd','btcCloseUsd','perEtfUsd'}
+                or not isinstance(funds,dict) or funds.keys()!=expected):
+            raise ValueError('TFTC 分项不完整')
+        total=row['netFlowUsd']
+        vendor=row['vendorNetFlowUsd']
+        for v in [total,vendor,*funds.values()]:
+            if (type(v) is not Decimal or not v.is_finite() or
+                    not -12<=v.as_tuple().exponent<=12 or abs(v)>=10**12):
+                raise ValueError('TFTC 金额异常')
+        # Vendor is only a veto, never a substitute for a computed total.
+        if abs(sum(funds.values())-total)>Decimal('.01') or abs(vendor-total)>Decimal('.01'):
+            raise ValueError('TFTC 合计不符')
+        amount=(total/1000000).quantize(Decimal('.1'),rounding=ROUND_HALF_UP)
+        if total and not amount:
+            raise ValueError('TFTC 非零合计精度不足')
+        points.append((date,float(amount)))
+    return tftc_series(points,through,stamp(NOW))
+
+
+def tftc_cache(item):
+    at=item['retrievedAt']
+    if (set(item)!={'points','retrievedAt'} or
+            stamp(dt.datetime.strptime(at,'%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC))!=at):
+        raise ValueError('TFTC 缓存异常')
+    points=item['points']
+    return tftc_series(points,points[-1][0],at),at
+
+
+def parse(key, raw, *, collected=None):
     """Parse a single response independently. Unexpected schemas fail closed."""
     def obj():
         return json.loads(raw)
     sym = 'usd' if key=='us' else key
-    if sym in Y:
+    if key=='etfTftc':
+        yield tftc_totals(raw)
+    elif sym in Y:
         symbol,title,unit = Y[sym]
         r = obj()['chart']['result'][0]
         m = r['meta']
@@ -358,6 +488,9 @@ def parse(key, raw):
         rows=csv.reader(io.StringIO(raw),strict=True)
         if next(rows,None)!=['observation_date',code]:
             raise ValueError('FRED 序列代码不符')
+        if key in BEA_LEVELS:
+            yield bea_level(key,rows,min(DAY,collected or DAY))
+            return
         pairs=[]
         prior=None
         for date,value in rows:
@@ -398,10 +531,20 @@ def fetch(key,source,offline,force):
     error=''
     if not offline and (force or not input_path.exists() or time.time()-input_path.stat().st_mtime>ttl*60):
         try:
+            if key in BEA_LEVELS and url!=fred_csv(FRED[key][0]):
+                raise ValueError('FRED 地址不符')
             headers={'Accept':'text/csv'} if key in FRED else {
                 'Accept-Encoding':'gzip','User-Agent':'Mozilla/5.0 (compatible, MacroLab/1.0 personal research)'}
+            if key=='etfTftc':
+                if url!=TFTC+'/data.json':
+                    raise ValueError('TFTC 地址不符')
+                headers={'Accept':'application/json'}
             req=Request(url,headers=headers)
             with urlopen(req,timeout=12) as res:
+                if key in BEA_LEVELS and (res.geturl()!=url or getattr(res,'status',200)!=200):
+                    raise ValueError('FRED 响应来源或状态不符')
+                if key=='etfTftc' and (res.geturl()!=url or res.status!=200):
+                    raise ValueError('TFTC 响应来源或状态不符')
                 payload=res.read(8_000_001)
             if payload.startswith(b'\x1f\x8b'):
                 with gzip.GzipFile(fileobj=io.BytesIO(payload)) as gz:
@@ -409,13 +552,29 @@ def fetch(key,source,offline,force):
             if len(payload)>8_000_000: raise ValueError('响应过大')
             new=list(parse(key,payload.decode('utf-8-sig')))
             if not new: raise ValueError('缺少数据')
+            if key=='etfTftc':
+                if input_path.exists():
+                    try:
+                        prior,_=tftc_cache(json.loads(input_path.read_bytes(),object_pairs_hook=unique_fields))
+                    except (KeyError,ValueError,TypeError,IndexError):
+                        prior=None
+                    if prior and prior[1]['asOf']>new[0][1]['asOf']:
+                        raise ValueError('TFTC 截止日回退')
+                payload=json.dumps(dict(points=new[0][1]['points'],retrievedAt=stamp(NOW))).encode()
             atomic(input_path,payload)
             return key,new,'',stamp(NOW)
         except Exception as exc:
             error=f'刷新失败 {type(exc).__name__}，沿用上次可用观测'
     if input_path.exists():
         try:
-            return key,list(parse(key,input_path.read_text(encoding='utf-8-sig'))),error,stamp(epoch(int(input_path.stat().st_mtime)))
+            if key=='etfTftc':
+                item,at=tftc_cache(json.loads(input_path.read_bytes(),object_pairs_hook=unique_fields))
+                return key,[item],error,at
+            at=epoch(int(input_path.stat().st_mtime))
+            if key in BEA_LEVELS and at>NOW:
+                raise ValueError('缓存时间晚于采集批次')
+            cached=list(parse(key,input_path.read_text(encoding='utf-8-sig'),collected=at.date()))
+            return key,cached,error,stamp(at)
         except Exception as exc:
             error=f'数据格式有变 {type(exc).__name__}，保留上次可用观测'
     return key,[],error or '原始缓存不足',''
@@ -452,6 +611,26 @@ def same_early_close(key,new,old,errors,batch):
     return prior==[tuple(row) for row in rows]
 
 
+def previous_level(key,old):
+    # Rebuild only validated fields. Never import old points into a fresh
+    # release: a missing observation may reflect a provider withdrawal.
+    try:
+        at=dt.datetime.strptime(old['retrievedAt'],'%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC)
+        if at>NOW or old.get('derived') or stamp(at)!=old['retrievedAt']:
+            return None
+        rows=[]
+        for date,value in old['points']:
+            if type(value) not in (int,float):
+                return None
+            rows.append((date,str(value)))
+        _,item=bea_level(key,rows,at.date())
+        if any(old.get(k)!=v for k,v in item.items() if k!='points'):
+            return None
+        return dict(item,retrievedAt=stamp(at),cached=True)
+    except (KeyError,TypeError,ValueError,AttributeError):
+        return None
+
+
 def assemble(runs,previous):
     result={}
     watch=previous.get('fedwatch')
@@ -466,8 +645,20 @@ def assemble(runs,previous):
                 new['points']=sorted(dict(result[code]['points']+new['points']).items())
                 new['asOf']=max(result[code]['asOf'],new['asOf'])
             new['retrievedAt']=at
+            if (code in BEA_LEVELS or code=='etfTftc') and err:
+                new['cached']=True
             result[code]=new
     for k,old in previous.get('series',{}).items():
+        if k=='etfTftc':
+            # Only the dedicated aggregate cache can supply a fallback.
+            continue
+        if k in BEA_LEVELS:
+            prior=previous_level(k,old)
+            if prior and (k not in result or result[k]['asOf']<prior['asOf'] or
+                          result[k]['retrievedAt']<prior['retrievedAt']):
+                result[k]=prior
+                errors.setdefault(k,'未取得更新的同口径观测，沿用上次核验版本')
+            continue
         if k not in result or result[k]['asOf']<old['asOf']:
             if k in result and same_early_close(k,result[k],old,errors,previous.get('asOf')):
                 result[k]['delay']='提前收盘日，源端时刻回调。已核实收盘后同日同价及重叠历史，保留本次真实源戳'
@@ -520,7 +711,7 @@ def main():
         results=pool.map(lambda k:fetch(k,urls[k],args.cache_only,args.force),urls)
         body=assemble(results,previous)
     if not body['series']:raise SystemExit('未获得可用数据')
-    if body['errors'] and all(k in body['errors'] for k in urls) and previous:
+    if body['errors'] and all(k in body['errors'] for k in urls if k!='etfTftc') and previous:
         print('全部刷新失败，使用原有快照',file=sys.stderr)
         return
     atomic(OUT,json.dumps(body,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode())

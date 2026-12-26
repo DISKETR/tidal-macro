@@ -1,4 +1,5 @@
-import {fmt,last} from '../lib/research.ts'
+import {fmt,last,signed} from '../lib/research.ts'
+import {atlasGrowth,hasAtlasGrowth} from './atlasGrowth.js'
 import {localIndicatorMatch,searchIdentity} from './search.js'
 import {createHistoryChart} from './historyChart.jsx'
 import {atlasEntryAnchor} from './visit.js'
@@ -129,8 +130,31 @@ export function createAtlas({React,indicators,AtlasIcon,ExternalIcon,Source,Char
       </React.Fragment>)}</dl>
     </details>
   }
+  function Growth({id,data,item}) {
+    function compare(key,label){
+      const {previous,rate,label:period}=data[key]
+      return <div data-growth={key} style={{minWidth:0,overflowWrap:'anywhere'}}>
+        <div>{label} <strong>{rate===null?'—':signed(rate)}</strong></div>
+        <span className="desc">{rate===null?'缺少'+period+'原值':period+' · '+fmt(previous,3)}</span>
+      </div>
+    }
+    return <div data-atlas-growth={id} style={{overflowWrap:'anywhere',fontVariantNumeric:'tabular-nums'}}>
+      <div className="desc">{data.label} · {data.quarterly?'实际 GDP（季调年率）':'价格指数（季调）'}{item.cached?' · 沿用缓存':''}</div>
+      <strong className="big">{fmt(data.value,3)} {item.unit}</strong>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%, 155px),1fr))',gap:10,marginBlock:12}}>
+        {compare('period',data.quarterly?'季环比折年':'环比')}
+        {compare('year','同比')}
+      </div>
+      <p className="desc">按{item.cached?'缓存中的':'本批最新'}修订序列推算，受原值舍入影响。
+        {data.quarterly?'季环比按本季与上季的比值复利折年，同比不折年。':''}
+        日历中的首次公布值和预期差另行核对。</p>
+    </div>
+  }
   function Detail({metric,series,go}) {
-    const item=series[metric.id]
+    const raw=series[metric.id]
+    const growth=atlasGrowth(metric.id,raw)
+    const invalid=raw&&hasAtlasGrowth(metric.id)&&!growth
+    const item=invalid?null:raw
     const points=item?.points.slice(-maxHistory) ?? []
     return <section className="atlasDetail" aria-labelledby="metric-heading">
       <section className="panel">
@@ -141,7 +165,9 @@ export function createAtlas({React,indicators,AtlasIcon,ExternalIcon,Source,Char
         <span className="tag">{metric.group}</span> <span className="desc">{metric.timing}</span>
         <p>{metric.what}</p>
         <p>{metric.why}</p>
-        {item ? <strong className="big">{fmt(last(item),item.unit==='%'?3:2)} {item.unit}</strong>
+        {growth ? <Growth id={metric.id} data={growth} item={item}/>
+          : invalid ? <p className="notice">原始序列的来源、统计期或读数待核实，暂不展示数值和增速。</p>
+          : item ? <strong className="big">{fmt(last(item),item.unit==='%'?3:2)} {item.unit}</strong>
           : <p className="notice">当前未接入该项数值，点击来源查看原始披露。</p>}
         <HistoryChart points={points} period={maxHistory} label={metric.name} unit={item?.unit}
           seriesId={metric.id} h={155} showEmpty={!!item}/>

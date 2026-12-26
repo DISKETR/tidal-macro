@@ -24,8 +24,9 @@ BLS_TOPICS = {
     'Employment Situation': ('jobs', '非农就业报告', 5, '对照新增非农就业、失业率和工资，并核对前月修订。'),
     'Job Openings and Labor Turnover Survey': ('jolts', '职位空缺与劳动力流动 JOLTS', 4, '对照职位空缺、招聘和主动离职，注意统计月份。'),
 }
-# BLS 2027 annual list, reviewed 2026-12-26. Explicit release date, ET clock,
-# topic and reference month. Do not extrapolate dates from monthly patterns.
+# 2027 annual list cross-checked 2026-12-26 against the four BLS schedules
+# under /schedule/news_release/{cpi,ppi,empsit,jolts}.htm. Release date,
+# Eastern clock, topic and reference month are explicit, including JOLTS gaps.
 REVIEWED_BLS = (
     ('01-05', '10:00', 'jolts', '2026-11'),
     ('01-08', '08:30', 'jobs', '2026-12'),
@@ -40,6 +41,41 @@ REVIEWED_BLS = (
     ('03-10', '08:30', 'cpi', '2027-02'),
     ('03-12', '08:30', 'ppi', '2027-02'),
     ('03-30', '10:00', 'jolts', '2027-02'),
+    ('04-02', '08:30', 'jobs', '2027-03'),
+    ('04-13', '08:30', 'cpi', '2027-03'),
+    ('04-14', '08:30', 'ppi', '2027-03'),
+    ('05-04', '10:00', 'jolts', '2027-03'),
+    ('05-07', '08:30', 'jobs', '2027-04'),
+    ('05-12', '08:30', 'cpi', '2027-04'),
+    ('05-13', '08:30', 'ppi', '2027-04'),
+    ('06-02', '10:00', 'jolts', '2027-04'),
+    ('06-04', '08:30', 'jobs', '2027-05'),
+    ('06-10', '08:30', 'cpi', '2027-05'),
+    ('06-11', '08:30', 'ppi', '2027-05'),
+    ('06-29', '10:00', 'jolts', '2027-05'),
+    ('07-02', '08:30', 'jobs', '2027-06'),
+    ('07-14', '08:30', 'cpi', '2027-06'),
+    ('07-15', '08:30', 'ppi', '2027-06'),
+    ('08-03', '10:00', 'jolts', '2027-06'),
+    ('08-06', '08:30', 'jobs', '2027-07'),
+    ('08-10', '08:30', 'ppi', '2027-07'),
+    ('08-11', '08:30', 'cpi', '2027-07'),
+    ('08-31', '10:00', 'jolts', '2027-07'),
+    ('09-03', '08:30', 'jobs', '2027-08'),
+    ('09-10', '08:30', 'ppi', '2027-08'),
+    ('09-14', '08:30', 'cpi', '2027-08'),
+    ('10-05', '10:00', 'jolts', '2027-08'),
+    ('10-08', '08:30', 'jobs', '2027-09'),
+    ('10-14', '08:30', 'cpi', '2027-09'),
+    ('10-15', '08:30', 'ppi', '2027-09'),
+    ('11-02', '10:00', 'jolts', '2027-09'),
+    ('11-05', '08:30', 'jobs', '2027-10'),
+    ('11-10', '08:30', 'cpi', '2027-10'),
+    ('11-12', '08:30', 'ppi', '2027-10'),
+    ('12-01', '10:00', 'jolts', '2027-10'),
+    ('12-03', '08:30', 'jobs', '2027-11'),
+    ('12-10', '08:30', 'cpi', '2027-11'),
+    ('12-15', '08:30', 'ppi', '2027-11'),
 )
 
 
@@ -65,11 +101,42 @@ def reviewed_bls():
         yield dict(row, **REVIEW)
 
 
+def upgrade_bls_excerpt(calendar):
+    """Upgrade only the exact previous reviewed excerpt. Never relabel live data."""
+    status = calendar['sources'].get('BLS', {})
+    rows = [r for r in calendar['items'] if r['source'] == 'BLS']
+    manual = [r for r in rows if 'fallback' in r or 'reviewed' in r]
+    marked = 'fallback' in status or 'reviewed' in status
+    if not marked and not manual:
+        return False
+    full = list(reviewed_bls())
+    previous = full[:13]
+    if any(type(row.get('score')) is not int for row in manual):
+        raise ValueError('invalid reviewed BLS score')
+    # A later annual scrape may retain the reviewed year as history.
+    if not marked:
+        source = re.fullmatch(r'https://www\.bls\.gov/schedule/(\d{4})/home\.htm', status.get('url',''))
+        if (source and int(source[1]) > 2027 and manual in (previous, full)
+                and all('2027' < row['iso'][:4] <= source[1] for row in rows if row not in manual)):
+            return False
+    expected = dict(ok=False, count=len(rows), url=BLS.format(2027), **REVIEW)
+    if ({k:v for k,v in status.items() if k != 'error'} != expected
+            or status.get('ok') is not False or type(status.get('count')) is not int
+            or rows not in (previous, full)):
+        raise ValueError('invalid reviewed BLS cache')
+    if rows == full:
+        return False
+    calendar['items'].extend(full[len(previous):])
+    status['count'] = len(full)
+    return True
+
+
 def bls_calendar(text, year):
     # Annual list rows are Date / Time / Release. Parsing one row at a time
     # prevents borrowing a clock from a neighbouring release or holiday.
     plain = ' '.join(unescape(re.sub(r'<[^>]+>', ' ', text)).split())
-    if 'All times on calendar are Eastern Time' not in plain:
+    zones = plain.split('All times on calendar are ')[1:]
+    if not zones or not all(re.match(r'Eastern Time(?:\s*\.|$)', zone) for zone in zones):
         raise ValueError('BLS timezone')
     periods = set()
     rows = []
@@ -84,14 +151,32 @@ def bls_calendar(text, year):
         period = dt.date(int(match[10]), MONTHS.index(match[9])+1, 1)
         weekday = 'Monday Tuesday Wednesday Thursday Friday Saturday Sunday'.split()[day.weekday()]
         key = (match[8], period)
-        if day.year != year or weekday != match[1] or period >= day.replace(day=1) or key in periods:
+        if (day.year != year or day.weekday() >= 5 or weekday != match[1]
+                or not dt.date(2026, 1, 1) <= period < day.replace(day=1) or key in periods):
             raise ValueError('BLS date')
         periods.add(key)
         clock = dt.time(int(match[5]) % 12 + (12 if match[7]=='PM' else 0), int(match[6]))
-        rows.append(bls_event(day, clock, period, BLS_TOPICS[match[8]]))
+        definition = BLS_TOPICS[match[8]]
+        if clock != (dt.time(10) if definition[0]=='jolts' else dt.time(8,30)):
+            raise ValueError('BLS time')
+        rows.append(bls_event(day, clock, period, definition))
     if {name for name, _ in periods} != set(BLS_TOPICS):
         raise ValueError('incomplete BLS calendar')
     return rows
+
+
+def merge_bls(fresh, cached, year):
+    # A title uniquely identifies a topic and reference month. A rescheduled
+    # release may move dates, but a truncated response must not erase periods.
+    required = {row['title'] for row in cached if row['iso'][:4] == str(year)}
+    if year == 2027:
+        required.update(row['title'] for row in reviewed_bls())
+    if not required.issubset(row['title'] for row in fresh):
+        raise ValueError('missing BLS release')
+    merged = fresh + [row for row in cached if row['iso'][:4] < str(year)]
+    if len({row['title'] for row in merged}) != len(merged):
+        raise ValueError('duplicate BLS period')
+    return merged
 
 
 def bls_year(now, items):
@@ -167,19 +252,24 @@ def main():
     parser.add_argument('--seed',type=Path)
     parser.add_argument('--force',action='store_true')
     parser.add_argument('--bls-reviewed-only',action='store_true',
-                        help='Offline: add the reviewed BLS excerpt to an existing snapshot without replacing BLS rows')
+                        help='Offline: add the reviewed BLS excerpt or extend the exact previous excerpt')
     args=parser.parse_args()
     now=dt.datetime.now(UTC).replace(microsecond=0)
     old=json.loads(FILE.read_text(encoding='utf8')) if FILE.exists() else {'sources':{},'items':[]}
     state=old['sources']
+    upgraded=upgrade_bls_excerpt(old)
     if args.bls_reviewed_only:
-        if not old['items'] or args.force or args.seed or any(x['source']=='BLS' for x in old['items']):
-            parser.error('reviewed BLS requires an existing calendar without BLS rows or other flags')
-        rows=list(reviewed_bls())
-        old['items'].extend(rows)
-        state['BLS']=dict(state.get('BLS',{}),ok=False,count=len(rows),url=BLS.format(2027),**REVIEW)
+        if not old['items'] or args.force or args.seed or (not upgraded and any(x['source']=='BLS' for x in old['items'])):
+            parser.error('reviewed BLS requires a calendar without BLS or with only the previous excerpt')
+        if not upgraded:
+            rows=list(reviewed_bls())
+            old['items'].extend(rows)
+            prior=state.get('BLS',{})
+            state['BLS']=dict(ok=False,count=len(rows),url=BLS.format(2027),**REVIEW)
+            if 'error' in prior:
+                state['BLS']['error']=prior['error']
         write_calendar(old)
-        print('Reviewed BLS excerpt',len(rows))
+        print('Reviewed BLS excerpt',state['BLS']['count'])
         return
     year=bls_year(now,old['items'])
     items=[]
@@ -200,21 +290,26 @@ def main():
             else:
                 req=Request(url,headers={'User-Agent':'MacroLab calendar reader/1.0'})
                 with urlopen(req,timeout=12) as f:
+                    if src=='BLS' and (f.status != 200 or f.geturl() not in (url, url.removesuffix('home.htm'))):
+                        raise ValueError('unexpected BLS response')
                     raw=f.read(3000001)
                     if len(raw)>3000000:
                         raise ValueError('response too large')
                     data=raw.decode('utf-8-sig')
             fresh=list(parse(data))
             if src=='BLS':
-                fresh.extend(x for x in rows if x['iso'][:4]<str(year))
+                fresh=merge_bls(fresh,rows,year)
             if not fresh or len(set(x['id'] for x in fresh))!=len(fresh):
                 raise ValueError('empty or ambiguous calendar')
             rows=fresh
             state[src]=dict(ok=True,at=now.isoformat(),count=len(rows),url=url)
         except Exception as e:
-            if src=='BLS' and not rows and year==2027 and now.date()<=dt.date(2027,3,30):
+            if src=='BLS' and not rows and year==2027 and now.date()<=dt.date.fromisoformat('2027-'+REVIEWED_BLS[-1][0]):
                 rows=list(reviewed_bls())
                 prev=REVIEW
+            elif src=='BLS' and year>2027 and prev.get('fallback')=='reviewed':
+                # Only the retained 2027 rows, not the new source, were reviewed.
+                prev={}
             state[src]=dict(prev,ok=False,url=url,error=type(e).__name__,count=len(rows))
         items.extend(rows)
     if changed:

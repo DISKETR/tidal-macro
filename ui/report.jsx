@@ -13,6 +13,7 @@ import {signedReadingDirection} from './signedInk.js'
 import {createRateNotice,createReportViewState,readPublishedReport} from './refresh.js'
 import {createReportSelection,historicalChoices,issuePin,reportSourceUrl} from './reportFixedArchive.js'
 import {reportCarryNotice} from './reportCarry.js'
+import {createReportLab,sampleDates} from './reportLab.jsx'
 import {reportReading} from './reportReading.js'
 import {startReportJudgment} from './trackingReport.js'
 
@@ -54,6 +55,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
   const {React,events,replay,reportUrl,reportVersionUrl,readStore,embeddedReports,ReportChart,exportReport,
     ReportIcon,CalendarIcon,DownIcon,DownloadIcon}=api
 
+  const ReportLab=createReportLab(React)
   const RateNotice=readStore && createRateNotice(React,readStore)
   const memory=createReportViewState(()=>readReports(embeddedReports))
   const resolveReport=createReportSelection()
@@ -252,6 +254,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
 
   return function Report({selection,query,focus:day,go,now}) {
     const {loading,reports,notice,source,fromLastRead,release,carryRetained}=useReports()
+    const marked=React.useMemo(()=>sampleDates(reports),[reports])
     const fixed=hasPin(query)
     const selected=React.useMemo(()=>resolveReport(reports,day,query,loading),[reports,day,query,loading])
     const retained=selected.retained
@@ -285,11 +288,11 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
     }}>
       <div className="rp-tools">
         <span><ReportIcon size={18}/>市场研究日报</span>
-        <label><CalendarIcon size={15}/>
+        <label className="lab-date"><CalendarIcon size={15}/>
           <select aria-label="历史日报" value={report && hasCurrentDay?report.day:''} onChange={e=>go('report',e.target.value)}>
             {(!report || !hasCurrentDay) && <option value="" disabled>
               {retained?retained.day+'（保留版）':'选择现有日报'}</option>}
-            {reports.map((r,i)=><option key={i} value={r.day}>{r.day}</option>)}
+            {reports.map((r,i)=><option key={i} value={r.day}>{r.day}{marked.has(r.day)?' · AI 样例':''}</option>)}
           </select><DownIcon size={14}/>
         </label>
         {canExport && <button type="button" aria-describedby="report-reading-edition" onClick={download}><DownloadIcon size={15}/>导出 Markdown</button>}
@@ -311,6 +314,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
           </React.Fragment>)}</>}
         {currentDayHref && <>{' '}<a className="textlink" href={currentDayHref}>查看该日日报当前版 ↗</a></>}
       </div>}
+      {raw && !metric && <ReportLab key={issue?.hash || raw.day} raw={raw} hasSamples={marked.size>0}/>}
       {!report ? <Evidence title="这条日报存档不可用" back={evidenceHref('report','',selection)} label="查看现有日报">
         <p role="status">{validDay(day) && day+' 期'}未找到匹配的存档内容。{fixed
           ?'当前日期索引及已核实保留版中均没有与此链接完全匹配的原稿。不能据此判断原版已删除或过期，也不会以其他版本替代。'

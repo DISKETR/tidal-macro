@@ -6,6 +6,7 @@ import importlib.util
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 import unittest
 from unittest.mock import patch
 
@@ -160,16 +161,25 @@ class Publisher(unittest.TestCase):
             self.enterContext(patch.object(pub.sys, "stderr"))
             self.enterContext(patch.object(pub, "git", return_value=pub.REF.encode()))
             self.enterContext(patch.object(pub, "previous", return_value=("old", prior)))
-            self.enterContext(patch.object(pub.time, "sleep"))
+            self.enterContext(patch.object(pub.time, "sleep", new=lambda _: None))
             add = self.enterContext(patch.object(pub, "add_pages"))
             push = self.enterContext(patch.object(pub, "push"))
             save = self.enterContext(patch.object(pub.feed, "save"))
+            expected = {(symbol, grain) for symbol in pub.FILES.values() for grain in WINDOWS}
+            self.assertEqual(len(expected), 29 * 4)
+            # Both workers read concurrently. Mock.call_count can lose increments.
+            lock = Lock()
             for reason in ("history_timeout", "provider_rate_limit", "provider_unavailable"):
+                calls = []
+
                 def read(symbol, grain):
+                    with lock:
+                        calls.append((symbol, grain))
                     return failed_window(grain, reason, symbol)
-                with patch.object(pub.history, "read_window", side_effect=read) as load:
+
+                with self.subTest(reason=reason), patch.object(pub.history, "read_window", new=read):
                     self.assertEqual(pub.main(), 1)
-                    self.assertEqual(load.call_count, 116)
+                    self.assertCountEqual(calls, expected)
             add.assert_not_called()
             push.assert_not_called()
             save.assert_not_called()

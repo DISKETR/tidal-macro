@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawnSync,execFileSync} from 'node:child_process'
-import {createHash} from 'node:crypto'
-import {appendFileSync,chmodSync,copyFileSync,existsSync,linkSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,symlinkSync,writeFileSync} from 'node:fs'
+import {createHash,randomUUID} from 'node:crypto'
+import {appendFileSync,chmodSync,copyFileSync,existsSync,linkSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,symlinkSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname,delimiter,join,resolve} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
@@ -17,6 +17,7 @@ const later='2026-12-17T17:33:45.000000000000001+08:00'
 const built='2026-12-17T09:33:47.120Z'
 const priorBuilt='2026-12-17T05:08:05.123Z'
 const key='TIDAL_REPORT_CARRY_SHA256'
+const credentialCanary=randomUUID()
 const run='80000024001'
 const attempt='2'
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
@@ -53,14 +54,26 @@ const s=setup({legacy:process.env.TEST_CARRY_LEGACY==='1',changed:({p,args,n})=>
 }})
 // Inject deterministic I/O failures only in this isolated test process.
 const versionFault=process.env.TEST_CARRY_VERSION_FAULT
-if (versionFault) {
+if (versionFault && process.platform!=='darwin') {
   const {default:fs}=await import('node:fs/promises')
-  if (versionFault==='rename') fs.rename=async()=>{throw Error('offline rename fault')}
-  if (versionFault==='readback') {
-    const realOpen=fs.open.bind(fs)
-    fs.open=async (name,...rest)=>{
-      if (String(name).startsWith('/proc/self/fd/') && String(name).endsWith('/version.json')) throw Error('offline readback fault')
-      return realOpen(name,...rest)
+  const {lstat,open,rename}=fs
+  const hit=()=>appendFileSync(process.env.TEST_CARRY_IO_TRACE,versionFault)
+  const target=name=>String(name).startsWith('/proc/self/fd/') && String(name).endsWith('/version.json')
+  let replaced=false
+  if (versionFault==='target') fs.lstat=async(name,...args)=>{
+    if (target(name)) hit()
+    return lstat(name,...args)
+  }
+  fs.rename=async(from,to)=>{
+    if (versionFault==='rename' && target(to)) {hit();throw Error('offline rename fault')}
+    await rename(from,to)
+    if (target(to)) replaced=true
+  }
+  fs.open=async(name,...args)=>{
+    if (versionFault==='readback' && replaced && target(name)) {hit();throw Error('offline readback fault')}
+    try {return await open(name,...args)} catch(error) {
+      if (versionFault==='occupied staging path' && error.code==='EEXIST' && String(name).endsWith('.tmp')) hit()
+      throw error
     }
   }
 }
@@ -104,6 +117,10 @@ const tail=validation.split("          python3 - <<'PY'\n")[1].split('          
   .replace(/^          /gm,'')
 assert.match(tail,/before\.get\(k\) and stamp\(v\[k\]\) < stamp\(before\[k\]\)/)
 assert.match(tail,/min\(\(v\['newsAt'\],v\['marketAt'\]\),key=stamp\)/)
+// Apple may ship a python3 whose fromisoformat rejects long fractions.
+// Run the unchanged Pages tail with a capable interpreter from the test PATH.
+const tailPython=['python3','python3.12','python3.13','python3.14','python3.11'].find(bin=>
+  spawnSync(bin,['-I','-B','-c',"from datetime import datetime; datetime.fromisoformat('"+later+"')"]).status===0)
 const feedMain=`
 import pathlib, runpy, sys
 source=sys.argv[1]
@@ -114,7 +131,9 @@ scope['main']()
 `
 
 function fixture(t,{issued=issue,stamped=built}={}) {
-  const tmp=mkdtempSync(join(tmpdir(),'tidal-carry-d1-'))
+  // Node resolves the script through the physical directory. Give the isolated
+  // runner the same spelling even when macOS TMPDIR starts with /var.
+  const tmp=mkdtempSync(join(realpathSync(tmpdir()),'tidal-carry-d1-'))
   t.after(()=>rmSync(tmp,{recursive:true,force:true}))
   const repo=join(tmp,'repo'),runner=join(tmp,'runner'),store=join(repo,'public/store')
   const envDir=join(runner,'_runner_file_commands')
@@ -122,7 +141,7 @@ function fixture(t,{issued=issue,stamped=built}={}) {
   for (const dir of [store,envDir,join(repo,'scripts'),join(repo,'feeds')]) mkdirSync(dir,{recursive:true,mode:0o700})
   writeFileSync(envPath,'',{mode:0o600})
   for (const folder of ['lib','ui','content']) symlinkSync(join(root,folder),join(repo,folder),'dir')
-  for (const p of ['scripts/report.mjs','scripts/reportWriteGuard.mjs','scripts/reportCarry.mjs',
+  for (const p of ['scripts/report.mjs','scripts/reportWriteGuard.mjs','scripts/reportCarry.mjs','scripts/reportCarryDarwin.py',
     'scripts/verified-report-prior.mjs','scripts/version.mjs','feeds/refresh.py','package.json'])
     copyFileSync(join(root,p),join(repo,p))
   const file=k=>join(store,k+'.json')
@@ -159,7 +178,10 @@ function fixture(t,{issued=issue,stamped=built}={}) {
   }
   const version=(extra={},time=stamped)=>runChild(process.execPath,['scripts/version.mjs'],time,
     {...official,get [key](){return readFileSync(envPath).length ? markerEnv() : undefined},...extra})
-  const python=(extra={})=>runChild('python3',['-B','-c',tail],stamped,{SNAPSHOT_SHA:'',...extra})
+  const python=(extra={})=>{
+    assert(tailPython,'The Pages tail needs Python 3.11+ with long fractional ISO timestamps')
+    return runChild(tailPython,['-B','-c',tail],stamped,{SNAPSHOT_SHA:'',...extra})
+  }
   const dates=(marketAt,newsAt)=>{
     write('market',{...read('market'),asOf:marketAt})
     write('news',{...read('news'),checked:newsAt})
@@ -169,14 +191,63 @@ function fixture(t,{issued=issue,stamped=built}={}) {
   return {repo,runner,store,envPath,official,tmp,reference,pending,token,used,report,scheduled,version,python,issued,stamped,
     dates,snap,raw,read,write,file,calls}
 }
+// The Darwin helper runs isolated with an empty environment. Only in a
+// negative fixture, wrap its real entry point and observe the pinned FDs.
+// A generic refusal before the intended operation must fail the test.
+function checkVersionFault(f,fault) {
+  const trace=join(f.tmp,'io-stage')
+  if (process.platform==='darwin') {
+    const helper=join(f.repo,'scripts/reportCarryDarwin.py')
+    copyFileSync(helper,helper+'.real')
+    writeFileSync(helper,`
+import os, runpy
+fault=${JSON.stringify(fault)}
+def hit():
+    with open(${JSON.stringify(trace)},'a') as out:
+        out.write(fault)
+stat, replace, open_fd = os.stat, os.replace, os.open
+replaced=False
+def observe(path,*args,**kw):
+    if path=='version.json' and kw.get('dir_fd')==4:
+        hit()
+    return stat(path,*args,**kw)
+def commit(src,dst,**kw):
+    global replaced
+    pinned=dst=='version.json' and kw.get('src_dir_fd')==3 and kw.get('dst_dir_fd')==4
+    if pinned and fault=='rename':
+        hit()
+        raise OSError('offline rename fault')
+    replace(src,dst,**kw)
+    replaced=pinned
+def checked_open(path,flags,*args,**kw):
+    if fault=='readback' and replaced and path=='version.json' and kw.get('dir_fd')==4:
+        hit()
+        raise OSError('offline readback fault')
+    try:
+        return open_fd(path,flags,*args,**kw)
+    except FileExistsError:
+        if fault=='occupied staging path' and kw.get('dir_fd')==3 and path.endswith('.tmp'):
+            hit()
+        raise
+if fault=='target':
+    os.stat=observe
+os.replace, os.open=commit, checked_open
+runpy.run_path(__file__+'.real',run_name='__main__')
+`)
+  }
+  held(f.version({TEST_CARRY_VERSION_FAULT:fault,TEST_CARRY_IO_TRACE:trace}),'REPORT_CARRY_VERSION')
+  assert.equal(existsSync(trace) && readFileSync(trace,'utf8'),fault,'must reach '+fault+' exactly once')
+}
+
 function ok(out) {
   assert.equal(out.status,0,out.stdout+'\n'+out.stderr)
 }
 function held(out,code,reason) {
+  assert(!out.stdout.includes(credentialCanary) && !out.stderr.includes(credentialCanary),
+    'the synthetic credential must not appear in either output stream')
   assert.equal(out.status,1,out.stdout+'\n'+out.stderr)
   assert.match(out.stderr,new RegExp('^::error title='+code+'::','m'))
   if (reason) assert.match(out.stderr,reason)
-  assert(!out.stderr.includes('never-emit-test-credential'))
 }
 function complete(f,{kind,legacy=false,mac=false}={}) {
   const snapshots=f.snap(), raws=names.map(f.raw), source={
@@ -279,7 +350,7 @@ test('untrusted witnesses, missing authority and old-cache guesses stop without 
     writeFileSync(join(f.repo,'.cached.json'),f.raw('version'))
     const saved=f.snap(),env=setup(f)
     const canVerify=['no receipt workflow','mismatching original on the public edge'].includes(name)
-    const result=f.report(undefined,{...env,REPORT_API_KEY:'never-emit-test-credential',
+    const result=f.report(undefined,{...env,REPORT_API_KEY:credentialCanary,
       REPORT_BASE_URL:'https://example.invalid',REPORT_MODEL:'offline'})
     held(result,canVerify||name==='wrong repository id'?'REPORT_HOLD_CARRY':'REPORT_HOLD_CUTOFF')
     assert.deepEqual(f.snap(),saved)
@@ -462,6 +533,11 @@ test('writer refuses to contact prior service if the new environment handoff is 
     ['missing environment path',f=>rmSync(f.envPath)],
     ['unwritable environment',f=>chmodSync(f.envPath,0o400)],
     ['environment FIFO',f=>{rmSync(f.envPath);execFileSync('mkfifo',[f.envPath])}],
+    ['aliased workspace',f=>{
+      const alias=join(f.tmp,'workspace-link')
+      symlinkSync(f.repo,alias,'dir')
+      f.official.GITHUB_WORKSPACE=alias
+    }],
     ['not within workspace',f=>{f.official.GITHUB_WORKSPACE=f.tmp}],
     ['previous workspace flag',f=>writeFileSync(f.pending,'',{mode:0o600})],
     ['previous temp file',f=>writeFileSync(f.token,'',{mode:0o600})],
@@ -513,8 +589,8 @@ test('a carry stage does not modify unsafe version destinations or harmless fixt
       assert.deepEqual(readFileSync(join(f.repo,'.cached.json')),expected)
     }
     const stat=kind==='unknown removed destination'?null:lstatSync(f.file('version'))
-    const outcome=f.version()
-    held(outcome,'REPORT_CARRY_VERSION')
+    checkVersionFault(f,'target')
+    assert(!existsSync(f.used))
     if (stat) {
       const now=lstatSync(f.file('version'))
       assert.equal(now.ino,stat.ino)
@@ -524,6 +600,35 @@ test('a carry stage does not modify unsafe version destinations or harmless fixt
     assert.deepEqual(names.map(f.raw),four)
     assert(!readdirSync(f.repo).some(name=>name.startsWith('.tidal-report-carry-version-')))
   })
+})
+
+test('a linked Darwin helper is never executed and cannot consume a Mac carry',t=>{
+  const f=fixture(t)
+  f.dates(before,later)
+  ok(f.report())
+  const saved=f.snap(), token=readFileSync(f.token), original=lstatSync(f.file('version'))
+  const helper=join(f.repo,'scripts/reportCarryDarwin.py'), outside=join(f.tmp,'outside.py')
+  const ran=join(f.tmp,'linked-helper-ran')
+  writeFileSync(outside,`with open(${JSON.stringify(ran)}, 'xb') as marker: marker.write(b'executed')\n`)
+  rmSync(helper)
+  symlinkSync(outside,helper)
+  const result=f.version()
+  assert(!existsSync(ran),'the linked script must not run, even if signing ultimately fails')
+  if (process.platform==='darwin') {
+    held(result,'REPORT_CARRY_VERSION')
+    assert(!existsSync(f.used))
+    assert.deepEqual(f.snap(),saved)
+    assert.equal(lstatSync(f.file('version')).ino,original.ino)
+    assert.deepEqual(readFileSync(f.token),token)
+    assert.equal(lstatSync(f.pending).size,0)
+    assert(!readdirSync(f.repo).some(name=>name.startsWith('.tidal-report-carry-version-')))
+    // Retry the very same handoff with the genuine helper.
+    rmSync(helper)
+    copyFileSync(join(root,'scripts/reportCarryDarwin.py'),helper)
+    ok(f.version())
+  } else ok(result) // Linux signs without the Darwin helper.
+  assert(existsSync(f.used))
+  assert.equal(f.read('version').reportCarry.reportHash,saved.report)
 })
 
 test('atomic carry prepares the full marker in a safe inode, preserves ordinary permissions, and fails closed on I/O errors',async t=>{
@@ -544,7 +649,18 @@ test('atomic carry prepares the full marker in a safe inode, preserves ordinary 
     const draft=join(f.repo,'.tidal-report-carry-version-'+run+'-'+attempt+'.tmp')
     const standIn=Buffer.from('this file was not created by the version stage')
     if (fault==='occupied staging path') writeFileSync(draft,standIn)
-    held(f.version({TEST_CARRY_VERSION_FAULT:fault}),'REPORT_CARRY_VERSION')
+    const prior=lstatSync(f.file('version'))
+    checkVersionFault(f,fault)
+    const current=lstatSync(f.file('version'))
+    assert.equal(existsSync(f.used),fault!=='occupied staging path')
+    assert.equal(current.mode,prior.mode)
+    assert.equal(current.gid,prior.gid)
+    assert.equal(current.nlink,1)
+    if (fault==='readback') {
+      assert.notEqual(current.ino,prior.ino)
+      assert.equal(f.read('version').reportCarry.reportHash,sha(four[3]))
+      assert.equal(f.read('version').hash,sha(Buffer.concat(four)))
+    } else assert.equal(current.ino,prior.ino)
     assert.deepEqual(names.map(f.raw),four)
     if (fault!=='readback') assert.deepEqual(f.raw('version'),old)
     if (fault==='occupied staging path') assert.deepEqual(readFileSync(draft),standIn)

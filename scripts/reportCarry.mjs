@@ -265,29 +265,81 @@ async function pinDirectory(path) {
   const dir=await fs.open(path,openRead|flags.O_DIRECTORY)
   try {
     const id=await dir.stat({bigint:true})
-    const through='/proc/self/fd/'+dir.fd
+    const through=process.platform==='darwin'?null:'/proc/self/fd/'+dir.fd
     const assertVisible=async()=>{
       const now=await fs.lstat(path,{bigint:true})
       requireCarry(now.isDirectory() && sameInode(now,id) && now.uid===id.uid && now.mode===id.mode &&
         await fs.realpath(path)===path,'版本目录在签版期间发生变化')
     }
     requireCarry(id.isDirectory() && owner(id) && !(id.mode&0o022n) &&
-      sameInode(id,await fs.stat(through,{bigint:true})),'无法固定自有的版本目录')
+      (through===null || sameInode(id,await fs.stat(through,{bigint:true}))),'无法固定自有的版本目录')
     await assertVisible()
-    return {dir,id,through,assertVisible}
+    return {dir,id,path,through,assertVisible}
   } catch (error) {await dir.close();throw error}
+}
+
+// Darwin has no procfs directory indirection. Only the exceptional signer
+// needs this helper. Send verified originals on a private pipe, never argv.
+async function writeDarwin(workspace,directory,s,bytes,meta,token) {
+  const {spawnSync}=await import('node:child_process')
+  // A pathname lookup by the interpreter could execute a replaced workspace
+  // before the helper's own visibility checks. Compile only the pinned bytes.
+  const bootstrap=`
+import os, stat
+def check(ok):
+    if not ok:
+        raise SystemExit(1)
+
+flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+scripts = os.open('scripts', flags | os.O_DIRECTORY, dir_fd=3)
+directory = os.fstat(scripts)
+check(directory.st_uid == os.getuid() and not directory.st_mode & 0o022)
+name = 'reportCarryDarwin.py'
+with open(os.open(name, flags, dir_fd=scripts), 'rb') as source:
+    before = os.fstat(source.fileno())
+    check(stat.S_ISREG(before.st_mode) and before.st_uid == os.getuid() and
+          before.st_nlink == 1 and not before.st_mode & 0o7022 and 0 < before.st_size <= 65536)
+    code = source.read(before.st_size + 1)
+    after = os.fstat(source.fileno())
+    check(len(code) == before.st_size == after.st_size and
+          before.st_mode == after.st_mode and before.st_uid == after.st_uid and after.st_nlink == 1 and
+          before.st_mtime_ns == after.st_mtime_ns and before.st_ctime_ns == after.st_ctime_ns)
+    check(os.path.samestat(before, os.stat(name, dir_fd=scripts, follow_symlinks=False)))
+os.fchdir(scripts)
+os.close(scripts)
+exec(compile(code, name, 'exec'), {'__name__': '__main__', '__file__': name})
+`
+  const runner=await pinDirectory(s.temp)
+  try {
+    const dirs=[workspace,directory,runner]
+    const pins=dirs.map(({id,path})=>({path,dev:String(id.dev),ino:String(id.ino),mode:Number(id.mode)}))
+    const originals=[token,...names.map(k=>bytes[k])]
+    const header={pins,run:s.run,attempt:s.attempt,version:JSON.stringify(meta),sizes:originals.map(b=>b.length)}
+    const result=spawnSync('/usr/bin/python3',['-I','-B','-S','-c',bootstrap],{
+      env:{},stdio:['pipe','pipe','ignore',...dirs.map(d=>d.dir.fd)],
+      input:Buffer.concat([Buffer.from(JSON.stringify(header)+'\n'),...originals]),
+      timeout:30000,maxBuffer:1024
+    })
+    requireCarry(!result.error && result.status===0 && result.stdout?.toString()==='OK\n',
+      '沿用凭证或本批原件无法安全读写')
+    for (const dir of dirs) await dir.assertVisible()
+  } finally {await runner.dir.close()}
 }
 
 // Only the carried version uses this path. Do not open or truncate the old
 // target for writing, even after checking it. The two live Linux directory
 // descriptors pin rename's endpoints. A workspace-only temp file stays out
 // of cache/artifacts even if the command is killed before it can clean up.
-async function writeCarriedVersion(store,s,bytes,meta,checkHandoff) {
+async function writeCarriedVersion(store,s,bytes,meta,token) {
   const workspace=await pinDirectory(s.workspace)
   try {
     const directory=await pinDirectory(resolve(store))
     try {
       requireCarry(workspace.id.dev===directory.id.dev,'无法在同一文件系统原子写入异常版本')
+      if (process.platform==='darwin') {
+        await writeDarwin(workspace,directory,s,bytes,meta,token)
+        return
+      }
       const target=join(directory.through,versionName)
       const original=await fs.lstat(target,{bigint:true})
       requireCarry(outputFile(original),'已有版本目标不是安全的普通单链接文件')
@@ -316,7 +368,9 @@ async function writeCarriedVersion(store,s,bytes,meta,checkHandoff) {
         await workspace.assertVisible()
         await directory.assertVisible()
         sameBatch(bytes,await originals(directory.through))
-        await checkHandoff()
+        requireCarry(token.equals(await readBounded(s.token,maxHandoffBytes,privateFile,
+          '签版前沿用凭证无法重读')),'签版前沿用凭证已改变')
+        await readBounded(s.pending,0,privateFile,'签版前工作区沿用标识已变化')
         await assertTarget()
         // Exclusively consume once. Leave all independent stop flags in place.
         await createFlag(s.used)
@@ -381,11 +435,7 @@ export async function readReportCarryHandoff(store) {
         requireCarry(exact(meta.files,names.slice(0,3)) && allHashes(record.hashes,combined),'版本标识不属于同批四件原件')
         const reportCarry={kind:'cutoff',heldAt:record.heldAt,priorBuilt:record.priorBuilt,
           reportHash:meta.reportHash,blocked:record.blocked}
-        await writeCarriedVersion(store,s,bytes,{...meta,reportCarry},async()=>{
-          requireCarry(raw.equals(await readBounded(s.token,maxHandoffBytes,privateFile,
-            '签版前沿用凭证无法重读')),'签版前沿用凭证已改变')
-          await readBounded(s.pending,0,privateFile,'签版前工作区沿用标识已变化')
-        })
+        await writeCarriedVersion(store,s,bytes,{...meta,reportCarry},raw)
         return reportCarry
       } catch (error) {throw closedError(error)}
     }}

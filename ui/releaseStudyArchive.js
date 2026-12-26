@@ -35,8 +35,11 @@ function survey(date,page,consensus,realSpending) {
   return {date,source,spendingSource:td,values:{...consensus,realSpending}}
 }
 
-// May 28 is only a baseline. December 23 has a schedule and dated survey,
-// but no official result here. Each vintage is kept separate.
+// October YoY columns come from the BEA November-vintage indicator pages,
+// not from the monthly summary. Keep these citations with that vintage.
+const prices='https://www.bea.gov/data/personal-consumption-expenditures-price-index'
+
+// May 28 is only a baseline. Each vintage is kept separate.
 export const batches=[
   {iso:'2026-05-28T12:30Z',baseline:true,
     pce:pce('2026-04','april',0.4,0.2,3.8,3.3,0.1),
@@ -66,7 +69,17 @@ export const batches=[
     gdp:gdp('2026-Q3','第二次估算',second('3rd'),4.3),
     survey:survey('2026-11-20',10,{mom:0.3,coreMom:0.3,yoy:3.8,coreYoy:3.2,realGdp:3.5},0.0)},
   {iso:'2026-12-23T13:30Z',
-    pce:{period:'2026-11',version:'月度首发'},
-    gdp:{period:'2026-Q3',version:'第三次估算'},
+    concurrent:[
+      {title:'美国人口普查局 · 11 月耐用品订单初报',url:'https://www.census.gov/economic-indicators/calendar-listview-2026.html'},
+      {title:'美国劳工部 · 12 月 19 日当周初请失业金',url:'https://www.dol.gov/newsroom/releases/eta/eta20261223'}
+    ],
+    pce:{...pce('2026-11','november',0.1,0.2,3.8,3.4,0.3,
+      {mom:0.3,coreMom:0.3,yoy:3.9,coreYoy:3.3,realSpending:-0.1}),
+      previousUrls:{yoy:prices,coreYoy:prices+'-excluding-food-and-energy'},
+      article:'Personal Income and Outlays, November 2026',
+      note:'BEA 26-57。10 月同比回列取自本次公布时的 BEA 价格指数页，链接会随月份更新。TD 周报未列实际消费支出共识，名义支出不能替代。'},
+    gdp:{...gdp('2026-Q3','第三次估算',third('3rd'),4.3),
+      article:'GDP, (Third Estimate), Industries, Corporate Profits, State GDP, and State Personal Income, 3rd Quarter 2026',
+      note:'BEA 26-56。总增速与二估相同，但投资和出口上修，消费下修。私人国内最终销售增速从 5.8% 下修至 5.5%。'},
     survey:survey('2026-12-18',9,{mom:0.0,coreMom:0.2,yoy:3.7,coreYoy:3.3,realGdp:4.3})}
 ]

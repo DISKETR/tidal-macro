@@ -125,3 +125,19 @@ test('withdrawals, future or stale IEX events cannot displace verified SIP daily
     assert.equal(selectPublicQuote({...i,q}).values.price,338.125)
   }
 })
+
+test('a recycled directory with a newer file timestamp cannot erase the current validated SIP rows',async()=>{
+  const {acceptDaily}=await import('../ui/stockResearch/dailyFeed.js?recycled-day')
+  const first=sample()
+  acceptDaily(first,now)
+  const stale=sample()
+  stale.generatedAt='2026-12-19T08:30:00.000Z'
+  Object.assign(stale.rows.NVDA,{tradeDate:'2026-12-17',previousDate:'2026-12-16'})
+  assert.throws(()=>acceptDaily(stale,now))
+  assert.equal(acceptDaily(first,now).rows.NVDA.close,first.rows.NVDA.close)
+  const corrected=sample()
+  corrected.generatedAt='2026-12-19T08:20:00.000Z'
+  corrected.rows.NVDA=null
+  assert.equal(acceptDaily(corrected,now).rows.NVDA,undefined)
+  assert.throws(()=>acceptDaily(first,now))
+})

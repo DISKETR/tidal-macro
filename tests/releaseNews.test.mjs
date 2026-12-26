@@ -41,3 +41,20 @@ test('Neither shared dates nor matching titles or topics can substitute for a ve
   assert.equal(newsForRelease({...event('pce'),title:event('gdp').title},[pce],now),null)
   assert.equal(newsForRelease({...event('gdp'),version:'第三次估算'},[gdp],now),null)
 })
+
+test('P6-136: December news and calendar resolve the same two auto IDs without crossing releases',()=>{
+  const iso='2026-12-23T13:30:00+00:00',at=Date.parse(iso)
+  const stories=[
+    ['pce','Personal Income and Outlays, November 2026','personal-income-and-outlays-november-2026'],
+    ['gdp','GDP, (Third Estimate), Industries, Corporate Profits, State GDP, and State Personal Income, 3rd Quarter 2026',
+      'gdp-third-estimate-industries-corporate-profits-state-gdp-and-state-personal-income-3rd']
+  ].map(([topic,raw,slug])=>reviewStory({topic,raw,iso,source:'BEA',url:'https://www.bea.gov/news/2026/'+slug}))
+  for (const story of stories) {
+    const id='auto-'+story.topic+'-2026-12-23'
+    const target=historicalReleases.find(e=>e.id===id)
+    assert.equal(releaseForStory(story,at-1),null)
+    assert.equal(releaseForStory(story,at).id,id)
+    assert.equal(newsForRelease(target,stories,at),story)
+    assert.equal(releaseForStory({...story,raw:stories.find(s=>s!==story).raw},at),null)
+  }
+})

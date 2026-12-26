@@ -4,7 +4,7 @@ import {useCollectionReturn,visitIdentity,saveVisit} from '../visit.js'
 import {marketStamp} from '../watchMarketDetailModel.js'
 import {money} from '../watchlist.js'
 import {initialBoard,boardRows,boardInfo,boardSearch,shortName,tone,signed,changeSort,onPublicSite,rangePosition} from './boardModel.js'
-import {useDailyFeed} from './dailyFeed.js'
+import {dailyNotice,useDailyFeed} from './dailyFeed.js'
 import {useDirectoryFeed} from './directoryFeed.js'
 import {marketPhase} from './marketClock.js'
 import {boardIcons} from './boardIcons.jsx'
@@ -64,7 +64,8 @@ export function createMarketBoard(React,store,stockFilter){
     const night=source==='BOATS'
     const fallback=feed?.daily?.overnight&&selected?.settlement
     const stamp=night?marketStamp(selected.time):null
-    const origin=night?'BOATS 夜盘 · '+stamp+' · 延迟至少 15 分钟':source&&(selected.delayed?'延迟 '+source:source)
+    const volume=night?'BOATS 夜盘量':source==='SIP'?(selected.settlement?'SIP 常规日量':'SIP 分时量'):'IEX 日量'
+    const origin=night?'BOATS 夜盘 · '+stamp+' · 延迟至少 15 分钟':source&&((selected.delayed?'延迟 '+source:source)+' · '+volume)
     const price=info?null:money(v.price)
     const old=v?.day&&v.day!==latestDay
     const range=Number.isFinite(v?.low)&&Number.isFinite(v?.high)&&v.low<=v.high
@@ -89,7 +90,10 @@ export function createMarketBoard(React,store,stockFilter){
             title={origin&&origin+' · 较上一交易日常规收盘'}>
             <b>{signed(v.percent,'%')}</b><small>{signed(v.change)}</small>
           </span>
-          <span className="mb-vol" title={v.volume==null?'暂无数据':v.volume.toLocaleString('zh-CN')+' 股'}>{vol(v.volume)}{night&&<small>夜盘量</small>}</span>
+          <span className="mb-vol" title={v.volume==null?'暂无数据':volume+' · '+v.volume.toLocaleString('zh-CN')+' 股'}>
+            {vol(v.volume)}{night?<small>夜盘量</small>:v.volume!=null&&(selected.settlement||feed.daily?.generatedAt||['offline','older','invalid'].includes(feed.daily?.dailyState))&&
+              <small>{selected.settlement?'SIP 日量':volume}</small>}
+          </span>
           <span className="mb-range">{range?<><span>{money(v.low)}</span><span>{money(v.high)}</span>
             <span className="mb-track">{position!=null&&<i style={{left:position+'%'}}/>}</span></>:'—'}</span>
           <span className="mb-trend" title={feed?.history?feed.history.tradingDate+' 美东常规时段 · 采样收盘价':'暂无常规时段走势'}>
@@ -100,7 +104,7 @@ export function createMarketBoard(React,store,stockFilter){
       </button>
     </li>
   }
-  function MarketInfo({day,feed,onArchive,sip,daily,settled}){
+  function MarketInfo({day,feed,onArchive,sip,daily,settled,hasSettlement}){
     const [now,setNow]=React.useState(Date.now)
     const [refreshing,busy]=React.useState(false)
     const about=React.useRef(null),timer=React.useRef(null)
@@ -130,9 +134,10 @@ export function createMarketBoard(React,store,stockFilter){
     const sources=night?(daily.night?'延迟 BOATS':'夜盘待核实'):settled?'SIP 收盘':sip.length?'IEX + 延迟 SIP':'IEX'
     const postWarning=night||settled?null:feed.postState==='offline'?
       (daily.generatedAt?'SIP 盘后摘要同步失败':'延迟 SIP 同步失败'):feed.postState==='older'?'已拦截较早的 SIP 盘后摘要':null
+    const warning=dailyNotice(daily,hasSettlement)
     const date=day?.replaceAll('-','/')||'—'
     return <>
-      <div className="mb-context">
+      <div className="mb-context" data-daily-state={daily.dailyState}>
         <button type="button" data-board-info="" aria-haspopup="dialog" title="行情说明" onClick={()=>about.current.showModal()}>
           <span data-market-phase={phase}>{phases[phase]}</span>
           <span>·</span><span title={date+' 美东'}><span className="mb-year">{date.slice(0,-5)}</span>{date.slice(-5)} 美东</span><span>·</span>
@@ -142,13 +147,14 @@ export function createMarketBoard(React,store,stockFilter){
           <Icon name="info" size={16}/><span className="mb-sr">行情说明</span>
         </button>
         <div className="mb-status">
-          {onPublicSite()&&<button type="button" aria-label="刷新行情" title="刷新行情" aria-busy={refreshing}
+          {onPublicSite()&&<button type="button" aria-label="刷新行情" title="刷新行情" aria-busy={refreshing||daily.dailyState==='loading'}
             onClick={()=>{feed.refresh();busy(true);clearTimeout(timer.current);timer.current=setTimeout(()=>busy(false),900)}}><Icon name="refresh" size={17}/></button>}
           <button type="button" aria-label="SIP 快照" title="切换到 SIP 快照" onClick={onArchive}>SIP<span> 快照</span></button>
         </div>
       </div>
-      {(delayed||feed.state!=='synced'||postWarning||feed.missingDaily&&!settled)&&<div role="status" className="mb-warning">
-        {delayed&&<span>行情仍为 {date} 的成交</span>}{feed.state!=='synced'&&<span>{daily.generatedAt||night?'IEX 走势 · ':''}{labels[feed.state]}</span>}
+      {(warning||delayed||feed.state!=='synced'||postWarning||feed.missingDaily&&!settled)&&<div role="status" className="mb-warning">
+        {warning&&<span>{warning}</span>}
+        {delayed&&<span>行情仍为 {date} 的成交</span>}{feed.state!=='synced'&&<span>{settled||night?'IEX 走势 · ':'IEX · '}{labels[feed.state]}</span>}
         {feed.missingDaily&&!settled&&<span>未标「SIP 收盘」的标的显示最近报价，可能含盘后成交</span>}
         {postWarning&&<span>{postWarning}</span>}
       </div>}
@@ -162,7 +168,8 @@ export function createMarketBoard(React,store,stockFilter){
           {!night&&sip.length>0&&<p className="mb-sip-symbols">当前列表中，{sip.join('、')} 使用延迟 SIP 报价，其余有效报价来自 IEX。</p>}
           {night?<p>夜盘价格为 BOATS 最近有成交的分钟收盘价，时间为美东时间，高低与成交量仅统计夜盘。涨跌按上一交易日 SIP 常规收盘价计算。无夜盘成交时保留标注日期的 SIP 收盘及当日统计，不计入夜盘涨跌家数。</p>:
             <p>最新价可包含盘前、盘后成交，报价时间见个股详情。日涨跌按同源上一交易日常规收盘价计算。缺少可核实的基准时显示「—」。</p>}
-          <p>成交量以股计。SIP 收盘使用日线成交量和区间，盘后报价使用盘后统计。IEX 盘中走势取自常规时段，颜色按首末采样价比较。美股含美国市场股票和存托股，ETF 单列。涨跌家数只统计同日有效数据。</p>
+          <p>成交量以股计。SIP 收盘使用常规日线的量和区间，标注「SIP 分时量」的盘后报价只统计已发布的盘后成交。IEX 报价配 IEX 单一场所的当日日线量和区间，即使成交在盘后。不同来源或时段的量不可直接比较。</p>
+          <p>IEX 盘中走势取自常规时段，颜色按首末采样价比较。美股含美国市场股票和存托股，ETF 单列。涨跌家数只统计同日有效数据。</p>
           <p>IEX {labels[feed.state]}{feed.latestGeneratedAt&&<><br/>IEX 最新文件 {marketStamp(feed.latestGeneratedAt)}</>}
             {feed.checkedAt&&<><br/>最近核对 {marketStamp(feed.checkedAt)}</>}</p>
         </div>
@@ -266,7 +273,7 @@ export function createMarketBoard(React,store,stockFilter){
       <div className="mb-content">
         <header className="mb-title">
           <h2 id="stock-directory-title" data-page-title="" {...landing.heading}>股市</h2>
-          {active&&<MarketInfo day={latestDay} feed={feed} onArchive={onArchive} sip={sip} daily={daily} settled={rows.length>0&&rows.every(r=>r.selected.settlement)}/>}
+          {active&&<MarketInfo day={latestDay} feed={feed} onArchive={onArchive} sip={sip} daily={daily} hasSettlement={rows.some(r=>r.selected.settlement)} settled={rows.length>0&&rows.every(r=>r.selected.settlement)}/>}
           <div className="mb-filters" role="group" aria-label="股票范围">
             {filters.map(([id,label])=><button key={id} type="button" data-market-filter={id} aria-pressed={settings.filter===id}
               title={id==='favorites'?'自选只保存在当前浏览器':undefined}

@@ -2,6 +2,7 @@
 // Optional TIDAL_SNAPSHOT=<full SHA fetched from mac-snapshots>, --webkit.
 // Use only the test copy of public/. The real collector and deployment are not run.
 import assert from 'node:assert/strict'
+import {openNewsRow} from './newsBatch.mjs'
 import http from 'node:http'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
@@ -158,7 +159,7 @@ async function run(browser,base,width) {
     const asset=page.getByLabel('相关资产',{exact:true})
     for (const e of events.filter(e=>Object.hasOwn(cpiProfiles,e.id))) {
       await nav('财经新闻')
-      await click(page.locator('.newsline').filter({hasText:e.title}).first())
+      await openNewsRow(page,page.locator('.newsline').filter({hasText:e.title}).first(),click)
       const story='story/'+encodeURIComponent(e.url)
       await route(story)
       assert.equal(await choice.inputValue(),e.id)
@@ -325,7 +326,7 @@ async function run(browser,base,width) {
         await asset.selectOption(first.asset)
         await inspect(first)
         await nav('财经新闻')
-        await click(page.locator('.newsline').filter({hasText:e.title}).first())
+        await openNewsRow(page,page.locator('.newsline').filter({hasText:e.title}).first(),click)
         await route(story)
         await choice.waitFor()
         assert.equal(await choice.inputValue(),e.id)

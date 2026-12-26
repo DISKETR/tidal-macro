@@ -187,7 +187,7 @@ const landingStory='#story/'+encodeURIComponent('https://www.bls.gov/news.releas
 // Bind only the checked-in search caller and its exact forwarding to the
 // router. Older shells have five parameters; R10 adds the paired learning
 // receipt. Search itself must still supply global-search and no learning.
-const inlineSearchCallers=shell=>[...shell.matchAll(/^ {4}(I=\(page,focus,patch,key,reportArrival(,learning)?\)=>\{i\(false\);n\(false\);return navigate\(page,focus,patch,key,reportArrival\2\)\},pickSearch=\(page,focus\)=>landSearch\(\(\)=>I\(page,focus,undefined,e===page&&t===focus\?undefined:"global-search",true\)\);)$/gm)]
+const inlineSearchCallers=shell=>[...shell.matchAll(/^ {4}(I=\(page,focus,patch,key,reportArrival(,learning)?\)=>\{i\(false\);n\(false\);return navigate\(page,focus,patch,key,reportArrival\2\)\},pickSearch=\(page,focus,patch\)=>landSearch\(\(\)=>I\(page,focus,patch,e===page&&t===focus&&\(!patch\|\|selection\.relative\)\?undefined:"global-search",true\)\);)$/gm)]
 const uniqueInlineSearch=shell=>{
   const candidates=inlineSearchCallers(shell)
   return candidates.length===1?candidates[0][1]:undefined
@@ -204,6 +204,7 @@ test('Q07 search harness binds the exact published caller and rejects drift or d
     assert.equal(inlineSearchCallers(shell.replace(actual,wrong)).length,0)
   }
   reject('"global-search",true','"global-search",false')
+  reject('=>I(page,focus,patch,','=>I(page,focus,undefined,')
   reject('i(false);n(false);','i(false);n(true);')
   reject('i(false);n(false);return','i(false);n(false);s("");return')
   const novel=actual.includes(',reportArrival,learning)')?',reportArrival,learning)':',reportArrival)'

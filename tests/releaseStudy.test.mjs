@@ -64,7 +64,7 @@ test('no actuals, revisions, subsequent observations or prices before release or
   for (const event of historicalReleases) {
     for (const key of ['result','actual','forecast','delta']) assert.ok(!Object.hasOwn(event,key))
     const at=Date.parse(event.iso)
-    for (const [time,revealed,phase] of [[at-1,true,'pending'],[at,false,'blind'],[now,'false','blind']]) {
+    for (const [time,revealed,phase] of [[at-1,true,'pending'],[at,false,'blind'],[Math.max(at,now),'false','blind']]) {
       const study=check(event,{now:time,market,revealed})
       assert.equal(study.phase,phase)
       assert.equal(study.review,null)
@@ -73,7 +73,7 @@ test('no actuals, revisions, subsequent observations or prices before release or
         for (const key of ['actual','revised','revision','surprise','later']) assert.equal(m[key],null)
       }
     }
-    assert.equal(releaseStudy(event,{now}).phase,'blind')
+    assert.equal(releaseStudy(event,{now:Math.max(at,now)}).phase,'blind')
     assert.equal(check(event,{now:at}).phase,'published')
   }
 })
@@ -184,15 +184,46 @@ test('intraday prices never become closes by waiting, even across the shortened 
 })
 
 test('P2-128-D1: an elapsed schedule without a release can show only a labelled date comparison',()=>{
-  const future=Date.parse('2026-12-26T00:00Z')
-  const rates={...market.us2y,asOf:'2026-12-24',retrievedAt:'2026-12-25T00:00Z',snapshotAt:'2026-12-25T01:00Z',
-    points:[['2026-12-22',4.6],['2026-12-23',4.65],['2026-12-24',4.55]]}
+  const next=event('auto-pce-2027-01-28')
+  const future=Date.parse('2027-01-31T00:00Z')
+  const rates={...market.us2y,asOf:'2027-01-29',retrievedAt:'2027-01-30T00:00Z',snapshotAt:'2027-01-30T01:00Z',
+    points:[['2027-01-27',4.6],['2027-01-28',4.65],['2027-01-29',4.55]]}
   const options={now:future,market:{us2y:rates}}
-  const result=check(november,options)
+  const result=check(next,options)
   assert.equal(result.phase,'missing')
   assert.match(result.review.note,/仅作计划日对照/)
   assert.ok(result.measures.every(m=>!m.actual && !m.revised && !m.surprise))
   assert.equal(result.review.rows[0].move,5)
   assert.equal(result.review.rows[0].follow,-5)
-  assert.equal(check(november,{...options,revealed:false}).review,null)
+  assert.equal(check(next,{...options,revealed:false}).review,null)
+})
+
+test('P6-136: December BEA vintages retain source-specific revisions without backdating answers',()=>{
+  const at=Date.parse('2026-12-23T13:30Z')
+  const pce=check(november,{now:at}),gdp=check(third,{now:at})
+  for (const e of [november,third]) {
+    const schedule=feed.find(row=>row.id===e.id)
+    assert.deepEqual(releaseIdentity(schedule),releaseIdentity(e))
+    assert.equal(check(e,{now:at}).concurrent.length,2)
+    for (const opts of [{now:at-1},{now:at,revealed:false}]) {
+      const hidden=check(e,opts)
+      assert.equal(hidden.note,null)
+      assert.deepEqual(hidden.concurrent,[])
+      assert.equal(hidden.review,null)
+      assert(hidden.measures.every(m=>!m.actual && !m.revised && !m.surprise))
+    }
+  }
+  assert.deepEqual(pce.measures.map(m=>m.actual.value),['0.1%','0.2%','3.8%','3.4%','0.3%'])
+  assert.deepEqual(pce.measures.map(m=>m.revised.value),['0.3%','0.3%','3.9%','3.3%','-0.1%'])
+  assert.deepEqual(pce.measures.map(m=>m.surprise),['+0.1 个百分点','0.0 个百分点','+0.1 个百分点','+0.1 个百分点',null])
+  assert.equal(pce.measures[4].forecast,null)
+  assert.match(pce.note,/未列实际消费支出共识/)
+  assert.match(pce.measures[2].revised.url,/price-index$/)
+  assert.match(pce.measures[3].revised.url,/excluding-food-and-energy$/)
+  assert.equal(check(october,{now:at-1}).measures[2].later,null)
+  assert.equal(check(october,{now:at}).measures[2].later.url,pce.measures[2].revised.url)
+  const [row]=gdp.measures
+  assert.deepEqual([row.prior.value,row.actual.value,row.forecast.value],['4.3%','4.3%','4.3%'])
+  assert.deepEqual([row.revision,row.surprise],['0.0 个百分点','0.0 个百分点'])
+  assert.deepEqual(gdp.peers,[releaseIdentity(november)])
 })

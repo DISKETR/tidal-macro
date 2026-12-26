@@ -10,6 +10,8 @@ const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
 const html=read('public/index.html'),seed=JSON.parse(read('content/stock-iex-start.json'))
 const site='https://disketr.github.io/tidal-macro/'
 const feed='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-iex-v1/'
+const now=Date.parse('2026-12-19T14:00:00Z')
+const closeUrl='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-sessions-v1/daily.json?v='+Math.floor(now/300000)
 const appleHistory='https://raw.githubusercontent.com/DISKETR/tidal-macro/public-history-v1/AAPL.json'
 const previous=STOCK_CODES[STOCK_CODES.indexOf('NVDA')-1]
 const prices={NVDA:190.25,[previous]:210.75,AAPL:332.25,MU:801.25,SKHY:101.25}
@@ -38,6 +40,7 @@ try{
       hasTouch:mobile,reducedMotion:'reduce',serviceWorkers:'block',locale:'zh-CN'})
     const dayChosen=Promise.withResolvers()
     let weekRequests=0
+    const dailyRequests=[]
     await ctx.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url()),url=u.origin+u.pathname
       if(req.method()==='GET'){
@@ -46,6 +49,12 @@ try{
         if(url===site+'store/'+name&&/^(market|news|calendar|report|version)\.json$/.test(name))
           return route.fulfill({contentType:'application/json',body:read('public/store/'+name)})
         const code=name.replace(/\.json$/,'')
+        if(req.url()===closeUrl&&req.postData()===null){
+          const headers=await req.allHeaders()
+          if(headers.cookie||headers.authorization||headers.referer)blocked.push('Unexpected daily headers')
+          dailyRequests.push(req.frame().url())
+          return route.fulfill({status:404,headers:{'access-control-allow-origin':'*'}})
+        }
         if(await sessionRequest(route,Object.keys(prices),['AAPL']))return route.abort('failed')
         if(url===appleHistory&&/^\?v=\d+$/.test(u.search)){
           const headers=await req.allHeaders()
@@ -68,6 +77,7 @@ try{
     })
     await ctx.routeWebSocket('**/*',ws=>{blocked.push('WebSocket');ws.close()})
     const p=await ctx.newPage()
+    await p.clock.setFixedTime(new Date(now))
     p.setDefaultTimeout(5000)
     p.on('pageerror',e=>errors.push(e.message))
     const panel=p.locator('.iex-public-detail'),chart=panel.locator('.watch-market-chart')
@@ -289,6 +299,7 @@ try{
       await press(action('1分'))
       await checkSmallChart(5)
       assert.deepEqual(requests,['NVDA',previous,'NVDA','SKHY','AAPL','MU'])
+      assert.deepEqual(dailyRequests,requests.map(symbol=>site+'#market-stock?symbol='+symbol))
       assert.deepEqual(blocked,[])
       assert.deepEqual(errors,[])
       console.log(JSON.stringify({width,five:all.bars,local:local.bars,held:held.bars,

@@ -1,3 +1,5 @@
+import {withWeekRecord} from './cpiWeek.js'
+import {createCpiStudy} from './cpiStudy.jsx'
 import {analogyScope,createTrainingChains,fixedWindow,hypotheses,hypothesis,openTraining,selectedSignals,trainingReadiness} from './replayTraining.js'
 import {cpiIdentity,cpiLabel,releaseDescription,storyAssets,storySelection} from './eventContext.js'
 import {backTo,backToCalendarRow,reportReturnOrigin,saveVisit,useEntryField,useEntryState,visitIdentity} from './visit.js'
@@ -23,6 +25,7 @@ const readNote = (key,fallback='') => {
 
 export function createReplay(api) {
   const {React,events,replay,Scenario}=api
+  const CpiStudy=createCpiStudy(React,Sources)
   const Candles=createReplayChart(api)
   const catalog=events.filter(e=>Object.hasOwn(replay,e.id)).reverse()
   const cases=catalog.filter(isCpiCase).reverse()
@@ -186,6 +189,7 @@ export function createReplay(api) {
   function Results({event,record,now,minutes}) {
     const cpi=isCpiCase(event)
     const release=cpi ? releaseFacts(event,now) : event
+    const week=marketWindow(event,record,10080,now,true)
     return <section className="panel outcome">
       <h2>{release?.result || '公布结果未核实'}　{cpi
         ? Number.isFinite(release?.surprise) && '预期差 '+signed(release.surprise,1,' 个百分点') : event.delta}</h2>
@@ -204,6 +208,12 @@ export function createReplay(api) {
         })}
       </div>
       <small>北京时间；固定窗口按各端点前最后一个完整分钟的收盘价计算，缩放上方图表不改变本表。前后窗口等长。离事件越远，其他信息的影响可能越大。未结束或缺少端点的窗口不计算收益。</small>
+      {week.to?.url && <details style={{overflowWrap:'anywhere'}}>
+        <summary>核对 7 天端点 · BTC/USDT 分钟档</summary>
+        {[week.from,week.base,week.to].map((point,i)=><p key={i}>{['事件前 7 天','公布基准','事件后 7 天'][i]} · {point ? quoteText(point) : missing}
+          <br/>{point && <a className="textlink" href={point.url} rel="noreferrer" target="_blank">Binance · {point.stamp} UTC 开盘分钟 ↗</a>}
+          {point?.url && <small> SHA-256 {point.sha}</small>}</p>)}
+      </details>}
     </section>
   }
 
@@ -244,7 +254,6 @@ export function createReplay(api) {
     const [signals,editSignals]=React.useState(()=>selectedSignals(readNote(picksKey).split(',')))
     const draftErrors=React.useRef({text:false,signals:false})
     const cpi=isCpiCase(event)
-    const record=replay[event.id]
     const minutes=selection.span || (cpi ? 5 : 240)
     const reference=hypothesis(selection.hypothesis)
     const released=Date.parse(event.iso)<=now
@@ -258,6 +267,7 @@ export function createReplay(api) {
     const view=released && (current(saved) || current(local.saved))
     const show=view?.reveal,submitted=view?.submitted
     const opened=!!show
+    const record=withWeekRecord(event,replay[event.id],now,opened)
     const choice=submitted?.direction ?? training.restoreChoice(chain,saved)
     const choose=id=>{if (!opened && stillHere()) save(captureEntry(entry,chain,null,id))}
     function persistDraft(field,key,value) {
@@ -410,6 +420,7 @@ export function createReplay(api) {
           {readiness.ready?'可提交盲测。仅查看不会核对你的预判。':'提交前还需：'+readiness.unmet.join('、')+'。可跳过并仅查看。'}</small>}
       </section>
       {opened && !graph && <Results {...{event,record,now,minutes}}/>}
+      {audit && <CpiStudy {...{event,record,now,minutes,chain}}/>}
       {audit && <Audit audit={audit} minutes={minutes} signals={submitted?.signals??[]}/>}
     </div>
   }

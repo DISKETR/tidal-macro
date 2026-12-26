@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {openNewsRow} from './newsBatch.mjs'
 import {events} from '../lib/events.ts'
 
 // Check focus after native keyboard navigation, without scrolling the
@@ -163,7 +164,7 @@ async function checkTrainingChains(browser,base,clock,width) {
     await nav('财经新闻')
     const news=(await entry()).key
     const source=events.find(e=>e.id==='us22')
-    await click(page.locator('.newsline').filter({hasText:source.title}).first())
+    await openNewsRow(page,page.locator('.newsline').filter({hasText:source.title}).first(),click)
     await page.getByRole('heading',{name:source.title,exact:true}).waitFor()
     const story=(await entry()).key
     await click(button(/事件复盘/))

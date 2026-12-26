@@ -83,12 +83,13 @@ export function quoteControls(React){
       </div>
     </div>
   }
-  function Quote({symbol,wide,values:v,reference,delayed=false,post=false,night=false,settlement}){
+  function Quote({symbol,wide,values:v,reference,source,delayed=false,post=false,night=false,settlement}){
     const tone=v?.percent>0?'up':v?.percent<0?'down':'flat'
     const price=v?.price==null?'—':money(v.price)
     const daily=v?.baselineDay?'日涨跌按上一交易日常规收盘价计算（'+v.baselineDay+'，'+money(v.baseline)+' 美元）。':'缺少可核实的前收，日涨跌暂不可用。'
     const extended=settlement?.post
     const period=night?'夜盘':post?'盘后':''
+    const volume=period?period+'量':settlement?'SIP 日量':source==='IEX'?'IEX 日量':delayed?'盘前量':'成交量'
     const referencePrice=reference?.price==null?'—':money(reference.price)
     const percent=extended?.percent==null?null:signed(extended.percent,'%')
     function explain(){
@@ -123,7 +124,7 @@ export function quoteControls(React){
       </div>
       <dl>{[[period?period+'最高':'最高价',v?.high],[period?period+'最低':'最低价',v?.low],[period?period+'开盘':'开盘价',v?.open]].map(([name,value])=>
         <div key={name}><dt>{name}</dt><dd>{value==null?'—':money(value)}</dd></div>)}
-        <div><dt>{period?period+'量(股)':'成交量(股)'}</dt><dd data-session-volume={delayed?'':undefined}>{v?.volume==null?'—':chartAmount(v.volume)}</dd></div>
+        <div><dt>{volume}(股)</dt><dd data-session-volume={delayed?'':undefined}>{v?.volume==null?'—':chartAmount(v.volume)}</dd></div>
       </dl>
     </div>
   }

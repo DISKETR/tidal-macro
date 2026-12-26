@@ -4,14 +4,21 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {chromium,webkit} from 'playwright'
+import {readFrozenMarket,frozenMarketDecodedSHA256} from './frozenMarketFixture.mjs'
 import {publicationAt,storeFixture} from './storeFixture.mjs'
 
 const base='https://example.test/tidal-macro/'
 const html=readFileSync('public/index.html')
-const bundled=publicationAt('public/store')
-const pub=process.env.TIDAL_NAV_STORE ? publicationAt(process.env.TIDAL_NAV_STORE) : bundled
-const market=JSON.parse(pub.raw.market)
-const {series}=market
+const pub=publicationAt(process.env.TIDAL_NAV_STORE || 'public/store')
+// Pin the December spread / FX controls even if public/store itself is replaced.
+// Serve the independently decoded market with a new, internally hashed marker.
+const frozen=readFrozenMarket(html.toString())
+const marketBytes=Buffer.from(JSON.stringify(frozen))
+assert.equal(createHash('sha256').update(marketBytes).digest('hex'),frozenMarketDecodedSHA256)
+// The embedded calendar is later than market.asOf. Never regress its checked time.
+const controlTime=new Date(Date.parse(frozen.asOf)+2*3600000).toISOString()
+const sample=Buffer.from(JSON.stringify({checked:controlTime,items:[{title:'离线对照',iso:frozen.asOf}],sources:{}}))
+const bundled={meta:{built:controlTime},raw:{market:marketBytes,news:sample,calendar:sample,report:Buffer.from('{"reports":[]}')}}
 const groups={us10y:['us2y','us10y','real','curve'],usd:['usd','usdjpy','usdcny'],
   gold:['gold','silver','copper'],oil:['oil','brent']}
 const units={us2y:'%',us10y:'%',real:'%',curve:' bp',usd:' 点',usdjpy:' 日元/美元',usdcny:' 人民币/美元',
@@ -22,7 +29,7 @@ const bj=t=>new Date(Date.parse(t)+8*3600000).toISOString().slice(0,19).replace(
 const late=s=>Date.parse(s.asOf)>Date.parse(s.retrievedAt)
 const day=86400000
 // Derive expected dates and changes directly from the published observations.
-function windowPoints(id,days) {
+function windowPoints(series,id,days) {
   const s=series[id],first=Date.parse(s.asOf.slice(0,10))-days*day
   return (late(s)?s.points.slice(0,-1):s.points).filter(([d])=>Date.parse(d)>=first)
 }
@@ -39,8 +46,10 @@ async function check(browser,width,height) {
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   page.setDefaultTimeout(7000)
+  let market=JSON.parse(pub.raw.market),series=market.series
+  let now=Date.parse(pub.meta.built)+1000
   let fixture=storeFixture(pub)
-  await page.clock.setFixedTime(new Date(Date.parse(pub.meta.built)+1000))
+  await page.clock.setFixedTime(new Date(now))
   await page.route('**/*',route=>{
     const url=route.request().url()
     if (url===base) return route.fulfill({body:html,contentType:'text/html; charset=utf-8'})
@@ -61,7 +70,7 @@ async function check(browser,width,height) {
   const read=find('.globalCheck'),price=find('.globalValue strong')
   const open=async hash=>{
     await page.goto(base+'#'+hash)
-    await find('.status:not([data-state=pending])').first().waitFor()
+    await find('.status[data-state=synced]').first().waitFor()
   }
   async function focused(el) {
     await el.and(find(':focus')).waitFor()
@@ -80,7 +89,7 @@ async function check(browser,width,height) {
       .filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className || el.tagName)),[],id)
   }
   async function checkPlot(id,days) {
-    const points=windowPoints(id,days)
+    const points=windowPoints(series,id,days)
     await range(days).and(find('[aria-pressed=true]')).waitFor()
     assert.equal(params().get('on'),null)
     assert.equal(await plot.getAttribute('aria-valuemax'),String(points.length))
@@ -93,6 +102,19 @@ async function check(browser,width,height) {
     assert(await button('复位').isDisabled())
     return points
   }
+  // Use raw timestamps, never the rendered warning, to choose the expected branch.
+  function blocked(id) {
+    const s=series[id]
+    if (s.cached) return '沿用缓存'
+    if (now-Date.parse(s.retrievedAt)>2*day) return '采集已过期'
+    if (!groups.us10y.includes(id)) return now-Date.parse(s.asOf)>=day ? '较早观测' : ''
+    // Weekdays at 17:00 New York, including holidays under the conservative policy.
+    const ny=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',dateStyle:'short',timeStyle:'short'}).format(now)
+    let cutoff=Date.parse(ny.slice(0,10))
+    if (ny.slice(-5)<'17:00') cutoff-=day
+    while ([0,6].includes(new Date(cutoff).getUTCDay())) cutoff-=day
+    return Date.parse(s.points.at(-1)[0])<cutoff ? '较早观测' : ''
+  }
   async function comparison(ids,from,to) {
     assert.equal(await find('.globalCompare>p').textContent(),from+' → '+to)
     for (const id of ids) {
@@ -100,6 +122,9 @@ async function check(browser,width,height) {
       if (late(s) || !values.has(from) || !values.has(to)) {
         assert.equal(await row(id).locator('.globalMove').count(),0,id)
         assert.match(await row(id).innerText(),/缺测|待核实/)
+      } else if (blocked(id)) {
+        assert.equal(await row(id).locator('.globalMove').count(),0,id)
+        assert((await row(id).innerText()).includes(blocked(id)),id)
       } else {
         assert.equal(await row(id).locator('.globalMove b').innerText(),move(id,values.get(from),values.get(to)),id)
       }
@@ -126,11 +151,21 @@ async function check(browser,width,height) {
       assert(await cross.isDisabled())
     } else {
       assert.equal(await price.innerText(),level(id,value))
-      assert(quote.includes(prior) && quote.includes(level(id,before)),quote)
-      assert.equal(await find('.globalValue .globalMove b').last().innerText(),move(id,before,value),id)
       if (group!=='us10y') assert.match(quote,/未确认收盘/)
       if (group==='gold' || group==='oil') assert.match(quote,/未确认结算/)
-      await comparison(groups[group],points[0][0],date)
+      const issue=blocked(id)
+      if (issue) {
+        const reason=s.cached ? prior+' 沿用缓存 · '+date+' 沿用缓存' : issue
+        assert.equal(await find('.globalBasis span').last().innerText(),'变化 — · '+reason,id)
+        assert((await find('.globalStatus').innerText()).includes(issue),id)
+        assert.doesNotMatch(quote,/较上次观测/)
+        assert.equal(await find('.globalMove').count(),0,id)
+        assert(await cross.isDisabled(),id)
+      } else {
+        assert(quote.includes(prior) && quote.includes(level(id,before)),quote)
+        assert.equal(await find('.globalValue .globalMove b').last().innerText(),move(id,before,value),id)
+        await comparison(groups[group],points[0][0],date)
+      }
     }
   }
 
@@ -162,17 +197,35 @@ async function check(browser,width,height) {
   assert.equal(await find('.globalMarkets').count(),0)
   await page.goBack()
   await focused(citation)
+  // Exercise both branches regardless of the age of the supplied publication.
+  await page.goto('about:blank')
+  fixture=storeFixture(bundled)
+  market=frozen
+  series=market.series
+  const clock=Date.parse(bundled.meta.built)+1000
+  now=clock+day
+  await page.clock.setFixedTime(new Date(now))
+  await open('asset/desk-gold')
+  assert.equal(blocked('gold'),'较早观测')
+  await verify('gold','gold')
+  await page.goto('about:blank')
+  now=clock
+  await page.clock.setFixedTime(new Date(now))
+  await open('home')
   if (touch) await press(button('打开菜单'))
   await press(button('全球市场'))
-  await desk('us10y')
+  assert.equal(blocked('us10y'),'')
+  await verify('us10y','us10y')
   await press(find('.globalGroups [data-desk=gold]'))
-  await desk('gold')
+  assert.equal(blocked('gold'),'')
+  await verify('gold','gold')
+  console.log(width,'fresh rates and gold, earlier gold suppresses changes and cross')
   for (const days of [1825,1095,365,90,30,7]) {
     await press(range(days))
     await checkPlot('gold',days)
     assert.equal(params().get('days'),String(days))
   }
-  const points=windowPoints('gold',7)
+  const points=windowPoints(series,'gold',7)
   const [date,value]=points.at(-2)
   if (touch) {
     await trace.scrollIntoViewIfNeeded()
@@ -253,11 +306,10 @@ async function check(browser,width,height) {
     assert.equal(await find('.globalMarkets,.assetReading').count(),0)
   }
 
-  // The checked-in publication includes both a falling spread (15 → 14 bp)
+  // The frozen publication includes both a falling spread (15 → 14 bp)
   // and mismatched FX dates. A second offline publication cannot mask either.
   await page.goto('about:blank')
   fixture=storeFixture(bundled)
-  const clock=Date.parse(bundled.meta.built)+1000
   await page.clock.setFixedTime(new Date(clock))
   await open('asset/curve')
   const legacy=find('.assetReading[data-observation=curve]')

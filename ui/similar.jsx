@@ -239,6 +239,11 @@ export function createSimilar({React,catalog,pickerTitle}) {
           <p className="matchCounts">从 {first} 至 {target.date} 共 {available} 个可用日。间隔足够的 {eligible} 日中，
             {compared} 日有可比分位，{qualified} 日满足条件，去重后展示 <b>{rows.length} 例</b>。</p>
         </>}
+        {relative && issue && result.inputs.some(input=>input.key==='spx' && input.issue) &&
+          <p>标普 500 这一项未通过核验，更换日期也不能补齐当前快照。
+            <button className="textlink" onClick={()=>update({relative:false,btcOnly:false,matchDate:matchDate??null})}>
+              {matchDate?'保留查询日，改看 5 项':'改看最近完整日的 5 项'}
+            </button>　切换后不含 ETH/BTC 和纳指相对标普的表现。</p>}
         {result.comparison && <Sensitivity result={result} update={update}/>}
         <Method result={result} btcOnly={btcOnly} relative={relative}/>
       </section>

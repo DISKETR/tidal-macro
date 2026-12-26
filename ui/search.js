@@ -100,8 +100,15 @@ function assetResults(series,term) {
 
 export function searchGroups({links,series,indicators,stories,headlineTerms,calendar,now},query) {
   const term=normalize(query)
+  const navigation=links.map(([page,name])=>entry('nav',page,'',name,[page]))
+  if (term && links.some(([page])=>page==='replay')) {
+    navigation.push(entry('nav','replay','similar','历史相似行情',['相似案例','相似走势']))
+    if ('相对强弱'.includes(term)) {
+      navigation.push({...entry('nav','replay','similar','相对强弱'),identity:'历史相似行情',mode:'relative'})
+    }
+  }
   const candidates=[
-    ...links.map(([page,name])=>entry('nav',page,'',name,[page])),
+    ...navigation,
     ...assetResults(series,term),
     ...indicators.map(item=>entry('atlas','atlas',item.id,item.name,[item.group,item.source],item)),
     ...stories.map(item=>entry('story','story',item.url,item.title,[item.raw,item.source,headlineTerms(item)])),

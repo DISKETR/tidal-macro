@@ -3,6 +3,9 @@ import {globalInfo} from './globalMarkets.js'
 import {archiveReleaseId} from './releaseStudyArchive.js'
 import {ranges} from './state.js'
 import {STOCK_CODES} from './stockDirectory.js'
+import {sourceIsoUTC} from '../lib/sourceRecords.js'
+import {evidenceMetrics,evidenceOK,evidencePairOK} from './trackingEvidence.js'
+import {outcomes,mistakes} from './trackingRecap.js'
 
 export const trackingKey='tidal-macro:tracking.v1'
 const studyKey='macro-study.v1'
@@ -59,8 +62,36 @@ function textIssue(row,keys) {
   }
 }
 
-function reviewOK(review,previous) {
-  return exact(review,['createdAt','result','conclusion','nextAt']) &&
+// The two extensions are optional on v1 records. Existing free-text
+// conclusions never acquire a score or a market receipt on read.
+const bounded=(text,max)=>typeof text==='string' && !!text.trim() && text.length<=max
+function planOK(plan,now) {
+  if (!exact(plan,['signal','metric','baseline','report'])) return false
+  const {signal,metric,baseline,report}=plan
+  return bounded(signal,1500) && (metric===null || evidenceMetrics.some(m=>m.id===metric)) &&
+    (baseline===null || evidenceOK(baseline,metric,now)) &&
+    (report===null || exact(report,['day','created','hash','title']) && validDay(report.day) &&
+      typeof report.hash==='string' && /^[0-9a-f]{64}$/.test(report.hash) &&
+      trackingTime(Date.parse(report.created)).slice(0,10)===report.day &&
+      bounded(report.title,1500) && Date.parse(sourceIsoUTC(report.created))<=now)
+}
+
+function auditOK(audit,plan,dueAt,now) {
+  if (now<dueAt || !exact(audit,['outcome','mistake','point','manual'])) return false
+  const {outcome,mistake,point,manual}=audit
+  if (typeof outcome!=='string' || !Object.hasOwn(outcomes,outcome) ||
+      (outcome==='missed' ? typeof mistake!=='string' || !Object.hasOwn(mistakes,mistake) : mistake!==null)) return false
+  if (point===null) return bounded(manual,1500) || (outcome==='unclear' && manual===null)
+  return manual===null && evidenceOK(point,plan?.metric,now,dueAt) && evidencePairOK(plan?.baseline,point)
+}
+
+function reviewOK(review,previous,plan,dueAt) {
+  const keys=['createdAt','result','conclusion','nextAt']
+  if (isObject(review) && Object.hasOwn(review,'audit')) {
+    if (!auditOK(review.audit,plan,dueAt,review.createdAt)) return false
+    keys.push('audit')
+  }
+  return exact(review,keys) &&
     timestamp(review.createdAt) && review.createdAt>=previous && !textIssue(review,['conclusion']) &&
     (review.result==='closed' ? review.nextAt===null :
       review.result==='continue' && future(review.nextAt,review.createdAt))
@@ -76,7 +107,8 @@ function validData(data) {
   for (const list of lists) {
     if (!Array.isArray(data[list])) return false
     for (const row of data[list]) {
-      if (!exact(row,keys[list]) || typeof row.id!=='string' ||
+      const planned=list==='judgments' && isObject(row) && Object.hasOwn(row,'plan')
+      if (!exact(row,planned ? [...keys[list],'plan'] : keys[list]) || typeof row.id!=='string' ||
           !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(row.id) ||
           ids.has(row.id) || !timestamp(row.createdAt) || !trackingSourceOK(row.source) ||
           textIssue(row,['target']) || row.target!==row.target.trim()) return false
@@ -89,10 +121,12 @@ function validData(data) {
       if (list==='notes' && textIssue(row,['text'])) return false
       if (list==='judgments') {
         if (textIssue(row,details) || !future(row.reviewAt,row.createdAt) || !Array.isArray(row.reviews)) return false
-        let previous=row.createdAt
+        if (planned && !planOK(row.plan,row.createdAt)) return false
+        let previous=row.createdAt,dueAt=row.reviewAt
         for (const review of row.reviews) {
-          if (previous===null || !reviewOK(review,previous)) return false
+          if (previous===null || !reviewOK(review,previous,row.plan,dueAt)) return false
           previous=review.result==='closed' ? null : review.createdAt
+          dueAt=review.nextAt
         }
       }
     }
@@ -121,15 +155,28 @@ function apply(data,action,now) {
   }
   if (type==='review') {
     const row=data.judgments.find(row=>row.id===id)
-    if (!row || trackingState(row,now).status==='closed') return {error:'判断不存在或已结案。'}
+    const dueAt=row && trackingState(row,now).nextAt
+    if (dueAt==null) return {error:'判断不存在或已结案。'}
     const {result,conclusion}=action
     const error=textIssue(action,['conclusion'])
     if (error) return {error}
     if (!['continue','closed'].includes(result)) return {error:'请选择继续跟踪或结案。'}
     if (now<(row.reviews.at(-1) || row).createdAt) return {error:'复查不能早于记录时间，请检查设备时钟。'}
+    // A pending transaction can cross the deadline after the form submits.
+    // Keep old unclassified reviews readable, enforce the plan on new writes.
+    if (row.plan && !Object.hasOwn(action,'audit')) {
+      if (now>=dueAt) return {error:'已到复查时间，请补充到期自评。草稿已保留。'}
+      if (result==='closed') return {error:'请在到期自评后结案，提前笔记可选继续跟踪。'}
+    }
     const nextAt=result==='continue' ? parseMinute(action.nextAt) : null
     if (result==='continue' && !future(nextAt,now)) return {error:'下次复查时间须晚于当前北京时间。'}
-    row.reviews.push({createdAt:now,result,conclusion,nextAt})
+    const review={createdAt:now,result,conclusion,nextAt}
+    if (Object.hasOwn(action,'audit')) {
+      if (!auditOK(action.audit,row.plan,dueAt,now))
+        return {error:'请核对复查时间、到期证据与误判环节。'}
+      review.audit=action.audit
+    }
+    row.reviews.push(review)
     return {id}
   }
   if (!['watch','note','judgment'].includes(type)) return {error:'不支持此操作。'}
@@ -148,6 +195,10 @@ function apply(data,action,now) {
   } else {
     row.reviewAt=parseMinute(action.reviewAt)
     if (!future(row.reviewAt,now)) return {error:'复查时间须晚于当前北京时间。'}
+    if (Object.hasOwn(action,'plan')) {
+      if (!planOK(action.plan,now)) return {error:'请核对观察信号、日报时间与事前行情。'}
+      row.plan=action.plan
+    }
     row.reviews=[]
     data.judgments.unshift(row)
   }

@@ -25,11 +25,15 @@ export function startTracking(go,seed) {
   if (kind==='release' && (page!=='graph' || focus!=='release:'+id) ||
       kind==='market' && (page!=='asset' || focus!=='desk-'+id) ||
       kind==='stock' && (page!=='market-stock' || focus!==id)) return
+  openTrackingSeed(go,seed,'tracking:'+kind)
+}
+
+export function openTrackingSeed(go,seed,key) {
   const origin=visitIdentity()
-  const visit=go('asset','tracking',undefined,'tracking:'+kind,true)
+  const visit=go('asset','tracking',undefined,key,true)
   if (!visit?.entry || visit.entry===origin || visit.entry!==visitIdentity() ||
       visit.hash!==location.hash || visit.hash.split('?')[0]!=='#asset/tracking') return
-  Object.freeze(seed.source)
+  if (seed.source) Object.freeze(seed.source)
   visits.set(visit.entry,{hash:visit.hash,seed:Object.freeze(seed)})
   if (visits.size>32) visits.delete(visits.keys().next().value)
 }

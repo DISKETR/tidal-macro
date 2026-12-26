@@ -6,6 +6,7 @@ import {rememberLink} from './evidenceView.jsx'
 import {revealFocus} from './focus.js'
 import {calendarValues,readRoute} from './state.js'
 import {createPractice} from './practice.jsx'
+import {reviewedBls} from './calendarSearch.js'
 import {releaseIdentity} from './releaseStudy.js'
 import {calendarRowAnchor,mayRestore,restoringCalendarRow,saveVisit,useEntryField,visitIdentity,watchRestore} from './visit.js'
 
@@ -17,7 +18,9 @@ export function calendarCoverage({calendarData,calendar,events,now,batchState,lo
     return new Set(rows.filter(e=>future ? Date.parse(e.iso)>now : Number.isFinite(Date.parse(e.iso)))
       .map(e=>typeof e.source==='string' && e.source.trim()).filter(Boolean))
   }
-  const covered=sources(scheduled), upcoming=sources(scheduled,true), manual=sources(events,true)
+  const automatic=scheduled.filter(row=>!reviewedBls(row))
+  const reviewed=scheduled.find(row=>reviewedBls(row) && Date.parse(row.iso)>now)
+  const covered=sources(automatic), upcoming=sources(automatic,true), manual=sources(events,true)
   const stale=Object.entries(calendarData?.sources ?? {}).filter(([,value])=>value?.ok===false).map(([name])=>name)
   const parts=batchState==='local' ? ['本地日历快照，未确认最新排期'] : []
   if (upcoming.size) parts.push('自动日历未来排期涵盖 '+[...upcoming].join('、'))
@@ -25,13 +28,20 @@ export function calendarCoverage({calendarData,calendar,events,now,batchState,lo
   const historical=[...covered].filter(name=>!upcoming.has(name))
   if (historical.length) parts.push(historical.join('、')+' 的自动日程仅有历史记录')
   if (stale.length) parts.push(stale.join('、')+' 在该快照中未更新')
-  if (!upcoming.has('BLS')) {
+  if (reviewed) parts.push(reviewedBls(reviewed)+'，本批自动排期未更新')
+  if (reviewed || upcoming.has('BLS')) {
+    const bls=scheduled.filter(row=>row.source==='BLS' && Date.parse(row.iso)>now)
+    const topics={jobs:'非农',cpi:'CPI',ppi:'PPI',jolts:'JOLTS'}
+    const missing=Object.keys(topics).filter(key=>!bls.some(row=>row.topic===key))
+    const last=bls.map(row=>bj(row.iso).slice(0,10)).sort().at(-1)
+    parts.push('BLS 已收录的最晚日期为 '+last+(missing.length?'，未来未收录 '+missing.map(k=>topics[k]).join('、'):''))
+  } else {
     if (manual.has('BLS')) parts.push('BLS 未来排期仅收录手工精选事件，可能不完整')
     else parts.push('当前未收录 BLS 未来排期')
   }
   const otherManual=[...manual].filter(name=>name!=='BLS' || upcoming.has('BLS'))
   if (otherManual.length) parts.push('另有手工收录的未来事件（'+otherManual.join('、')+'）')
-  return parts.join('。')+'。'
+  return parts.join('。')+'。排期空档仅表示未收录，仍可能有公告。'
 }
 
 export function createCalendar(api) {
@@ -166,7 +176,8 @@ export function createCalendar(api) {
                 saveVisit({calendarView:{focus:event.id,minScore}})
             }
           }
-          const official=calendarSource(event,now,hasReplay)
+          const official=calendarSource(future && releaseIdentity(event)
+            ? {...event,url:'https://www.bea.gov/news/schedule'} : event,now,hasReplay)
           const {forecast,result,delta}=calendarValues(event,now)
           const cpi=isCpiCase(event)
           const visible=!cpi || (!future && disclosed===event.id)
@@ -182,7 +193,7 @@ export function createCalendar(api) {
                   data-return={compact ? undefined : calendarRowAnchor(event.id,'wide')}
                   aria-expanded={!compact && !hasReplay ? expanded : undefined} onClick={e=>open(e,'wide')}>
                   <b>{event.title}</b>
-                  <small className="stars">{'★'.repeat(event.score)}<span>{event.source}</span></small>
+                  <small className="stars">{'★'.repeat(event.score)}<span>{reviewedBls(event) || event.source}</span></small>
                 </button>
                 <button className="num" onClick={e=>open(e,'num')}
                   data-return={compact ? undefined : calendarRowAnchor(event.id,'num')}
@@ -217,7 +228,7 @@ export function createCalendar(api) {
             </article>
           </React.Fragment>
         })}
-        {!rows.length && !reading && <p>{minScore ? '当前重要程度筛选下暂无匹配事件。' : future ? '当前日历暂无即将公布的事件。' : '当前日历暂无历史事件。'}</p>}
+        {!rows.length && !reading && <p>{minScore ? '当前重要程度筛选下暂无匹配事件。' : future ? '当前日历未收录未来事件。' : '当前日历未收录历史事件。'}</p>}
       </section>
     </>
   }

@@ -4,12 +4,27 @@ import {readFileSync,writeFileSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {join} from 'node:path'
 import {chromium} from 'playwright'
+import {storeFixture} from './storeFixture.mjs'
 import {atlas} from '../content/atlas.ts'
 
 const root='https://disketr.github.io/tidal-macro/', q='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
 const html=readFileSync(process.env.TIDAL_ATLAS_HTML||'public/index.html')
-const files=Object.fromEntries(['version','market','news','calendar','report'].map(k=>[k,readFileSync(join(process.env.TIDAL_NAV_STORE,k+'.json'))]))
+const files=Object.fromEntries(['version','market','news','calendar','report'].map(k=>[k,readFileSync(join(process.env.TIDAL_NAV_STORE||'public/store',k+'.json'))]))
 const fingerprint=b=>createHash('sha256').update(b).digest('hex')
+const meta=JSON.parse(files.version)
+const {built}=meta
+// Old checkouts only have an aggregate marker. Verify it before constructing
+// the named receipts required by the official Pages origin.
+if (!Object.hasOwn(meta,'files')) {
+  assert.equal(fingerprint(Buffer.concat(['market','news','calendar','report'].map(key=>files[key]))),meta.hash)
+  files.version=storeFixture({meta,raw:files}).body('version')
+}
+const dvol=JSON.parse(files.market).series.dvol
+const [date,value]=dvol.points.at(-1)
+assert.equal(dvol.unit,'点')
+assert.match(date,/^\d{4}-\d{2}-\d{2}$/)
+assert(Number.isFinite(value))
+const expected=value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' 点'
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
 const result=[]
 const targets=[['Google','trends','不同窗口的 100 不能直接比较。','联储释放宽松信号'],
@@ -28,14 +43,15 @@ try {
     })
     page.on('websocket',r=>receipt.watchAPI.push(r.url()))
     try{
-      await page.clock.setFixedTime(new Date(Date.parse(JSON.parse(files.market).asOf)+1000))
+      await page.clock.setFixedTime(new Date(Date.parse(built)+1000))
       await page.route('**/*',r=>{
         const u=new URL(r.request().url()),pathname=u.origin+u.pathname
         if(pathname===root) return r.fulfill({body:html,contentType:'text/html; charset=utf-8'})
         const k=Object.keys(files).find(k=>pathname===root+'store/'+k+'.json')
-        return k?r.fulfill({body:files[k],contentType:'application/json'}):r.abort()
+        return k?r.fulfill({body:files[k],headers:{Date:new Date(built).toUTCString()},contentType:'application/json'}):r.abort()
       })
       await page.goto(root+'#atlas/trends'+q)
+      await page.locator('.status[data-state=synced]').first().waitFor()
       const directory=page.getByRole('complementary',{name:'指标库'})
       const filter=directory.getByRole('textbox',{name:'筛选指标'})
       let previous
@@ -64,7 +80,7 @@ try {
         if(id==='trends'){
           assert((await card.getByText('当前未接入该项数值，点击来源查看原始披露。',{exact:true}).count())>0)
           assert.equal(await card.locator('.big').count(),0)
-        }else assert.match(await card.locator('.big').innerText(),/^72[.]43\s*点$/)
+        }else assert.equal(await card.locator('.big').innerText(),expected,date)
         const source=card.getByRole('link',{name:new RegExp(m.source)}).first()
         assert.equal(await source.getAttribute('href'),m.url)
         assert.equal(await card.getByRole('link',{name:/案例来源/}).getAttribute('href'),m.exampleUrl)
@@ -108,7 +124,7 @@ try {
       assert.equal(await reopened.evaluate(el=>el.open),false)
       assert.equal(await reopened.getByText(/本身不区分方向/).count(),0)
       assert.deepEqual(receipt.errors,[]);assert.deepEqual(receipt.outside,[]);assert.deepEqual(receipt.watchAPI,[])
-      console.log(JSON.stringify({width,passed:true,states:receipt.rows.map(x=>x.id),outside:0,privateRequests:0}))
+      console.log(JSON.stringify({width,passed:true,dvol:{date,expected},states:receipt.rows.map(x=>x.id),outside:0,privateRequests:0}))
     }catch(e){receipt.error=e.stack;throw e}
     finally{await page.close()}
   }

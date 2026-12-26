@@ -84,6 +84,8 @@ const basis={
  fed:['real','usd','nasdaq'],etf:['etf'],stable:['stable'],
  oi:['oi','liquidations','longliq','shortliq'],fear:['fear']
 }
+const maxWeight={fed:3,etf:2,stable:1,oi:3,fear:1}
+const threshold=2
 function observed(s:Series){
  const row=s?.points.at(-1),date=row?.[0]
  return date&&/^\d{4}-\d\d-\d\d$/.test(date)&&Number.isFinite(Date.parse(date))&&
@@ -116,14 +118,16 @@ export function diagnose(m:SeriesMap,now=Date.now(),check?:Check) {
   const candidates=basis[group.id as keyof typeof basis]
   const dates=[...new Set([observed(m.btc),...group.items.map(k=>observed(m[k]))])]
   const aligned=dates.length===1&&dates[0]!==null
-  const problem=candidates.map(issue).find(Boolean)||btcIssue
+  const inputs=candidates.map(id=>({id,issue:issue(id)}))
+  const problem=inputs.find(input=>input.issue)?.issue||btcIssue
   const used=problem?[]:candidates
   const status=problem?(group.id==='etf'?'ETF '+problem+'，不作为当期判断。':problem+'，本组仅作背景参考。'):''
-  return {...group,aligned,dates,used,status,weight:problem?0:group.weight}
+  const maximum=maxWeight[group.id as keyof typeof basis]
+  return {...group,aligned,dates,used,status,weight:problem?0:group.weight,inputs,maximum,ceiling:problem?0:maximum}
  })
- const rank=evidence.filter(e=>e.weight>=2).sort((a,b)=>b.weight-a.weight)
+ const rank=evidence.filter(e=>e.weight>=threshold).sort((a,b)=>b.weight-a.weight)
  const best=rank[0]&&rank[0].weight!==rank[1]?.weight?rank[0]:null
- return {btc,btcIssue,evidence,best,summary:btcIssue?'BTC 最新观测待核实':best?'先核查'+best.name+'的作用':'证据未形成明确方向，主因待确认',reason:btcIssue?'BTC '+btcIssue+'，暂停方向判断。':best?best.obs+best.why:'同日、同方向的独立证据不足。先分开看美股收盘、ETF 申赎日与全天交易的比特币。'}
+ return {btc,btcIssue,evidence,best,threshold,summary:btcIssue?'BTC 最新观测待核实':best?'先核查'+best.name+'的作用':'证据未形成明确方向，主因待确认',reason:btcIssue?'BTC '+btcIssue+'，暂停方向判断。':best?best.obs+best.why:'同日、同方向的独立证据不足。先分开看美股收盘、ETF 申赎日与全天交易的比特币。'}
 }
 export function rankNews(items:Story[],now:number){
  return items.filter(n=>Date.parse(n.iso)<=now&&Date.parse(n.iso)>now-7*864e5).sort((a,b)=>b.score-a.score||Date.parse(b.iso)-Date.parse(a.iso))

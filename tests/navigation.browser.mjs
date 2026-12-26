@@ -2,6 +2,7 @@
 // Optional TIDAL_NAV_STORE is a directory of archived public JSON responses.
 // Keep the HTML under test local; never modify or refresh a production feed.
 import assert from 'node:assert/strict'
+import {openNewsRow} from './newsBatch.mjs'
 import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
@@ -795,7 +796,7 @@ async function check(width) {
         await sample.locator('option:checked[value="'+caseId+'"]').waitFor({state:'attached'})
       }
       await nav('财经新闻')
-      await fire(loc('.newsline').filter({hasText:news.title}))
+      await openNewsRow(page,loc('.newsline').filter({hasText:news.title}),fire)
       await page.waitForURL(story)
       const trigger=button('事件复盘 →')
       await select(asset,'gold')

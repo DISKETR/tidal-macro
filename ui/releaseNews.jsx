@@ -1,9 +1,21 @@
+import {storyAnalysis} from './releaseNewsAnalysis.js'
 import {newsForRelease,releaseForStory} from './releaseNews.js'
 
 export function createStoryReleaseLink(React) {
   return function StoryReleaseLink({story,go}) {
-    const release=releaseForStory(story,Date.now())
-    if (!release) return null
+    const now=Date.now()
+    const release=releaseForStory(story,now)
+    if (!release) {
+      const card=storyAnalysis(story,now)
+      if (!card) return null
+      return <section className="storyRelease" data-story-analysis="" aria-label="新闻条件推演">
+        <h2>{card.label} · 条件推演</h2>
+        <small>仅据标题列出核验路径。资金流向与提前定价均待核实。</small>
+        <p><strong>资金流向</strong>　{card.flow}</p>
+        <p><strong>提前定价</strong>　{card.pricing}</p>
+        <p><strong>撤回条件</strong>　{card.retract}</p>
+      </section>
+    }
     const {id}=release
     const graph='story-release:'+id, replay='story-review:'+id
     return <div className="wrap" style={{marginTop:12}} data-story-release={id}>

@@ -59,7 +59,8 @@ export function releaseIdentity(event) {
   const date=iso.slice(0,10)
   const batch=batches.find(b=>b.iso===iso)?.[topic]
   let period,version
-  if (!batch?.url && id==='auto-'+topic+'-'+date && url==='https://www.bea.gov/news/schedule') {
+  if (id==='auto-'+topic+'-'+date && url==='https://www.bea.gov/news/schedule') {
+    if (batch?.url && id!==archiveReleaseId(topic,iso)) return null
     const match=topic==='pce' ? /^美国 (\d{4}) 年 ([1-9]|1[0-2]) 月个人收入与 PCE$/.exec(title)
       : /^美国 (\d{4}) 年第 ([1-4]) 季度 GDP (初值|第二次估算|第三次估算)$/.exec(title)
     if (!match) return null
@@ -73,7 +74,7 @@ export function releaseIdentity(event) {
     version=batch.version
   }
   if ((event.period!=null && event.period!==period) || (event.version!=null && event.version!==version)) return null
-  return {id,topic,iso,title,source,url,period,version}
+  return {id,topic,iso,title,source,url:batch?.url || url,period,version}
 }
 
 function fact(value,source) {
@@ -89,6 +90,12 @@ function difference(value,base) {
 function official(batch,topic,period=batch[topic].period) {
   const {version,url}=batch[topic]
   return {source:'BEA · '+version,date:batch.iso.slice(0,10),period,url}
+}
+
+function previousSource(batch,topic,period,key) {
+  const url=batch[topic].previousUrls?.[key]
+  return url ? {url,source:'BEA · 价格指数回列（滚动页）',date:batch.iso.slice(0,10),period}
+    : official(batch,topic,period)
 }
 
 function readings({iso,topic,period,version},now,shown) {
@@ -115,9 +122,9 @@ function readings({iso,topic,period,version},now,shown) {
       prior:prior && fact(before,official(priorBatch,topic)),
       forecast:fact(estimate,{...surveySource,period}),
       actual:current ? fact(actual,official(batch,topic)) : null,
-      revised:current && prior ? fact(revised,official(batch,topic,prior.period)) : null,
+      revised:current && prior ? fact(revised,previousSource(batch,topic,prior.period,key)) : null,
       revision:difference(revised,before),surprise:difference(actual,estimate),
-      later:later ? fact(subsequent,official(next,topic,period)) : null}
+      later:later ? fact(subsequent,previousSource(next,topic,period,key)) : null}
   })
 }
 
@@ -131,7 +138,9 @@ export function releaseStudy(event,{now,market,calendar=[],revealed=false}={}) {
     : historicalReleases.some(e=>e.id===id) ? 'published' : 'missing'
   const status={pending:'尚未公布',blind:'待揭晓',published:'已公布',missing:'计划时间已过，未收录正式读数'}[phase]
   const {focus,evidence,counter}=guidance[topic]
+  const batch=phase==='published' && batches.find(b=>b.iso===iso)
   return {...identity,phase,status,focus,evidence,counter,peers,
+    note:batch?.[topic]?.note || null,concurrent:batch?.concurrent || [],
     measures:readings(identity,now,phase==='published'),
     review:phase==='published' || phase==='missing' ? dailyReview(iso,market,now,phase) : null}
 }

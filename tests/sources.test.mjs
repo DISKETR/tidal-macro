@@ -147,7 +147,10 @@ test('the announced source type describes a resource, not a claim that the host 
     ['https://www.deribit.com/statistics/BTC/volatility-index']:'服务商数据页 · 非本期存档',
   }
   for(const [url,type] of Object.entries(checked)) assert.equal(sourceCategory(url),type)
-  for(const bad of ['javascript:alert(1)','https://u:p@source.example/','https://wrong\\path/','']) {
+  const withUserInfo=new URL('https://source.example/')
+  withUserInfo.username='u'
+  withUserInfo.password='p'
+  for(const bad of ['javascript:alert(1)',withUserInfo.href,'https://wrong\\path/','']) {
     assert.equal(safeSource(bad),'')
     assert.equal(sourceHost(bad),'')
     assert.equal(sourceCategory(bad),'来源地址缺失')
@@ -352,16 +355,20 @@ test('Q07/Q30: a mismatched publication retains the original pin; matching the s
 
 test('source batch panel uses the real outer retained input and explicitly differentiates it from observations or spot quotes',()=>{
   const HTML=shell.replace(/(\/\* TIDAL_(UI|CSS)_START \*\/)[\s\S]*?(\/\* TIDAL_\2_END \*\/)/g,'$1$3')
-  assert.equal(HTML.split('marketBatch:u.asOf,batchState:loading?"pending":m?"local":"synced"').length,2)
-  assert.equal(HTML.split('views.MarketBatch,{time:marketBatch,state:batchState}').length,2)
+  assert.equal(HTML.split('marketBatch:u.asOf,now,batchState:loading?"pending":m?"local":"synced"').length,2)
+  assert.equal(HTML.split('views.SourcesPage,{m:e,go:t,feed:a,calendar:r,marketBatch,batchState,now,links:Cj,views,hosted:Di}').length,2)
   assert.equal(HTML.split('"aria-describedby":"market-source-batch-help"').length,2)
   const tags=(node,props,...children)=>({node,props:props || {},children})
   const v=vm.runInNewContext(packaged+';TidalUI',{URL,URLSearchParams,location:new URL('file:///tidal-macro/index.html'),window:{},navigator:{onLine:false}})
-  const views=v.createViews({React:{createElement:tags},indicators:atlas,links:{},events:v.events,replay:{},pages:{}})
+  const views=v.createViews({React:{createElement:tags,useRef:()=>({current:null})},indicators:atlas,links:{},events:v.events,replay:{},pages:{}})
   const read=x=>Array.isArray(x)?x.map(read).join(''):x && typeof x==='object'?read(x.children):x || ''
   for (const [state,detail] of [['pending','仍展示当前快照'],['local','未确认本轮联网更新'],['synced','当前已读取']]) {
     const input={time:'2026-12-13T01:32:20.002+08:00',state}
-    const panel=views.MarketBatch(input)
+    const directory=views.SourcesPage({m:{},feed:{},calendar:{},links:{},marketBatch:input.time,batchState:state,
+      views:{...views,useValue:(_,initial)=>[initial]}})
+    const batch=directory.children.flatMap(section=>section.children).filter(child=>child?.node===views.MarketBatch)
+    assert.equal(batch.length,1)
+    const panel=views.MarketBatch(batch[0].props)
     assert.equal(panel.props['data-state'],state)
     assert(read(panel).includes(detail))
     assert.match(read(panel),/2026-12-12T17:32:20\.002Z UTC/)

@@ -2,6 +2,7 @@
 @import "./homeReading.css";
 @import "./globalMarkets.css";
 @import "./tracking.css";
+@import "./studyTools.css";
 @import "./sectorWorkspace.css";
 @import "./homeChart.css";
 @import "./observation.css";
@@ -619,3 +620,14 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:var(--scrim); backd
 }
 
 .store-notice { margin:0 0 12px; overflow-wrap:anywhere }
+
+.feed .news-batches {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:8px 12px; padding-top:12px; border-top:1px solid var(--line);
+}
+.feed .news-batches button { min-height:44px }
+.feed .news-batches small { font-variant-numeric:tabular-nums }
+.feed :is([data-return-heading],.newsline) { scroll-margin-block:80px 12px }
+@media(max-width:400px) {
+  .feed .news-batches small { width:100% }
+}

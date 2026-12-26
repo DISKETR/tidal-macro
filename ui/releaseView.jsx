@@ -63,6 +63,10 @@ export function createReleaseView({React,events,ReleaseNews}) {
       <p className="desc">预期差按同口径实际值减公布前共识计算。{topic==='pce'
         ?'前值取上月首发。实际消费支出按公告保留一位小数，显示为零也可能含小幅变化。'
         :'同季再估与上一版比较，初值与前季比较。'}</p>
+      {measures.some(row=>row.forecast) && <small>周报只标发布日期，未提供精确采样时刻。预期采用当时的共识栏。</small>}
+      {study.note && <p className="desc" data-release-context="">{study.note}
+        {topic==='pce' && <a className="textlink" href="https://economics.td.com/domains/economics.td.com/documents/reports/bottom-line/USBottomLine_20261218.pdf#page=4"
+          target="_blank" rel="noreferrer">核对 TD 12 月 18 日共识栏 ↗</a>}</p>}
       <div className="releaseMeasures">
         {measures.map(row=><article key={row.key} data-release-measure={row.key}>
           <h3>{row.label}</h3>
@@ -136,7 +140,7 @@ export function createReleaseView({React,events,ReleaseNews}) {
     const {id,phase,topic,peers}=study
     const pending=phase==='pending', blind=phase==='blind'
     const visible=!pending && !blind
-    const schedule=calendarSource(event,now)
+    const schedule=calendarSource(pending ? {...event,url:'https://www.bea.gov/news/schedule'} : event,now)
     const fromRow=history.state?.tidalFrom?.calendar
     const previous=historicalReleases.filter(e=>e.topic===topic &&
       Date.parse(e.iso)<Date.parse(event.iso) && Date.parse(e.iso)<=now)
@@ -174,6 +178,10 @@ export function createReleaseView({React,events,ReleaseNews}) {
           <p>同刻发布，共用观察窗口，无法拆分各项对市场的影响。</p>
           {peers.map(peer=><Jump key={peer.id} {...{go}} page={mode} id={'release:'+peer.id}
             anchor={'release-peer:'+peer.id} data-release-peer={peer.id}>{peer.title}</Jump>)}
+        </div>}
+        {study.concurrent.length>0 && <div className="releaseSources" data-release-concurrent="">
+          <small>同刻还有以下公告，日线无法归因到单项。</small>
+          {study.concurrent.map(({title,url})=><a key={url} className="textlink" href={url} target="_blank" rel="noreferrer">{title} ↗</a>)}
         </div>}
         {pending && <p className="desc">尚未到计划发布时间，暂无本次市场反应。公布后再核对各市场日线。</p>}
         <div className="releaseLinks">

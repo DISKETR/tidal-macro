@@ -9,7 +9,8 @@ import {createEvidence} from './evidenceView.jsx'
 import {createReport} from './report.jsx'
 import {createReader,createSnapshotRefresh,startupInterrupted} from './refresh.js'
 import {reviewStory} from '../lib/news.js'
-import {headlineTerms} from '../lib/headlines.js'
+import {headlineGuide,headlineTerms} from '../lib/headlines.js'
+import {createNewsFeed} from './newsFeed.jsx'
 import {revealFocus} from './focus.js'
 import {createSources} from './sources.jsx'
 import {fedLiquidityState,fedRatePoints,readMarketSeries} from './market.js'
@@ -158,6 +159,7 @@ export function createViews(api) {
   const stockFilter={current:null}
   const {Search,ChartDialog,Modal,useSearchLanding,useSearchSession,isSearchShortcut} = createDialogs({...api,stockFilter})
   const visits=createVisitControls(React)
+  const NewsFeed=createNewsFeed(React,visits,sources.NewsStatus)
   const {StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory}=createStockViews(React,stockFilter)
   const Atlas=createAtlas({...api,useValue:visits.useValue})
   const Comparison = createComparison({...api,ChartDialog})
@@ -173,7 +175,7 @@ export function createViews(api) {
   const evidence=createEvidence({...api,MarketLink})
   const {Tracking,openTracking}=createTracking({React,Modal})
   function Asset(props) {
-    if (isTrackingRoute(location.hash)) return <Tracking key={visitIdentity()} go={props.go} calendar={props.calendar}/>
+    if (isTrackingRoute(location.hash)) return <Tracking key={visitIdentity()} go={props.go} calendar={props.calendar} m={props.m}/>
     const id=deskId(props.focus,props.query)
     return id ? <GlobalMarkets {...props} id={id}/> : <evidence.Asset {...props}/>
   }
@@ -221,6 +223,7 @@ export function createViews(api) {
   }
   function Headline({story, go, label}) {
     const terms=headlineTerms(story)
+    const guide=story.title===story.raw && headlineGuide(story.source,story.raw)
     return <section className="panel story" onFocus={e=>revealFocus(e.target)}>
       <div className="head row">
         <button className="textlink" onClick={()=>backTo('news') || go('news')}>← 新闻中心</button>
@@ -234,6 +237,7 @@ export function createViews(api) {
       <span className="tag">{story.label || label || '综合'}</span>
       <StoryReleaseLink story={story} go={go}/>
       <p className="desc">仅收录标题，全文待核验。</p>
+      {guide && <p className="headlineTerms"><strong>读题提示 · 关键词</strong>　{guide}</p>}
       {terms && <p className="headlineTerms"><strong>缩写常见释义</strong>　{terms}</p>}
       {story.check && <><h2>核验要点</h2><p>{story.check}</p></>}
     </section>
@@ -253,7 +257,7 @@ export function createViews(api) {
     if (notice) groups.push({kind:'calendar-notice',matches:[],notice,invalid:kind==='invalid'})
     return groups
   }
-  return {BtcEvidence:createBtcEvidence(api),Watchlist,StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,
+  return {BtcEvidence:createBtcEvidence(api),Watchlist,StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,NewsFeed,
     useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),
     ...createStudy({...api,openTracking}),...createReplay({...api,Modal,ReleaseView}),reviewStory, headlineTerms, Report, Asset}

@@ -1,4 +1,5 @@
 import {newsCoverage} from './newsCoverage.js'
+import {sourceStatus} from './sourceStatus.js'
 import {bjTime,newYork} from './freshness.js'
 import {dayValue,fedOfficial,fedMirror,fedDistribution,legacyReportReference,marketSource,netflowInputs,netflowReconciliation,safeSource,snapshotWatch,sourceCategory,sourceHost,sourceIsoUTC} from '../lib/sourceRecords.js'
 
@@ -31,7 +32,7 @@ export function createSources(React) {
       <>有效时刻未收录</>
   }
 
-  function MarketSource({m,id}) {
+  function MarketSource({m,id,panel}) {
     const s=m[id]
     if (!s) return null
     const guide=marketSource(id,s)
@@ -45,7 +46,7 @@ export function createSources(React) {
         {' · 快照原值 '+guide.raw[1]+' '+guide.unit}</>:'缺少可核实读数'}{s.cached && ' · 缓存'}
         {basis?.cached && ' · 使用缓存输入计算'}{id==='netflow' && guide.raw && !basis && ' · 同日净额待核验'}</small>
       <External className="source" url={guide.url}>{guide.title}</External>
-      <details>
+      <details data-panel={panel}>
         <summary>口径与来源</summary>
         <p>{guide.note}</p>
         {basis && <>
@@ -130,6 +131,104 @@ export function createSources(React) {
     </>
   }
 
+  function SourcesPage({m,feed,calendar,go,views,links,marketBatch,batchState,now=Date.now(),hosted}) {
+    const [query,setQuery]=views.useValue('sourceFilter','')
+    const [date,setDate]=views.useValue('sourceDate','')
+    const [state,setState]=views.useValue('sourceState','')
+    const [expanded,setExpanded]=views.useValue('sourceExpanded',false)
+    const input=React.useRef(null),subscriptions=React.useRef(null),list=React.useRef(null)
+    const series=Object.keys(m)
+    const checks=Object.fromEntries(series.map(id=>[id,sourceStatus(id,m[id],now)]))
+    const dates=[...new Set(Object.values(checks).map(s=>s.date||'missing'))].sort().reverse()
+    const rows=views.filterMarketRows(m,query).filter(([id])=>{
+      const item=checks[id]
+      return (!date || date===(item.date||'missing')) && (!state || item[state])
+    })
+    const clear=()=>{
+      setQuery('')
+      setDate('')
+      setState('')
+      input.current.focus({preventScroll:true})
+    }
+    function change(set,value){
+      list.current.scrollTop=0
+      set(value)
+    }
+    const failed=Object.entries(feed.sources||{}).filter(([,s])=>s.ok===false).map(([id])=>id)
+    return <>
+      <section className="panel sourceDirectory">
+        <MarketBatch time={marketBatch} state={batchState}/>
+        <div className="row head">
+          <h2>行情与指标</h2>
+          <button className="textlink" onClick={()=>subscriptions.current.focus()}>新闻与日历 ↓</button>
+        </div>
+        <p className="desc">按最后观测日筛选。月度数据以每月 1 日标记统计月。采集成功也可能只取到旧读数，展开日期可查采集时间。</p>
+        {failed.length>0 && batchState!=='pending' && <p className="warn">
+          {batchState==='local'?'保留快照':'本批'}新闻未更新 · {failed.join('、')}
+        </p>}
+        <div className="sourceFilters">
+          <input ref={input} aria-label="筛选行情与指标" value={query}
+            onChange={event=>change(setQuery,event.target.value)} placeholder="筛选名称、代码或来源"/>
+          <select aria-label="最后观测日" value={date} onChange={event=>change(setDate,event.target.value)}>
+            <option value="">全部观测日</option>
+            {date&&!dates.includes(date)&&<option value={date}>{date==='missing'?'日期未收录':date}（本批无）</option>}
+            {dates.map(d=><option key={d} value={d}>{d==='missing'?'日期未收录':d}</option>)}
+          </select>
+          <select aria-label="数据状态" value={state} onChange={event=>change(setState,event.target.value)}>
+            <option value="">全部状态</option>
+            <option value="delayed">较早或延迟</option>
+            <option value="cached">沿用缓存</option>
+            <option value="unknown">待核实</option>
+          </select>
+          <p role="status">匹配 {rows.length} / 共 {series.length} 组</p>
+          {(query.trim()||date||state)&&<button className="textlink clearFilter" onClick={clear}>清空筛选</button>}
+        </div>
+        {!rows.length&&<p className="empty">没有匹配的行情或指标。可清空筛选或改用品种代码。</p>}
+        <div ref={list} className="sourceRows" data-expanded={expanded} role="region" aria-label="行情与指标列表"
+          tabIndex={rows.length&&!expanded?0:undefined}>
+          {rows.map(([id,s])=>{
+            const key='source:'+id,identity=views.searchIdentity('asset',id,s)
+            const status=checks[id],proof=marketSource(id,s)
+            return <article className="srcRow" key={id} data-series={id}>
+              <button className="textlink" data-return={key} onClick={()=>go('asset',id,undefined,key)}>
+                {s.name}{identity&&<small className="searchIdentity"> · {identity}</small>} · {s.points.length} 期
+              </button>
+              <details className="sourceDate" data-panel={'source-date:'+id}>
+                <summary>
+                  {status.date?<time dateTime={status.date}>{status.date}</time>:'日期未收录'}
+                  <small className={status.cached||status.unknown||status.delayed?'warn':undefined}>
+                    {status.cached?'缓存 · ':''}{status.stale?'采集已过期':status.label}
+                  </small>
+                </summary>
+                <div className="sourceMetadata">
+                  <p>{s.derived?'计算':'采集'}标记 · {bjTime(s.retrievedAt)} 北京时间</p>
+                  <p>{s.frequency} · {s.unit} · {status.label}{status.cached?' · 沿用缓存':''}</p>
+                  {!proof&&<MarketSource m={m} id={id}/>}
+                </div>
+              </details>
+              {proof&&<MarketSource m={m} id={id} panel={'source-proof:'+id}/>}
+            </article>
+          })}
+        </div>
+        {rows.length>6&&<button className="textlink sourceExpand" aria-expanded={expanded}
+          onClick={()=>setExpanded(!expanded)}>{expanded?'恢复列表内滚动':'展开完整列表'}</button>}
+      </section>
+      <section className="panel sourceSubscriptions">
+        <h2 tabIndex={-1} ref={subscriptions}>新闻订阅 · 最近一次抓取</h2>
+        <p className="desc">{hosted?'GitHub Actions 按约 15 分钟的计划尝试更新，排队及缓存可能造成延迟。':
+          '联网服务每 15 分钟尝试刷新，按源缓存。'}状态显示最近一次采集结果。BLS 等日程采用精选公告，未核实的预期留空。</p>
+        <SourceTiles items={feed.sources} kind="feed" batchState={batchState}/>
+        <h2>官方日历 · 每 12 小时检查</h2>
+        <SourceTiles items={calendar.sources} kind="calendar" batchState={batchState}/>
+      </section>
+      <section className="panel">
+        <h2>外部查证入口</h2>
+        <p className="desc">以下为参考网页。授权或付费内容需在各站点查阅，不代表已接入实时接口。</p>
+        <ProviderDirectory links={links}/>
+      </section>
+    </>
+  }
+
   function WatchEvidence({watch,selected,fedOrigin=false}) {
     const current=watch && selected && {...watch,...selected}
     const [scope,status]=watchHorizon(selected?.meeting,watch?.viewNyDay)
@@ -188,5 +287,5 @@ export function createSources(React) {
     </div>
   }
 
-  return {NewsStatus,MarketBatch,MarketSource,SourceTiles,ProviderDirectory,WatchEvidence,StorySource,snapshotWatch:watchForView,legacyReportReference}
+  return {SourcesPage,NewsStatus,MarketBatch,MarketSource,SourceTiles,ProviderDirectory,WatchEvidence,StorySource,snapshotWatch:watchForView,legacyReportReference}
 }

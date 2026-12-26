@@ -1,0 +1,41 @@
+.daily-report .rp-entry .rp-original,
+.daily-report .rp-entry .rp-reading p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--mt);
+}
+.daily-report .rp-entry .rp-reading {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border-radius: 8px;
+  display: grid;
+  gap: 6px;
+}
+.daily-report .rp-reading b {
+  font-weight: 600;
+  color: var(--text);
+  margin-right: .7em;
+}
+.daily-report .rp-reading footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-size: 13px;
+  color: var(--mt);
+  font-variant-numeric: tabular-nums;
+}
+.daily-report .rp-reading button {
+  color: var(--text);
+  border: 1px solid var(--control-edge);
+  background: var(--panel);
+  border-radius: 6px;
+  font-size: 14px;
+  min-height: 44px;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+.daily-report .rp-reading button:hover { border-color: var(--action) }

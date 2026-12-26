@@ -1,9 +1,11 @@
-import evidence from '../content/cpi-evidence.json' with {type:'json'}
+import {withWeekEvidence} from './cpiWeek.js'
+import rawEvidence from '../content/cpi-evidence.json' with {type:'json'}
 import {bj, cpiProfiles} from '../lib/events.ts'
 import {newYork} from './freshness.js'
 import {cpiSignals,hypotheses,hypothesis} from './replayTraining.js'
 import {fmt, pct, signed} from '../lib/research.ts'
 
+const evidence=withWeekEvidence(rawEvidence)
 export const windows = {5:'5 分钟',60:'1 小时',240:'4 小时',1440:'24 小时',10080:'7 天'}
 // Fixed widths of the archived bins, in minutes. Missing rows must not
 // change the inferred width or move the cutoff of a pre-release bar.
@@ -41,7 +43,7 @@ function quote(event, symbol, offset, now, manifest) {
   const entry=manifest?.cases?.[event.id]
   const pair=entry?.[symbol]?.[offset]
   const end=Date.parse(event.iso)+offset*minute
-  if (!priorFacts(event)?.aligned || entry?.iso!==event.iso || !Array.isArray(pair) ||
+  if (!(priorFacts(event)?.aligned || (event.id==='dec26' && event.topic==='fed')) || entry?.iso!==event.iso || !Array.isArray(pair) ||
       !(end<=now) || !price(pair[1]) || pair[0]!==minuteOpen(end)) return
   const [stamp,value]=pair
   const archive=sourceArchive(symbol,stamp,manifest)
@@ -65,7 +67,7 @@ export function marketWindow(event, record, minutes, now, revealed, manifest=evi
   const cpi=isCpiCase(event)
   const spot=(offset,value)=>{
     if (!price(value) || !(Date.parse(event.iso)+offset*minute<=now)) return
-    if (!cpi) return {value}
+    if (!cpi && !(event.id==='dec26' && minutes===10080)) return {value}
     const point=quote(event,'BTCUSDT',offset,now,manifest)
     return point?.value===value ? point : undefined
   }

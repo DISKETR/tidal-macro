@@ -10,7 +10,7 @@ import {createChartSeriesFocus} from './chartSeriesFocus.jsx'
 import {bjTime} from './freshness.js'
 import {dateIndexText} from './chartContext.js'
 
-const searchTarget=item=>item.page+(item.id?'/'+item.id:'')
+const searchTarget=item=>item.page+(item.id?'/'+item.id:'')+(item.mode==='relative'?'?mode=relative':'')
 function calendarSearchTarget(focus) {
   const row=document.querySelector('.viewport .agenda article[aria-current="true"]')
   return row?.dataset.event===focus ? row.querySelector('button.wide') : null
@@ -110,12 +110,14 @@ function watchRevealedResult(box,dialog,row,release) {
   }
 }
 
-function isSearchShortcut(event) {
+function isCommand(event,key) {
   const native=event.nativeEvent || event
   return !event.defaultPrevented && !native.isComposing && native.keyCode!==229 &&
     !event.altKey && !event.shiftKey && !event.getModifierState?.('AltGraph') &&
-    Boolean(event.ctrlKey)!==Boolean(event.metaKey) && (event.key==='k' || event.key==='K')
+    Boolean(event.ctrlKey)!==Boolean(event.metaKey) && event.key?.toLowerCase()===key
 }
+
+const isSearchShortcut=event=>isCommand(event,'k')
 
 const noFocusOwner=(doc,active=doc.activeElement)=>!active || active===doc.body || active===doc.documentElement
 
@@ -274,7 +276,9 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
         request.stop()
         return
       }
-      const title=document.querySelector('.viewport [data-page-title]')
+      const title=page==='replay' && focus==='similar'
+        ? document.querySelector('.viewport .matchQuery [data-return-heading]')
+        : document.querySelector('.viewport [data-page-title]')
       if (title) {
         if (focusTrigger(title,undefined,guard)) {
           request.done=true
@@ -412,7 +416,8 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
       if (!item || choosing.current || !canInteract()) return
       if(inDirectory&&item.page==='market-stock')stockFilter?.current?.open?.(item.id)
       choosing.current=true
-      choose(item.page,item.id)
+      if (item.mode==='relative') choose('replay','similar',{relative:true,btcOnly:false})
+      else choose(item.page,item.id)
     }
     const dateNotice=siteResults.find(group=>group.kind==='calendar-notice')
     const status=<p className="searchStatus" role="status">{count
@@ -432,6 +437,13 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
               setQuery(input.value)
             }}
             onKeyDown={e=>{
+              // macOS normally interprets Ctrl+A as the start of the line.
+              // Keep both physical-keyboard shortcuts local to this field.
+              if (isCommand(e,'a') && canInteract()) {
+                e.preventDefault()
+                e.currentTarget.select()
+                return
+              }
               if (e.key!=='Enter' || e.nativeEvent.isComposing || e.keyCode===229 || !canInteract()) return
               // Cancel the input's default Enter before unmounting the modal.
               // Otherwise it can activate the restored search button again.
@@ -460,7 +472,7 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
                 <small className="searchEventMeta">{item.identity}</small>
                 <span className="searchEventArrow" aria-hidden="true">›</span>
               </button>
-            : <button type="button" className="searchResult" key={item.id||item.page}
+            : <button type="button" className="searchResult" key={searchTarget(item)}
             data-search-target={searchTarget(item)} onKeyDown={ignoreRepeatedEnter} onClick={()=>pick(item)}>
             <small>{item.label}</small><span>{item.name}</span>
             {item.identity && <small className="searchIdentity">{item.identity}{item.missing && ' · 本批暂无行情'}</small>}

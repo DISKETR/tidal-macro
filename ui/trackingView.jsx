@@ -2,6 +2,9 @@ import {createTrackingStore,readStudyNotes,trackingState,trackingTime} from './t
 import {trackingDestination,trackingSeed} from './trackingSource.js'
 import {backTo,visitIdentity} from './visit.js'
 import {focusForExplicitScroll,revealFocus} from './focus.js'
+import {evidenceHref} from './evidence.js'
+import {captureEvidence} from './trackingEvidence.js'
+import {createTrackingStudy,dueEvidence} from './trackingStudy.jsx'
 
 const lists={
   judgments:{name:'判断记录',type:'judgment',empty:'还没有判断记录',hint:'先写下判断与依据，再约一个复查时间。'},
@@ -14,12 +17,13 @@ const actions={
   delete:['删除记录','确认删除']
 }
 const statusNames={all:'全部',due:'已到期',open:'跟踪中',closed:'已结案'}
-const origins={learn:'交易学习',home:'市场总览',asset:'全球市场','market-stock':'个股详情',graph:'事件传导图'}
+const origins={report:'日报',learn:'交易学习',home:'市场总览',asset:'全球市场','market-stock':'个股详情',graph:'事件传导图'}
 const topic=text=>text.trim().toLowerCase()
 const stamp=ms=>trackingTime(ms).replace('T',' ')
 const clock=()=>Date.now()
 
 export function createTracking({React,Modal}) {
+  const {Plan,Audit,Comparison,Recap,Prepare,Assess}=createTrackingStudy(React)
   // A return from an explicit public-source lookup may re-open one row.
   // Its ID lives in this document only, never in the router or native history.
   const visits=new Map()
@@ -43,11 +47,13 @@ export function createTracking({React,Modal}) {
         <dt>失效条件</dt><dd>{row.invalidation}</dd>
         <dt>原定复查</dt><dd>{stamp(row.reviewAt)}</dd>
       </dl>
+      {row.plan && <Plan plan={row.plan}/>}
       {row.reviews.length>0 && <>
         <h3>历次复查</h3>
         <ol className="trackingHistory">
-          {row.reviews.map(({createdAt,result,conclusion,nextAt},i)=><li key={i}>
+          {row.reviews.map(({createdAt,result,conclusion,nextAt,audit},i)=><li key={i}>
             <b>第 {i+1} 次 · {result==='closed'?'结案':'继续跟踪'}</b> <small>{stamp(createdAt)}</small>
+            {audit && <Audit audit={audit} row={row} index={i}/>}
             <p>{conclusion}</p>
             {nextAt!==null && <small>下次复查 {stamp(nextAt)}</small>}
           </li>)}
@@ -56,15 +62,26 @@ export function createTracking({React,Modal}) {
     </>
   }
 
-  function Editor({store,draft,cancel,finish,calendar}) {
+  function Editor({store,draft,cancel,finish,calendar,m}) {
     const {type,row,list,seed}=draft
     const [name,submit]=actions[type]
     const remove=type==='delete',review=type==='review'
     const [data,setData]=React.useState(()=>({
       target:seed?.topic??(row?.target.length<=80?row.target:''),text:'',judgment:'',
-      benchmark:seed?.benchmark??'',evidence:seed?.evidence??'',invalidation:'',
+      benchmark:seed?.benchmark??'',evidence:seed?.evidence??'',invalidation:seed?.counterexample??'',
+      signal:seed?.signal??'',metric:seed?.metric??'',outcome:'',mistake:'',manual:'',
       reviewAt:'',conclusion:'',nextAt:'',result:'continue'
     }))
+    const receipt=React.useMemo(()=>data.metric ? captureEvidence(m,data.metric,clock()) : {},[m,data.metric])
+    // The list's minute tick or a resumed tab can make an open draft due.
+    // Freeze the comparison only once it is shown, without remounting the form.
+    const [comparison,setComparison]=React.useState(null)
+    React.useLayoutEffect(()=>{
+      if (review && !comparison) {
+        const at=clock()
+        if (at>=row.nextAt) setComparison(dueEvidence(row,m,at))
+      }
+    })
     const [error,showError]=React.useState('')
     const [busy,setBusy]=React.useState(false)
     const pending=React.useRef(false),form=React.useRef(null)
@@ -91,13 +108,17 @@ export function createTracking({React,Modal}) {
     React.useLayoutEffect(()=>{
       // Disabling the initiating button must not leave keyboard focus on body.
       if (busy) feedback.current.focus({preventScroll:true})
-      else if (error) submitButton.current.focus({preventScroll:true})
-    },[busy,error])
+      else if (error) {
+        const missing=form.current.querySelector('select:invalid')
+        if (missing) missing.focus()
+        else submitButton.current.focus({preventScroll:true})
+      }
+    },[busy,error,comparison])
     function dismiss() {
       if (!pending.current && form.current) cancel()
     }
-    function field(key,label,placeholder,max=1500) {
-      const props={required:true,disabled:busy,placeholder,value:data[key],autoComplete:'off',
+    function field(key,label,placeholder,max=1500,required=true) {
+      const props={required,disabled:busy,placeholder,value:data[key],autoComplete:'off',
         onChange:e=>{
           if (key==='target') associate(false)
           setData({...data,[key]:e.target.value})
@@ -112,14 +133,31 @@ export function createTracking({React,Modal}) {
       event.preventDefault()
       const owner=event.currentTarget
       if (pending.current || owner!==form.current || !owner.closest('dialog[open]')) return
+      if (review && row.plan && !comparison) {
+        const at=clock()
+        if (at>=row.nextAt) {
+          setComparison(dueEvidence(row,m,at))
+          showError('已到复查时间，请补充到期自评。草稿已保留。')
+          return
+        }
+      }
       pending.current=true
       const action=remove ? {type,list,id:row.id,confirmed:true}
         : review ? {type,id:row.id,result:data.result,conclusion:data.conclusion,nextAt:data.nextAt}
         : {type,target:data.target,source:linked?source:null}
+      if (review && data.outcome) {
+        const point=comparison.point
+        action.audit={outcome:data.outcome,mistake:data.mistake||null,point,
+          manual:!point && data.manual.trim() ? data.manual : null}
+      }
       if (type==='note') action.text=data.text
       if (type==='judgment') {
         const {judgment,benchmark,evidence,invalidation,reviewAt}=data
         Object.assign(action,{judgment,benchmark,evidence,invalidation,reviewAt})
+        if (data.signal.trim() || data.metric || seed?.report) {
+          action.plan={metric:data.metric||null,baseline:receipt.point??null,
+            signal:data.signal,report:seed?.report??null}
+        }
       }
       showError('')
       setBusy(true)
@@ -145,6 +183,7 @@ export function createTracking({React,Modal}) {
         </> : review ? <>
           <h3>{row.target}</h3>
           <details><summary>对照初始判断与复查记录</summary><Original row={row}/></details>
+          <Assess {...{data,setData,busy,field,row,comparison}}/>
           {field('conclusion','复查结论','与原判断相比，哪些证据发生了变化？')}
           <div className="trackingChoice" role="group" aria-label="复查处理">
             {['continue','closed'].map(value=><button type="button" key={value} disabled={busy}
@@ -170,6 +209,7 @@ export function createTracking({React,Modal}) {
             {field('judgment','判断','预计在什么时间内发生什么变化？')}
             {field('benchmark','比较基准','对照的标的、日期或基准值',160)}
             {field('evidence','事前证据','写下当时可核实的依据、时间与来源')}
+            <Prepare {...{data,setData,busy,field,...receipt}} report={seed?.report}/>
             {field('invalidation','失效条件','什么情况会推翻这项判断？')}
             {field('reviewAt','复查时间（北京时间）',undefined,0)}
           </>}
@@ -186,7 +226,7 @@ export function createTracking({React,Modal}) {
     </Modal>
   }
 
-  function Tracking({go,calendar}) {
+  function Tracking({go,calendar,m}) {
     const entry=visitIdentity()
     const [store]=React.useState(()=>createTrackingStore())
     const [snapshot,setSnapshot]=React.useState(null)
@@ -293,7 +333,7 @@ export function createTracking({React,Modal}) {
       edit(null)
       if (entry!==visitIdentity()) return
       remember(entry,tab)
-      if (draft.seed && origin) backTo(from)
+      if (draft.seed===seed && seed && origin) backTo(from)
     }
     function finish({id,snapshot}) {
       if (entry!==visitIdentity() || editor.current!==draft) return
@@ -310,9 +350,15 @@ export function createTracking({React,Modal}) {
     function detail(row) {
       const same=item=>topic(item.target)===topic(row.target)
       const hasWatch=records.watches.some(same)
+      const report=row.plan?.report
       const link=row.source && trackingDestination(row.source,calendar)
       return <div className="trackingDetail">
         {row.reviews && <Original row={row}/>}
+        {report && <a className="trackingIssue"
+          href={evidenceHref('report',report.day,null,{issued:report.created,hash:report.hash})}>
+          核对 {report.day} 日报原版本 ↗</a>}
+        {row.plan?.metric && row.status==='due' &&
+          <div className="trackingProof"><Comparison comparison={dueEvidence(row,m,now)}/></div>}
         {row.text && <p className="trackingText">{row.text}</p>}
         {row.source && (link
           ? <button className="trackingLink" onClick={()=>{
@@ -323,6 +369,12 @@ export function createTracking({React,Modal}) {
         <div className="trackingActions">
           {row.reviews && row.status!=='closed' &&
             <button className="trackingPrimary" onClick={e=>begin(e,'review',row)}>追加复查</button>}
+          {row.reviews?.length>0 && <button onClick={e=>{
+            e.currentTarget.focus({preventScroll:true})
+            edit({type:'judgment',list:tab,snapshot,seed:{topic:row.target,signal:row.plan?.signal,
+              metric:row.plan?.metric,counterexample:row.invalidation,
+              notice:'重新练习 · 请按当前证据写下新判断，并重新检查信号和反例。'}})
+          }}>重新练习</button>}
           {tab!=='judgments' && <button onClick={e=>begin(e,'judgment',row)}>记判断</button>}
           {tab!=='notes' && <button onClick={e=>begin(e,'note',row)}>写笔记</button>}
           {!hasWatch && <button onClick={e=>begin(e,'watch',row)}>加入观察</button>}
@@ -353,6 +405,11 @@ export function createTracking({React,Modal}) {
       </div>
       {!snapshot.ok && <p role="alert">{snapshot.error} <button onClick={read}>重新读取</button></p>}
       {tab==='notes' && !study.ok && <p role="alert">{study.error}</p>}
+      {tab==='judgments' && judgments.length>0 && <Recap judgments={judgments} now={now} open={row=>{
+        browse('judgments')
+        expand(row.id)
+        focus.current='row'
+      }}/>}
       <div className="trackingPanel">
         <div className="trackingFilters">
           {tab==='judgments' ? <div className="trackingChoice" role="group" aria-label="判断状态">
@@ -397,7 +454,7 @@ export function createTracking({React,Modal}) {
           </article>
         })}
       </div>
-      {draft && <Editor store={store} draft={draft} cancel={cancel} finish={finish} calendar={calendar}/>}
+      {draft && <Editor store={store} draft={draft} cancel={cancel} finish={finish} calendar={calendar} m={m}/>}
     </section>
   }
   return {Tracking,openTracking}

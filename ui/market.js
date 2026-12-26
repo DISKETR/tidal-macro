@@ -37,6 +37,7 @@ const publishedNames=Object.freeze({
   // Scheduled official economic releases.
   cpi:'CPI 同比', corecpi:'核心 CPI 同比', ppi:'最终需求 PPI 同比',
   unemployment:'美国失业率', jobs:'非农新增就业', jolts:'职位空缺',
+  claims:'初请失业金人数（季调）', retail:'零售及餐饮销售额（季调）',
   // Traditional daily market prices and official yields.
   nasdaq:'纳斯达克综合', spx:'标普 500', dow:'道琼斯工业',
   vix:'VIX', usd:'美元指数 DXY', usdjpy:'美元兑日元',

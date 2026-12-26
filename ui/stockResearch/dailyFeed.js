@@ -49,31 +49,52 @@ export function readDaily(input,now=Date.now()){
   return {closed:!!day,day,rows,generatedAt:stamp}
 }
 
-let latest=null,available=false
-export function acceptDaily(input,now=Date.now()){
+class OlderDaily extends Error {}
+let latest=null,available=false,failure=null
+export function acceptDaily(input,now=Date.now(),digest){
   const result=readDaily(input,now)
   const clock='tidal.stock.daily.v1'
   let saved
   try{saved=JSON.parse(sessionStorage.getItem(clock))}catch{}
-  check(!(result.generatedAt<saved?.stamp||result.generatedAt<latest?.generatedAt))
+  if(result.generatedAt<saved?.stamp||result.generatedAt<latest?.generatedAt)throw new OlderDaily()
+  // A directory for an earlier market day is not an explicit withdrawal.
+  if(result.day)check(symbols.every(s=>input.rows[s]===null||result.rows[s]))
   const missing=symbols.filter(s=>!result.rows[s])
-  if(saved?.stamp===result.generatedAt&&saved.day===result.day)
+  if(saved?.stamp===result.generatedAt&&saved.day===result.day){
     check(saved.missing.join()===missing.join())
+    if(saved.digest)check(digest===saved.digest)
+  }
   if(result.generatedAt===latest?.generatedAt&&latest.day===result.day){
     for(const symbol of symbols)for(const k of fields)
       check(latest.rows[symbol]?.[k]===result.rows[symbol]?.[k])
   }
   latest=result
   available=true
-  try{sessionStorage.setItem(clock,JSON.stringify({stamp:result.generatedAt,day:result.day,missing}))}catch{}
+  failure=null
+  try{sessionStorage.setItem(clock,JSON.stringify({stamp:result.generatedAt,day:result.day,missing,digest}))}catch{}
   return result
 }
 
-function snapshot(){
+// Persist just a fingerprint to detect conflicting revisions across reloads.
+// The same directory can arrive with a different JSON field order.
+async function dailyDigest(input){
+  const canonical=JSON.stringify(input?.rows,[...symbols,...fields])
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonical))
+  return Array.from(new Uint8Array(hash)).join('.')
+}
+function snapshot(busy=false){
   const now=Date.now(),day=completedDay(now)
   const daily=available&&day&&latest?.day===day?latest:{closed:!!day,day,rows:{}}
-  return {...daily,...nightSnapshot(now),postPhase:marketPhase(now)==='post'}
+  const dailyState=!day?'idle':busy?'loading':failure??(daily.generatedAt?'ready':'idle')
+  return {...daily,dailyState,...nightSnapshot(now),postPhase:marketPhase(now)==='post'}
 }
+
+export function dailyNotice(feed,retained){
+  const problem={offline:'SIP 日线同步失败',older:'已拦截较早的 SIP 日线',invalid:'SIP 日线未通过核验'}[feed.dailyState]
+  if(!problem)return null
+  return problem+(retained?'，保留 '+feed.day+' 已核验的 SIP 收盘价量':'')
+}
+
 export function useDailyFeed(React,active){
   const [feed,set]=React.useState(snapshot),manual=React.useRef(null)
   const retry=React.useCallback(()=>manual.current?.(),[])
@@ -81,51 +102,94 @@ export function useDailyFeed(React,active){
     if(!active)return
     let timer
     const pending=new Map(),checked=new Map()
-    async function load(name,batch,accept,clear){
+    const publish=()=>set(snapshot(pending.has('daily')))
+    function stop(){
+      for(const [name,controller] of pending){
+        checked.delete(name)
+        controller.abort()
+      }
+      pending.clear()
+    }
+    async function load(name,batch,version){
       if(pending.has(name)||checked.get(name)===batch)return
       checked.set(name,batch)
       const controller=new AbortController()
       pending.set(name,controller)
       const timeout=setTimeout(()=>controller.abort(),15000)
+      const current=()=>pending.get(name)===controller&&!document.hidden
+      const activeDay=completedDay(Date.now())
+      const url=endpoint+name+'.json'
+      const options={credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',signal:controller.signal}
+      let state='offline'
       try{
-        const response=await fetch(endpoint+name+'.json?v='+batch,{credentials:'omit',redirect:'error',
-          referrerPolicy:'no-referrer',cache:'no-store',signal:controller.signal})
-        check(response.ok)
+        // A failing CDN cache key need not affect the canonical file. Allow
+        // one anonymous retry under the same deadline, never after a
+        // validation error, a withdrawal or an explicit denial.
+        let response
+        try{response=await fetch(url+'?v='+version,options)}
+        catch(error){if(name!=='daily'||controller.signal.aborted)throw error}
+        if(!current())return
+        if(name==='daily'&&(!response||response.status===408||response.status>=500))
+          response=await fetch(url,options)
+        if(!current())return
+        if(!response.ok){
+          if(name==='daily'&&[401,403,404,410,451].includes(response.status)){
+            available=false
+            state='missing'
+          }
+          throw Error('http')
+        }
         const body=await response.text()
+        if(!current())return
+        state='invalid'
         check(body.length<64000)
-        if(pending.get(name)!==controller)return
-        await accept(JSON.parse(body))
-      }catch{
-        if(pending.get(name)===controller)clear()
+        const input=JSON.parse(body)
+        if(name==='daily'){
+          const digest=await dailyDigest(input)
+          const now=Date.now()
+          if(current()&&activeDay===completedDay(now))acceptDaily(input,now,digest)
+        }else await acceptNight(input)
+      }catch(error){
+        if(!current())return
+        if(name==='daily'){
+          failure=error instanceof OlderDaily?'older':state
+          // Recheck a transient failure on the next visible minute.
+          if(failure==='offline')checked.delete(name)
+        }else clearNight()
       }finally{
         clearTimeout(timeout)
         if(pending.get(name)===controller){
           pending.delete(name)
-          set(snapshot())
+          publish()
         }
       }
     }
-    function refresh(){
+    function refresh(force=false){
       clearTimeout(timer)
+      if(document.hidden){stop();return}
       const now=Date.now()
       timer=setTimeout(refresh,minute-now%minute)
-      if(document.hidden)return
+      if(force){stop();checked.clear()}
       const next=snapshot()
-      set(next)
-      if(!next.closed||location.origin!=='https://disketr.github.io'||!location.pathname.startsWith('/tidal-macro/'))return
-      const batch=Math.floor(now/(5*minute))
-      load('daily',batch,acceptDaily,()=>{available=false})
-      if(next.overnight)load('night',batch,acceptNight,clearNight)
+      if(next.closed&&location.origin==='https://disketr.github.io'&&location.pathname.startsWith('/tidal-macro/')){
+        const batch=Math.floor(now/(5*minute))
+        load('daily',batch,force?now:batch)
+        if(next.overnight)load('night',batch,batch)
+      }
+      publish()
     }
-    manual.current=()=>{checked.clear();refresh()}
+    const visibility=()=>refresh()
+    const reload=()=>refresh(true)
+    manual.current=reload
     refresh()
-    document.addEventListener('visibilitychange',refresh)
+    document.addEventListener('visibilitychange',visibility)
+    window.addEventListener('online',reload)
     return ()=>{
       clearTimeout(timer)
-      document.removeEventListener('visibilitychange',refresh)
+      document.removeEventListener('visibilitychange',visibility)
+      window.removeEventListener('online',reload)
       manual.current=null
-      for(const controller of pending.values())controller.abort()
-      pending.clear()
+      stop()
     }
   },[active])
   return React.useMemo(()=>({...feed,retry}),[feed,retry])

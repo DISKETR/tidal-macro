@@ -16,7 +16,7 @@ import {dismissesQuoteMenu} from './stockQuote.jsx'
 import {useSessionFeed} from './sessionFeed.js'
 import {marketPhase} from './marketClock.js'
 import {nightDay} from './nightDirectory.js'
-import {completedDay,useDailyFeed} from './dailyFeed.js'
+import {completedDay,dailyNotice,useDailyFeed} from './dailyFeed.js'
 import {selectPublicQuote,sessionValues} from './publicQuote.js'
 import {sessionName} from '../watchlist.js'
 import {sessionSeries,sessionWeek,sessionMeans} from './sessionModel.js'
@@ -154,6 +154,7 @@ export function createIexDisplay(React,Session){
     const extended=!multi&&range!=='1D'
     const full=session==='all',windowed=full&&mode!=='line'&&mode!=='1Day'
     const settlement=current?.settlement
+    const dailyWarning=dailyNotice(daily,settlement)
     const after=current?.source==='SIP'&&!settlement
     const night=current?.source==='BOATS'
     // The header and chart marker share the same quote. The plotted candles
@@ -392,6 +393,7 @@ export function createIexDisplay(React,Session){
       fill(false)
       older.load(earlierPan())
     }
+    const oneDay=!view&&full&&mode==='1Day'&&rows.length===1&&delayed.state!=='loading'&&onPublicSite()
     const stale=delayed.state==='offline'||delayed.state==='older'
     const name=modes.find(([id])=>id===mode)[1]
     const failed=archive.state==='offline'||archive.state==='older'
@@ -416,19 +418,22 @@ export function createIexDisplay(React,Session){
       data-iex-state={state} data-iex-symbol={symbol} data-iex-bars={rows.length} data-iex-generated={view?undefined:multi?delayed.data?.generatedAt:data.generatedAt}
       data-iex-mode={mode} data-iex-range={view?(view.file?'1Q':'5Y'):range} data-history-state={extended?archive.state:undefined}>
       {single?<Summary {...{symbol,session,wide,week}} data={delayed.data} days={delayed.days} summary={latestQuote}/>:<>
-        <Quote {...{symbol,wide}} reference={current.reference} values={latestQuote} delayed={current.delayed} post={after} night={night} settlement={settlement}/>
-        <div className="iex-meta stock-stamp" data-quote-source={current.source} data-quote-session={current.session}>
+        <Quote {...{symbol,wide}} reference={current.reference} source={current.source} values={latestQuote} delayed={current.delayed} post={after} night={night} settlement={settlement}/>
+        <div className="iex-meta stock-stamp" data-daily-state={daily.dailyState} data-quote-source={current.source} data-quote-session={current.session}>
           {night?<><span><b>夜盘分钟价</b> {marketStamp(current.time).replace(':00 美东',' 美东')}</span>
             <span role="status"><b>BOATS 延迟至少 15 分钟</b>{!full&&' · 图表 IEX'}</span></>:
           daily.overnight?<><span><b>{daily.night?.rows[symbol]?.overnight===null?'夜盘暂无成交':'夜盘成交待核实'}</b></span>
             <span role="status">{settlement?'沿用 '+latestQuote.day+' SIP 常规收盘':'SIP 收盘待核实'}{!full&&' · 图表 IEX'}</span></>:
           settlement?<><span><b>常规收盘</b> {marketStamp(current.time).replace(':00 美东',' 美东')}</span>
-            <span role="status">SIP 日线{!full&&' · K 线开高低收来自 IEX'}</span></>:after?<><span title="SIP 盘后分钟价"><b>盘后<span className="stamp-basis">分钟价</span></b> {marketStamp(current.time).replace(':00 美东',' 美东')}</span>
+            <span role="status">SIP 日线{!full&&' · 图表价量来自 IEX'}</span></>:after?<><span title="SIP 盘后分钟价"><b>盘后<span className="stamp-basis">分钟价</span></b> {marketStamp(current.time).replace(':00 美东',' 美东')}</span>
             <span role="status"><b>SIP 延迟至少 15 分钟</b>{!full&&' · 图表 IEX'}</span></>:
             <><span>{latestQuote?.price!=null?<><b>{current.session==='regular'?'盘中':sessionName(current.session)}</b> {marketStamp(current.time)}{latestQuote.status&&' · '+latestQuote.status}</>:'成交待核实'}</span>
               <span role="status">IEX · {data.quoteFromDirectory?'行情榜 · ':''}{status} · 非逐笔</span></>}
         </div>
-      {!daily.overnight&&daily.closed&&!settlement&&!current.reference?.daily&&<div className="iex-meta" role="status">SIP 日线收盘待核实 · 当前为最近可用报价</div>}
+      {(dailyWarning||!daily.overnight&&daily.closed&&!settlement&&!current.reference?.daily)&&<div className="iex-meta" role="status">
+        <span>{dailyWarning||'SIP 日线收盘待核实'}</span>
+        {onPublicSite()&&<button type="button" className="textlink" disabled={daily.dailyState==='loading'} onClick={daily.retry}>重试 SIP 日线</button>}
+      </div>}
       {!multi&&!extended&&data.chartBehind&&<div className="iex-meta" role="status">{history?'图表待更新 · 已核实至 '+marketStamp(history.asOf):'正在等待对应的完整分钟数据'}</div>}
       </>}
       {view?<FullHistorySource view={view} data={merged} delayed={delayed} wrongDay={wrongDay}/>:full&&<Coverage {...{mode,week,delayed,wrongDay}} coverage={selected.coverage} last={rows.at(-1)?.lastSourceTime}/>}
@@ -437,7 +442,14 @@ export function createIexDisplay(React,Session){
         <span>{wrongDay?'全时段交易日不符':stale||selected.coverage?.some(d=>d.missingSessions.length)?
           '全时段数据暂不可用':'全时段暂无可核实成交'}，已切至盘中 IEX</span>
         <button className="textlink" type="button" onClick={delayed.retry}>重试全时段</button></div>}
-      {!view&&multi&&stale&&rows.length>0&&<div className="desk-retry" role="status">
+      {oneDay&&<div className="desk-retry" data-day-gap="" role="status">
+        <span>近 5 个交易日仅核实 1 根全时段日 K</span>
+        {!withdrawn&&<button type="button" disabled={fullPast.status?.loading}
+          onClick={()=>fullPast.load('1Day')}>{fullPast.status?.loading?'正在读取历史…':'查看全时段历史'}</button>}
+        <button type="button" onClick={()=>select('1Day','1Y')}>切到 IEX 日K</button>
+        {stale&&<button type="button" onClick={delayed.retry}>重试近5日</button>}
+      </div>}
+      {!oneDay&&!view&&multi&&stale&&rows.length>0&&<div className="desk-retry" role="status">
         {delayed.state==='older'?'已拦截旧数据':'时段更新失败'}，保留上次核实的数据
         <button type="button" onClick={delayed.retry}>重试</button></div>}
       <div className="desk-strip">

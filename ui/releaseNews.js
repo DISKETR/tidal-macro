@@ -1,3 +1,4 @@
+import {archiveReleaseId,batches} from './releaseStudyArchive.js'
 import {stamp} from './closed.js'
 import {historicalReleases,releaseIdentity} from './releaseStudy.js'
 
@@ -12,6 +13,12 @@ const titles=new Map([
   ['bea-pce-2026-11-25','Personal Income and Outlays, October 2026'],
   ['bea-gdp-2026-11-25','GDP, (Second Estimate) and Corporate Profits, 3rd Quarter 2026']
 ])
+
+for (const batch of batches) {
+  for (const topic of ['gdp','pce']) {
+    if (batch[topic]?.article) titles.set(archiveReleaseId(topic,batch.iso),batch[topic].article)
+  }
+}
 
 // News routes use article URLs. A schedule URL can cover many releases, and
 // two different national releases can have the same publication timestamp.

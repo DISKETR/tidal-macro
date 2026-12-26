@@ -1,5 +1,6 @@
 import {checklistDestination,createStudyVisits} from './studyPlan.js'
 import {forgetStudyVisit,studyReturn,visitIdentity} from './visit.js'
+import {createStudyTools} from './studyTools.jsx'
 import {revealFocus} from './focus.js'
 
 // Supplied by build-ui after checking all fields and the reviewed text.
@@ -9,6 +10,7 @@ const casesTab=2
 
 export function createStudy({React,indicators,openTracking}) {
   const visits=createStudyVisits()
+  const StudyTools=createStudyTools(React,cases)
   function useStudyTab(focus,go) {
     const entry=visitIdentity(),hash=location.hash
     const current=visits.read(entry),back=studyReturn()
@@ -67,7 +69,7 @@ export function createStudy({React,indicators,openTracking}) {
   }
 
   function StudyTabs({tabs,index,select}) {
-    return <><div className="lr-tabs" role="group" aria-label="学习栏目" onFocus={e=>revealFocus(e.target)}>
+    return <><StudyTools/><div className="lr-tabs" role="group" aria-label="学习栏目" onFocus={e=>revealFocus(e.target)}>
       {tabs.map((tab,i)=>{
         const [title,Icon]=tab || ['熬鹰案例']
         return <button key={title} type="button" aria-pressed={i===index} onClick={()=>select(i)}>

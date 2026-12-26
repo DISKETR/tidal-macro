@@ -28,6 +28,10 @@ SECTOR_STOCKS = {
     'mrvl': 'Marvell', 'avgo': '博通', 'meta': 'Meta', 'crwv': 'CoreWeave', 'ant': 'Anthropic',
 }
 STOCK_KEYS = SECTOR_STOCKS.keys() | {'mu', 'sndk', 'soxx', 'qqq', 'nvda', 'tech', 'mstr', 'ibit'}
+US_INDICES = {'spx','dow'}
+# NYSE and Nasdaq 13:00 ET closes, all in standard time. Keep the explicit
+# dates in sync with ui/freshness.js. https://www.nyse.com/trade/hours-calendars
+EARLY_CLOSE = {'2026-11-27','2026-12-24','2027-11-26'}
 # First dates for the current securities, excluding pre-separation SNDK
 # when-issued quotes and prior issuers using the same tickers (SPCX, RAM).
 LISTED_FROM = {
@@ -55,6 +59,13 @@ BLS = {
     "cpi": ("CUUR0000SA0", "CPI 同比"), "corecpi": ("CUUR0000SA0L1E", "核心 CPI 同比"),
     "ppi": ("WPUFD4", "最终需求 PPI 同比"), "unemployment": ("LNS14000000", "美国失业率"),
     "jobs": ("CES0000000001", "非农新增就业"), "jolts": ("JTS000000000000000JOL", "职位空缺")
+}
+# Original levels, not the announcement-day vintage or rates of change.
+FRED = {
+    'claims': ('ICSA', '初请失业金人数（季调）', '人', '美国劳工部', '周度',
+               '按周六结束的统计周，非公告日。季调人数，含后续修订'),
+    'retail': ('RSAFS', '零售及餐饮销售额（季调）', '百万美元', '美国人口普查局', '月度',
+               '月初代表统计月。季调名义销售额，未剔除价格变化，含后续修订'),
 }
 FED = 'https://www.federalreserve.gov/'
 NY = 'https://markets.newyorkfed.org/api/'
@@ -132,6 +143,8 @@ def sources():
             name = 'daily_treasury_'+extra+'yield_curve'
             urls[prefix+str(y)] = (TREAS+f'daily-treasury-rates.csv/{y}/all?type={name}'
                                    f'&field_tdr_date_value={y}&page&_format=csv',120 if y==DAY.year else 43200)
+    for k,(code,*_) in FRED.items():
+        urls[k] = ('https://fred.stlouisfed.org/graph/fredgraph.csv?id='+code, 360)
     urls.update(stock_urls)
     return urls
 
@@ -162,8 +175,10 @@ def parse(key, raw):
         m = r['meta']
         if m['symbol'].lower() != symbol.lower():
             raise ValueError('行情代码不符')
-        if sym in STOCK_KEYS:
+        if sym in STOCK_KEYS or sym in US_INDICES:
             kind = 'ETF' if sym in ('soxx', 'qqq', 'tech', 'ibit', 'soxl', 'ram') else 'EQUITY'
+            if sym in US_INDICES:
+                kind='INDEX'
             if (m['currency'], m['dataGranularity'], m['instrumentType'], m['exchangeTimezoneName']) != (
                     'USD', '1d', kind, 'America/New_York'):
                 raise ValueError('美股日线口径不符')
@@ -171,9 +186,10 @@ def parse(key, raw):
                 raise ValueError('美股上市日期不符')
         close = r['indicators']['quote'][0]['close']
         points = [(iso(t),v) for t,v in zip(r['timestamp'],close) if v is not None]
-        if sym in STOCK_KEYS:
+        if sym in STOCK_KEYS or sym in US_INDICES:
             points = [(date,v) for date,v in points if date >= LISTED_FROM.get(sym, START)]
             if (not points or len(r['timestamp']) != len(close) or
+                    (sym in US_INDICES and len(points)!=len(close)) or
                     any(date <= prior for (prior,_),(date,_) in zip(points,points[1:])) or
                     any(type(v) not in (int,float) or not math.isfinite(v) or v <= 0 for _,v in points)):
                 raise ValueError('美股收盘价或日期无效')
@@ -337,6 +353,26 @@ def parse(key, raw):
                               source='CME FedWatch 经 Flash-Filling 同步',
                               url='https://www.flash-filling.com/fedwatch',asOf=fw['generated_at'],
                               frequency='交易日',delay='第三方约每 12 小时同步。各场均相对交易日利率，期货定价并非政策承诺')
+    elif key in FRED:
+        code,title,unit,agency,frequency,note=FRED[key]
+        rows=csv.reader(io.StringIO(raw),strict=True)
+        if next(rows,None)!=['observation_date',code]:
+            raise ValueError('FRED 序列代码不符')
+        pairs=[]
+        prior=None
+        for date,value in rows:
+            period=dt.date.fromisoformat(date)
+            if (period.isoformat()!=date or period>DAY or (prior and period<=prior) or
+                    (period.weekday()!=5 if key=='claims' else period.day!=1)):
+                raise ValueError('FRED 统计期无效')
+            prior=period
+            if value in ('','.'):
+                continue
+            if not re.fullmatch('[1-9][0-9]{0,9}',value):
+                raise ValueError('FRED 读数无效')
+            pairs.append((date,int(value)))
+        yield series(key,title,unit,agency+' · FRED '+code,
+                     'https://fred.stlouisfed.org/series/'+code,frequency,note,pairs)
     elif key in BLS:
         data=obj()['Results']['series'][0]
         code,title=BLS[key]
@@ -362,7 +398,9 @@ def fetch(key,source,offline,force):
     error=''
     if not offline and (force or not input_path.exists() or time.time()-input_path.stat().st_mtime>ttl*60):
         try:
-            req=Request(url,headers={'Accept-Encoding':'gzip','User-Agent':'Mozilla/5.0 (compatible, MacroLab/1.0 personal research)'})
+            headers={'Accept':'text/csv'} if key in FRED else {
+                'Accept-Encoding':'gzip','User-Agent':'Mozilla/5.0 (compatible, MacroLab/1.0 personal research)'}
+            req=Request(url,headers=headers)
             with urlopen(req,timeout=12) as res:
                 payload=res.read(8_000_001)
             if payload.startswith(b'\x1f\x8b'):
@@ -383,6 +421,37 @@ def fetch(key,source,offline,force):
     return key,[],error or '原始缓存不足',''
 
 
+def same_early_close(key,new,old,errors,batch):
+    """A provider may replace a 16:00 ET mark with an earlier post-close tick.
+    Accept only a fresh, identical five-year window; never revise a price or
+    transfer the later timestamp from an older copy to the new observation.
+    """
+    if key not in US_INDICES or key in errors or new['retrievedAt']!=stamp(NOW):
+        return False
+    date=new['asOf'][:10]
+    if date not in EARLY_CLOSE or old['asOf']!=date+'T21:00:00Z':
+        return False
+    if not date+'T18:00:00Z'<=new['asOf']<old['asOf']:
+        return False
+    try:
+        for clock in (new['asOf'],old['retrievedAt'],batch):
+            if stamp(dt.datetime.strptime(clock,'%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC))!=clock:
+                return False
+    except (ValueError,TypeError,KeyError):
+        return False
+    if not (old['asOf']<=old['retrievedAt']<=batch<new['retrievedAt']):
+        return False
+    if any(old.get(k)!=new[k] for k in ('name','unit','frequency','source','url')) or old.get('derived'):
+        return False
+    rows=new['points']
+    # A rolling five-year query can drop only the prefix outside that window.
+    cutoff=DAY.replace(year=DAY.year-5,day=28 if DAY.month==2 and DAY.day==29 else DAY.day).isoformat()
+    if len(rows)<1000 or rows[-1][0]!=date:
+        return False
+    prior=[tuple(row) for row in old['points'] if row[0]>=min(cutoff,rows[0][0])]
+    return prior==[tuple(row) for row in rows]
+
+
 def assemble(runs,previous):
     result={}
     watch=previous.get('fedwatch')
@@ -400,8 +469,11 @@ def assemble(runs,previous):
             result[code]=new
     for k,old in previous.get('series',{}).items():
         if k not in result or result[k]['asOf']<old['asOf']:
-            result[k]={**old,'cached':True}
-            continue
+            if k in result and same_early_close(k,result[k],old,errors,previous.get('asOf')):
+                result[k]['delay']='提前收盘日，源端时刻回调。已核实收盘后同日同价及重叠历史，保留本次真实源戳'
+            else:
+                result[k]={**old,'cached':True}
+                continue
         # Store the most recent published version, never forward-fill missing days.
         p=dict(old['points'])
         if k in STOCK_KEYS:

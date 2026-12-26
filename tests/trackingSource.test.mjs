@@ -86,8 +86,19 @@ test('simultaneous BEA studies use their own version and only information availa
   assert(!releaseSeed(calendar[0],'local',Date.parse('2026-12-17')).benchmark.includes('预期'))
   for (const {source} of [pce,gdp]) {
     assert.equal(trackingDestination(source,calendar).id,'release:'+source.id)
-    assert.equal(trackingDestination(source,calendar.filter(row=>row.id!==source.id)),null)
-    assert.equal(trackingDestination(source,calendar.map(row=>({...row,source:'other'}))),null)
+    // Once a release is archived the stored identity survives calendar churn.
+    const known=historicalReleases.some(row=>row.id===source.id)
+    const expected=known ? 'release:'+source.id : null
+    assert.equal(trackingDestination(source,calendar.filter(row=>row.id!==source.id))?.id??null,expected)
+    assert.equal(trackingDestination(source,calendar.map(row=>({...row,source:'other'})))?.id??null,expected)
+  }
+  const scheduled=calendar.map(row=>({...row,id:'auto-'+row.topic+'-2027-01-28',iso:'2027-01-28T13:30Z',
+    title:row.topic==='pce'?'美国 2026 年 12 月个人收入与 PCE':'美国 2026 年第 4 季度 GDP 初值'}))
+  for (const {id} of scheduled) {
+    const source={kind:'release',id}
+    assert.equal(trackingDestination(source,scheduled).id,'release:'+id)
+    assert.equal(trackingDestination(source,scheduled.filter(row=>row.id!==id)),null)
+    assert.equal(trackingDestination(source,scheduled.map(row=>({...row,source:'other'}))),null)
   }
   const archived=historicalReleases.find(row=>row.id==='bea-gdp-2026-11-25')
   const seed=releaseSeed(archived,'synced',now)

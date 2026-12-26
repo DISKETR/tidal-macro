@@ -30,6 +30,12 @@ export function parseCalendarQuery(query) {
   return {kind:'keyword',day:'',words}
 }
 
+export function reviewedBls(event) {
+  if (event?.source!=='BLS' || event.fallback!=='reviewed') return ''
+  const date=typeof event.reviewed==='string' && validDay(event.reviewed) ? event.reviewed : '日期待核'
+  return 'BLS 官网摘录 · '+date+' 核对 · 非实时'
+}
+
 const stars=['','一星','二星','三星','四星','五星']
 function publicMatch(event,words) {
   // No notes, release values, forecast, article URLs, or opaque route IDs.
@@ -62,7 +68,7 @@ export function calendarGroup(calendar,parsed,now) {
     return future!==(b.at>now) ? (future?-1:1) : scheduleOrder(a.event,b.event,future)
   })
   const matches=found.map(({event,at,beijing})=>{
-    const source=typeof event.source==='string' && event.source.trim() || '来源未收录'
+    const source=reviewedBls(event) || typeof event.source==='string' && event.source.trim() || '来源未收录'
     const importance=Number.isInteger(event.score) && stars[event.score] || '重要程度未收录'
     const status=!clock?'时点待核实':at>now?'即将公布':'历史日程'
     return {kind:'calendar',page:'calendar',id:event.id,name:event.title,label:'经济日程',

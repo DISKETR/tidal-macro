@@ -137,3 +137,33 @@ test('new reports distinguish lagging ETF observations from eligible evidence an
   assert.match(eligible.study,/ETF/)
   assert.match(eligible.report.theme,/机构资金/)
 })
+
+test('the two single-input groups cannot yield a candidate, even with maximal alignment',()=>{
+  const s=snapshot()
+  s.series.fear=row('fear')
+  s.series.oi=row('oi','2026-12-17')
+  const r=screen(s)
+  assert.equal(r.threshold,2)
+  assert.deepEqual(r.evidence.map(g=>[g.maximum,g.ceiling,g.weight]),[
+    [3,0,0],[2,0,0],[1,1,1],[3,0,0],[1,1,1]
+  ])
+  assert.equal(r.best,null)
+  assert.deepEqual(r.oi.inputs.filter(i=>i.issue),[{id:'oi',issue:'与 BTC 跨日'}])
+  assert.equal(r.fed.inputs.filter(i=>i.issue==='观测缺失').length,3)
+  assert.equal(r.etf.inputs[0].issue,'披露滞后 · 待核实')
+  const invalid=screen(s,now+46*60000)
+  assert(invalid.btcIssue)
+  assert(invalid.evidence.every(g=>g.ceiling===0&&g.used.length===0))
+})
+
+test('a tied lead at two still requires independent evidence',()=>{
+  const s=snapshot(date)
+  const rates=row('real',date,'交易日',[2,1])
+  Object.assign(s.series,{real:rates,usd:row('usd',date,'日线',[100,99],clock),
+    nasdaq:row('nasdaq',date,'日线',[100,99],clock)})
+  delete s.series.oi
+  const r=screen(s)
+  assert.equal(r.fed.weight,2)
+  assert.equal(r.etf.weight,2)
+  assert.equal(r.best,null)
+})

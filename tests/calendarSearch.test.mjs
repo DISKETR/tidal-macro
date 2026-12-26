@@ -128,3 +128,17 @@ test('date results lead; old exact and relative group order, empty and unrelated
   const records={...combined,stories:[{url:'gdp',title:'增强 GDP 展望'}]}
   assert.deepEqual(search.searchGroups(records,'GDP').map(g=>g.kind),['calendar','story'])
 })
+
+test('BLS annual excerpt displays Beijing clock, statistical month and dated review across DST',()=>{
+  for (const [iso,topic,title,word,time] of [
+    ['2027-01-05T15:00Z','jolts','美国 2026 年 11 月职位空缺','JOLTS','23:00'],
+    ['2027-01-08T13:30Z','jobs','美国 2026 年 12 月非农就业报告','非农','21:30'],
+    ['2027-03-30T14:00Z','jolts','美国 2027 年 2 月职位空缺','JOLTS','22:00']
+  ]) {
+    const [item]=matches('BLS '+word,withEvents(event('auto-'+topic,iso,{title,topic,source:'BLS',
+      reviewed:'2026-12-26',fallback:'reviewed'})))
+    assert.equal(item.name,title)
+    assert.equal(item.beijing,iso.slice(0,10)+' '+time)
+    assert.match(item.identity,/2026-12-26 核对 · 非实时/)
+  }
+})

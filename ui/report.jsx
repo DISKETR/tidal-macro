@@ -13,6 +13,8 @@ import {signedReadingDirection} from './signedInk.js'
 import {createRateNotice,createReportViewState,readPublishedReport} from './refresh.js'
 import {createReportSelection,historicalChoices,issuePin,reportSourceUrl} from './reportFixedArchive.js'
 import {reportCarryNotice} from './reportCarry.js'
+import {reportReading} from './reportReading.js'
+import {startReportJudgment} from './trackingReport.js'
 
 const readingEdition='阅读版，可能含展示勘误'
 const archiveIdentityNote='仅标识原始存档，不校验本导出文件。'
@@ -157,7 +159,27 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
     </div>
   }
 
-  function Contents({report,selection,now,origin,issue,quotes,fixed,retained,downloadHint}) {
+  function Reading({report,title,reading,id,index,go,issue,quotes}) {
+    const {metric,signal,counterexample}=reading
+    const {day,created}=report
+    const quote=quotes.has(metric) && report.metrics.find(m=>m.key===metric)
+    const anchor='tracking:report:'+index
+    return <div className="rp-reading">
+      <p><b>观察</b>{signal}</p>
+      <p><b>反例</b>{counterexample}</p>
+      <footer>
+        {/* Editorial comparisons are not signed in-text citations. */}
+        {quote ? <span>
+          导读对照 · 本期存档 {quote.date} · {quote.name} {quote.value} {quote.unit!=='%' && quote.unit}
+        </span> : <span>本期缺少可核对的对应行情</span>}
+        {issue && <button type="button" data-return={anchor} aria-describedby={id+'-title'}
+          onClick={()=>startReportJudgment(go,{day,created,hash:issue.hash,title,metric,signal,counterexample},anchor)}>
+          记录判断</button>}
+      </footer>
+    </div>
+  }
+
+  function Contents({report,selection,now,origin,issue,quotes,fixed,retained,downloadHint,go}) {
     const entry=visitIdentity()
     const [selected,setSelected]=React.useState(null)
     const section=/^ref-(\d+)-/.exec(history.state?.evidenceLink)?.[1]
@@ -207,12 +229,22 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
               {report.metrics.length ? <Quotes {...{report,quotes,linkProps}}/> :
                 <p>本期未保存逐项行情。</p>}
             </>}
-            {section.rows.map((row,j)=><article key={j} className="rp-entry">
-              <h4><span data-kind={row.kind}>{row.kind}</span>{row.title}</h4>
-              <p>{row.body}</p>
-              {row.check && <p className="rp-check">{row.check}</p>}
-              <References {...{report,row,linkProps,origin,selection,now}} index={i} id={'ref-'+i+'-'+j}/>
-            </article>)}
+            {section.title==='重点消息' && section.rows.some(row=>row.kind==='报道') &&
+              <p className="rp-guide">阅读辅助 · 补充译题、观察和反例由编辑与规则提供，不写入签发稿。行情取自本期存档，可能早于消息，不能证明因果。</p>}
+            {section.rows.map((row,j)=>{
+              const reading=section.title==='重点消息' && reportReading(row)
+              const title=reading?.translation || row.title
+              const id='ref-'+i+'-'+j
+              return <article key={j} className="rp-entry">
+                <h4 id={id+'-title'}><span data-kind={row.kind}>{row.kind}</span>{title}</h4>
+                {reading?.translation && <p className="rp-original">补充译题 · 英文原题　<span lang="en">{row.title}</span></p>}
+                {reading?.untranslated && <p className="rp-original">暂无完整译题{reading.guide && ' · 读题提示　'+reading.guide}</p>}
+                <p>{row.body}</p>
+                {row.check && <p className="rp-check">{row.check}</p>}
+                <References {...{report,row,linkProps,origin,selection,now,id}} index={i}/>
+                {reading && <Reading {...{report,title,reading,id,go,issue,quotes}} index={j}/>}
+              </article>
+            })}
           </section>)}</div>
       </div>
     </>
@@ -284,7 +316,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
           ?'当前日期索引及已核实保留版中均没有与此链接完全匹配的原稿。不能据此判断原版已删除或过期，也不会以其他版本替代。'
           :'当前没有可读取的这期日报。'}可重新选择日期查看现存版本。</p>
       </Evidence> : metric ? <ArchiveEvidence report={report} metric={metric} back={origin}/> :
-        <Contents key={report.day} {...{report,selection,now,origin,issue,quotes,fixed,retained,downloadHint}}/>}
+        <Contents key={report.day} {...{report,selection,now,origin,issue,quotes,fixed,retained,downloadHint,go}}/>}
     </div>
   }
 }

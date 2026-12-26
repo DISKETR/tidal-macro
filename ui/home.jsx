@@ -16,6 +16,13 @@ import {calendarSource} from './eventContext.js'
 import {observations, riskContext, upcomingEventGroups} from './insights.js'
 import {signedReadingClass} from './signedInk.js'
 
+const homeSections=[
+  ['nextEvent','今日重要日程'],['assessment','今日市场研判'],['compare','多资产联动'],
+  ['dashboard','全球行情'],['conditions','宏观与市场观察'],['feed','全球财经快讯'],
+  ['agenda','重要日历'],['homeFed','利率预期'],['etfPanel','现货 ETF 资金流'],
+  ['homeDerivatives','合约与清算'],['logic','核心驱动与反证'],['graph','事件传导图']
+]
+
 const labels={nasdaq:'纳指综合',spx:'标普 500',vix:'VIX 波动率',us2y:'2Y 美债',us10y:'10Y 美债',real:'10Y 实际利率',
   oi:'OKX 名义持仓额',etf:'BTC ETF 净流量',usd:'美元 DXY',btc:'BTC',gold:'黄金期货',oil:'WTI 原油期货'}
 const keyName = key => labels[key] || names[key] || key
@@ -259,6 +266,18 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const visitChart=()=>{
       if (focusComparison(root.current,true)) setManualChart(true)
     }
+    const visitSection=e=>{
+      const key=e.currentTarget.value
+      if (key==='compare') return visitChart()
+      const main=root.current?.closest('main')
+      const section=main?.querySelector('.'+key)
+      if (!section) return
+      const target=section.querySelector('h2') || section
+      if (!target.hasAttribute('tabindex')) target.tabIndex=-1
+      focusForExplicitScroll(target)
+      const bar=main.querySelector('header.top')?.getBoundingClientRect().bottom || 0
+      window.scrollBy({top:section.getBoundingClientRect().top-Math.max(0,bar)-8,behavior:'instant'})
+    }
     const backToBrief=()=>{
       // A wide resize can hide the narrow trigger while reading the chart.
       const trigger=manualChart && jumpButton.current?.getClientRects().length ? jumpButton.current : null
@@ -286,9 +305,16 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       <div className="globalHome">
         {loading ? <HomeLoading/> : <div className="deskStampRow">
           <small className="deskStamp">快照采集 · {asOf} 北京时间</small>
-          <button type="button" className="homeChartJump" ref={jumpButton} onClick={visitChart}>
-            跳到联动图 <span aria-hidden="true">↓</span>
+          <button type="button" className="homeChartJump" aria-label="跳到联动图" ref={jumpButton} onClick={visitChart}>
+            <span><span className="homeJumpPrefix">跳到</span>联动图</span> <span aria-hidden="true">↓</span>
           </button>
+          <label className="homeSectionJump">
+            <select aria-label="总览分区跳转" value="" onChange={visitSection}>
+              <option value="" disabled>目录</option>
+              {homeSections.map(([key,name])=><option key={key} value={key}>{name}</option>)}
+            </select>
+            <span aria-hidden="true">▾</span>
+          </label>
         </div>}
         <GlobalGroups go={go} selection={selection}/>
       </div>
@@ -428,11 +454,11 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
           <News {...props} compact/>
           <div className="stackCol">
             <Calendar calendar={props.calendar} now={now} go={go} compact/>
-            <section className="panel"><FedWatch watch={watch}/></section>
+            <section className="panel homeFed" aria-label="利率预期"><FedWatch watch={watch}/></section>
           </div>
           <div className="stackCol">
             <Flow m={m} go={go} now={now}/>
-            <section className="panel">
+            <section className="panel homeDerivatives">
               <div className="head row">
                 <h2><DerivativesIcon/>合约与清算</h2>
                 <button className="textlink" data-return="home:risk-analysis" onClick={()=>go('btc',undefined,undefined,'home:risk-analysis')}>更多 ↗</button>

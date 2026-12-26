@@ -6,6 +6,7 @@ import {chromium,webkit} from 'playwright'
 import {checkSpot} from './spot.browser.mjs'
 import {checkTouch} from './touch.browser.mjs'
 import {checkStudy} from './study.browser.mjs'
+import {checkStudyTools} from './studyTools.browser.mjs'
 import {checkRelative} from './relative.browser.mjs'
 import {checkStartup} from './loading.browser.mjs'
 import {checkGoldDollar} from './goldDollar.browser.mjs'
@@ -96,6 +97,7 @@ try {
     : await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
   const base='http://127.0.0.1:'+server.address().port+'/tidal-macro/'
   await checkStudy(browser,base)
+  await checkStudyTools(browser,base)
   await checkRelative(browser,base,publication)
   await checkStartup(browser,base,root,market,snapshot,publication)
   await checkSpot(browser,base,clock,root)

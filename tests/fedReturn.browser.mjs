@@ -65,11 +65,40 @@ try {
      await summary(p).waitFor()
    }
    const nativeChange=async (el,value)=>{
-     const want=await el.locator('option').evaluateAll((a,v)=>a.findIndex(o=>o.value===v),value)
-     const was=await el.locator('option').evaluateAll(a=>a.findIndex(o=>o.selected))
-     assert(want>=0&&was>=0)
-     for(let i=0;i<Math.abs(want-was);i++) await el.press(want>was?'ArrowDown':'ArrowUp')
+     const {options,was}=await el.evaluate(select=>{
+       window.fedKeys=[]
+       for(const type of ['keydown','input','change']) select.addEventListener(type,event=>{
+         window.fedKeys.push({type,key:event.key,value:select.value,trusted:event.isTrusted})
+       })
+       return {options:Array.from(select.options,o=>({value:o.value,label:o.label})),was:select.selectedIndex}
+     })
+     const want=options.findIndex(o=>o.value===value)
+     assert(want>=0&&was>=0&&want!==was)
+     const arrow=want>was?'ArrowDown':'ArrowUp', count=Math.abs(want-was)
+     for(let i=0;i<count;i++) await el.press(arrow)
+     // Desktop macOS Chromium can deliver every arrow to a native menu
+     // without committing a change in headless mode. Select by typing the
+     // visible label instead. CDP sends real key events even for Chinese
+     // characters (keyboard.type would insert text without keydown).
+     if(process.platform==='darwin'&&!touch&&await el.inputValue()===options[was].value) {
+       const label=options[want].label
+       const prefix=Array.from(label).map((_,i)=>Array.from(label).slice(0,i+1).join(''))
+         .find(s=>options.filter(o=>o.label.startsWith(s)).length===1)
+       assert(prefix,'expected a unique keyboard prefix')
+       const keys=await c.newCDPSession(p)
+       try {
+         for(const key of prefix) {
+           await keys.send('Input.dispatchKeyEvent',{type:'keyDown',key,text:key,unmodifiedText:key})
+           await keys.send('Input.dispatchKeyEvent',{type:'keyUp',key})
+         }
+       } finally {await keys.detach()}
+     }
      assert.equal(await el.inputValue(),value)
+     const events=await p.evaluate(()=>window.fedKeys)
+     assert.equal(events.filter(e=>e.type==='keydown'&&e.key===arrow&&e.trusted).length,count)
+     for(const type of ['input','change'])
+       assert(events.some(e=>e.type===type&&e.trusted&&e.value===value),type+' must commit the keyboard target')
+     ;(row.keyboard??=[]).push({value,events})
    }
    const meeting=p.getByRole('combobox',{name:'会议日期',exact:true})
    const liquidity=p.getByRole('combobox',{name:'美元流动性指标',exact:true})

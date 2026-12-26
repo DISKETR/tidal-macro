@@ -99,3 +99,12 @@ test('only the full calendar offers the official link and filters do not manufac
     assert.match(filtered.note.children[0],/未来排期涵盖 BLS/)
   }
 })
+
+test('P6-136: reviewed BLS rows are distinguishable even without the sources envelope',()=>{
+  const bls={...event('BLS'),iso:'2027-01-08T13:30Z',fallback:'reviewed',reviewed:'2026-12-26',topic:'jobs'}
+  const value=calendarCoverage({calendar:[bls],events:[],now:Date.parse('2026-12-26T06:00Z')})
+  assert.match(value,/BLS 官网摘录 · 2026-12-26 核对 · 非实时/)
+  assert.doesNotMatch(value,/未来排期涵盖 BLS/)
+  assert.match(value,/未来未收录 CPI、PPI、JOLTS/)
+  assert.match(value,/排期空档仅表示未收录/)
+})

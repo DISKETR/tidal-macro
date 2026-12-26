@@ -174,7 +174,9 @@ async function tracking(page,data,press,shot) {
   const dates=await select.locator('option').evaluateAll(options=>options.map(o=>o.value))
   const sessions=data.nvda.points.slice(-11).map(([date])=>date).reverse()
   assert.deepEqual(dates,sessions.slice(0,10))
-  const verdicts=[]
+  const method=panel.locator('.nvdaMarket details')
+  const strengths=[],verdicts=[]
+  const hasNews=!!JSON.parse(publication.raw.news).nvda?.items?.length
   const prices=['nvda','soxx','nasdaq'].map(key=>new Map(data[key]?.points))
   for (const [index,date] of dates.entries()) {
     await select.selectOption(date)
@@ -182,26 +184,31 @@ async function tracking(page,data,press,shot) {
     const [stock,sector,indexMove]=prices.map(points=>
       (points.get(date)-points.get(previous))/points.get(previous)*100)
     const changes=[stock,stock-sector,stock-indexMove]
-    const expected=changes.some(Number.isNaN)?'证据不足':changes.every(v=>v>0)?'利多':
-      changes.every(v=>v<0)?'利空':changes.some(v=>v<0)&&changes.some(v=>v>0)?'分歧':'中性'
-    verdicts.push(expected)
-    assert.equal(await panel.locator('.nvdaVerdict').innerText(),expected,date)
+    const expected=changes.some(Number.isNaN)?'证据不足':changes.every(v=>v>0)?'走强':
+      changes.every(v=>v<0)?'走弱':changes.some(v=>v<0)&&changes.some(v=>v>0)?'分化':'持平'
+    strengths.push(expected)
+    const verdict=await panel.locator('.nvdaVerdict').innerText()
+    verdicts.push(verdict)
+    assert.match(verdict,/^(利多|利空|分歧|中性|证据不足)$/)
+    if (!hasNews) assert.equal(verdict,'证据不足',date)
+    assert.equal(await panel.locator('.nvdaStrength').innerText(),expected,date)
     assert.equal(await panel.locator('.nvdaTrend b').innerText(),prices[0].get(date).toFixed(2))
     const facts=await panel.locator('.nvdaFacts dd').allInnerTexts()
     assert.equal(facts.length,3)
     changes.forEach((v,i)=>assert(normalized(facts[i]).includes(Number.isNaN(v)?'缺测':v.toFixed(2)),date+' '+facts))
-    const counter=await panel.locator('.nvdaRead').innerText()
+    const counter=await panel.locator('.nvdaMarket').innerText()
     assert.match(counter,/相反证据.+/)
-    if (expected==='分歧') assert.match(counter,/相反证据.*(下跌|跑输)/)
-    assert.equal(await panel.getByRole('button',{name:'记录 NVDA 判断'}).isDisabled(),expected==='证据不足')
+    if (expected==='分化') assert.match(counter,/相反证据.*(下跌|跑输)/)
+    assert.equal(await panel.getByRole('button',{name:'记录 NVDA 判断'}).isDisabled(),verdict==='证据不足')
     assert(await panel.locator('.nvdaTrend svg').isVisible())
     await fits(page,'.nvdaPanel,.nvdaSummary,.nvdaFacts,.nvdaFacts dd,.nvdaHead,.nvdaPanel select,.nvdaFoot')
   }
-  console.log(data===market.series?'NVDA':'NVDA (simulated gap)',verdicts.join(' '))
-  await press(panel.locator('summary'))
-  const source=await panel.locator('details').innerText()
+  console.log(data===market.series?'NVDA':'NVDA (simulated gap)',strengths.join(' '),'events',verdicts.join(' '))
+  await press(method.locator('summary'))
+  const source=await method.innerText()
   assert(source.includes(sessions[10]) && source.includes(dates[9]) && source.includes('Yahoo Finance'))
   await shot('nvda')
+  return verdicts
 }
 
 const browser=await engine.launch({executablePath:engine===webkit?process.env.WEBKIT_PATH:process.env.CHROMIUM_PATH})
@@ -246,7 +253,7 @@ try {
     const verified=await page.locator('#brief-vix').count()
     await history(page,'vix',press,shot,!verified)
     await press(page.locator(mobile?'.siteQuick':'.side').getByRole('button',{name:mobile?'跟踪':'研究跟踪',exact:true}))
-    await tracking(page,market.series,press,shot)
+    const verdicts=await tracking(page,market.series,press,shot)
 
     // Simulate a withdrawn VIX close and a missing sector session only in this browser.
     const altered=structuredClone(market)
@@ -262,7 +269,7 @@ try {
     fixture.set('market',altered)
     await page.reload()
     await page.locator('.top .status[data-state=synced]').waitFor()
-    await tracking(page,altered.series,press,()=>{})
+    assert.deepEqual(await tracking(page,altered.series,press,()=>{}),verdicts,'SOXX gap changed event verdicts')
     await page.goto(site+'#home')
     await history(page,'vix',press,()=>{},true)
     const vixTile=page.locator('.tileOpen[data-asset=vix]')

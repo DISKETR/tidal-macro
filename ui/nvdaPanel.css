@@ -3,12 +3,13 @@
   background:var(--panel); border:1px solid var(--line); border-radius:var(--corner);
   font-variant-numeric:tabular-nums
 }
-.nvdaHead,.nvdaHead label,.nvdaSummary,.nvdaControls,.nvdaEmpty {
+.nvdaHead,.nvdaHead label,.nvdaSummary,.nvdaControls {
   display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px
 }
-.nvdaHead,.nvdaEmpty { justify-content:space-between }
+.nvdaHead { justify-content:space-between }
+.nvdaHead label { margin-left:auto }
 .nvdaHead h2 { font-size:18px }
-.nvdaHead label { color:var(--mt); font-size:13px }
+.nvdaHead label { min-width:0; color:var(--mt); font-size:13px }
 .nvdaHead select {
   border:1px solid var(--control-edge); border-radius:7px; color:var(--text); background-color:var(--input);
   height:44px; font-size:14px; padding-inline:10px; max-width:100%
@@ -19,39 +20,82 @@
 .nvdaTrend svg { display:block; width:100% }
 .nvdaTrend small:last-child { display:flex; justify-content:space-between }
 .nvdaRead { flex:1; min-width:0 }
+.nvdaRead>small { display:block }
 .nvdaVerdict { color:var(--attention); font-size:18px }
-.nvdaVerdict[data-state="利多"] { color:var(--market-up) }
-.nvdaVerdict[data-state="利空"] { color:var(--red) }
+.nvdaPanel [data-state="利多"] { color:var(--market-up) }
+.nvdaPanel [data-state="利空"] { color:var(--red) }
 .tracking .nvdaFacts {
-  display:grid; grid-template-columns:repeat(3,1fr); gap:6px;
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px;
   padding:10px 12px; background:var(--surface); border-radius:8px; margin:8px 0
 }
 .nvdaFacts dt { color:var(--mt); font-size:13px }
 .nvdaFacts dd { font-weight:600; font-size:17px }
 .nvdaFacts small { display:inline-block }
-.nvdaFoot { display:flow-root; border-top:1px solid var(--line) }
-.nvdaFoot small { float:left; line-height:44px }
-.nvdaControls { float:left; gap:18px; margin-inline:24px }
-.nvdaFoot summary { margin-left:auto; width:max-content; max-width:100% }
-.nvdaFoot details p { clear:both }
-.nvdaPanel summary,.nvdaPanel a {
-  cursor:pointer; color:var(--accent); line-height:44px; scroll-margin-block:76px 12px
+.nvdaPanel :is(summary,a) {
+  cursor:pointer; color:var(--accent); scroll-margin-block:80px 16px; min-height:44px;
+  padding-block:10px; line-height:1.6
 }
-.nvdaPanel a { display:inline-block; min-height:44px }
-.nvdaPanel summary:hover { text-decoration:underline }
-.nvdaPanel details { font-size:13px; color:var(--mt) }
+.nvdaPanel summary:hover,.nvdaPanel a:hover { text-decoration:underline }
+.nvdaPanel a { display:block; width:fit-content; max-width:100% }
+.nvdaPanel details { font-size:14px }
+.nvdaPanel :is(select,summary,a):focus-visible { outline:2px solid var(--focus); outline-offset:2px }
+.nvdaPanel select { scroll-margin-block:80px 12px }
 .nvdaPanel details p { margin-bottom:6px }
-.nvdaEmpty { padding-block:8px }
-@media(max-width:900px) {
-  .nvdaFacts small,.nvdaFoot small { display:block }
-  .nvdaFoot small { float:none; line-height:1.55; margin-top:10px }
-  .nvdaControls { margin:0; gap:clamp(12px,6vw,32px) }
+.nvdaLive { border-block:1px solid var(--line); margin:10px 0 }
+.nvdaLive[open] { padding-bottom:10px }
+.nvdaLive>summary small { white-space:nowrap }
+.nvdaLive>summary b { margin-inline:6px; color:var(--text) }
+.nvdaDay { padding-bottom:6px }
+.nvdaWindow { display:block; margin:2px 0 6px }
+.nvdaWindow time,.nvdaEvent time { white-space:nowrap }
+.nvdaPanel .nvdaLimit { display:block; text-wrap:pretty }
+.nvdaPanel .nvdaCounter { color:var(--mt); margin-top:3px }
+.nvdaDimensions {
+  display:flex; flex-wrap:wrap; gap:6px;
+  margin-top:10px; align-items:start
+}
+.nvdaCategory { min-width:0; flex:1 1 calc(25% - 6px); background:var(--surface); border-radius:7px; padding-inline:12px }
+.nvdaCount { float:right; display:flex; align-items:baseline; gap:6px; color:var(--mt); font-size:13px }
+.nvdaCount b { font-weight:600 }
+.nvdaCount [data-state="分歧"] { color:var(--attention) }
+.tracking .nvdaGuide { padding-inline:10px; border-radius:7px; background:var(--surface); color:var(--accent) }
+.nvdaGuide:hover { text-decoration:underline }
+.nvdaGuide:focus-visible { outline:2px solid var(--focus); outline-offset:2px }
+.nvdaCategory[open] { flex-basis:100%; padding-bottom:8px }
+.nvdaEvent { border-top:1px solid var(--line); padding-block:10px }
+.nvdaEvent a,.nvdaFinancial a { font-size:14px }
+.nvdaFinancial>summary { color:var(--text) }
+.nvdaIssues { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 16px; font-size:13px; color:var(--attention) }
+.nvdaFoot { display:flow-root; padding-block:3px }
+.nvdaControls { float:left; gap:18px; margin-right:20px }
+.nvdaMethod summary { margin-left:auto; width:max-content; max-width:100% }
+.nvdaMethod p { clear:both; color:var(--mt) }
+.nvdaMarket { border-top:1px solid var(--line); padding-top:10px }
+.nvdaMarket h3 small { margin-left:6px; display:inline-block }
+.nvdaMarket .nvdaBody { margin:6px 0 0 }
+.nvdaMarket details { color:var(--mt) }
+.nvdaMarket a { display:inline-block }
+@media(max-width:1000px) {
+  .nvdaCategory { flex-basis:calc(50% - 6px) }
+  .nvdaFacts small { display:block }
 }
 @media(max-width:680px) {
-  .nvdaBody { flex-direction:column-reverse; align-items:stretch; gap:12px }
+  .nvdaBody { flex-direction:column-reverse; align-items:stretch; gap:8px }
   .nvdaTrend { width:100%; max-width:340px; margin:auto }
-  .nvdaHead label { width:100%; justify-content:space-between }
-  .nvdaHead>div { display:flex; align-items:baseline; flex-wrap:wrap; gap:0 12px }
+  .tracking .nvdaGuide { width:100% }
+  .nvdaHead label { width:100%; justify-content:space-between; gap:4px }
+  .nvdaHead select { font-size:15px; padding-inline:6px }
   .tracking .nvdaFacts { padding:8px; grid-template-columns:1fr 1.1fr 1.1fr }
   .nvdaFacts dd { font-size:16px }
+  .nvdaCategory { padding-inline:8px }
+  .nvdaCount { float:none; margin-left:16px }
+  .nvdaCategory summary { padding-block:5px }
+  .nvdaControls { margin-right:8px; gap:14px }
+}
+@media(max-width:379px) {
+  .nvdaCategory summary { font-size:13px }
+  .nvdaCategory { padding-inline:7px }
+  .nvdaHead select { width:100% }
+  .nvdaControls { float:none }
+  .nvdaMethod summary { margin-left:0 }
 }

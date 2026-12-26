@@ -86,7 +86,7 @@ function spread(stock,benchmark) {
   return Math.abs(difference)<=4*Number.EPSILON*100 ? 0 : difference
 }
 
-function judgment({nvda,soxx,nasdaq},vsSoxx,vsNasdaq,issue) {
+function performance({nvda,soxx,nasdaq},vsSoxx,vsNasdaq,issue) {
   if (issue) return {verdict:'证据不足',reason:issue,counter:'缺少完整对照，不能判断强弱是否一致。'}
   const up=[],down=[],flat=[]
   for (const [value,positive,negative,tie] of [
@@ -100,12 +100,12 @@ function judgment({nvda,soxx,nasdaq},vsSoxx,vsNasdaq,issue) {
     if (nvda*soxx<0) contrary.push('SOXX 当日'+direction+'，行业与个股方向不同')
     if (nvda*nasdaq<0) contrary.push('纳指当日'+direction+'，大盘与个股方向不同')
     return {
-      verdict:up.length===3?'利多':'利空',reason:[...up,...down].join('，'),
+      verdict:up.length===3?'走强':'走弱',reason:[...up,...down].join('，'),
       counter:contrary.length ? contrary.join('；')+'。' : 'SOXX 与纳指均未与个股反向变动。'
     }
   }
-  if (up.length && down.length) return {verdict:'分歧',reason:up.join('，'),counter:[...down,...flat].join('，')}
-  return {verdict:'中性',reason:flat.join('，'),counter:[...up,...down].join('，') || '三项均持平。'}
+  if (up.length && down.length) return {verdict:'分化',reason:up.join('，'),counter:[...down,...flat].join('，')}
+  return {verdict:'持平',reason:flat.join('，'),counter:[...up,...down].join('，') || '三项均持平。'}
 }
 
 export function nvdaDaily(m,now) {
@@ -131,7 +131,7 @@ export function nvdaDaily(m,now) {
     const issue=issues.join('；')
     const vsSoxx=spread(row.nvda,row.soxx)
     const vsNasdaq=spread(row.nvda,row.nasdaq)
-    return {...row,vsSoxx,vsNasdaq,issue,...judgment(row,vsSoxx,vsNasdaq,issue)}
+    return {...row,vsSoxx,vsNasdaq,issue,...performance(row,vsSoxx,vsNasdaq,issue)}
   }).reverse()
   const issue=rows[0].issue || keys.map(k=>sources[k].issue).find(Boolean) || ''
   return {end,issue,rows,sources}

@@ -36,7 +36,7 @@ test('ten scheduled sessions in descending order use the same adjacent price pai
   assert.deepEqual(daily.rows.map(r=>r.from),dates.slice(0,-1).reverse())
   const r=daily.rows[0]
   assert.deepEqual([r.nvda,r.soxx,r.nasdaq,r.vsSoxx,r.vsNasdaq],[4,2,1,2,3])
-  assert.equal(r.verdict,'利多')
+  assert.equal(r.verdict,'走强')
   assert.equal(r.close,104)
   for (const k of ids) {
     const {source,url,asOf,retrievedAt,snapshotAt}=m[k]
@@ -47,9 +47,9 @@ test('ten scheduled sessions in descending order use the same adjacent price pai
 
 test('three-way confirmation, disagreement, flat and unavailable evidence are distinct',()=>{
   for (const [values,verdict] of [
-    [[103,102,98],'利多'],[[97,98,99],'利空'],[[101,102,97],'分歧'],
-    [[99,101,98],'分歧'],[[100,100,100],'中性'],[[102,102,101],'中性'],
-    [[100,101,99],'分歧'],[[100.00000001,100,100],'利多']
+    [[103,102,98],'走强'],[[97,98,99],'走弱'],[[101,102,97],'分化'],
+    [[99,101,98],'分化'],[[100,100,100],'持平'],[[102,102,101],'持平'],
+    [[100,101,99],'分化'],[[100.00000001,100,100],'走强']
   ]) {
     const r=first(fixture(values))
     assert.equal(r.verdict,verdict,String(values))
@@ -81,7 +81,7 @@ test('Eastern regular closes, DST, half days and holidays use the actual session
     const m=fixture(undefined,[prior,today],stamp)
     assert.equal(nvdaDaily(m,t-1).end,prior)
     const r=nvdaDaily(m,t).rows[0]
-    assert.deepEqual([r.date,r.from,r.verdict],[today,prior,'利多'])
+    assert.deepEqual([r.date,r.from,r.verdict],[today,prior,'走强'])
     const early=fixture(undefined,[prior,today],new Date(t-1).toISOString())
     insufficient(nvdaDaily(early,t+3600000).rows[0])
   }
@@ -99,7 +99,7 @@ test('an intraday tail never matures by waiting and an old close is never shifte
   const m=fixture(undefined,dates,new Date(t).toISOString())
   const prior=nvdaDaily(m,t)
   assert.equal(prior.end,'2026-12-23')
-  assert.equal(prior.rows[0].verdict,'中性')
+  assert.equal(prior.rows[0].verdict,'持平')
   insufficient(first(m))
   assert.match(first(m).issue,/收盘/)
   assert.equal(first(m).close,null)
@@ -107,7 +107,7 @@ test('an intraday tail never matures by waiting and an old close is never shifte
   assert.equal(later.end,'2026-12-28')
   insufficient(later.rows[0])
   assert.equal(later.rows[1].date,'2026-12-24')
-  assert.equal(later.rows[1].verdict,'利多')
+  assert.equal(later.rows[1].verdict,'走强')
   assert.ok(later.issue)
   const weekend=nvdaDaily(fixture(),Date.parse('2026-12-27T14:00:00Z'))
   assert.match(weekend.issue,/过期/)
@@ -146,7 +146,7 @@ test('gaps, duplicates, invalid quotes and large discontinuities are not bridged
     assert.equal(latest.soxx,null)
     assert.equal(latest.nvda,4)
     assert.equal(latest.vsNasdaq,3)
-    assert.equal(older.verdict,'中性')
+    assert.equal(older.verdict,'持平')
   }
   for (const value of [0,null,-1,NaN,true,'1',Infinity]) insufficient(first(fixture([value,99,98])))
   for (const append of [null,[],['2026-12-25',105],['2026-12-24',100],['2026-12-28',109]]) {
@@ -161,16 +161,16 @@ test('equal proportional changes on decimal closes do not manufacture strength',
   m.soxx.points.at(-2)[1]=101
   const r=first(m)
   assert.equal(r.vsSoxx,0)
-  assert.equal(r.verdict,'中性')
+  assert.equal(r.verdict,'持平')
   m.nvda.points.at(-1)[1]=1e9+1
   assert.equal(first(m).close,null)
 })
 
 test('absolute benchmark reversals remain visible when both spreads confirm the stock',()=>{
   for (const [values,verdict,sector,index] of [
-    [[101,99,100.5],'利多','下跌',null],[[102,101,99],'利多',null,'下跌'],
-    [[98,101,102],'利空','上涨','上涨'],[[98,99,100],'利空',null,null],
-    [[103,102,101],'利多',null,null]
+    [[101,99,100.5],'走强','下跌',null],[[102,101,99],'走强',null,'下跌'],
+    [[98,101,102],'走弱','上涨','上涨'],[[98,99,100],'走弱',null,null],
+    [[103,102,101],'走强',null,null]
   ]) {
     const r=first(fixture(values))
     assert.equal(r.verdict,verdict)

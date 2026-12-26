@@ -181,7 +181,8 @@ export function createViews(api) {
   const evidence=createEvidence({...api,MarketLink})
   const {Tracking,openTracking}=createTracking({React,Modal})
   function Asset(props) {
-    if (isTrackingRoute(location.hash)) return <Tracking key={visitIdentity()} go={props.go} calendar={props.calendar} m={props.m}/>
+    if (isTrackingRoute(location.hash)) return <Tracking key={visitIdentity()} go={props.go} calendar={props.calendar} m={props.m}
+      feed={props.feed} batchState={props.batchState}/>
     const id=deskId(props.focus,props.query)
     return id ? <GlobalMarkets {...props} id={id}/> : <evidence.Asset {...props}/>
   }

@@ -228,7 +228,7 @@ export function createTracking({React,Modal}) {
     </Modal>
   }
 
-  function Tracking({go,calendar,m}) {
+  function Tracking({go,calendar,m,feed,batchState}) {
     const entry=visitIdentity()
     const [store]=React.useState(()=>createTrackingStore())
     const [snapshot,setSnapshot]=React.useState(null)
@@ -406,7 +406,7 @@ export function createTracking({React,Modal}) {
           个人记录仅存当前浏览器，清除站点数据后会丢失。记录时间为北京时间。
         </div>
       </div>
-      {tab==='judgments' && <NvdaPanel {...{m,now,day,selectDay}} disabled={!snapshot?.ok}
+      {tab==='judgments' && <NvdaPanel {...{m,now,day,selectDay,feed,batchState}} disabled={!snapshot?.ok}
         stock={()=>{
           remember(entry,tab,null,day)
           go('market-stock','NVDA',undefined,'tracking:nvda',true)

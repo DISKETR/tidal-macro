@@ -1,4 +1,6 @@
 import {headlineGuide,headlineTerms} from '../lib/headlines.js'
+import {newsDepth,newsDepthOptions} from './newsDepth.js'
+import {newsMatch} from './newsMatch.js'
 
 const step=16
 const compactWidth='(max-width: 710px)'
@@ -18,15 +20,22 @@ export function createNewsFeed(React,{useValue,useNewsReturn,newsSourceChoices},
     const [query,setQuery]=useValue('newsQuery','')
     const [score,setScore]=useValue('newsScore',0)
     const [source,setSource]=useValue('newsSource','全部来源')
+    const [savedDepth,setDepth]=useValue('newsDepth','')
     const [order,setOrder]=useValue('newsOrder','最新')
     const [limit,setLimit]=useValue('newsLimit',step)
     const narrow=React.useSyncExternalStore(watchWidth,isNarrow)
     const reveal=React.useRef(null)
+    const search=React.useRef(null)
+    const depth=!compact && newsDepthOptions.some(option=>option.id===savedDepth) ? savedDepth : ''
+    const evidence=React.useMemo(()=>compact ? null :
+      new Map(stories.map(item=>[item,newsDepth(item,now)])),[compact,stories,now])
+    const filtered=!!query || score!==0 || source!=='全部来源' || !!depth
     const term=query.trim().toLowerCase()
     const matches=stories.filter(item=>item.score>=score && Date.parse(item.iso)<=now &&
       (source==='全部来源' || item.source===source) &&
-      (!term || [item.title,item.raw,item.label||labels[item.topic],item.source,headlineTerms(item),guide(item)]
-        .join(' ').toLowerCase().includes(term)))
+      (!depth || evidence.get(item).id===depth) &&
+      (!term || newsMatch([item.title,item.raw,item.label||labels[item.topic],item.source,headlineTerms(item),guide(item)]
+        .join(' '),term)))
     if (order==='重要' && !compact) matches.sort((a,b)=>b.score-a.score)
 
     // The selected URL can move when fresh items arrive during a detail visit.
@@ -57,6 +66,8 @@ export function createNewsFeed(React,{useValue,useNewsReturn,newsSourceChoices},
       change(setQuery,'')
       setScore(0)
       setSource('全部来源')
+      setDepth('')
+      setOrder('最新')
     }
     return <section className="panel feed" ref={landing.ref}>
       <div className="row head">
@@ -67,8 +78,8 @@ export function createNewsFeed(React,{useValue,useNewsReturn,newsSourceChoices},
       </div>
       {landing.message && <p id={landing.messageId} className="returnStatus" role="status">{landing.message}</p>}
       {!compact && <>
-        <div className="wrap filters">
-          <input aria-label="搜索新闻" placeholder="搜索中文主题、标题、英文原文" value={query}
+        <div className="wrap filters newsFilters">
+          <input ref={search} aria-label="搜索新闻" placeholder="搜索中文主题、标题、英文原文" value={query}
             onChange={event=>change(setQuery,event.target.value)}/>
           <select aria-label="选择来源" value={source} onChange={event=>change(setSource,event.target.value)}>
             {newsSourceChoices(stories,source).map(name=><option key={name}>{name}</option>)}
@@ -76,20 +87,28 @@ export function createNewsFeed(React,{useValue,useNewsReturn,newsSourceChoices},
           <select aria-label="筛选等级" value={score} onChange={event=>change(setScore,+event.target.value)}>
             {[0,3,4,5].map(n=><option key={n} value={n}>{n?n+' 星以上':'全部星级'}</option>)}
           </select>
-          <small>{matches.length} 条 · 星级按事件类型评定，仅供筛选</small>
+          <select aria-label="研究类型" value={depth} onChange={event=>change(setDepth,event.target.value)}>
+            <option value="">研究类型</option>
+            {newsDepthOptions.map(({id,label})=><option key={id} value={id}>{label}</option>)}
+          </select>
+          <div className="newsFilterInfo">
+            <small>{matches.length} 条 · 星级按事件类型评定</small>
+            {filtered && matches.length>0 && <button type="button" className="textlink"
+              onClick={()=>{clear();search.current?.focus()}}>清空筛选</button>}
+          </div>
         </div>
-        <NewsStatus {...{feed,batchState,source,clear}} empty={!matches.length}
-          filtered={!!query||score!==0||source!=='全部来源'}/>
+        <NewsStatus {...{feed,batchState,source,clear,filtered}} empty={!matches.length}/>
       </>}
       {rows.map(item=>{
-        const time=format(item.iso),hint=guide(item)
+        const time=format(item.iso),hint=guide(item),badge=evidence?.get(item)
         return <button key={item.url} className="newsline" data-return={item.url}
           onClick={()=>go('story',item.url,undefined,compact?undefined:item.url)}>
           <time dateTime={item.iso}>{time.slice(11)}<small><span>{time.slice(0,4)}</span> {time.slice(5,10)}</small></time>
           <div><b>{item.title}</b>
             {hint && <small>读题提示 · {hint}</small>}
-            <small>{item.source}　<span>{item.label||labels[item.topic]||'综合'}
-              {!item.id && (item.raw&&item.raw!==item.title?' · 标题译文':'')+' · 全文待核验'}</span></small>
+            <small>{badge && <span data-news-depth={badge.id}>{badge.label}</span>}<span>{item.source}</span>　<span>{item.label||labels[item.topic]||'综合'}</span>
+              {!item.id && item.raw && item.raw!==item.title && <span> · 标题译文</span>}
+              {!item.id && <span> · 全文待核验</span>}</small>
           </div>
           <span className={'stars s'+item.score} aria-label={item.score+' 星'}>{'★'.repeat(item.score)}</span>
           <NextIcon size={14}/>

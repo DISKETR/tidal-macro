@@ -76,9 +76,15 @@ try {
       assert(await term.evaluate(el=>el===document.activeElement))
       assert(await rows.count()>3)
       // A failed news subscription cannot suppress a real upcoming release.
-      const event={...calendar.items[0],id:'auto-bls-example',source:'BLS',title:'测试日程',
+      // Replace both rows and status. Some archives already contain a
+      // reviewed BLS fallback, others have no BLS source at all.
+      const sources={...calendar.sources}
+      delete sources.BLS
+      const items=calendar.items.filter(row=>row.source!=='BLS')
+      const event={id:'auto-bls-example',source:'BLS',title:'测试日程',topic:'jobs',score:4,
         iso:new Date(at+86400000).toISOString(),url:'https://www.bls.gov/schedule/'}
-      fixture.set('calendar',{...calendar,items:[event,...calendar.items]})
+      fixture.set('calendar',{...calendar,items:[event,...items],
+        sources:{...sources,BLS:{ok:true,count:1,at:calendar.checked,url:event.url}}})
       await visit('calendar')
       assert.match(await coverage.innerText(),/未来排期.*BLS/)
       assert.doesNotMatch(await coverage.innerText(),/未收录 BLS|未更新/)
@@ -87,13 +93,29 @@ try {
       news.items.unshift({source:'BLS',url:'https://www.bls.gov/news.release/sample.htm',score:4,
         title:'测试订阅恢复',topic:'other',iso:news.checked})
       fixture.set('news',news)
-      fixture.reset('calendar')
+      // Recover the news feed while the calendar still needs a reviewed
+      // schedule. Use the archived fallback unchanged when available.
+      const archived=calendar.items.find(row=>row.source==='BLS' && row.fallback==='reviewed' && Date.parse(row.iso)>at)
+      const reviewed=archived?.reviewed ?? calendar.checked.slice(0,10)
+      if (archived) fixture.reset('calendar')
+      else {
+        const fallback={fallback:'reviewed',reviewed}
+        fixture.set('calendar',{...calendar,items:[{...event,...fallback},...items],
+          sources:{...sources,BLS:{ok:false,count:1,url:event.url,...fallback}}})
+      }
       await visit('news')
       await source.selectOption('BLS')
       assert.equal(await note.count(),0)
       await rows.filter({hasText:'测试订阅恢复'}).waitFor()
+      await visit('calendar')
+      const fallbackText=await coverage.innerText()
+      assert.match(fallbackText,/BLS 在该快照中未更新/)
+      assert(fallbackText.includes('BLS 官网摘录 · '+reviewed+' 核对 · 非实时，本批自动排期未更新'))
+      assert.doesNotMatch(fallbackText,/自动日历未来排期涵盖 [^。]*BLS|当前未收录 BLS|BLS 未来排期仅收录/)
+      await shoot('calendar-reviewed')
       // The retained snapshots straddle the last manually listed BLS
       // release (jobs12). Check both sides independently of the build date.
+      fixture.set('calendar',{...calendar,items,sources})
       const lastManual=Date.parse('2026-12-18T15:00Z')
       await page.clock.setFixedTime(new Date(lastManual-1))
       await visit('calendar')

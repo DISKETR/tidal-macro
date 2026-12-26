@@ -17,7 +17,20 @@ const calendar=read('calendar').items
 // For the audit fixture use the Dec 16 morning clock. For a newer same-day
 // snapshot its acquisition must also be earlier than the viewing clock.
 const at=Math.max(Date.parse('2026-12-16T03:00:00Z'),clock+300000)
-const all=[...events,...calendar,...historicalReleases]
+// Independent oracle: a BEA schedule and its later release are one event.
+// Keep the schedule URL before publication. Never merge GDP and PCE merely
+// because the agency publishes them at the same minute.
+const scheduled=new Map(calendar.map(e=>[e.id,e]))
+assert.equal(scheduled.size,calendar.length)
+const additions=historicalReleases.filter(release=>{
+  const entry=scheduled.get(release.id)
+  if (!entry) return true
+  assert.equal(entry.source,'BEA')
+  for (const key of ['source','topic','iso','title','score']) assert.equal(entry[key],release[key],release.id+' '+key)
+  return false
+})
+const all=[...events,...calendar,...additions]
+assert.equal(new Set(all.map(e=>e.id)).size,all.length)
 const upcoming=all.filter(e=>Date.parse(e.iso)>at)
 const past=all.filter(e=>Date.parse(e.iso)<=at)
 const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'

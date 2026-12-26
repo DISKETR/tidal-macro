@@ -221,10 +221,10 @@ export function createViews(api) {
         (page==='cross' && focus==='sectors')) return null
     return <button className="textlink contextReturn" onClick={()=>backTo(from,factor)}>← 返回{label}</button>
   }
-  function Headline({story, go, label}) {
+  function Headline({story, go, label, m, context, now}) {
     const terms=headlineTerms(story)
     const guide=story.title===story.raw && headlineGuide(story.source,story.raw)
-    return <section className="panel story" onFocus={e=>revealFocus(e.target)}>
+    return <><section className="panel story" onFocus={e=>revealFocus(e.target)}>
       <div className="head row">
         <button className="textlink" onClick={()=>backTo('news') || go('news')}>← 新闻中心</button>
         <span className="stars">{'★'.repeat(story.score)}</span>
@@ -241,6 +241,8 @@ export function createViews(api) {
       {terms && <p className="headlineTerms"><strong>缩写常见释义</strong>　{terms}</p>}
       {story.check && <><h2>核验要点</h2><p>{story.check}</p></>}
     </section>
+    {context && <StoryMarket {...{m,story,context,now}}/>}
+    </>
   }
 
   function findSearch(series,stories,query,context={}) {

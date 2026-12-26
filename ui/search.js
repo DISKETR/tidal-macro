@@ -1,5 +1,6 @@
 import {calendarGroup,normalizeSearchTerm as normalize,parseCalendarQuery} from './calendarSearch.js'
 export {parseCalendarQuery} from './calendarSearch.js'
+import {newsMatch} from './newsMatch.js'
 import {stocks} from './market.js'
 import {stockNames} from './sectors.js'
 
@@ -65,6 +66,12 @@ function score(item,term) {
   if (item.display===term) return 1
   if (item.aliases.includes(term)) return item.id==='nasdaq' && ['纳指','纳斯达克'].includes(term) ? 2 : 3
   if (code && item.codes.includes(code)) return 3
+  if (item.kind==='story') {
+    if (newsMatch(item.display,term,true)) return 4
+    if (newsMatch(item.text,term)) return 5
+    if (term.includes(' ') && term.split(' ').every(word=>newsMatch(item.text,word))) return 6
+    return Infinity
+  }
   if (item.display.startsWith(term)) return 4
   if (item.text.includes(term)) return 5
   if (term.includes(' ') && term.split(' ').every(word=>item.text.includes(word))) return 6

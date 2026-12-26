@@ -19,6 +19,12 @@ files['version.json']=receipt.body('version')
 const version=JSON.parse(files['version.json'])
 assert.equal(Object.keys(market.series).length,68,'use the audited December 16 TIDAL_NAV_STORE')
 assert.equal(news.items.filter(item=>item.source==='CoinDesk').length,59,'use the real CoinDesk audit fixture')
+// The original 342 destinations plus the stock workspace added after S01.
+const legacyNav=['home','news','calendar','btc','fed','cross','graph','atlas','replay','learn','report','sources']
+const navigation=[...legacyNav.slice(0,3),'stocks',...legacyNav.slice(3)]
+const totalDestinations=navigation.length+68+87+175
+assert.equal(totalDestinations,342+1)
+const totalStatus=new RegExp('可搜索 '+totalDestinations+' 项')
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined})
 
 async function scene(width,gate,publication) {
@@ -97,7 +103,7 @@ async function scene(width,gate,publication) {
     const first=rows.nth(before.length)
     await checkFocus(first,before.length)
     if (!touch) {
-      if (before.length===30 && total===342) {
+      if (before.length===30 && total===totalDestinations) {
         const client=await context.newCDPSession(page)
         const event={key:'Enter',code:'Enter',windowsVirtualKeyCode:13}
         await client.send('Input.dispatchKeyEvent',{type:'rawKeyDown',...event,autoRepeat:true})
@@ -130,8 +136,13 @@ async function check(width) {
     await page.goto(home)
     await synced()
     await begin('')
-    assert.match(await dialog.getByRole('status').innerText(),/可搜索 342 项/)
-    for (let batch=0;batch<11;batch++) await expand(342)
+    assert.match(await dialog.getByRole('status').innerText(),totalStatus)
+    for (let batch=0;batch<11;batch++) await expand(totalDestinations)
+    const targets=await sceneResult.elementIds()
+    assert.deepEqual(targets.slice(0,navigation.length),navigation)
+    assert.deepEqual(targets.slice(navigation.length).map(id=>id.split('/')[0]),[
+      ...Array(68).fill('asset'),...Array(87).fill('atlas'),...Array(175).fill('story')
+    ])
     await escape()
     await begin('CoinDesk')
     assert.match(await dialog.getByRole('status').innerText(),/匹配 59 项/)
@@ -198,7 +209,7 @@ async function checkAsync(width) {
     release()
     await synced()
     await active(input)
-    assert.match(await dialog.getByRole('status').innerText(),/可搜索 342 项/)
+    assert.match(await dialog.getByRole('status').innerText(),totalStatus)
     assert.equal(await rows.count(),wanted)
     assert.equal(page.url(),home)
     await escape()
@@ -212,7 +223,8 @@ function newsPublication(items,step,gate) {
   const checked=new Date(Date.parse(news.checked)+step*1000).toISOString()
   const newsBody=Buffer.from(JSON.stringify({...news,items,checked}))
   const hash=digest(Buffer.concat([files['market.json'],newsBody,files['calendar.json'],files['report.json']]))
-  const manifest={...version,hash,snapshot:hash.slice(0,40),marketAt:market.asOf,newsAt:checked,freshAt:checked,
+  const manifest={...version,hash,snapshot:hash.slice(0,40),marketAt:market.asOf,newsAt:checked,
+    freshAt:Date.parse(market.asOf)<Date.parse(checked)?market.asOf:checked,
     built:new Date((Date.parse(version.built) || Date.parse(market.asOf))+step*1000).toISOString(),
     files:{...version.files,market:digest(files['market.json']),news:digest(newsBody),calendar:digest(files['calendar.json'])},
     reportHash:digest(files['report.json'])}

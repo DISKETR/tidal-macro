@@ -39,5 +39,21 @@
     "topic": "etf", "label": "ETF 资金", "score": 4,
     "pattern": "(?:btc|bitcoin|比特币).{0,30}ETF.{0,28}(?:inflows?|outflows?|net flows?|流入|流出|净额)|(?:inflows?|outflows?).{0,28}(?:btc|bitcoin).{0,16}ETF",
     "check": "按基金披露的交易日核对净申赎和份额变化，区分二级市场成交与新增资金。"
-  }
+  },
+  {"fallback": true, "topic": "fed", "score": 5, "pattern": "\\b(?:fomc statement|interest rate decisions?|rate cuts?|rate hikes?|monetary policy decisions?)\\b"},
+  {"fallback": true, "topic": "dots", "score": 5, "pattern": "release economic projections from"},
+  {"fallback": true, "topic": "cpi", "score": 5, "pattern": "consumer price index"},
+  {"fallback": true, "topic": "pce", "score": 5, "pattern": "personal income and outlays"},
+  {"fallback": true, "topic": "ppi", "score": 5, "pattern": "producer price index"},
+  {"fallback": true, "topic": "jobs", "score": 5, "pattern": "employment situation|non-?farm payroll"},
+  {"fallback": true, "topic": "jolts", "score": 4, "pattern": "\\bjolts\\b|job openings"},
+  {"fallback": true, "topic": "gdp", "score": 2, "pattern": "\\b(?:by county|by state|for the commonwealth|for puerto rico)\\b"},
+  {"fallback": true, "topic": "gdp", "score": 4, "pattern": "gross domestic product|^gdp\\b"},
+  {"fallback": true, "topic": "trade", "score": 4, "pattern": "international trade"},
+  {"fallback": true, "topic": "etf", "score": 4, "pattern": "\\b(?:bitcoin etf|spot etf|etf inflow|etf outflow)s?\\b"},
+  {"fallback": true, "topic": "mstr", "score": 4, "pattern": "\\b(?:mstr|microstrategy)\\b|(?:^|\\bsaylor['’]s\\s+|[“\"‘:–—]\\s*)strategy(?: inc\\.?)?\\s+(?:buys|sells|raises)\\s+(?:(?:back|more|another|additional|its|some|new|an|a|the|up to|nearly|over|about|preferred|common)\\s+){0,4}(?:[$€£]\\s*[0-9]|(?:[0-9][0-9,.]*\\s+(?:more\\s+)?)?(?:bitcoins?|btc|shares|stock|notes|funds|capital|cash|debt|bonds|strc)\\b)"},
+  {"fallback": true, "topic": "minutes", "score": 4, "pattern": "fomc minutes|minutes of the federal open market"},
+  {"fallback": true, "topic": "liquidity", "score": 3, "pattern": "\\b(?:treasury|liquidity|repurchases?)\\b"},
+  {"fallback": true, "topic": "btc", "score": 3, "pattern": "\\b(?:bitcoins?|stablecoins?|crypto|ethereum|defi)\\b"},
+  {"fallback": true, "topic": "speech", "score": 3, "pattern": "\\b(?:monetary policy|interest rates?|inflation|labor market|economic outlook|financial stability)\\b"}
 ]

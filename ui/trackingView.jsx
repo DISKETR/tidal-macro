@@ -4,6 +4,7 @@ import {backTo,visitIdentity} from './visit.js'
 import {focusForExplicitScroll,revealFocus} from './focus.js'
 import {evidenceHref} from './evidence.js'
 import {captureEvidence} from './trackingEvidence.js'
+import {createNvdaPanel} from './nvdaPanel.jsx'
 import {createTrackingStudy,dueEvidence} from './trackingStudy.jsx'
 
 const lists={
@@ -23,13 +24,14 @@ const stamp=ms=>trackingTime(ms).replace('T',' ')
 const clock=()=>Date.now()
 
 export function createTracking({React,Modal}) {
+  const NvdaPanel=createNvdaPanel(React)
   const {Plan,Audit,Comparison,Recap,Prepare,Assess}=createTrackingStudy(React)
   // A return from an explicit public-source lookup may re-open one row.
   // Its ID lives in this document only, never in the router or native history.
   const visits=new Map()
-  function remember(entry,tab,open=null) {
+  function remember(entry,tab,open=null,day=null) {
     if (!entry) return
-    visits.set(entry,{tab,open})
+    visits.set(entry,{tab,open,day})
     if (visits.size>32) visits.delete(visits.keys().next().value)
   }
   function openTracking(go,tab) {
@@ -234,6 +236,7 @@ export function createTracking({React,Modal}) {
     const [study,setStudy]=React.useState(()=>readStudyNotes())
     const [arrival]=React.useState(()=>visits.get(entry))
     const [tab,choose]=React.useState(arrival?.tab??'judgments')
+    const [day,selectDay]=React.useState(arrival?.day)
     const [seed]=React.useState(()=>trackingSeed())
     const [draft,setDraft]=React.useState(null)
     const editor=React.useRef(null)
@@ -305,11 +308,11 @@ export function createTracking({React,Modal}) {
       el.scrollIntoView({block:'nearest',behavior:'instant'})
     })
 
-    if (!snapshot) return <p className="tracking" role="status">正在读取本地记录…</p>
-    const notes=[...snapshot.notes,...study.notes.map(note=>({...note,legacy:true,id:'study:'+note.target}))]
-    const judgments=snapshot.judgments.map(row=>({...row,...trackingState(row,now)}))
+    // Render the public return anchor before IndexedDB resolves.
+    const notes=[...(snapshot?.notes??[]),...study.notes.map(note=>({...note,legacy:true,id:'study:'+note.target}))]
+    const judgments=(snapshot?.judgments??[]).map(row=>({...row,...trackingState(row,now)}))
       .sort((a,b)=>(a.nextAt??Infinity)-(b.nextAt??Infinity))
-    const records={watches:snapshot.watches,notes,judgments}
+    const records={watches:snapshot?.watches??[],notes,judgments}
     const visible=records[tab].filter(row=>(filter==='all' || row.status===filter) &&
       topic(row.target).includes(topic(query)))
     const current=lists[tab],name=actions[current.type][0]
@@ -391,26 +394,36 @@ export function createTracking({React,Modal}) {
       <div className="trackingBar">
         <div className="trackingTabs" role="group" aria-label="研究栏目">
           {Object.entries(lists).map(([key,item])=><button key={key} aria-pressed={tab===key} onClick={()=>browse(key)}>
-            {item.name}<span aria-hidden="true">{records[key].length}</span></button>)}
+            {item.name}<span aria-hidden="true">{snapshot && records[key].length}</span></button>)}
         </div>
-        <button className="trackingPrimary" ref={mainAction} onClick={e=>begin(e,current.type)} disabled={!snapshot.ok}>
+        <button className="trackingPrimary" ref={mainAction} onClick={e=>begin(e,current.type)} disabled={!snapshot?.ok}>
           <span aria-hidden="true">＋ </span>{name}
         </button>
         <div className="trackingInfo">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
             <rect x="4" y="8" width="12" height="10" rx="2"/><path d="M6.5 8V5.5a3.5 3.5 0 0 1 7 0V8M10 12v3"/>
           </svg>
-          仅存当前浏览器，清除站点数据后会丢失。时间均为北京时间。
+          个人记录仅存当前浏览器，清除站点数据后会丢失。记录时间为北京时间。
         </div>
       </div>
-      {!snapshot.ok && <p role="alert">{snapshot.error} <button onClick={read}>重新读取</button></p>}
+      {tab==='judgments' && <NvdaPanel {...{m,now,day,selectDay}} disabled={!snapshot?.ok}
+        stock={()=>{
+          remember(entry,tab,null,day)
+          go('market-stock','NVDA',undefined,'tracking:nvda',true)
+        }}
+        record={(e,seed)=>{
+          e.currentTarget.focus({preventScroll:true})
+          edit({type:'judgment',list:tab,snapshot,seed})
+          announce('')
+        }}/>}
+      {snapshot && !snapshot.ok && <p role="alert">{snapshot.error} <button onClick={read}>重新读取</button></p>}
       {tab==='notes' && !study.ok && <p role="alert">{study.error}</p>}
       {tab==='judgments' && judgments.length>0 && <Recap judgments={judgments} now={now} open={row=>{
         browse('judgments')
         expand(row.id)
         focus.current='row'
       }}/>}
-      <div className="trackingPanel">
+      {!snapshot ? <p role="status">正在读取本地记录…</p> : <div className="trackingPanel">
         <div className="trackingFilters">
           {tab==='judgments' ? <div className="trackingChoice" role="group" aria-label="判断状态">
             {Object.entries(statusNames).map(([key,label])=>
@@ -453,7 +466,7 @@ export function createTracking({React,Modal}) {
             {open && detail(row)}
           </article>
         })}
-      </div>
+      </div>}
       {draft && <Editor store={store} draft={draft} cancel={cancel} finish={finish} calendar={calendar} m={m}/>}
     </section>
   }

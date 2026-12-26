@@ -22,7 +22,7 @@ import {createNavigation,isTrackingRoute} from './navigation.jsx'
 import {createTracking} from './trackingView.jsx'
 import {createStudy} from './study.jsx'
 import {observeGoldDollar,currentGoldDollar,interruptGoldDollar} from './goldDollar.js'
-import {createRouter,deskId,replayAxis} from './state.js'
+import {createRouter,deskId,readRoute,replayAxis} from './state.js'
 import {createDialogs} from './dialogs.jsx'
 import {createComparison} from './comparison.jsx'
 import {createCalendar} from './calendar.jsx'
@@ -151,9 +151,15 @@ export function createViews(api) {
     }
   }
   // The shell reads its heading from this table on each route render.
+  pages.home='市场总览'
   const assetTitle=pages.asset
   if (assetTitle) Object.defineProperty(pages,'asset',{enumerable:true,configurable:true,
-    get:()=>isTrackingRoute(globalThis.location?.hash) ? '研究跟踪' : assetTitle})
+    get:()=>{
+      const hash=globalThis.location?.hash || ''
+      if (isTrackingRoute(hash)) return '研究跟踪'
+      const [page,focus,query]=readRoute(hash)
+      return page==='asset' && deskId(focus,query) ? '全球市场' : assetTitle
+    }})
   const useRoute = createRouter(React, pages)
   // Only a mounted stock list can offer its in-memory filter to the site search.
   const stockFilter={current:null}

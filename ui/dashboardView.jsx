@@ -4,6 +4,7 @@ import {stocks} from './market.js'
 import {createObservationView} from './observationView.jsx'
 import {signedReadingDirection} from './signedInk.js'
 import {focusTrigger} from './visit.js'
+import {homeReading} from './homeReading.js'
 import {available,boardStatus,boardStore,canMove,cardIds,cardName,defaultCards,defaults,editBoard} from './dashboard.js'
 
 const symbols={eth:'♦',nasdaq:'N',spx:'S',gold:'Au',usd:'$',us10y:'10',us2y:'2',vix:'V',real:'R'}
@@ -110,7 +111,7 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
     </div>
   }
 
-  function Tile({id,s,pinned,go,status}) {
+  function Tile({id,s,pinned,go,status,now}) {
     const index=defaultCards.indexOf(id)
     const coin=id==='btc' || id==='eth'
     const name=coin ? tickers[id]+'/USD' : cardName(id)
@@ -135,20 +136,19 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
     const color=sparkDirection ? 'var(--market-'+sparkDirection+')' : neutral
     const unit=s.unit==='%' ? '%' : Object.hasOwn(stocks,id) ? ' USD' : ''
     const prior=status.from
-    const delta=status.usable
+    const withheld=id==='vix' && !homeReading(id,s,now).record
+    const delta=status.usable && !withheld
     const title=[s.source, s.asOf, s.delay].filter(Boolean).join(' · ')
     const returnKey='board-tile:'+id
     return <div className="tile">
       <button className="tileOpen" data-asset={id} data-return={returnKey}
         onClick={()=>go('asset',id,undefined,returnKey,true)} title={title}>
         {label}
-        <strong>{fmt(last(s))}{unit}</strong>
-        <span className="move">
-          {delta ? <>
+        <strong>{withheld ? '收盘待核实' : fmt(last(s))+unit}</strong>
+        {delta && <span className="move">
             <span className="num" data-market-direction={readingDirection} style={readingDirection?undefined:{color:neutral}}>{status.delta}</span>
             <Sparkline color={color} values={status.points.slice(-32).map(p=>p[1])}/>
-          </> : <span className="movePlaceholder" aria-hidden="true">—</span>}
-        </span>
+        </span>}
         <small className="observed">{status.period}{coin && ' UTC'}</small>
         <small className={status.usable ? '' : 'delayed'}>{status.label}{coin && ' · '+quote.status}</small>
       </button>
@@ -192,7 +192,7 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
     return <section className="dashboard" aria-labelledby="boardTitle"
       onKeyDown={e=>{if (editing && e.key==='Escape') close()}}>
       <div className="boardHeading">
-        <h2 id="boardTitle">全球行情 <span>我的看板 · {cards.length} 项</span></h2>
+        <h2 id="boardTitle" aria-label={'全球行情 · 我的看板 · '+cards.length+' 项'}>我的看板 <span>{cards.length} 项</span></h2>
         <button className="boardToggle" ref={toggle} aria-expanded={editing}
           aria-controls={editing ? 'boardEditor' : undefined}
           onClick={()=>{if (editing) close(); else {setSaved(false);setEditing(true)}}}>
@@ -206,7 +206,7 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
       {editing ? <Editor initial={prefs.layout} m={m} onCancel={()=>close()} onSave={close}/> :
         !cards.length ? <p className="boardEmpty">看板已隐藏全部指标。选择“自定义看板”可添加指标或恢复默认。</p> : <>
           <div className="boardHint">
-            <span>较上次日线观测 · 各市场时段不同 · 展开查看来源与基准</span>
+            <span>自选日线 · 涨跌较前次观测 · 各市场时段不同</span>
             {first.length>1 && (missing.length
               ? <span>快捷联动待补齐 · {missing.map(cardName).join('、')}</span>
               : <button className="textlink" data-return="board-shortcut"
@@ -214,7 +214,7 @@ export function createDashboard({React,Sparkline,BitcoinIcon}) {
                 前 {first.length} 项 · {ranges.get(days)}历史联动 ↗</button>)}
           </div>
           <div className={'marketCards'+(standard ? '' : ' customGrid')}>
-            {cards.map(id=><Tile key={id} id={id} s={m[id]} pinned={pinned.includes(id)} go={go} status={records[id]}/>)}
+            {cards.map(id=><Tile key={id} id={id} s={m[id]} pinned={pinned.includes(id)} go={go} status={records[id]} now={now}/>)}
           </div>
         </>}
     </section>

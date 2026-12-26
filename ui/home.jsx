@@ -1,12 +1,14 @@
 import {evidenceHref,headlineKeys,homeKeys,matchesInstrument,sourceUrl} from './evidence.js'
 import {homeReading} from './homeReading.js'
+import {snapshotHistory} from './snapshotHistory.js'
+import {observation} from './observation.js'
 import {marketSource} from '../lib/sourceRecords.js'
 import {rememberLink,useReturnFocus} from './evidenceView.jsx'
 import {focusForExplicitScroll,revealFocus} from './focus.js'
 import {ranges} from './state.js'
 import {factorReturnAnchor} from './visit.js'
 import {bj} from '../lib/events.ts'
-import {fmt, last, signed, change, names} from '../lib/research.ts'
+import {fmt, last, signed, names} from '../lib/research.ts'
 import {createDashboard} from './dashboardView.jsx'
 import {createHomeChart} from './homeChart.jsx'
 import {createGoldView} from './goldView.jsx'
@@ -18,7 +20,7 @@ import {signedReadingClass} from './signedInk.js'
 
 const homeSections=[
   ['nextEvent','今日重要日程'],['assessment','今日市场研判'],['compare','多资产联动'],
-  ['dashboard','全球行情'],['conditions','宏观与市场观察'],['feed','全球财经快讯'],
+  ['dashboard','我的看板'],['conditions','宏观与市场观察'],['feed','全球财经快讯'],
   ['agenda','重要日历'],['homeFed','利率预期'],['etfPanel','现货 ETF 资金流'],
   ['homeDerivatives','合约与清算'],['logic','核心驱动与反证'],['graph','事件传导图']
 ]
@@ -148,13 +150,34 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     </section>
   }
 
-  function Fact({id,s,reading,selection}) {
+  // A neutral line is historical context, never a substitute for today's change.
+  function Preview({history}) {
+    const points=history.points.slice(-20)
+    if (points.length<2 || history.cached) return null
+    const values=points.map(row=>row[1])
+    const low=Math.min(...values),span=Math.max(...values)-low
+    const path=points.map(([date,value],i)=>{
+      const move=!i || history.breaks.has(date)
+      const y=span ? 19-17*(value-low)/span : 10
+      return (move?'M':'L')+(i*58/(points.length-1)).toFixed(1)+' '+y.toFixed(1)
+    }).join('')
+    return <svg className="factHistory" viewBox="0 0 58 21" aria-hidden="true">
+      <title>{points[0][0]} 至 {points.at(-1)[0]} 历史走势</title>
+      <path d={path} stroke="currentColor" strokeWidth="1.5" fill="none"/>
+    </svg>
+  }
+
+  function Fact({id,m,now,reading,selection}) {
     const {record,status,kind,missing,label,from,delta}=reading
+    const s=m[id]
+    const history=React.useMemo(()=>!reading.usable && headlineKeys.includes(id) && (record || id==='vix')
+      ? snapshotHistory(m,id,now,record?.observed) : null,[m,id,now,reading.usable,record?.observed])
     const flow=id==='etf'
     const value=record && last(s)
     const amount=flow ? signed(value,1,'') : fmt(value)+(s?.unit==='%'?'%':'')
     const basis=from && (from.slice(0,4)===status.date.slice(0,4) ? from.slice(5) : from)
     const unit=id==='gold' ? '美元/盎司' : id==='oil' ? '美元/桶' : ''
+    const past=id==='vix' && !record && history?.points.length>=2
     const body=<>
       <span className="readingName">
         <span>{flow && record?'BTC ETF 日终净额':keyName(id)}{record && <span aria-hidden="true"> ↗</span>}</span>
@@ -165,24 +188,34 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
           {record ? amount : '—'}
           {record && unit && <span> {unit}</span>}
         </strong>
-        {record && <span className={flow?'flowUnit':signedReadingClass(delta)}>{flow?'百万美元':delta}</span>}
+        {record && (flow || reading.usable) &&
+          <span className={flow?'flowUnit':signedReadingClass(delta)}>{flow?'百万美元':delta}</span>}
+        {record && !reading.usable && history && <Preview history={history}/>}
+        {past && <small className="attention">{label.includes('盘中读数')?'盘中读数 · 待核实':label}</small>}
       </span>
       <small className="factDate">
         {!missing && validDay(status.date) && <span>{flow && (record ? '已披露交易日 ' : '待核实日期 ')}
           <time dateTime={status.date}>{status.date}</time></span>}
         {basis && <span>较 <time dateTime={from}>{basis}</time></span>}
-        {label && <span className={label==='日终披露'?'':'attention'}>{label}</span>}
+        {label && !past && <span className={label==='日终披露'?'':'attention'}>{label}</span>}
       </small>
     </>
     // Keeping the same node also keeps focus when a refresh withdraws the
     // evidence. Without href this is a readable card, not a tab-stop or link.
     const evidenceId='brief-'+id
-    return <a className="observation" data-series={id} id={record ? evidenceId : 'unavailable-'+evidenceId}
+    const card=<a className="observation" data-series={id} id={record ? evidenceId : 'unavailable-'+evidenceId}
       tabIndex={record ? 0 : -1} role={record ? undefined : 'group'}
       aria-label={record ? undefined : keyName(id)+' · '+label}
       data-evidence={record ? '' : undefined} data-evidence-fallback={record ? undefined : evidenceId}
       href={record ? evidenceHref('asset',id,selection,record) : undefined}
       onClick={record ? e=>rememberLink(e) : undefined}>{body}</a>
+    if (id!=='vix') return card
+    return <div className="historyFact">
+      {card}
+      {past && <a id="brief-history-vix" className="factLink" data-evidence=""
+        aria-label="查看历史 · VIX 波动率" href={evidenceHref('asset',id,selection,{history:'verified'})}
+        onClick={e=>rememberLink(e)}>查看历史 ↗</a>}
+    </div>
   }
 
   function Event({now,calendar,go}) {
@@ -290,7 +323,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     }
     // Use the same verified snapshot for the headline, link and assessment.
     const readings=Object.fromEntries(loading ? [] : homeKeys.map(key=>[key,homeReading(key,m[key],now)]))
-    const fact=id=><Fact key={id} id={id} s={m[id]} reading={readings[id]} selection={selection}/>
+    const fact=id=><Fact key={id} id={id} m={m} now={now} reading={readings[id]} selection={selection}/>
     const asOf=bjTime(Object.values(m).find(s=>s?.snapshotAt)?.snapshotAt)
     const verified=['nasdaq','vix','real'].filter(key=>readings[key]?.usable)
     const {summary,check}=riskContext(Object.fromEntries(verified.map(key=>[key,m[key]])),now)
@@ -316,13 +349,18 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
             <span aria-hidden="true">▾</span>
           </label>
         </div>}
-        <GlobalGroups go={go} selection={selection}/>
+        {!loading && <div className="overviewHeading">
+          <h2>关键变化</h2>
+          <button className="textlink boardMarkets" data-return="home:markets"
+            onClick={()=>go('asset','desk-us10y',{through:null,chartFrom:null,chartTo:null,deskDay:null},'home:markets')}>
+            全球市场 · 品种对照 ↗</button>
+        </div>}
       </div>
       <div className="marketStrip">
         {!loading && <div className="facts coreFacts" role="group" aria-label="利率、美元、波动率与美股指数">
           {headlineKeys.map(fact)}
         </div>}
-        <div className="spotGroup"><LiveSpot go={go}/></div>
+        <div className="spotGroup"><LiveSpot go={go} m={m}/></div>
         {!loading && <div className="facts flowFact" role="group" aria-label="BTC ETF 日终净额">
           {fact('etf')}
         </div>}
@@ -356,10 +394,11 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
         </div>
         <div className="briefSources">
           <Provenance m={m} now={now}/>
-          <small>标有 ↗ 的观测可追溯到对应快照。</small>
+          <small>点指标查快照与历史。小图为最近至多 20 次观测，过期读数不标涨跌。</small>
           <a className="textlink" id="brief-archive" data-evidence="" onClick={e=>rememberLink(e)}
             href={evidenceHref('report','',selection)}>另查日报存档 ↗</a>
         </div>
+        <div className="overviewShortcuts"><small>按品种对照</small><GlobalGroups go={go} selection={selection}/></div>
       </>}
     </div>
   }
@@ -369,7 +408,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const alerts=checks.filter(rule=>rule.hit)
     return <div className="signals" onFocus={e=>revealFocus(e.target)}>
       <h3>背离观察 · {alerts.length+(pair.hit?1:0)} 项触发</h3>
-      {alerts.map(({keys,start,end,title,detail,matches,valid,streak,moves,session})=>
+      {alerts.length>0 && <div className="signalAlerts">{alerts.map(({keys,start,end,title,detail,matches,valid,streak,moves,session})=>
         <div className="divergence" key={title}>
           <h3>{title}</h3>
           <small>{start} → {end} · 连续 {streak} 期</small>
@@ -378,7 +417,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
           <small>{detail}</small>
           <button className="textlink" onClick={()=>go('cross','',{assets:keys,days:90,through:end,hidden:[],lag:0})}>
             查看同期比较图 ↗</button>
-        </div>)}
+        </div>)}</div>}
       <details>
         <summary>查看日线筛选规则与未触发原因</summary>
         {checks.map(rule=><div className="signalState" key={rule.title}>
@@ -393,24 +432,27 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
   }
 
   function Factors({m,go,now,goldWindow}) {
+    const rate=observation('us10y',m.us10y,now)
+    const vix=homeReading('vix',m.vix,now)
+    const etf=homeReading('etf',m.etf,now)
     const rows=[
-      ['宏观利率','10Y 美债',change(m.us10y),'us10y'],
-      ['风险偏好','VIX',fmt(last(m.vix)),'vix'],
-      ['机构资金','ETF 净流量',signed(last(m.etf),1,'M'),'etf'],
+      ['宏观利率','10Y 美债',rate.usable ? rate.delta : '暂停比较','us10y',rate.label],
+      ['风险偏好','VIX',vix.record ? fmt(last(m.vix)) : '待核实','vix',vix.label],
+      ['机构资金','ETF 净流量',etf.record ? signed(last(m.etf),1,'M') : '待核实','etf',etf.label],
       ['市场情绪','恐惧与贪婪',fmt(last(m.fear),0)+' / 100','fear']
     ]
     return <section className="panel logic">
       <div className="head row"><h2><LogicIcon/>核心驱动与反证</h2></div>
-      {rows.map(([group,label,value,key])=>{
+      <div className="factorRows">{rows.map(([group,label,value,key,warning])=>{
         const status=freshness(key,m[key],now)
         const anchor=m[key] && factorReturnAnchor(key)
         return <button key={key} className="factor" disabled={!m[key]} data-return={anchor || undefined}
           onClick={()=>go('asset',key,undefined,anchor,true)}>
           <span>{group}</span><small>{label}</small>
           <b className={signedReadingClass(value)}>{value}</b>
-          <small>{status.period} · {status.label}</small>
+          <small>{status.period} · {warning || status.label}</small>
         </button>
-      })}
+      })}</div>
       <Signals m={m} go={go} now={now} goldWindow={goldWindow}/>
       <button className="textlink" data-return={factorAnalysisAnchor} aria-label="查看五维归因与反证 ↗ · 比特币详细分析"
         onClick={()=>go('btc',undefined,undefined,factorAnalysisAnchor)}>查看五维归因与反证 ↗</button>
@@ -420,7 +462,8 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
   function Flow({m,now,go}) {
     const s=m.etf
     const points=s?.points?.slice(-30) || []
-    const value=last(s)
+    const reading=homeReading('etf',s,now)
+    const value=reading.record ? last(s) : null
     const status=freshness('etf',s,now)
     const recent=points.slice(-5)
     const complete=recent.length===5 && recent.every(row=>Number.isFinite(row[1]))
@@ -430,7 +473,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
         <h2><FlowIcon/>现货 ETF 资金流</h2>
         {s && <button className="textlink" data-return="home:etf-detail" onClick={()=>go('asset','etf',undefined,'home:etf-detail')}>明细 ↗</button>}
       </div>
-      {!Number.isFinite(value) ? <p>— 暂无日终净额，缺测不代表零。</p> : <>
+      {!Number.isFinite(value) ? <p>{reading.label}，暂无日终净额，缺测不代表零。</p> : <>
         <div className="row">
           <strong className={['big',signedReadingClass(amount)].filter(Boolean).join(' ')}>{amount}</strong>
           <small>{status.period} · {status.label} · 百万美元</small>
@@ -450,13 +493,13 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       {!loading && <>
         <Dashboard m={m} go={go} now={now}/>
         <Conditions m={m} now={now}/>
-        <div className="dash">
+        <div className="dash homeOverview">
           <News {...props} compact/>
           <div className="stackCol">
             <Calendar calendar={props.calendar} now={now} go={go} compact/>
             <section className="panel homeFed" aria-label="利率预期"><FedWatch watch={watch}/></section>
           </div>
-          <div className="stackCol">
+          <div className="homePair">
             <Flow m={m} go={go} now={now}/>
             <section className="panel homeDerivatives">
               <div className="head row">

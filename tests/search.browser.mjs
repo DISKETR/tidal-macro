@@ -528,7 +528,7 @@ async function checkCommittedSearchText(width) {
       await page.waitForURL(mode==='erased'?home:base+'#asset/sndk'+query)
       const title=page.locator(mode==='erased'?'header.top h1':'.viewport [data-page-title]')
       await title.waitFor()
-      assert.equal(await title.innerText(),mode==='erased'?'全球市场总览':market.series.sndk.name)
+      assert.equal(await title.innerText(),mode==='erased'?'市场总览':market.series.sndk.name)
       assert.equal(await title.evaluate(el=>el===document.activeElement),true,'focus reaches the selected true heading')
       assert.equal(await page.evaluate(()=>navigation.currentEntry.index),original+(mode==='erased'?0:1))
       const events=await page.evaluate(()=>window.searchCommitTrace.events)

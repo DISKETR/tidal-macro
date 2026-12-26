@@ -19,3 +19,9 @@
 .spotLinks { display:flex; flex-wrap:wrap; gap:0 20px; margin-top:8px }
 .spotDaily { border-top:1px solid var(--line); margin-top:18px }
 .spotDaily small { display:block }
+.spotTrend { margin:10px 0; padding:10px; background:var(--input); border-radius:8px }
+.spotTrend figcaption { display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 8px }
+.spotTrend figcaption span { font-family:var(--number-font); font-variant-numeric:tabular-nums }
+.spotTrend svg { display:block; width:100%; margin:6px 0; color:var(--accent) }
+.spotTrend small { display:block; text-wrap:pretty }
+.spotTrend time { white-space:nowrap }

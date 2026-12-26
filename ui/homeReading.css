@@ -111,3 +111,101 @@
 @media(max-width:365px) {
   .globalHome .homeChartJump :is(.homeJumpPrefix,[aria-hidden]) { display:none }
 }
+
+/* The overview reads as a brief. The asset desks remain direct shortcuts. */
+.overviewHeading { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.overviewHeading h2 { margin:0; font-size:17px }
+.brief .boardMarkets { min-height:44px; color:var(--accent); font-size:14px }
+.overviewShortcuts { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:0 12px }
+.overviewShortcuts small { color:var(--mt) }
+.overviewShortcuts .globalGroups {
+  display:flex; flex-wrap:wrap; justify-content:flex-end; gap:0 16px;
+  margin:0; border:0; background:none
+}
+.overviewShortcuts .globalGroups a { min-height:44px; padding:0 4px; gap:6px; border:0 }
+.overviewShortcuts .globalGroups a small { display:none }
+.overviewShortcuts .globalGroups a b { color:var(--accent); font-weight:500 }
+.brief .factHistory { flex:1; min-width:30px; max-width:58px; height:21px; color:var(--mt); align-self:center }
+.historyFact { position:relative; display:grid; min-width:0; border-left:1px solid var(--line) }
+.historyFact .factLink {
+  position:absolute; top:0; right:0; display:flex; align-items:center; min-height:44px;
+  padding-inline:9px; font-size:13px; color:var(--accent)
+}
+.historyFact:has(.factLink) .readingName { padding-right:78px }
+.historyFact .factLink:focus-visible { outline:2px solid var(--focus); outline-offset:-2px }
+.brief .historyFact .readout small { font-weight:400; text-wrap:balance }
+.brief .historyFact .readout { align-items:center }
+.brief .historyFact .readout strong { flex:none }
+.brief .historyFact .readout small { flex:1; text-align:right }
+
+/* Keep every saved tile and its return target, without a second oversized quote wall. */
+.dashboard .marketCards { gap:0; background:var(--panel); border:1px solid var(--line); border-radius:var(--corner) }
+.app .dashboard .tile {
+  border:0; border-radius:0; background:none; padding:10px 14px 0;
+  box-shadow:inset -1px -1px var(--line); overflow:visible
+}
+.dashboard .tileOpen { gap:2px }
+.app .dashboard .tile strong { font-size:18px; margin:2px 0 }
+.dashboard .tile .move { margin:0; min-height:24px }
+.dashboard .tile .spark { height:23px }
+.app .dashboard .tile .quoteMeta { margin:3px 0 0; border-top:0 }
+.app .dashboard .tile .quoteMeta summary { font-size:13px; white-space:normal }
+.dashboard .boardEditor select { height:44px }
+@media(min-width:1101px) {
+  .dashboard .tileOpen { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center }
+  .dashboard .tileOpen strong { justify-self:end; text-align:right }
+  .dashboard .tileOpen :is(.move,small) { grid-column:1/-1 }
+  .dashboard .tile .tileName { white-space:normal }
+}
+
+/* Triggered signals have unbounded length. Give them a row of their own. */
+.dash.homeOverview .homePair,.dash.homeOverview .logic { grid-column:1/-1; min-width:0 }
+.homePair { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp) }
+.homePair .etfPanel { display:flex; flex-direction:column; justify-content:space-between; gap:6px }
+.homePair .etfPanel .head { margin:0 }
+.homePair .homeDerivatives .desc { margin-bottom:0 }
+.homeOverview .factorRows { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px }
+.homeOverview .factor {
+  grid-template-columns:1fr auto; gap:4px 8px; min-width:0;
+  padding:10px 12px; background:var(--surface); border:1px solid var(--line); border-radius:8px
+}
+.homeOverview .factor:hover { border-color:var(--control-edge) }
+.homeOverview .factor span,.homeOverview .factor small:last-child { grid-column:1/-1 }
+.homeOverview .factor small { font-size:14px }
+.homeOverview .factor b { font-size:15px; font-variant-numeric:tabular-nums }
+.homeOverview .signals { display:grid; grid-template-columns:minmax(0,1fr); gap:12px }
+.homeOverview .signals>h3,.homeOverview .signals .divergence { margin:0 }
+.signalAlerts { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)) }
+.homeOverview .signals .goldPair { margin-top:0 }
+.homeOverview .logic>.textlink { align-self:flex-start; min-height:44px; padding:8px 0 0 }
+@media(min-width:1001px) {
+  .homePair { grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) }
+  .homeOverview .signals { grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); column-gap:22px }
+  .homeOverview .signals>h3 { grid-column:1/-1 }
+  .homeOverview .signals .goldPair { grid-column:2; grid-row:2; border-top:0; padding:0 }
+  .homeOverview .signals:has(.signalAlerts)>details { grid-column:1/-1 }
+  .homeOverview .signals>details { grid-column:1 }
+}
+@media(max-width:1260px) {
+  .historyFact { border-left:0; border-top:1px solid var(--line) }
+}
+@media(max-width:1000px) {
+  .homeOverview .factorRows { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media(max-width:670px) {
+  .overviewHeading { grid-row:2; grid-column:1; min-width:0 }
+  .overviewHeading h2 { display:none }
+  .brief .boardMarkets { font-size:13px; text-align:left }
+  .overviewShortcuts { justify-content:space-between; gap:0 4px }
+  .overviewShortcuts .globalGroups { justify-content:space-between; flex:1; gap:0 }
+  .historyFact { border-left:1px solid var(--line) }
+  .historyFact .factLink { font-size:12px; padding-inline:7px; align-items:flex-start; padding-top:6px }
+  .historyFact:has(.factLink) .readingName { padding-right:66px }
+  .app .dashboard .tile { padding:8px 10px 0 }
+  .app .dashboard .tile .quoteMeta summary { font-size:12px }
+  .dashboard .boardHeading h2 span { flex-basis:auto }
+  .homeOverview .factorRows { grid-template-columns:1fr; gap:0 }
+  .homeOverview .factor { grid-template-columns:1fr 1.25fr auto; border:0; border-bottom:1px solid var(--line);
+    border-radius:0; padding:10px 0; background:transparent }
+  .homeOverview .factor span { grid-column:auto }
+}

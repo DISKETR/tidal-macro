@@ -2,7 +2,9 @@ import {change,fmt,last,signed} from '../lib/research.ts'
 import {bjTime,freshness,validDay} from './freshness.js'
 import {expiredCollection} from './homeReading.js'
 import {stamp} from './closed.js'
-import {evidenceHref,hasPin,matchesRecord,provisionalQuote,snapshotRecord} from './evidence.js'
+import {snapshotHistory} from './snapshotHistory.js'
+import {createSnapshotHistory} from './snapshotHistory.jsx'
+import {homeKeys,evidenceHref,hasPin,matchesRecord,provisionalQuote,snapshotRecord} from './evidence.js'
 import {backTo,focusTrigger,saveVisit,useRestoreGuard,visitIdentity} from './visit.js'
 import {revealFocus} from './focus.js'
 import {observation} from './observation.js'
@@ -92,14 +94,15 @@ export function useReturnFocus(React,ready,revision,context) {
 }
 
 export function createEvidence({React,OriginalAsset,MarketLink}) {
+  const SnapshotHistory=createSnapshotHistory(React)
   const {Reading}=createObservationView(React)
-  function Evidence({title,children,back,label,returnId}) {
+  function Evidence({title,children,back,label,returnId,chart=false}) {
     const heading=React.useRef(null)
     React.useLayoutEffect(()=>{
       heading.current.focus({preventScroll:true})
       heading.current.scrollIntoView({block:'start',behavior:'instant'})
     },[title])
-    return <section className="panel evidence" onFocus={e=>revealFocus(e.target)}>
+    return <section className={chart ? "panel evidence snapshotEvidence" : "panel evidence"} onFocus={e=>revealFocus(e.target)}>
       <h2 ref={heading} tabIndex={-1}>{title}</h2>
       {children}
       <a className="textlink" href={back} onClick={e=>{
@@ -154,6 +157,24 @@ export function createEvidence({React,OriginalAsset,MarketLink}) {
       else if (prior.current?.entry!==entry || prior.current?.key!==key) prior.current=null
     },[entry,key,recognized,item?.name])
     const sameDynamic=entry && prior.current?.entry===entry && prior.current?.key===key
+    const back=evidenceHref('home','',selection)
+    if (!pinned && homeKeys.includes(key) && params.getAll('history').length===1 && params.get('history')==='verified') {
+      const history=snapshotHistory(m,key,now)
+      const through=history.points.at(-1)?.[0]
+      return <Evidence chart title={through ? item.name+' · 已核实历史' : '历史观测暂缺'}
+        back={back} returnId={'brief-history-'+key} label="返回首页研判">
+        {through ? <>
+          <p>仅展示截至 {through} 的已核实历史，不代表最新行情。</p>
+          <SnapshotHistory key={key} id={key} item={item} history={history}/>
+          <dl>
+            <dt>来源</dt><dd>{item.source} · {item.frequency}</dd>
+            <dt>行情批次</dt><dd>{bjTime(item.snapshotAt)}（北京时间）</dd>
+          </dl>
+          {key==='vix' && <p>历史来自 Yahoo Finance，不能代替 Cboe 官方收盘记录。</p>}
+          <Provider item={item}/>
+        </> : <p role="status">本批暂无可核对的历史数据，请稍后回首页查看。</p>}
+      </Evidence>
+    }
     if (recognized || sameDynamic) {
       // The legacy export contains the raw series, including dates outside
       // the selected window. Validate that complete series before exposing it.
@@ -173,7 +194,6 @@ export function createEvidence({React,OriginalAsset,MarketLink}) {
       return <OriginalAsset {...props} key={key} missing={missing} historyPoints={history}
         reading={reading && MarketLink ? <>{reading}<MarketLink id={key} go={props.go} selection={selection}/></> : reading}/>
     }
-    const back=evidenceHref('home','',selection)
     const record=snapshotRecord(key,item,now)
     if (!matchesRecord(query,record)) {
       const date=params.get('observed')
@@ -186,9 +206,10 @@ export function createEvidence({React,OriginalAsset,MarketLink}) {
     const expired=expiredCollection(item,now)
     const snapshot=provisionalQuote(key)
     const reading=n=>fmt(last(item,n),flow?1:2)+' '+item.unit
-    return <Evidence title={item.name+' · 首页快照'} back={back} returnId={'brief-'+key} label="返回首页研判">
+    return <Evidence chart title={item.name+' · 首页快照'} back={back} returnId={'brief-'+key} label="返回首页研判">
       <p>{snapshot?'快照参考，未确认收盘':flow?'日终净额':'日线观测'} · {status.label}
         {expired && ' · 采集已过期'} · 以下时刻均为北京时间</p>
+      <SnapshotHistory key={key} id={key} item={item} history={snapshotHistory(m,key,now,record.observed)}/>
       <dl>
         <dt>{flow?'已披露交易日':'观测日'}</dt><dd>{record.observed}</dd>
         <dt>{flow?'日终净流量':'本期读数'}</dt><dd><strong>{flow?signed(last(item),1,' '+item.unit):reading(0)}</strong></dd>

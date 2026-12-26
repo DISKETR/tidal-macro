@@ -1,0 +1,42 @@
+.panel.evidence.snapshotEvidence { width:100%;max-width:1120px;margin-inline:auto }
+@media(min-width:980px) {
+  .panel.snapshotEvidence > dl {
+    grid-template-columns:max-content minmax(0,1fr) max-content minmax(0,1fr);
+    gap:12px 18px;align-items:baseline
+  }
+  .snapshotEvidence > dl > dt:nth-of-type(even) { margin-inline-start:20px }
+}
+.snapshotHistory { font-size:13px;font-variant-numeric:tabular-nums;color:var(--mt);margin:12px 0 20px }
+.snapshotToolbar,.snapshotTools,.snapshotReadout,.snapshotStats {
+  display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap
+}
+.snapshotToolbar,.snapshotStats { justify-content:space-between }
+.snapshotTools { gap:2px }
+.snapshotHistory .snapshotTools button {
+  font-size:13px;color:var(--mt);background:transparent;border:1px solid transparent;
+  min-height:44px;min-width:48px;padding:4px 10px;border-radius:8px
+}
+.snapshotHistory .snapshotTools button:hover { color:var(--text);border-color:var(--line) }
+.snapshotHistory .snapshotTools button[aria-pressed=true] {
+  color:var(--teal);background:color-mix(in srgb,var(--teal) 10%,transparent);
+  border-color:color-mix(in srgb,var(--teal) 30%,transparent)
+}
+/* Keep the selected values below the sticky header only while the plot
+   remains in view. No scripted scroll or pointer capture during inspection. */
+.snapshotReadout {
+  position:sticky;top:68px;z-index:1;background:var(--panel);
+  margin-top:6px;padding-block:4px;line-height:1.6;color:var(--text)
+}
+.snapshotReadout b { font-size:18px }
+.snapshotQuote { display:flex;flex-wrap:wrap;gap:0 12px }
+.snapshotPlot { height:clamp(220px,34vh,360px);cursor:crosshair;touch-action:pan-y pinch-zoom;scroll-margin-block:118px 16px }
+.snapshotPlot:focus-visible { outline:2px solid var(--focus);outline-offset:2px }
+.snapshotPlot svg { display:block;width:100%;height:100%;overflow:visible }
+.snapshotPlot text { font-size:11px;fill:var(--mt) }
+.snapshotStats { line-height:1.65;color:var(--text);margin:6px 0 }
+.snapshotHistory .snapshotNote { color:var(--mt);font-size:12px;line-height:1.65;margin:6px 0 }
+@media(max-width:600px) {
+  .snapshotHistory .snapshotTools button { min-width:44px;padding:4px 5px }
+  .snapshotPlot { height:clamp(196px,30vh,260px);scroll-margin-block-start:158px }
+  .snapshotQuote { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;min-height:3.2em }
+}

@@ -1,0 +1,57 @@
+.nvdaPanel {
+  margin-bottom:16px; padding:14px var(--trackSpace) 6px;
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--corner);
+  font-variant-numeric:tabular-nums
+}
+.nvdaHead,.nvdaHead label,.nvdaSummary,.nvdaControls,.nvdaEmpty {
+  display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px
+}
+.nvdaHead,.nvdaEmpty { justify-content:space-between }
+.nvdaHead h2 { font-size:18px }
+.nvdaHead label { color:var(--mt); font-size:13px }
+.nvdaHead select {
+  border:1px solid var(--control-edge); border-radius:7px; color:var(--text); background-color:var(--input);
+  height:44px; font-size:14px; padding-inline:10px; max-width:100%
+}
+.nvdaBody { display:flex; align-items:center; gap:3%; margin:12px 0 }
+.nvdaTrend { width:31%; max-width:300px; flex:none; color:var(--emphasis) }
+.nvdaTrend b { color:var(--text) }
+.nvdaTrend svg { display:block; width:100% }
+.nvdaTrend small:last-child { display:flex; justify-content:space-between }
+.nvdaRead { flex:1; min-width:0 }
+.nvdaVerdict { color:var(--attention); font-size:18px }
+.nvdaVerdict[data-state="利多"] { color:var(--market-up) }
+.nvdaVerdict[data-state="利空"] { color:var(--red) }
+.tracking .nvdaFacts {
+  display:grid; grid-template-columns:repeat(3,1fr); gap:6px;
+  padding:10px 12px; background:var(--surface); border-radius:8px; margin:8px 0
+}
+.nvdaFacts dt { color:var(--mt); font-size:13px }
+.nvdaFacts dd { font-weight:600; font-size:17px }
+.nvdaFacts small { display:inline-block }
+.nvdaFoot { display:flow-root; border-top:1px solid var(--line) }
+.nvdaFoot small { float:left; line-height:44px }
+.nvdaControls { float:left; gap:18px; margin-inline:24px }
+.nvdaFoot summary { margin-left:auto; width:max-content; max-width:100% }
+.nvdaFoot details p { clear:both }
+.nvdaPanel summary,.nvdaPanel a {
+  cursor:pointer; color:var(--accent); line-height:44px; scroll-margin-block:76px 12px
+}
+.nvdaPanel a { display:inline-block; min-height:44px }
+.nvdaPanel summary:hover { text-decoration:underline }
+.nvdaPanel details { font-size:13px; color:var(--mt) }
+.nvdaPanel details p { margin-bottom:6px }
+.nvdaEmpty { padding-block:8px }
+@media(max-width:900px) {
+  .nvdaFacts small,.nvdaFoot small { display:block }
+  .nvdaFoot small { float:none; line-height:1.55; margin-top:10px }
+  .nvdaControls { margin:0; gap:clamp(12px,6vw,32px) }
+}
+@media(max-width:680px) {
+  .nvdaBody { flex-direction:column-reverse; align-items:stretch; gap:12px }
+  .nvdaTrend { width:100%; max-width:340px; margin:auto }
+  .nvdaHead label { width:100%; justify-content:space-between }
+  .nvdaHead>div { display:flex; align-items:baseline; flex-wrap:wrap; gap:0 12px }
+  .tracking .nvdaFacts { padding:8px; grid-template-columns:1fr 1.1fr 1.1fr }
+  .nvdaFacts dd { font-size:16px }
+}

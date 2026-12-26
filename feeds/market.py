@@ -30,6 +30,14 @@ SECTOR_STOCKS = {
 }
 STOCK_KEYS = SECTOR_STOCKS.keys() | {'mu', 'sndk', 'soxx', 'qqq', 'nvda', 'tech', 'mstr', 'ibit'}
 US_INDICES = {'spx','dow'}
+OVERVIEW_OHLC = {
+    'nasdaq': ('INDEX', 'America/New_York'), 'spx': ('INDEX', 'America/New_York'),
+    'usd': ('INDEX', 'America/New_York'), 'vix': ('INDEX', 'America/Chicago'),
+    'gold': ('FUTURE', 'America/New_York'), 'oil': ('FUTURE', 'America/New_York'),
+}
+DAILY_CLOCK = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]'
+                         r'(?::[0-5][0-9](?:\.[0-9]{1,6})?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])')
+EARLY_NOTE = '提前收盘日，源端时刻回调。已核实收盘后同日同价及重叠历史，保留本次真实源戳'
 # NYSE and Nasdaq 13:00 ET closes, all in standard time. Keep the explicit
 # dates in sync with ui/freshness.js. https://www.nyse.com/trade/hours-calendars
 EARLY_CLOSE = {'2026-11-27','2026-12-24','2027-11-26'}
@@ -112,6 +120,10 @@ def fred_csv(code):
     return 'https://fred.stlouisfed.org/graph/fredgraph.csv?id='+code
 
 
+def daily_url(symbol):
+    return 'https://query1.finance.yahoo.com/v8/finance/chart/'+quote(symbol,safe='=')+'?interval=1d&range=5y'
+
+
 def sources():
     """Map cache keys to URL and minimum fetch interval, in minutes."""
     start = f'{DAY.year-5}-01-01'
@@ -148,7 +160,7 @@ def sources():
     stock_urls = {}
     ttl = 30 if NOW.weekday() < 5 and 20 <= NOW.hour < 23 else 360
     for k,(symbol,_,_) in Y.items():
-        url = 'https://query1.finance.yahoo.com/v8/finance/chart/'+quote(symbol,safe='=')+'?interval=1d&range=5y'
+        url = daily_url(symbol)
         if k in SECTOR_STOCKS:
             stock_urls[k] = (url, ttl)
         else:
@@ -375,6 +387,118 @@ def watch_history(dates,trade,bands,sessions):
     return history
 
 
+def valid_candle(o,h,l,c):
+    return (all(type(v) in (int,float) and 0<v<=1_000_000_000 for v in (o,h,l,c))
+            and l<=min(o,c)<=max(o,c)<=h)
+
+
+def daily_note(symbol):
+    return ('近月连续期货，可能有换月跳空与延迟' if symbol.endswith('=F') else
+            '最新日线可能未收盘，实际延迟由交易所决定')
+
+
+def daily_clock(text):
+    if not isinstance(text,str) or not DAILY_CLOCK.fullmatch(text):
+        raise ValueError('日线时刻无效')
+    return dt.datetime.fromisoformat(text.replace('Z','+00:00')).astimezone(UTC)
+
+
+def publishable_ohlc(key,item,batch):
+    """The optional layer must survive the final merge and the public daily gate."""
+    if key not in OVERVIEW_OHLC or 'derived' in item or type(item.get('cached',False)) is not bool:
+        return False
+    symbol,name,unit=Y[key]
+    if (item.get('name')!=name or item.get('unit')!=unit or item.get('frequency')!='日线' or
+            item.get('source')!='Yahoo Finance · '+symbol or
+            item.get('url')!='https://finance.yahoo.com/quote/'+quote(symbol,safe='=')+'/'):
+        return False
+    def price(v):
+        return type(v) in (int,float) and 0<v<=1_000_000_000 and round(v,8)==v
+    try:
+        at=item['asOf']
+        collected=daily_clock(item['retrievedAt'])
+        if collected>daily_clock(batch) or not isinstance(at,str):
+            return False
+        if item.get('delay')==EARLY_NOTE:
+            if (key!='spx' or item.get('cached') or item['retrievedAt']!=batch or
+                    at[:10] not in EARLY_CLOSE or not re.fullmatch(r'T(18|19|20):[0-5][0-9]:[0-5][0-9]Z',at[10:])):
+                return False
+        elif item.get('delay')!=daily_note(symbol):
+            return False
+        if len(at)==10:
+            origin=dt.date.fromisoformat(at)
+            if origin.isoformat()!=at or origin>collected.date():
+                return False
+        else:
+            source=daily_clock(at)
+            if source>collected:
+                return False
+            origin=source.date()
+        closes={}
+        prior=''
+        for row in item['points']:
+            if not isinstance(row,(list,tuple)) or len(row)!=2:
+                return False
+            date,value=row
+            if date<=prior or dt.date.fromisoformat(date).isoformat()!=date or not price(value):
+                return False
+            closes[date]=value
+            prior=date
+        bars=item['ohlc']
+        if prior!=origin.isoformat() or not isinstance(bars,list) or not 1<=len(bars)<=1400:
+            return False
+        prior=''
+        for bar in bars:
+            if not isinstance(bar,list) or len(bar)!=5:
+                return False
+            date,o,h,l,c=bar
+            if (date<=prior or not all(map(price,bar[1:])) or not valid_candle(o,h,l,c)
+                    or closes.get(date)!=c):
+                return False
+            prior=date
+        return True
+    except (KeyError,ValueError,OverflowError,TypeError):
+        return False
+
+
+def overview_ohlc(sym,chart,item):
+    """Use one original quote vector. Never zip against filtered close points."""
+    if sym not in OVERVIEW_OHLC or chart.get('error') is not None or len(chart['result'])!=1:
+        return []
+    r=chart['result'][0]
+    meta=r['meta']
+    kind,zone=OVERVIEW_OHLC[sym]
+    if (meta['symbol']!=Y[sym][0] or meta.get('currency')!='USD' or
+            type(meta.get('regularMarketTime')) is not int or
+            meta.get('dataGranularity')!='1d' or meta.get('instrumentType')!=kind or
+            meta.get('exchangeTimezoneName')!=zone):
+        return []
+    times=r['timestamp']
+    quotes=r['indicators']['quote']
+    if not isinstance(times,list) or not isinstance(quotes,list) or len(quotes)!=1:
+        return []
+    vectors=[quotes[0].get(k) for k in ('open','high','low','close')]
+    if not all(isinstance(v,list) and len(v)==len(times) for v in vectors):
+        return []
+    closes=dict(item['points'])
+    rows=[]
+    previous=''
+    for t,values in zip(times,zip(*vectors)):
+        # Chart timestamps are Unix seconds. Null closes still occupy a slot.
+        if type(t) is not int or not 0<t<10_000_000_000:
+            return []
+        day=iso(t)
+        if day<=previous:
+            return []
+        previous=day
+        if day not in closes or not valid_candle(*values):
+            continue
+        prices=[round(float(v),8) for v in values]
+        if valid_candle(*prices) and prices[3]==closes[day]:
+            rows.append([day,*prices])
+    return rows[-1400:]
+
+
 def parse(key, raw, *, collected=None):
     """Parse a single response independently. Unexpected schemas fail closed."""
     def obj():
@@ -384,7 +508,16 @@ def parse(key, raw, *, collected=None):
         yield tftc_totals(raw)
     elif sym in Y:
         symbol,title,unit = Y[sym]
-        r = obj()['chart']['result'][0]
+        # Preserve the legacy close parser's last-key semantics. Ambiguous
+        # duplicate keys must not authorize a new four-price observation.
+        ambiguous=False
+        def fields(pairs):
+            nonlocal ambiguous
+            item=dict(pairs)
+            ambiguous |= len(item)!=len(pairs)
+            return item
+        chart = (json.loads(raw,object_pairs_hook=fields) if sym in OVERVIEW_OHLC else obj())['chart']
+        r = chart['result'][0]
         m = r['meta']
         if m['symbol'].lower() != symbol.lower():
             raise ValueError('行情代码不符')
@@ -409,12 +542,14 @@ def parse(key, raw, *, collected=None):
         when = epoch(m['regularMarketTime'])
         # Daily timestamps use the trading date. Avoid treating an overnight futures tick as a second day.
         asof = stamp(when) if points[-1][0] == when.date().isoformat() else points[-1][0]
-        note = '最新日线可能未收盘，实际延迟由交易所决定'
-        if '=F' in symbol:
-            note = '近月连续期货，可能有换月跳空与延迟'
-        yield series(sym,title,unit,'Yahoo Finance · '+symbol,
-                     'https://finance.yahoo.com/quote/'+quote(symbol,safe='=')+'/',
-                     '日线', note, points, asof)
+        note = daily_note(symbol)
+        _,item=series(sym,title,unit,'Yahoo Finance · '+symbol,
+                      'https://finance.yahoo.com/quote/'+quote(symbol,safe='=')+'/',
+                      '日线', note, points, asof)
+        candles=[] if ambiguous else overview_ohlc(sym,chart,item)
+        if candles:
+            item['ohlc']=candles
+        yield sym,item
     elif key.startswith(('real','treas')):
         real = key.startswith('real')
         rows = list(csv.DictReader(io.StringIO(raw)))
@@ -644,6 +779,11 @@ def fetch(key,source,offline,force,*,prior_watch=None):
     url,ttl=source
     input_path=RAW/key
     error=''
+    sym='usd' if key=='us' else key
+    overview=sym in OVERVIEW_OHLC
+    if overview and url!=daily_url(Y[sym][0]):
+        offline=True
+        error='行情来源地址不符'
     if key=='fwpage':
         cached=None
         try:
@@ -671,6 +811,8 @@ def fetch(key,source,offline,force,*,prior_watch=None):
                 headers={'Accept':'application/json'}
             req=Request(url,headers=headers)
             with urlopen(req,timeout=12) as res:
+                if overview and (res.geturl()!=url or res.status!=200 or 'Content-Range' in res.headers):
+                    raise ValueError('行情来源或响应状态不符')
                 if key in BEA_LEVELS and (res.geturl()!=url or getattr(res,'status',200)!=200):
                     raise ValueError('FRED 响应来源或状态不符')
                 if key=='etfTftc' and (res.geturl()!=url or res.status!=200):
@@ -718,7 +860,7 @@ def fetch(key,source,offline,force,*,prior_watch=None):
                 item,at=tftc_cache(json.loads(input_path.read_bytes(),object_pairs_hook=unique_fields))
                 return key,[item],error,at
             at=epoch(int(input_path.stat().st_mtime))
-            if key in BEA_LEVELS and at>NOW:
+            if (key in BEA_LEVELS or overview) and at>NOW:
                 raise ValueError('缓存时间晚于采集批次')
             cached=list(parse(key,input_path.read_text(encoding='utf-8-sig'),collected=at.date()))
             return key,cached,error,stamp(at)
@@ -862,11 +1004,16 @@ def assemble(runs,previous):
             continue
         if k not in result or result[k]['asOf']<old['asOf']:
             if k in result and same_early_close(k,result[k],old,errors,previous.get('asOf')):
-                result[k]['delay']='提前收盘日，源端时刻回调。已核实收盘后同日同价及重叠历史，保留本次真实源戳'
+                result[k]['delay']=EARLY_NOTE
             else:
                 result[k]={**old,'cached':True}
+                # Without the original quote vectors there is no independent
+                # proof of the old opens or extremes. Keep cached closes only.
+                result[k].pop('ohlc',None)
                 continue
         # Store the most recent published version, never forward-fill missing days.
+        # Only merge close history. A revised, absent or broken new candle
+        # must not be filled from a prior publication, even at equal close.
         p=dict(old['points'])
         if k in STOCK_KEYS:
             # Retain only history preceding the refreshed range. Reusing an
@@ -892,7 +1039,11 @@ def assemble(runs,previous):
     if {'inflow','outflow'}<=result.keys():
         derived('netflow','交易所净流入','BTC','Coin Metrics · 计算',CMURL,'日度',
                 '流入减流出。含地址重标，转账不能直接视为买卖',[(d,a-b) for d,(a,b) in common('inflow','outflow')])
-    output=dict(asOf=stamp(NOW),series=result,errors=errors)
+    batch=stamp(NOW)
+    for key,item in result.items():
+        if 'ohlc' in item and not publishable_ohlc(key,item,batch):
+            result[key]={k:v for k,v in item.items() if k!='ohlc'}
+    output=dict(asOf=batch,series=result,errors=errors)
     if watch and watch['meeting']>=DAY.isoformat():output['fedwatch']=watch
     return output
 

@@ -1,7 +1,28 @@
 import {bj} from '../lib/events.ts'
+import {fmt} from '../lib/research.ts'
+import {dailyPrices,stamp} from './closed.js'
+import {day,utcDate} from './freshness.js'
+import {cachedAt} from './market.js'
+import {matchesInstrument} from './evidence.js'
 import {pairs,refreshTick,spotUrl,tickerUrl,tickDue,tickStatus} from './spot.js'
 
 const spotReturn=id=>'spot:'+id
+
+// Use UTC calendar slots. A missing close leaves a gap at its own date.
+export function spotDailyWindow(key,series,now) {
+  if (!['btc','eth'].includes(key) || !matchesInstrument(key,series) || !Number.isFinite(now)) return []
+  const collected=stamp(series.retrievedAt),batch=stamp(series.snapshotAt)
+  if (!(stamp(series.asOf)<=collected && collected<=batch && batch<=now) ||
+      (series.failedYears && !Array.isArray(series.failedYears) && typeof series.failedYears!=='string')) return []
+  const {prices}=dailyPrices(key,series,now)
+  const today=Date.parse(utcDate(now))
+  const rows=[]
+  for (let i=0;i<30;i++) {
+    const time=today-(30-i)*day,date=utcDate(time)
+    if (prices.has(time) && !cachedAt(series,date)) rows.push({i,date,value:prices.get(time)})
+  }
+  return rows
+}
 
 function wrapQuoteTab(event) {
   if (event.key!=='Tab' || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return
@@ -22,7 +43,28 @@ export function createLiveSpot({React,Modal}) {
   const file=location.protocol==='file:'
   let fileEnabled=false
 
-  function Quote({id,now,close,go}) {
+  function DailyTrend({asset,series,now}) {
+    const rows=React.useMemo(()=>spotDailyWindow(asset.toLowerCase(),series,now),
+      [asset,series,utcDate(now)])
+    if (rows.length<2) return null
+    const values=rows.map(row=>row.value)
+    const low=Math.min(...values),span=Math.max(...values)-low
+    const last=rows.at(-1)
+    const coords=rows.map(({i,value})=>[5+i*10,span?65-60*(value-low)/span:35])
+    const path=coords.map(([x,y],i)=>
+      (rows[i-1]?.i===rows[i].i-1?'L':'M')+x+' '+y.toFixed(1)).join('')
+    return <figure className="spotTrend" data-series={asset.toLowerCase()} data-through={last.date} data-count={rows.length}>
+      <figcaption><b>{asset}/USD · 近 30 日收盘</b><span>{fmt(last.value)} USD</span></figcaption>
+      <svg viewBox="0 0 300 70" role="img" aria-label={asset+'/USD 已收日线，'+last.date+' 收盘 '+fmt(last.value)+' 美元'}>
+        <path d="M5 35H295" stroke="var(--line)" strokeDasharray="4 4"/>
+        <path d={path} stroke="currentColor" strokeWidth="2" fill="none"/>
+        {coords.map(([x,y],i)=><circle key={x} cx={x} cy={y} r={i===coords.length-1?3:1.5} fill="currentColor"/>)}
+      </svg>
+      <small>Yahoo Finance · UTC · 截至 <time dateTime={last.date}>{last.date}</time>{rows.length<30 && ' · 缺 '+(30-rows.length)+' 日'}</small>
+    </figure>
+  }
+
+  function Quote({id,now,close,go,m}) {
     const tick=ticks[id]
     const {quote,error}=tick
     const status=tickStatus(tick,now)
@@ -45,6 +87,7 @@ export function createLiveSpot({React,Modal}) {
         <small>北京时间 · 前台约 15 秒刷新，报价时效为 90 秒。
           {error && '失败后间隔 30 秒至 4 分钟重试。'}
           {tick.waiting && '上次请求因页面切换或隐藏而中止，页面可见时会按原计划再次查询。'}</small>
+        <DailyTrend asset={asset} series={m?.[asset.toLowerCase()]} now={now}/>
         <div className="spotLinks">
           <a href={spotUrl(id)} target="_blank" rel="noreferrer">查 OKX 行情 ↗</a>
           <a href={tickerUrl(id)} target="_blank" rel="noreferrer">原始 JSON ↗</a>
@@ -63,7 +106,7 @@ export function createLiveSpot({React,Modal}) {
     </Modal>
   }
 
-  return function LiveSpot({go}) {
+  return function LiveSpot({go,m}) {
     const [enabled,setEnabled]=React.useState(file ? fileEnabled : /^https?:$/.test(location.protocol))
     const now=Date.now()
     const [,redraw]=React.useReducer(count=>count+1,0)
@@ -129,7 +172,8 @@ export function createLiveSpot({React,Modal}) {
           </button>
         })}
       </section>
-      {open && <Quote id={open} now={now} close={()=>setOpen(null)} go={go}/>}
+      {/* A native Escape can queue close after another pair has already opened. */}
+      {open && <Quote key={open} id={open} now={now} close={()=>setOpen(null)} go={go} m={m}/>}
     </>
   }
 }

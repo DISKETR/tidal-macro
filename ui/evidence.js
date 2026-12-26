@@ -93,7 +93,9 @@ export function snapshotRecord(key,s,now) {
   }
   // Bind the key, origin, cache flags and exact inputs to both the level
   // and the change. Do not invalidate on unrelated older price revisions.
-  const hash=version('asset',[key,{...s,points:points.slice(-2)}])
+  // Optional OHLC is checked independently against the current batch.
+  const {ohlc,...quote}=s
+  const hash=version('asset',[key,{...quote,points:points.slice(-2)}])
   return {observed:date,snapshot:s.snapshotAt,hash}
 }
 

@@ -28,6 +28,7 @@
 }
 body { font-variant-numeric:tabular-nums }
 body :is(button,a,summary,input,select,textarea):focus-visible { outline:2px solid var(--focus); outline-offset:2px }
+.graph .replayAnalogy .analogyEntry:focus-visible { outline-offset:-3px }
 body :is(button,summary) { touch-action:manipulation }
 body :is(button,input,select,textarea):disabled { cursor:default }
 @media (prefers-reduced-motion:reduce) {

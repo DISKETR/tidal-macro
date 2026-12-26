@@ -620,6 +620,9 @@ function visibleNewsRow(target,box) {
 export function focusTrigger(target,top,guard,exactNews=false,missingMatch=false) {
   if (guard && !mayRestore(guard,target)) return false
   if (guard) guard.target=target
+  const key=guard && target.dataset?.return
+  const analogy=key?.startsWith('replay-analogy:') && /^#graph(?:[/?]|$)/.test(location.hash) &&
+    target.matches('.graph .replayAnalogy .analogyEntry')
   const position=()=>{
     const box=target.getBoundingClientRect()
     if (exactNews && Number.isFinite(top)) {
@@ -641,24 +644,33 @@ export function focusTrigger(target,top,guard,exactNews=false,missingMatch=false
       const wanted=top-(box.top-bounds.top)
       const safe=wanted<edge?edge+6:wanted+bounds.height>innerHeight?innerHeight-bounds.height-6:wanted
       window.scrollBy({top:bounds.top-safe,behavior:'instant'})
+    } else if (analogy && Number.isFinite(top)) {
+      // Native scroll offsets round to pixels. Keep a readable edge-aligned
+      // trigger in place, clamping only when the viewport no longer fits it.
+      const bottom=innerHeight-box.height
+      const wanted=top<header-1 ? header : top>bottom+1 ? bottom : top
+      if (Math.abs(box.top-wanted)>.5) window.scrollBy({top:box.top-wanted,behavior:'instant'})
     } else if (Number.isFinite(top) && top>=header+6 && top+box.height<=innerHeight-6)
       window.scrollBy({top:box.top-top,behavior:'instant'})
     const b=target.getBoundingClientRect()
-    if ((columns?b.top<header||b.bottom>innerHeight:b.top<header+6||b.bottom>innerHeight-6) ||
+    const inset=columns ? 0 : analogy ? -1 : 6
+    if (b.top<header+inset || b.bottom>innerHeight-inset ||
+        (analogy && (b.left<0 || b.right>innerWidth+1)) ||
         !target.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)))
       target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
   }
   target.focus({preventScroll:true})
   if (document.activeElement!==target) return false
   position()
-  if (missingMatch) {
-    // Back can restore the vanished row's scroll offset after popstate,
-    // leaving the already focused query heading offscreen until a frame runs.
+  if (missingMatch || analogy) {
+    // Native Back can undo position() after popstate. Recheck at hashchange
+    // and on the first frame only while the original trigger still owns focus.
     const entry=visitIdentity(),url=location.href,native=studyNative()
     const yieldToReader=()=>{guard.interacted=true}
     const recheck=()=>{
       if (entry && entry===visitIdentity() && url===location.href && sameNative(native,studyNative()) &&
           target.isConnected && target===document.activeElement && target===guard.target &&
+          (!analogy || (target.dataset.return===key && history.state?.tidalSpot?.key===key)) &&
           mayRestore(guard,target)) position()
     }
     window.addEventListener('hashchange',recheck,{once:true})

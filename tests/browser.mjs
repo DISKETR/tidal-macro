@@ -13,6 +13,7 @@ import {checkHeadlines} from './headlines.browser.mjs'
 import {checkEvidence} from './evidence.browser.mjs'
 import {checkSources} from './sources.browser.mjs'
 import {checkReplayControls} from './replay.browser.mjs'
+import {checkReplayScroll} from './replayScroll.browser.mjs'
 import {site} from './site.mjs'
 import {storedPublication,storeFixture} from './storeFixture.mjs'
 import {checkDesk} from './desk.browser.mjs'
@@ -101,6 +102,7 @@ try {
   await checkHeadlines(browser,base,read('news'),clock,publication)
   await checkTouch(browser,base,market,reports,clock,publication)
   await checkReplayControls(browser,base,clock)
+  if (!useWebKit) await checkReplayScroll(browser,base,clock)
   await checkEvidence(browser,base,market,reports,clock,publication)
   if (!touchOnly) await checkSources(browser,base,{market,report,news:read('news'),clock,publication})
   await checkGoldDollar(browser,base,market,publication)

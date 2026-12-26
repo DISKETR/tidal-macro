@@ -1,3 +1,4 @@
+import {traversalKey} from './linkTraversal.mjs'
 import assert from 'node:assert/strict'
 import {bj} from '../lib/events.ts'
 import {storeFixture} from './storeFixture.mjs'
@@ -6,8 +7,10 @@ import {storeFixture} from './storeFixture.mjs'
 // Pages. No test prices are written into the distributable or the Mac feed.
 export async function checkGoldDollar(browser,base,market,publication) {
   const webkit=browser.browserType().name()==='webkit'
-  const page=await browser.newPage({viewport:{width:320,height:280},isMobile:true,hasTouch:true,
-    timezoneId:webkit?'Asia/Shanghai':'America/Los_Angeles'})
+  const options={viewport:{width:320,height:280},isMobile:true,hasTouch:true,
+    timezoneId:webkit?'Asia/Shanghai':'America/Los_Angeles'}
+  const linkKey=await traversalKey(browser,options,'link')
+  const page=await browser.newPage(options)
   page.setDefaultTimeout(8000)
   const errors=[]
   page.on('pageerror',err=>errors.push(err.message))
@@ -88,12 +91,12 @@ export async function checkGoldDollar(browser,base,market,publication) {
     await layout()
     await details.focus()
     for (const i of [0,1]) {
-      await page.keyboard.press('Tab')
+      await page.keyboard.press(linkKey)
       await visible(links.nth(i))
     }
-    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Shift+'+linkKey)
     await visible(links.first())
-    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Shift+'+linkKey)
     await visible(details)
     await page.setViewportSize({width:1440,height:900})
     await layout()
@@ -101,7 +104,7 @@ export async function checkGoldDollar(browser,base,market,publication) {
     assert.match(await panel.innerText(),/本轮 1 个区间，触发 1 次/)
     await page.setViewportSize({width:320,height:280})
     await details.focus()
-    await page.keyboard.press('Tab')
+    await page.keyboard.press(linkKey)
     await visible(links.first())
     await page.clock.fastForward(20*60000)
     await status.filter({hasText:'已过期'}).waitFor()

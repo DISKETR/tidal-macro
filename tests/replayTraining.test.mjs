@@ -748,13 +748,59 @@ function caseModel({graph=false,onGo}={}) {
     for(const effect of effects.splice(0))effect()
   }
   render()
-  return {history,location,press(name,beforeCommit){const b=buttons.get(name);assert(b&&!b.disabled,name)
-    b.node.props.onClick({currentTarget:b});beforeCommit?.();render()},
+  return {history,location,press(name,beforeCommit,isTrusted=true){const b=buttons.get(name);assert(b&&!b.disabled,name)
+    b.node.props.onClick({currentTarget:b,isTrusted});beforeCommit?.();render()},
+    input(name,handler,props={}){
+      const b=buttons.get(name)
+      let prevented=false
+      b.node.props[handler]({currentTarget:b,isTrusted:true,button:0,cancelable:true,
+        preventDefault(){prevented=true},...props})
+      return prevented
+    },
     focus(name){buttons.get(name).focus()},pointer(){isKeyboard=false},
     userScroll(at,type){if(type)emit(type);y=at},outside(){control('reader next',false).focus()},
     frame(){for(const [id,f] of [...callbacks])if(callbacks.delete(id))f()},
     status:()=>({focus:document.activeElement.name||'BODY',y,scrolls:[...scrolls],pending:callbacks.size})}
 }
+
+test('INT-140-04: only a focused, trusted primary tap may suppress compatibility mouse blur',()=>{
+  const submit='提交盲测并核验',hide='隐藏后续行情',browse='仅查看 · 揭晓实际结果与行情'
+  const touch={isPrimary:true,pointerType:'touch'}
+  const f=caseModel()
+  f.press('高于预期')
+  f.pointer()
+  for (const [name,next] of [[submit,hide],[hide,browse],[browse,hide]]) {
+    f.focus(name)
+    assert.equal(f.input(name,'onPointerDown',touch),false)
+    assert.equal(f.input(name,'onMouseDown'),true)
+    assert.equal(f.input(name,'onMouseDown'),false)
+    f.press(name)
+    assert.equal(f.status().focus,next)
+  }
+  for (const [pointer,mouse,interrupt] of [
+    [{pointerType:'mouse'}],[{pointerType:'pen'}],[{isPrimary:false}],[{isTrusted:false}],
+    [{defaultPrevented:true}],[{button:2}],[{},{button:2}],[{},{isTrusted:false}],
+    [{},{cancelable:false}],[{},{defaultPrevented:true}],
+    [{},{},'onBlur'],[{},{},'onPointerCancel'],[{},{},'other'],[{},{},'unfocused']
+  ]) {
+    const g=caseModel()
+    if (interrupt!=='unfocused') g.focus(browse)
+    g.input(browse,'onPointerDown',{...touch,...pointer})
+    if (interrupt==='other') g.outside()
+    else if (interrupt==='unfocused') g.focus(browse)
+    else if (interrupt) g.input(browse,interrupt)
+    assert.equal(g.input(browse,'onMouseDown',mouse),false)
+    if (interrupt==='other') {
+      g.press(browse)
+      assert.equal(g.status().focus,'reader next')
+    }
+  }
+  const script=caseModel()
+  script.focus(browse)
+  script.press(browse,undefined,false)
+  script.frame();script.frame()
+  assert.equal(script.status().focus,'BODY')
+})
 
 test('T01/T02: the actual managed frame shows replacement but never recaptures a reader',()=>{
   const submit='提交盲测并核验',hide='隐藏后续行情',browse='仅查看 · 揭晓实际结果与行情'

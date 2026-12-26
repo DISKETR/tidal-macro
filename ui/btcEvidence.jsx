@@ -2,6 +2,7 @@ import {diagnose,fmt,last,signed} from '../lib/research.ts'
 import {bjTime,validDay,btcEvidenceIssue} from './freshness.js'
 import {cachedAt,marketSeriesName} from './market.js'
 import {etfComparison} from './etfComparison.js'
+import {createBtcHistory} from './btcHistory.jsx'
 
 const missing=['whales','lth','miners','sopr','heatmap','social','trends']
 const checks={
@@ -23,6 +24,7 @@ export function scoreExplanation({btcIssue,evidence,best,threshold}) {
 }
 
 export function createBtcEvidence({React,indicators}){
+  const BtcHistory=createBtcHistory(React)
   function FlowSource({id,label,flow}) {
     return <div data-etf-source={id} data-state={flow.status}>
       <strong>{label}</strong>
@@ -105,6 +107,7 @@ export function createBtcEvidence({React,indicators}){
         <small>BTC-USD 日线 · 观测日 {m.btc?.points.at(-1)?.[0]||'未收录'} · 北京时间 {bjTime(m.btc?.asOf)}。
           当前日线可能尚未收盘。同日数据的时刻和统计窗口可能不同，方向一致仅作初筛。</small>
       </section>
+      <BtcHistory m={m} now={now}/>
       {result.evidence.map((group,i)=><section className="panel" data-btc-group={group.id} key={group.id}>
         <div className="head row">
           <h2 tabIndex={-1}><em>0{i+1}</em>{group.name}</h2>

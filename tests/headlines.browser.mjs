@@ -1,3 +1,4 @@
+import {traversalKey} from './linkTraversal.mjs'
 import assert from 'node:assert/strict'
 import {bj} from '../lib/events.ts'
 import {storeFixture} from './storeFixture.mjs'
@@ -12,8 +13,10 @@ async function focusVisible(locator) {
 }
 
 export async function checkHeadlines(browser,base,news,clock,publication) {
-  const page=await browser.newPage({viewport:{width:320,height:280},hasTouch:true,isMobile:true,
-    timezoneId:browser.browserType().name()==='webkit'?'Asia/Tokyo':'America/New_York'})
+  const options={viewport:{width:320,height:280},hasTouch:true,isMobile:true,
+    timezoneId:browser.browserType().name()==='webkit'?'Asia/Tokyo':'America/New_York'}
+  const linkKey=await traversalKey(browser,options,'link')
+  const page=await browser.newPage(options)
   page.setDefaultTimeout(7500)
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
@@ -57,9 +60,9 @@ export async function checkHeadlines(browser,base,news,clock,publication) {
     await focusVisible(summary)
     await page.keyboard.press('Enter')
     assert.equal(await story.locator('p[lang=en]').innerText(),raw)
-    await page.keyboard.press('Tab')
+    await page.keyboard.press(linkKey)
     await focusVisible(source)
-    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Shift+'+linkKey)
     await focusVisible(summary)
     await fits()
     const detailUrl=page.url()

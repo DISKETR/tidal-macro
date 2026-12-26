@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {traversalKey} from './linkTraversal.mjs'
 import {atlas} from '../content/atlas.ts'
 import study from '../content/study-cases.json' with {type:'json'}
 
@@ -23,7 +24,9 @@ async function returnStudy(page,original,source,back=()=>page.goBack()) {
 }
 
 export async function checkStudy(browser,base) {
-  const page=await browser.newPage({viewport:{width:320,height:280},isMobile:true,hasTouch:true})
+  const options={viewport:{width:320,height:280},isMobile:true,hasTouch:true}
+  const linkKey=await traversalKey(browser,options,'link')
+  const page=await browser.newPage(options)
   page.setDefaultTimeout(12000)
   const errors=[],external=[]
   page.on('pageerror',err=>errors.push(err.message))
@@ -77,11 +80,11 @@ export async function checkStudy(browser,base) {
     await tab('研究笔记').focus()
     const targets=section.locator('a,summary')
     for(let i=0;i<7;i++) {
-      await page.keyboard.press('Tab')
+      await page.keyboard.press(linkKey)
       await visible(targets.nth(i))
     }
     for(let i=5;i>=0;i--) {
-      await page.keyboard.press('Shift+Tab')
+      await page.keyboard.press('Shift+'+linkKey)
       await visible(targets.nth(i))
     }
     await page.goBack()
@@ -163,9 +166,16 @@ export async function checkStudy(browser,base) {
   await checkEarlyStudyReturn(browser,base)
 }
 
+function studyOptions(width) {
+  const phone=width===390
+  return {viewport:{width,height:phone?844:936},isMobile:phone,hasTouch:phone}
+}
+
 async function checkAllStudyPuzzles(browser,base,width) {
   const phone=width===390
-  const page=await browser.newPage({viewport:{width,height:phone?844:936},isMobile:phone,hasTouch:phone})
+  const options=studyOptions(width)
+  const buttonKey=phone?null:await traversalKey(browser,options,'button')
+  const page=await browser.newPage(options)
   page.setDefaultTimeout(12000)
   const errors=[]
   page.on('pageerror',error=>errors.push(error.message))
@@ -224,7 +234,7 @@ async function checkAllStudyPuzzles(browser,base,width) {
 
         if(i===0&&!phone) {
           await toggle.focus()
-          await page.keyboard.press('Tab')
+          await page.keyboard.press(buttonKey)
           assert(await write.evaluate(el=>document.activeElement===el))
           await page.keyboard.press('Enter')
         }else if(!phone)await write.press('Enter')
@@ -560,16 +570,19 @@ async function checkStudyVisitsReload(browser,base,width) {
 export async function checkEarlyStudyReturn(browser,base,
     modes=['tab','shift','idle','elsewhere','closed','checklist','generic']) {
   const failures=[]
-  for(const width of [1440,390])for(const mode of modes) {
-    try {await exerciseEarlyStudyReturn(browser,base,width,mode)}
-    catch (error) {failures.push(new Error(width+'px / '+mode+': '+error.message,{cause:error}))}
+  for(const width of [1440,390]) {
+    const buttonKey=await traversalKey(browser,studyOptions(width),'button')
+    for(const mode of modes) {
+      try {await exerciseEarlyStudyReturn(browser,base,width,mode,buttonKey)}
+      catch (error) {failures.push(new Error(width+'px / '+mode+': '+error.message,{cause:error}))}
+    }
   }
   assert.equal(failures.length,0,failures.map(error=>error.message).join('\n'))
 }
 
-async function exerciseEarlyStudyReturn(browser,base,width,mode) {
+async function exerciseEarlyStudyReturn(browser,base,width,mode,buttonKey) {
   const phone=width===390
-  const context=await browser.newContext({viewport:{width,height:phone?844:936},isMobile:phone,hasTouch:phone})
+  const context=await browser.newContext(studyOptions(width))
   const page=await context.newPage(),errors=[]
   const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
   const version=/\/store\/version\.json(?:[?]|$)/
@@ -663,8 +676,8 @@ async function exerciseEarlyStudyReturn(browser,base,width,mode) {
 
     // Capture a real native Tab/Shift+Tab without focusing the expected
     // target from this test or waiting for anything beyond its DOM commit.
-    if(mode==='tab'||mode==='closed'||checklist)await page.keyboard.press('Tab')
-    if(mode==='shift')await page.keyboard.press('Shift+Tab')
+    if(mode==='tab'||mode==='closed'||checklist)await page.keyboard.press(buttonKey)
+    if(mode==='shift')await page.keyboard.press('Shift+'+buttonKey)
     if(mode==='elsewhere'){
       await act(page.locator('#global-search'))
       await page.getByRole('dialog',{name:'站内搜索'}).getByRole('textbox').waitFor()

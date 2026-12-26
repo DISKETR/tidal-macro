@@ -290,6 +290,31 @@ export function createReplay(api) {
     const draftFailed=draftErrors.current.text || draftErrors.current.signals
     const readiness=cpi ? trainingReadiness(choice,text,signals) : null
     const disclosure=React.useRef(null)
+    // WebKit sends a compatibility mousedown after a tap. Its default blur
+    // would lose the focused trigger before the click can hand off focus.
+    const focusedTouch=React.useRef(null)
+    const clearTouch=()=>{focusedTouch.current=null}
+    function disclosureAction(run) {
+      return {
+        onPointerDown(e) {
+          const button=e.currentTarget
+          focusedTouch.current=e.isTrusted && !e.defaultPrevented && e.isPrimary &&
+            e.pointerType==='touch' && e.button===0 && button.ownerDocument.activeElement===button ? button : null
+        },
+        onPointerCancel:clearTouch,
+        onBlur:clearTouch,
+        onMouseDown(e) {
+          const button=focusedTouch.current
+          clearTouch()
+          if (button && e.currentTarget===button && button.ownerDocument.activeElement===button &&
+              e.isTrusted && e.cancelable && !e.defaultPrevented && e.button===0) e.preventDefault()
+        },
+        onClick(e) {
+          clearTouch()
+          run(e?.isTrusted===false ? undefined : e)
+        }
+      }
+    }
     const focusCommit=React.useRef(null)
     const replacement=()=>disclosure.current
     function afterCommit(commit,cancel) {
@@ -400,14 +425,14 @@ export function createReplay(api) {
         {!graph && <Candles caseName={pickerTitle(event)} {...{event,record,minutes,now,revealed:opened,schedule:calendar}}/>}
         <Notes {...{event,graph,opened,submitted,draftFailed,signals,setSignals,text,setText}}/>
         <div className="wrap actions">
-          {opened ? <button key="revealed" ref={disclosure} className="primary" aria-expanded="true" onClick={conceal}>
+          {opened ? <button key="revealed" ref={disclosure} className="primary" aria-expanded="true" {...disclosureAction(conceal)}>
             隐藏后续行情</button> : <>
             <button ref={disclosure} className="primary" disabled={!released} aria-expanded="false"
-              onClick={action=>showResult('browse',action)}>{cpi
+              {...disclosureAction(action=>showResult('browse',action))}>{cpi
                 ? graph?'仅查看 · 揭晓历史数据':'仅查看 · 揭晓实际结果与行情'
                 : '揭晓实际结果与行情'}</button>
             {cpi && <button className="textlink" disabled={!released || !readiness.ready}
-              onClick={action=>showResult('trained',action)}>提交盲测并核验</button>}
+              {...disclosureAction(action=>showResult('trained',action))}>提交盲测并核验</button>}
           </>}
           {opened && cpi && <small>隐藏后续行情可重练；会清除本次预判方向，保留笔记与核验选项。</small>}
           {(cpi || opened) && <button className="textlink" data-return={'case-next:'+event.id} onClick={next}>

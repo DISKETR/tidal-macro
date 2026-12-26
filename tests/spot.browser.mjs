@@ -1,3 +1,4 @@
+import {traversalKey} from './linkTraversal.mjs'
 import assert from 'node:assert/strict'
 import {pathToFileURL} from 'node:url'
 import {join} from 'node:path'
@@ -11,7 +12,10 @@ export async function checkSpot(browser,base,clock,root) {
   const dailyUrl=id=>base+'#asset/'+id.slice(0,3).toLowerCase()+selection
   for(const width of [1440,390]) {
     const touch=width<500
-    const page=await browser.newPage({viewport:{width,height:844},hasTouch:touch,isMobile:touch})
+    const options={viewport:{width,height:844},hasTouch:touch,isMobile:touch}
+    const buttonKey=await traversalKey(browser,options,'button')
+    const linkKey=await traversalKey(browser,options,'link')
+    const page=await browser.newPage(options)
     const issues=[]
     page.on('pageerror',e=>issues.push(e.message))
     page.setDefaultTimeout(8000)
@@ -104,16 +108,18 @@ export async function checkSpot(browser,base,clock,root) {
           }
         }
         assert(await focused(closeQuote),'the native quote starts on Close')
-        await page.keyboard.press('Tab')
+        await page.keyboard.press(linkKey)
         assert.equal(await dialog.evaluate(el=>el.contains(document.activeElement)),true)
         assert(await focused(live))
         for (const target of [raw,daily,closeQuote]) {
-          await page.keyboard.press('Tab')
+          // wrapQuoteTab handles unmodified Tab at the dialog edges.
+          await page.keyboard.press(target===closeQuote?'Tab':target===daily?buttonKey:linkKey)
           assert(await focused(target),'Tab stays inside and wraps back from USD daily to Close')
           if (target===daily) await blockedAt(daily)
         }
         for (const target of [daily,raw,live,closeQuote]) {
-          await page.keyboard.press('Shift+Tab')
+          const key=target===daily?'Tab':target===closeQuote?buttonKey:linkKey
+          await page.keyboard.press('Shift+'+key)
           assert(await focused(target),'Shift+Tab stays inside and wraps from Close to USD daily')
         }
         await blockedAt(closeQuote)
@@ -162,7 +168,7 @@ export async function checkSpot(browser,base,clock,root) {
       await page.clock.fastForward(16000)
       try {
         await request
-        await page.keyboard.press('Tab')
+        await page.keyboard.press(buttonKey)
         assert(await launcher(eth).evaluate(el=>el===document.activeElement))
       } finally { release() }
       await launcher(btc).getByText('23,456.78',{exact:true}).waitFor()

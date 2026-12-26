@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
+import {traversalKey} from './linkTraversal.mjs'
 import {openNewsRow} from './newsBatch.mjs'
 import {events} from '../lib/events.ts'
 
 // Check focus after native keyboard navigation, without scrolling the
 // expected element into view from the test. A focus ring can sit behind the
 // sticky header even when the browser considers the link visible.
-async function checkReplayFocus(page,base) {
+async function checkReplayFocus(page,base,linkKey) {
   const summary=page.locator('.candleEvents summary')
   const fed=page.locator('.candleEvents a').filter({hasText:'美联储'})
   const bls=page.locator('.candleEvents a').filter({hasText:'BLS'})
@@ -37,17 +38,17 @@ async function checkReplayFocus(page,base) {
     await disclosure.click()
     await summary.press('Enter')
     await check(summary)
-    for (const control of [fed,bls,memo]) await key('Tab',control)
-    for (const control of [bls,fed,summary,end,start]) await key('Shift+Tab',control)
+    for (const control of [fed,bls,memo]) await key(linkKey,control)
+    for (const control of [bls,fed,summary,end,start]) await key('Shift+'+linkKey,control)
 
     // A shorter scroll container should reveal links within it as well.
     if (height===280) await page.addStyleTag({content:'.candleEvents{max-height:148px;overflow:auto}'})
-    for (const control of [end,summary,fed,bls,memo,disclosure]) await key('Tab',control)
+    for (const control of [end,summary,fed,bls,memo,disclosure]) await key(linkKey,control)
     await key('Enter',disclosure)
     assert.equal(await summary.count(),0)
     await key('Enter',disclosure)
     assert.equal(await summary.count(),1)
-    for (const control of [memo,summary]) await key('Shift+Tab',control)
+    for (const control of [memo,summary]) await key('Shift+'+linkKey,control)
   }
   // Do not wait between keystrokes. A queued scroll from the memo must
   // neither cover the final link nor return the view to an earlier control.
@@ -58,7 +59,7 @@ async function checkReplayFocus(page,base) {
   await disclosure.click()
   await summary.press('Enter')
   await disclosure.focus()
-  for (let i=0;i<3;i++) await page.keyboard.press('Shift+Tab')
+  for (let i=0;i<3;i++) await page.keyboard.press('Shift+'+linkKey)
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
   await check(fed)
 }
@@ -435,9 +436,9 @@ async function checkSubmittedEvidenceIsolation(browser,base,clock,width) {
 }
 
 const trainingQuery='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
-async function trainingPage(browser,clock,width) {
+async function trainingPage(browser,clock,width,isMobile=width===390) {
   const phone=width===390
-  const page=await browser.newPage({viewport:{width,height:phone?844:936},isMobile:phone,hasTouch:phone})
+  const page=await browser.newPage({viewport:{width,height:phone?844:936},isMobile,hasTouch:phone})
   page.setDefaultTimeout(12000)
   const errors=[]
   page.on('pageerror',error=>errors.push(error.message))
@@ -569,8 +570,9 @@ async function checkAnalogyButtons(browser,base,clock,width) {
   } finally {await page.close()}
 }
 
-async function checkDisclosureScroll(browser,base,clock,width) {
-  const {page,act,button,nav,phone,errors}=await trainingPage(browser,clock,width)
+async function checkDisclosureScroll(browser,base,clock,width,isMobile=width===390) {
+  const {page,act,button,nav,phone,errors}=await trainingPage(browser,clock,width,isMobile)
+  const keyboard=isMobile && browser.browserType().name()==='webkit'
   const area=page.locator('.casePage')
   const readable=locator=>locator.evaluate(el=>{
     const b=el.getBoundingClientRect(),top=document.querySelector('header.top').getBoundingClientRect().bottom
@@ -593,10 +595,12 @@ async function checkDisclosureScroll(browser,base,clock,width) {
         const raf=requestAnimationFrame.bind(window),cancel=cancelAnimationFrame.bind(window)
         await new Promise(resolve=>raf(()=>raf(resolve)))
         el.addEventListener('click',()=>{
-          const held=new Map(), trusted={wheel:0}
+          const held=new Map(), trusted={wheel:0,key:null}
           let id=0
           const observe=event=>{if(event.isTrusted)trusted.wheel++}
+          const keydown=event=>{if(event.isTrusted)trusted.key=event.key}
           document.addEventListener('wheel',observe,{capture:true,passive:true})
+          document.addEventListener('keydown',keydown,true)
           window.requestAnimationFrame=run=>{held.set(--id,run);return id}
           window.cancelAnimationFrame=job=>job<0?held.delete(job):cancel(job)
           window.studyFrames={trusted,
@@ -608,6 +612,7 @@ async function checkDisclosureScroll(browser,base,clock,width) {
             dispose(){
               window.requestAnimationFrame=raf;window.cancelAnimationFrame=cancel
               document.removeEventListener('wheel',observe,true)
+              document.removeEventListener('keydown',keydown,true)
               for(const fn of held.values())raf(fn)
               held.clear();delete window.studyFrames
             }}
@@ -628,10 +633,18 @@ async function checkDisclosureScroll(browser,base,clock,width) {
           const y=scrollY,max=document.scrollingElement.scrollHeight-innerHeight
           return {before:y,delta:y>max/2?-1600:1600}
         })
-        await page.mouse.move(width-12,120);await page.mouse.wheel(0,delta)
-        await page.waitForFunction(before=>window.studyFrames.trusted.wheel>0&&Math.abs(scrollY-before)>100,before,{polling:25})
+        if(keyboard) {
+          const key=delta>0?'End':'Home'
+          await page.keyboard.press(key)
+          await page.waitForFunction(({before,key})=>window.studyFrames.trusted.key===key&&Math.abs(scrollY-before)>100,
+            {before,key},{polling:25})
+        } else {
+          await page.mouse.move(width-12,120)
+          await page.mouse.wheel(0,delta)
+          await page.waitForFunction(before=>window.studyFrames.trusted.wheel>0&&Math.abs(scrollY-before)>100,before,{polling:25})
+        }
         const reading=await page.evaluate(()=>window.studyFrames.stable())
-        assert(!await readable(to),'real wheel takes replacement out of reader\'s current viewport')
+        assert(!await readable(to),'trusted scroll takes replacement out of reader\'s current viewport')
         await page.evaluate(()=>{for(let i=0;i<3;i++)window.studyFrames.step()})
         assert(Math.abs(await page.evaluate(()=>window.studyFrames.stable())-reading)<=2,fromName+' should not take the reader back')
         assert(await to.evaluate(el=>el===document.activeElement))
@@ -657,7 +670,8 @@ async function checkDisclosureScroll(browser,base,clock,width) {
     await act(button(hide,area))
     await area.getByText('当时已知',{exact:true}).waitFor()
     assert.deepEqual(errors,[])
-    console.log(width+'px OK · true input, earliest readable focus, trusted wheel before correction, hide and no-prediction browse')
+    console.log(width+'px OK · '+(phone?'tap':'Enter')+', earliest readable focus, trusted '+
+      (keyboard?'Home/End':'wheel')+' before correction, hide and no-prediction browse')
   } finally {await page.close()}
 }
 
@@ -917,8 +931,10 @@ async function checkOrdinaryDisclosureBack(browser,base,clock,width) {
 }
 
 export async function checkReplayControls(browser,base,clock) {
-  const page=await browser.newPage({viewport:{width:320,height:480},isMobile:true,hasTouch:true,
-    timezoneId:browser.browserType().name()==='webkit'?'Asia/Tokyo':'America/New_York'})
+  const options={viewport:{width:320,height:480},isMobile:true,hasTouch:true,
+    timezoneId:browser.browserType().name()==='webkit'?'Asia/Tokyo':'America/New_York'}
+  const linkKey=await traversalKey(browser,options,'link')
+  const page=await browser.newPage(options)
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   page.setDefaultTimeout(8500)
@@ -1173,10 +1189,10 @@ export async function checkReplayControls(browser,base,clock) {
     await check(0,23,24)
     await chart.locator('summary').focus()
     for (const control of [links.first(),links.last()]) {
-      await page.keyboard.press('Tab')
+      await page.keyboard.press(linkKey)
       await focused(control)
     }
-    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Shift+'+linkKey)
     await focused(links.first())
     await tap('放大')
     // Change the selected span while the dialog owns the active plot.
@@ -1190,7 +1206,7 @@ export async function checkReplayControls(browser,base,clock) {
     assert.equal(await modal.locator('.pending').count(),0)
     await close.tap()
     await back()
-    await checkReplayFocus(page,base)
+    await checkReplayFocus(page,base,linkKey)
     await checkCpiAvailability(page,base)
     assert.deepEqual(errors,[])
     console.log(browser.browserType().name()+' 320×568/480/280, 375×320 and 568×320 OK · replay dialog, focus, zoom, pan, exact closes, conceal/reload, grouped events and partial window')
@@ -1202,5 +1218,8 @@ export async function checkReplayControls(browser,base,clock) {
   for(const width of [1440,390]) await checkOrdinaryDisclosureBack(browser,base,clock,width)
   for(const width of [1440,390]) await checkAnalogyButtons(browser,base,clock,width)
   for(const width of [1440,390]) await checkDisclosureScroll(browser,base,clock,width)
+  // Playwright rejects mouse.wheel in mobile WebKit. Keep the mobile tap
+  // and keyboard scroll above, then repeat at the same touch size with a wheel.
+  if(browser.browserType().name()==='webkit')await checkDisclosureScroll(browser,base,clock,390,false)
   for(const width of [1440,390]) await checkReceiptReentry(browser,base,clock,width)
 }

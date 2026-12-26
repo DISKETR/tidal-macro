@@ -1,3 +1,4 @@
+import {traversalKey} from './linkTraversal.mjs'
 import assert from 'node:assert/strict'
 import {bjTime} from '../ui/freshness.js'
 import {change,signed,last} from '../lib/research.ts'
@@ -20,8 +21,11 @@ async function focused(control) {
 }
 
 export async function checkEvidence(browser,base,market,reports,clock,publication) {
-  const page=await browser.newPage({viewport:{width:320,height:280},isMobile:true,hasTouch:true,
-    timezoneId:browser.browserType().name()==='webkit'?'Asia/Tokyo':'America/New_York'})
+  const options={viewport:{width:320,height:280},isMobile:true,hasTouch:true,
+    timezoneId:browser.browserType().name()==='webkit'?'Asia/Tokyo':'America/New_York'}
+  const buttonKey=await traversalKey(browser,options,'button')
+  const linkKey=await traversalKey(browser,options,'link')
+  const page=await browser.newPage(options)
   page.setDefaultTimeout(8000)
   const errors=[]
   page.on('pageerror',err=>errors.push(err.message))
@@ -108,20 +112,20 @@ export async function checkEvidence(browser,base,market,reports,clock,publicatio
     assert.equal(params().has('metric'),false)
     const toc=page.locator('.rp-layout nav button')
     await toc.first().focus()
-    for (const key of ['Tab','Shift+Tab']) {
+    for (const key of [buttonKey,'Shift+'+buttonKey]) {
       for (let i=1;i<=6;i++) {
         await page.keyboard.press(key)
-        await focused(toc.nth(key==='Tab'?i:6-i))
+        await focused(toc.nth(key===buttonKey?i:6-i))
       }
     }
     const quotes=page.locator('.rp-quotes a')
     await quotes.first().focus()
     for (const index of [1,2,3,4,5,6,7]) {
-      await page.keyboard.press('Tab')
+      await page.keyboard.press(linkKey)
       await focused(quotes.nth(index))
     }
     for (const index of [6,5,4,3,2,1,0]) {
-      await page.keyboard.press('Shift+Tab')
+      await page.keyboard.press('Shift+'+linkKey)
       await focused(quotes.nth(index))
     }
     await page.keyboard.press('Enter')

@@ -102,6 +102,9 @@ def atomic(path, data):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         f.write(data)
     if path==OUT: os.chmod(f.name,0o644)
+    if path==RAW/'fwpage':
+        # Replaying this file must reproduce the original retrieval clock.
+        os.utime(f.name,(NOW.timestamp(),NOW.timestamp()))
     os.replace(f.name, path)
 
 
@@ -118,7 +121,7 @@ def sources():
     dayms = 86400000
     urls = {
         'globalm2b': ('https://www.metricsmonster.com/data/global-m2-money-supply', 720),
-        'fwpage': ('https://www.flash-filling.com/fedwatch', 360),
+        'fwpage': (WATCH_META['url'], 360),
         'h41': (ddp.format('H41','ccfdc0c8cb86be87af324da79a6f8826'), 240),
         'h6': (ddp.format('H6','798e2796917702a5f8423426ba7e6b42'), 720),
         'fedrrp': (NY+'rp/reverserepo/propositions/search.json'+span, 120),
@@ -292,6 +295,86 @@ def tftc_cache(item):
     return tftc_series(points,points[-1][0],at),at
 
 
+WATCH_META = dict(source='CME FedWatch 经 Flash-Filling 同步',
+                  url='https://www.flash-filling.com/fedwatch',frequency='交易日',
+                  delay='第三方约每 12 小时同步。各场均相对交易日利率，期货定价并非政策承诺')
+
+
+def watch_day(date):
+    if not isinstance(date,str):
+        return False
+    try:
+        day=dt.date.fromisoformat(date)
+    except ValueError:
+        return False
+    return day.isoformat()==date and day.weekday()<5
+
+
+def watch_base(band):
+    if not band or len(band)!=3:
+        return None
+    _,high,low=band
+    if (any(type(x) not in (int,float) or not abs(x)<2**53/100 for x in (low,high))
+            or abs(high-low-.25)>1e-8 or abs(low*100-round(low*100))>1e-8):
+        return None
+    base=round(low*100)
+    return base if -2**53<base<2**53-25 else None
+
+
+def watch_choice(meeting,row,base,*,published=False):
+    maximum=100 if published else 1
+    raw=row and row.get('dist')
+    if not isinstance(raw,list) or not 1<=len(raw)<=64:
+        return None
+    if any(not isinstance(pair,list) or len(pair)!=2 or type(pair[0]) is not int or
+           not -2**53<pair[0]<2**53-25 or (pair[0]-base)%25 or
+           type(pair[1]) not in (int,float) or not 0<=pair[1]<=maximum for pair in raw):
+        return None
+    dist=sorted(raw) if published else sorted([[x,round(p*100,4)] for x,p in raw])
+    if len(dict(dist))!=len(dist):
+        return None
+    totals=(sum(p for x,p in dist if x<base),dict(dist).get(base,0),sum(p for x,p in dist if x>base))
+    summary=[round(v,2) for v in totals]
+    # Check both published precisions. Never clamp an out-of-range category
+    # or renormalize the distribution to make a meeting pass.
+    if (abs(sum(totals)-100)>.1000000001 or abs(sum(summary)-100)>.1000000001 or
+            any(not 0<=v<=100 or abs(v-t)>.00500001 for v,t in zip(summary,totals))):
+        return None
+    return dict(meeting=meeting,dist=dist,cut=summary[0],hold=summary[1],hike=summary[2])
+
+
+def watch_index(pairs):
+    # Conflicting observations have no preferred winner, even if one is valid.
+    index={}
+    for date,row in pairs:
+        if isinstance(date,str):
+            index[date]=None if date in index else row
+    return index
+
+
+def watch_history(dates,trade,bands,sessions):
+    # Target history includes weekends. Join explicit trade dates to their
+    # own policy band and US meeting, never by position or a nearby date.
+    if not isinstance(dates,list):
+        return []
+    calendar=watch_index((d,d) for d in dates)
+    valid=sorted(d for d in calendar if d<trade and watch_day(d))
+    history=[]
+    # Apply the cap before dropping gaps so a missing day can't pull in day 31.
+    for date in valid[-30:]:
+        base=watch_base(bands.get(date))
+        if not calendar[date] or base is None:
+            continue
+        meetings=[]
+        for meeting,rows in sessions.items():
+            choice=watch_choice(meeting,rows.get(date),base)
+            if choice:
+                meetings.append(choice)
+        if meetings:
+            history.append(dict(date=date,base=base,meetings=meetings))
+    return history
+
+
 def parse(key, raw, *, collected=None):
     """Parse a single response independently. Unexpected schemas fail closed."""
     def obj():
@@ -462,27 +545,43 @@ def parse(key, raw, *, collected=None):
         # it with the policy band on that exact trade date, not today's target.
         fw=json.JSONDecoder().raw_decode(raw.split('const FW = ',1)[1])[0]
         trade=fw['latest_trade_date']
-        baseline=next((r for r in fw['target_rate']['history'] if r[0]==trade),None)
-        if not baseline or abs((baseline[1]-baseline[2])-0.25)>1e-8 or trade>DAY.isoformat():
-            raise ValueError('缺当日目标区间')
-        base=round(baseline[2]*100)
+        generated=fw['generated_at']
+        clock=dt.datetime.strptime(generated,'%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC)
+        if (not watch_day(trade) or trade>DAY.isoformat() or stamp(clock)!=generated or
+                not trade+'T00:00:00Z'<=generated<=stamp(NOW)):
+            raise ValueError('交易日或来源时刻无效')
+        bands=watch_index((r[0],r) for r in fw['target_rate']['history'] if isinstance(r,list) and r)
+        base=watch_base(bands.get(trade))
+        if base is None:
+            raise ValueError('缺唯一当日目标区间')
         choices=[]
+        sessions={}
+        seen=set()
         for m in sorted(fw['meetings'],key=lambda item:item['date']):
-            dt.date.fromisoformat(m['date'])
-            if m['date']<=trade: continue
-            session=next((item for item in m['series'] if item['d']==trade),None)
-            if not session: break
-            dist=sorted([[int(x),round(float(p)*100,4)] for x,p in session['dist']])
-            if (abs(sum(p for x,p in dist)-100)>0.1 or len(dict(dist))!=len(dist) or
-                    any(not 0<=p<=100 or (x-base)%25 for x,p in dist)):
-                raise ValueError('分布无效')
-            choices.append(dict(meeting=m['date'],dist=dist,cut=round(sum(p for x,p in dist if x<base),2),
-                                hold=round(dict(dist).get(base,0),2),hike=round(sum(p for x,p in dist if x>base),2)))
+            meeting=m['date']
+            if not watch_day(meeting):
+                raise ValueError('会议日期无效')
+            if meeting<=trade: continue
+            if meeting in seen:
+                raise ValueError('重复会议')
+            seen.add(meeting)
+            rows=watch_index((r.get('d'),r) for r in m['series'] if isinstance(r,dict))
+            choice=watch_choice(meeting,rows.get(trade),base)
+            if not choice:
+                # The first meeting is the headline. Never promote a later one.
+                if not choices:
+                    raise ValueError('最近会议分布无效')
+                continue
+            if len(choices)>=16:
+                raise ValueError('过多会议')
+            sessions[meeting]=rows
+            choices.append(choice)
         if not choices: raise ValueError('无未来会议')
-        yield 'fedwatch',dict(date=trade,**choices[0],base=base,meetings=choices,
-                              source='CME FedWatch 经 Flash-Filling 同步',
-                              url='https://www.flash-filling.com/fedwatch',asOf=fw['generated_at'],
-                              frequency='交易日',delay='第三方约每 12 小时同步。各场均相对交易日利率，期货定价并非政策承诺')
+        watch=dict(date=trade,**choices[0],base=base,meetings=choices,asOf=generated,**WATCH_META)
+        history=watch_history(fw.get('trade_dates'),trade,bands,sessions)
+        if history:
+            watch['history']=history
+        yield 'fedwatch',watch
     elif key in FRED:
         code,title,unit,agency,frequency,note=FRED[key]
         rows=csv.reader(io.StringIO(raw),strict=True)
@@ -525,10 +624,41 @@ def parse(key, raw, *, collected=None):
                      'https://data.bls.gov/timeseries/'+code,'月度','按统计月份，滞后披露，含修订值',pairs)
 
 
-def fetch(key,source,offline,force):
+def watch_version(watch):
+    return watch['date'],watch['asOf'],watch['retrievedAt']
+
+
+def cached_watch(path):
+    with path.open('rb') as f:
+        at=stamp(epoch(int(os.fstat(f.fileno()).st_mtime)))
+        payload=f.read(8_000_001)
+    if len(payload)>8_000_000:
+        raise ValueError('缓存过大')
+    item=dict(parse('fwpage',payload.decode('utf-8-sig')))['fedwatch']
+    if not item['asOf']<=at<=stamp(NOW):
+        raise ValueError('缓存采集时刻无效')
+    return dict(item,retrievedAt=at)
+
+
+def fetch(key,source,offline,force,*,prior_watch=None):
     url,ttl=source
     input_path=RAW/key
     error=''
+    if key=='fwpage':
+        cached=None
+        try:
+            cached=cached_watch(input_path)
+        except FileNotFoundError:
+            pass
+        except Exception:
+            error='会议缓存无效'
+        prior=previous_watch(prior_watch)
+        if prior and (not cached or watch_version(prior)>watch_version(cached)):
+            force=True
+        if url!=WATCH_META['url']:
+            offline=True
+            error='会议来源地址不符'
+        force=force or not cached
     if not offline and (force or not input_path.exists() or time.time()-input_path.stat().st_mtime>ttl*60):
         try:
             if key in BEA_LEVELS and url!=fred_csv(FRED[key][0]):
@@ -545,13 +675,25 @@ def fetch(key,source,offline,force):
                     raise ValueError('FRED 响应来源或状态不符')
                 if key=='etfTftc' and (res.geturl()!=url or res.status!=200):
                     raise ValueError('TFTC 响应来源或状态不符')
+                if key=='fwpage' and (res.geturl()!=url or res.status!=200):
+                    raise ValueError('会议来源或响应状态不符')
                 payload=res.read(8_000_001)
+                if key=='fwpage':
+                    headers=getattr(res,'headers',{})
+                    length=headers.get('Content-Length')
+                    if ('Content-Range' in headers or len(payload)>8_000_000 or
+                            (length is not None and int(length)!=len(payload))):
+                        raise ValueError('会议响应不完整')
             if payload.startswith(b'\x1f\x8b'):
                 with gzip.GzipFile(fileobj=io.BytesIO(payload)) as gz:
                     payload=gz.read(8_000_001)
             if len(payload)>8_000_000: raise ValueError('响应过大')
             new=list(parse(key,payload.decode('utf-8-sig')))
             if not new: raise ValueError('缺少数据')
+            if key=='fwpage':
+                version=watch_version(dict(new[0][1],retrievedAt=stamp(NOW)))
+                if any(old and version<watch_version(old) for old in (cached,prior)):
+                    raise ValueError('会议版本回退')
             if key=='etfTftc':
                 if input_path.exists():
                     try:
@@ -565,6 +707,11 @@ def fetch(key,source,offline,force):
             return key,new,'',stamp(NOW)
         except Exception as exc:
             error=f'刷新失败 {type(exc).__name__}，沿用上次可用观测'
+    if key=='fwpage':
+        if cached:
+            at=cached.pop('retrievedAt')
+            return key,[('fedwatch',cached)],error,at
+        return key,[],error or '原始缓存不足',''
     if input_path.exists():
         try:
             if key=='etfTftc':
@@ -611,6 +758,56 @@ def same_early_close(key,new,old,errors,batch):
     return prior==[tuple(row) for row in rows]
 
 
+def previous_watch(watch):
+    # A pre-upgrade snapshot could already contain a rounded 100.01%.
+    # Keep a sound headline if only its optional extension is unusable.
+    def valid(day,allowed=None):
+        base=day['base']
+        prior=day['date']
+        if (not watch_day(prior) or type(base) is not int or not -2**53<base<2**53-25
+                or not isinstance(day['meetings'],list) or not 1<=len(day['meetings'])<=16):
+            return False
+        for row in day['meetings']:
+            meeting=row['meeting']
+            if (not watch_day(meeting) or meeting<=prior or (allowed is not None and meeting not in allowed)
+                    or any(type(row[k]) not in (int,float) for k in ('cut','hold','hike'))
+                    or watch_choice(meeting,row,base,published=True)!=row):
+                return False
+            prior=meeting
+        return True
+
+    try:
+        if (not isinstance(watch,dict) or any(watch.get(k)!=v for k,v in WATCH_META.items()) or
+                set(watch)-{'history'}!=set(WATCH_META)|{'meeting','cut','hold','hike','dist',
+                    'date','base','meetings','retrievedAt','asOf'} or not valid(watch)):
+            return None
+        if any(watch[k]!=v or isinstance(watch[k],bool) for k,v in watch['meetings'][0].items()):
+            return None
+        clocks=[watch['asOf'],watch['retrievedAt']]
+        if (any(stamp(dt.datetime.strptime(t,'%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC))!=t for t in clocks)
+                or not watch['date']+'T00:00:00Z'<=clocks[0]<=clocks[1]<=stamp(NOW)):
+            return None
+    except (KeyError,ValueError,TypeError,AttributeError):
+        return None
+    if 'history' not in watch:
+        return watch
+    current={m['meeting'] for m in watch['meetings']}
+    history=watch['history']
+    prior=''
+    try:
+        if isinstance(history,list) and 1<=len(history)<=30:
+            for day in history:
+                if (set(day)!={'date','base','meetings'} or not prior<day['date']<watch['date']
+                        or not valid(day,current)):
+                    break
+                prior=day['date']
+            else:
+                return watch
+    except (KeyError,ValueError,TypeError,AttributeError):
+        pass
+    return {k:v for k,v in watch.items() if k!='history'}
+
+
 def previous_level(key,old):
     # Rebuild only validated fields. Never import old points into a fresh
     # release: a missing observation may reflect a provider withdrawal.
@@ -633,13 +830,17 @@ def previous_level(key,old):
 
 def assemble(runs,previous):
     result={}
-    watch=previous.get('fedwatch')
+    watch=previous_watch(previous.get('fedwatch'))
     errors={}
     for key,parsed,err,at in runs:
         if err:errors[key]=err
         for code,new in parsed:
             if code=='fedwatch':
-                if not watch or new['date']>=watch['date']:watch=dict(new,retrievedAt=at)
+                candidate=previous_watch(dict(new,retrievedAt=at))
+                if candidate and (not watch or watch_version(candidate)>=watch_version(watch)):
+                    watch=candidate
+                else:
+                    errors.setdefault('fwpage','会议观测无效或早于已核验版本')
                 continue
             if code in result:
                 new['points']=sorted(dict(result[code]['points']+new['points']).items())
@@ -708,7 +909,8 @@ def main():
         return
     previous=json.loads(OUT.read_text()) if OUT.exists() else {}
     with ThreadPoolExecutor(max_workers=6) as pool:
-        results=pool.map(lambda k:fetch(k,urls[k],args.cache_only,args.force),urls)
+        results=pool.map(lambda k:fetch(k,urls[k],args.cache_only,args.force,
+                                        prior_watch=previous.get('fedwatch')),urls)
         body=assemble(results,previous)
     if not body['series']:raise SystemExit('未获得可用数据')
     if body['errors'] and all(k in body['errors'] for k in urls if k!='etfTftc') and previous:

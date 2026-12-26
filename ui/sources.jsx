@@ -1,4 +1,5 @@
 import {newsCoverage} from './newsCoverage.js'
+import {createFedTrend} from './fedTrend.jsx'
 import {sourceStatus} from './sourceStatus.js'
 import {bjTime,newYork} from './freshness.js'
 import {dayValue,fedOfficial,fedMirror,fedDistribution,legacyReportReference,marketSource,netflowInputs,netflowReconciliation,safeSource,snapshotWatch,sourceCategory,sourceHost,sourceIsoUTC} from '../lib/sourceRecords.js'
@@ -11,7 +12,7 @@ function watchForView(snapshot,now=Date.now()) {
   const watch=snapshotWatch(snapshot,now)
   if (!watch) return watch
   const nyDay=Number.isFinite(now) && Number.isFinite(new Date(now).getTime()) ? newYork(now).date : null
-  return {...watch,viewNyDay:nyDay}
+  return {...watch,viewNyDay:nyDay,viewBatch:snapshot.asOf}
 }
 function watchHorizon(meeting,nyDay) {
   if (!dayValue(nyDay)) return ['unknown','当前会期时点未能核对 · 保留采集时快照']
@@ -21,6 +22,7 @@ function watchHorizon(meeting,nyDay) {
 }
 
 export function createSources(React) {
+  const FedTrend=createFedTrend(React)
   function External({url,children,...props}) {
     const href=safeSource(url)
     return href?<a {...props} href={href} rel="noreferrer" target="_blank">{children} ↗</a>:null
@@ -236,6 +238,7 @@ export function createSources(React) {
       {fedDistribution(current)?<>
         <small>{current.date} 交易日 · 美国会议日 {current.meeting}{watch.cached && ' · 沿用缓存'}
           {' · '}<span data-watch-horizon={scope}>{status}</span></small>
+        {fedOrigin && <FedTrend watch={watch} selected={selected}/>}
         {/* Remember only the full Fed origin panel in the existing history-entry return receipt. */}
         <details data-panel={fedOrigin?'fed-watch-evidence':undefined}>
           <summary>站内同步快照与来源</summary>

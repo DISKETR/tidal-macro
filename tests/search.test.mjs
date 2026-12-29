@@ -883,3 +883,23 @@ test('X07 R2 an old panel cannot borrow a newly opened Search and its first real
     assert.equal(f.active,f.title,'genuine fresh selection still claims its target title')
   })
 })
+
+test('HOME-143-R02 treasury tenor searches distinguish nominal yields, real yield and spread',()=>{
+  const bonds=Object.fromEntries(['curve','real','us10y','us2y'].map(id=>[id,coldMarket.series[id]]))
+  const cases={
+    us2y:['2 年美债','2年美债','2 年期美债','2Y','两年期美债','二年美债','２　年 期 美债','美债2年期','美国2年期名义收益率'],
+    us10y:['10 年美债','10年美债','10 年期美债','10Y','十年期美债','美债十年','１０ｙ','10年期名义美债','10Y 美债'],
+    real:['10 年实际收益率','十年期实际利率','10Y TIPS','10 年期美债实际收益率'],
+    curve:['期限利差','美债期限利差','10Y−2Y','10Y - 2Y 利差','10 年减 2 年美债利差','十年减两年','2Y10Y'],
+  }
+  for(const [id,terms] of Object.entries(cases)) for(const term of terms){
+    const matches=catalogSearch(bonds,term)
+    assert.deepEqual(matches.filter(r=>r.kind==='asset').map(r=>r.id),[id],term)
+    assert.equal(matches[0].id,id,term)
+    assert.deepEqual(filterMarketRows(bonds,term).map(([key])=>key),[id],term)
+    assert(localIndicatorMatch({...bonds[id],id},term),term)
+  }
+  for(const term of ['12年美债','2 年实际收益率','十年期日债','2Y-10Y','20年美债'])
+    assert.deepEqual(filterMarketRows(bonds,term),[],term)
+  assert.equal(catalogSearch({},'两年期美债').length,0)
+})

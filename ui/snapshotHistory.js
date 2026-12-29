@@ -1,6 +1,7 @@
 import {homeKeys,matchesInstrument} from './evidence.js'
 import {cashSession,day,dayTime,knownSession,utcDate,validDay} from './freshness.js'
-import {globalSeriesCheck} from './globalMarkets.js'
+import {stamp} from './closed.js'
+import {globalInfo,globalSeriesCheck} from './globalMarkets.js'
 import {cachedAt} from './market.js'
 import {observation} from './observation.js'
 
@@ -87,4 +88,18 @@ export function historyWindow(history,months) {
   const rows=points.slice(start),bars=candles?.slice(start)
   const count=bars?.filter(Boolean).length ?? 0
   return {rows,bars:count>=2 ? bars : null,missing:rows.length-count,gaps:rows.some(([date],i)=>i>0 && breaks.has(date))}
+}
+
+// Match globalMarkets.read's UTC cutoff, which may be later than the
+// last verified point. Calendar months can be longer than 30/90 days.
+export function historyDeskPatch(id,item,months,selected) {
+  if (!homeKeys.includes(id) || !globalInfo(id) || !validDay(selected)) return null
+  const collected=stamp(item?.retrievedAt),source=stamp(item?.asOf)
+  if (!Number.isFinite(collected)) return null
+  const sourceDay=Number.isFinite(source) ? utcDate(source) : item?.asOf
+  const anchor=Math.min(dayTime(sourceDay),dayTime(utcDate(collected)))
+  const age=(anchor-dayTime(selected))/day
+  const min={1:30,3:90,12:365,0:1825}[months]
+  const days=[30,90,365,1095,1825].find(n=>n>=min && n>=age)
+  return days && age>=0 ? {days,deskDay:selected,through:null,chartFrom:null,chartTo:null} : null
 }

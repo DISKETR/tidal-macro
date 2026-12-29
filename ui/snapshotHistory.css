@@ -40,3 +40,5 @@
   .snapshotPlot { height:clamp(196px,30vh,260px);scroll-margin-block-start:158px }
   .snapshotQuote { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;min-height:3.2em }
 }
+.snapshotDesk { display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;line-height:1.6 }
+.snapshotDesk .textlink { display:inline-flex;align-items:center;min-height:44px }

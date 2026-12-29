@@ -154,6 +154,21 @@ async function assertRoute(page,id,keyboard=false,shots=false){
   console.log(JSON.stringify({case:'detail/back',id,method:keyboard?'keyboard':'tap/click',
     dest:'calendar/'+id,restored:prefix+id,topBefore:before.y,topAfter:top,scrollBefore:y,scrollAfter:restored}))
 }
+const toggle=page=>panel(page).getByRole('button',{name:/后续日程/})
+async function expandLater(page){
+  const control=toggle(page), rows=following(page)
+  assert(await rows.getAttribute('id'),'later events need a controlled region')
+  assert.equal(await control.getAttribute('aria-controls'),await rows.getAttribute('id'))
+  assert.equal(await control.getAttribute('aria-expanded'),'false')
+  assert.equal(await rows.isVisible(),false,'phone starts with the nearest time group only')
+  await control.tap()
+  await rows.waitFor()
+  assert.equal(await control.getAttribute('aria-expanded'),'true')
+  for(const target of await controls(rows).all()){
+    const box=await target.boundingBox()
+    assert(box && box.height>=44,'expanded event is visible and tappable')
+  }
+}
 async function geometry(page,width,height,scheme,forced=false){
   const rect=el=>el.boundingBox()
   const card=panel(page), chart=page.locator('.deskLead>.compare')
@@ -166,7 +181,25 @@ async function geometry(page,width,height,scheme,forced=false){
     scheme:matchMedia('(prefers-color-scheme:light)').matches?'light':'dark',forced:matchMedia('(forced-colors:active)').matches,
     bg:getComputedStyle(document.body).backgroundColor,panel:getComputedStyle(document.querySelector('.nextEvent')).backgroundColor}))
   assert.equal(dims.w,width); assert(dims.scrollW<=width+1); assert.equal(dims.scheme,scheme);assert.equal(dims.forced,forced)
-  for(const h of await card.locator('button').evaluateAll(els=>els.map(el=>el.getBoundingClientRect().height)))assert(h>=44,'button height '+h)
+  for(const h of await card.locator('button:visible').evaluateAll(els=>els.map(el=>el.getBoundingClientRect().height)))assert(h>=44,'button height '+h)
+  if(width<=670){
+    assert.deepEqual(await controls(card).filter({visible:true}).evaluateAll(els=>els.map(e=>e.id)),ids.map(id=>prefix+id))
+    assert(b.y>=a.y+a.height,'schedule precedes mobile chart')
+    if(width===390 && !forced) assert(b.y<988,'chart must move up from the original 988px')
+    await expandLater(page)
+    await assertTitle(page,row(fed))
+    await toggle(page).tap()
+    await following(page).waitFor({state:'hidden'})
+    assert.equal(await toggle(page).getAttribute('aria-expanded'),'false')
+    await nextFrame(page)
+    const after=await rect(chart), scroll=await page.evaluate(()=>scrollY)
+    assert(Math.abs(after.y+scroll-b.y)<=2,'collapse restores chart position')
+    await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}))
+    await nextFrame(page)
+  }else{
+    assert.equal(await toggle(page).count(),0)
+    await assertTitle(page,row(fed))
+  }
   console.log(JSON.stringify({case:'layout',width,height,...dims,chart:b,card:a}))
 }
 async function matrix(){
@@ -204,6 +237,13 @@ async function matrix(){
             assert((await page.evaluate(()=>scrollY))>0)
           }
           for(const id of ids) await assertRoute(page,id,width===1440,width===390)
+          if(width===390){
+            await expandLater(page)
+            await button(page,fed).scrollIntoViewIfNeeded()
+            await nextFrame(page)
+            await assertRoute(page,fed)
+            assert.equal(await toggle(page).getAttribute('aria-expanded'),'true')
+          }
         }
       } finally {await close(page)}
     }
@@ -220,6 +260,7 @@ async function edges(){
     const page=await open({time:t})
     try {await button(page,lead[0]).waitFor();await assertNames(page,lead,later)
       if(t===boundary){
+        await expandLater(page)
         await assertTimeOnce(following(page),row(january[0]))
         for(const id of january)await assertAccessibleTime(page,row(id))
         assert.equal(await panel(page).locator('.head a').getAttribute('href'),row(fed).url)
@@ -280,6 +321,7 @@ async function synthetic(){
   try {
     await button(tail,first.id).waitFor()
     await assertNames(tail,[first.id],[second.id,...idsOf(later)])
+    await expandLater(tail)
     assert.equal(await panel(tail).locator('.eventLink time').first().getAttribute('datetime'),first.iso)
     assert.match(await following(tail).innerText(),/09:00:01/,'one-second-apart release has its own precise stamp')
     await assertTimeOnce(following(tail),later[0])

@@ -1,6 +1,6 @@
 /* Read from left to right within a quote. The second line pairs the level
    and change, the third pairs the observation date and its actual base. */
-.brief .marketStrip {
+.brief .overviewAux {
   grid-template-columns:minmax(0,2fr) minmax(0,1fr)
 }
 .brief .coreFacts { grid-column:1/-1; grid-template-columns:repeat(6,minmax(0,1fr)) }
@@ -62,7 +62,7 @@
   .brief .coreFacts .observation:nth-child(n+4) { border-top:1px solid var(--line) }
 }
 @media (max-width:950px) {
-  .brief .marketStrip { grid-template-columns:1fr 1fr }
+  .brief .overviewAux { grid-template-columns:1fr 1fr }
   .brief .spotGroup .liveSpot:not(.localQuote) { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .brief .spotGroup .liveSpotLabel {
     grid-row:2; grid-column:1/-1; flex-direction:row; justify-content:flex-start;
@@ -73,7 +73,7 @@
   .brief .flowFact .observation { padding-inline:12px }
 }
 @media (max-width:670px) {
-  .brief .marketStrip { grid-template-columns:minmax(0,1fr) }
+  .brief .overviewAux { grid-template-columns:minmax(0,1fr) }
   .brief .facts { border-top:0 }
   .brief .coreFacts,.brief .commodityFacts { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .brief .facts .observation { padding:7px 10px; gap:1px }

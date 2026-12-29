@@ -46,3 +46,43 @@
 }
 .homePlotTipRow b { font-variant-numeric:tabular-nums; white-space:nowrap }
 @media print { .homePlotTip { display:none } }
+
+/* Share the status row with the lock action only when it has no explanation.
+   A locked or recalculated window keeps the full width for its text. */
+.brief .deskLead .compare {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-content:start;
+  column-gap:12px;
+  padding-top:10px;
+}
+.brief .deskLead .compare > * { grid-column:1/-1; min-width:0 }
+.brief .deskLead .compare > .head { margin-bottom:4px }
+.brief .deskLead .compare > .chartBasis { justify-content:flex-start; line-height:1.4 }
+.brief .deskLead .compare > :is(.trustNote,.chartUnitNote) { margin:2px 0; line-height:1.45 }
+.brief .deskLead .compare > .chartLock { margin:0 }
+.brief .deskLead .compare > :is(.chartBasis,.trustNote):has(+ .chartLock > button:only-child) {
+  grid-column:1;
+  align-self:center;
+}
+.brief .deskLead .compare > :is(.chartBasis,.trustNote) + .chartLock:has(> button:only-child) {
+  grid-column:2;
+  justify-self:end;
+}
+.brief .deskLead .compare > .legend { margin:0 }
+@media (min-width:372px) and (max-width:670px) {
+  .brief .deskLead .compare > .legend {
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(76px,1fr));
+    gap:4px 8px;
+  }
+  .brief .deskLead .compare > .legend button:first-child {
+    display:grid;
+    grid-template-columns:9px minmax(0,1fr);
+    gap:0 6px;
+    align-content:center;
+    min-width:44px;
+    width:100%;
+  }
+  .brief .deskLead .compare > .legend button > :is(em,small) { grid-column:2 }
+}

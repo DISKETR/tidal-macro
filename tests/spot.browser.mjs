@@ -184,7 +184,10 @@ export async function checkSpot(browser,base,clock,root) {
       assert.deepEqual(issues,[])
     } finally { await page.close() }
   }
-  for (const width of [1440,390]) await checkInterruptedSpot(browser,base,clock,width)
+  for (const width of [1440,390]) {
+    for (const id of pairs) await checkOpenSpot(browser,base,clock,width,id)
+    await checkInterruptedSpot(browser,base,clock,width)
+  }
   await checkLocalSpot(browser,root,clock)
 }
 
@@ -306,4 +309,80 @@ async function checkLocalSpot(browser,root,clock) {
     await page.clock.fastForward(15000)
     assert.deepEqual([...counts.values()],[3,4])
   } finally { await page.close() }
+}
+
+// HOME-143-R01: a quote already on screen must follow its own ticker. The
+// generation and read clocks differ, and neither advances on a failed poll.
+async function checkOpenSpot(browser,base,start,width,id) {
+  // Keep the chart's UTC daily window fixed, including for late-night snapshots.
+  const rounded=Math.ceil(start/1000)*1000
+  const clock=rounded%86400000>=86400000-120000?rounded+120000:rounded
+  const touch=width<500
+  const page=await browser.newPage({viewport:{width,height:844},isMobile:touch,hasTouch:touch})
+  page.setDefaultTimeout(8000)
+  page.setDefaultNavigationTimeout(30000)
+  const card=page.locator('[data-return="spot:'+id+'"]')
+  const dialog=page.getByRole('dialog',{name:id.replace('-','/')+' 现货'})
+  const trend=dialog.locator('.spotTrend[data-series="'+id.slice(0,3).toLowerCase()+'"]')
+  const press=el=>touch?el.tap():el.click()
+  const prices=id==='BTC-USDT'?['51,234.56','51,320.89']:['2,034.45','2,072.15']
+  const issues=[]
+  page.on('pageerror',e=>issues.push(e.message))
+  let count=0
+  try {
+    await page.clock.install({time:new Date(clock-60000)})
+    await page.clock.pauseAt(new Date(clock))
+    await page.route('https://www.okx.com/**',route=>{
+      const instId=new URL(route.request().url()).searchParams.get('instId')
+      const n=instId===id?++count:0
+      if(n>2) return route.fulfill({status:429})
+      const last=n?prices[n-1].replace(',',''):'99.00'
+      const ts=String(clock+(n===2?13000:-4000))
+      return route.fulfill({json:{code:'0',data:[{instType:'SPOT',instId,last,ts}]}})
+    })
+    await page.goto(base+'#home')
+    await card.waitFor()
+    await page.clock.fastForward(10)
+    await card.getByText(prices[0],{exact:true}).waitFor()
+    await press(card)
+    await trend.waitFor()
+    const daily=await trend.innerHTML()
+    assert(daily.includes('Yahoo Finance') && daily.includes('/USD') && !daily.includes('USDT'))
+    async function check(n,status='') {
+      const ts=clock+(n===1?-4000:13000)
+      const received=clock+(n===1?0:15000)
+      assert.equal(await card.locator('strong').textContent(),prices[n-1])
+      assert.equal(await card.locator('time').getAttribute('datetime'),new Date(ts).toISOString())
+      assert.equal(await card.locator('time').textContent(),bj(ts,true))
+      assert.equal(await dialog.locator('.spotPrice').innerText(),prices[n-1]+' USDT')
+      assert.deepEqual(await dialog.locator('dd').allTextContents(),[bj(ts,true),bj(received,true)])
+      assert.equal(await trend.innerHTML(),daily)
+      const warning=await dialog.getByRole('status').textContent()
+      if(status) {
+        assert(warning.includes(status) && warning.includes('仅展示上次读数'))
+        assert((await card.textContent()).includes(status))
+      } else assert.equal(warning,'')
+    }
+    await check(1)
+    const openDialog=await dialog.elementHandle()
+    await page.clock.fastForward(15000)
+    await card.getByText(prices[1],{exact:true}).waitFor()
+    await check(2)
+    assert(await openDialog.evaluate(el=>el.isConnected && el.open),id+' must update in place')
+    await press(dialog.getByRole('button',{name:'关闭',exact:true}))
+    await dialog.waitFor({state:'detached'})
+    await press(card)
+    await dialog.waitFor()
+    await check(2)
+    assert.equal(count,2)
+    await page.clock.fastForward(15000)
+    await card.getByText('更新失败',{exact:true}).waitFor()
+    await check(2,'更新失败')
+    assert.match(await dialog.getByRole('status').innerText(),/429/)
+    // The last accepted quote is now 92 seconds old.
+    await page.clock.fastForward(75000)
+    await card.getByText('已过期',{exact:true}).waitFor()
+    await check(2,'已过期')
+    assert.deepEqual(issues,[])
+  } finally {await page.close()}
 }

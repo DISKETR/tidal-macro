@@ -1,3 +1,4 @@
+import {overviewLead} from './overviewLead.js'
 import {evidenceHref,headlineKeys,homeKeys,matchesInstrument,sourceUrl} from './evidence.js'
 import {homeReading} from './homeReading.js'
 import {snapshotHistory} from './snapshotHistory.js'
@@ -18,6 +19,7 @@ import {calendarSource} from './eventContext.js'
 import {observations, riskContext, upcomingEventGroups} from './insights.js'
 import {signedReadingClass} from './signedInk.js'
 
+const navLabels={assessment:'研判',compare:'联动图',dashboard:'看板',conditions:'观察',agenda:'日历',feed:'快讯'}
 const homeSections=[
   ['nextEvent','今日重要日程'],['assessment','今日市场研判'],['compare','多资产联动'],
   ['dashboard','我的看板'],['conditions','宏观与市场观察'],['feed','全球财经快讯'],
@@ -150,8 +152,8 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     </section>
   }
 
-  // A neutral line is historical context, never a substitute for today's change.
-  function Preview({history}) {
+  // Only a verified, comparable change can give a historical line direction ink.
+  function Preview({history,ink}) {
     const points=history.points.slice(-20)
     if (points.length<2 || history.cached) return null
     const values=points.map(row=>row[1])
@@ -161,16 +163,16 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       const y=span ? 19-17*(value-low)/span : 10
       return (move?'M':'L')+(i*58/(points.length-1)).toFixed(1)+' '+y.toFixed(1)
     }).join('')
-    return <svg className="factHistory" viewBox="0 0 58 21" aria-hidden="true">
+    return <svg className="factHistory" data-ink={ink} preserveAspectRatio="none" viewBox="0 0 58 21" aria-hidden="true">
       <title>{points[0][0]} 至 {points.at(-1)[0]} 历史走势</title>
-      <path d={path} stroke="currentColor" strokeWidth="1.5" fill="none"/>
+      <path d={path} stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" fill="none"/>
     </svg>
   }
 
   function Fact({id,m,now,reading,selection}) {
     const {record,status,kind,missing,label,from,delta}=reading
     const s=m[id]
-    const history=React.useMemo(()=>!reading.usable && headlineKeys.includes(id) && (record || id==='vix')
+    const history=React.useMemo(()=>headlineKeys.includes(id) && (record || id==='vix')
       ? snapshotHistory(m,id,now,record?.observed) : null,[m,id,now,reading.usable,record?.observed])
     const flow=id==='etf'
     const value=record && last(s)
@@ -190,7 +192,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
         </strong>
         {record && (flow || reading.usable) &&
           <span className={flow?'flowUnit':signedReadingClass(delta)}>{flow?'百万美元':delta}</span>}
-        {record && !reading.usable && history && <Preview history={history}/>}
+        {record && history && <Preview history={history} ink={reading.usable ? signedReadingClass(delta) : undefined}/>}
         {past && <small className="attention">{label.includes('盘中读数')?'盘中读数 · 待核实':label}</small>}
       </span>
       <small className="factDate">
@@ -237,6 +239,8 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       if (count>=3) break // Never move the tail of a simultaneous group into another slot.
     }
     const [lead,...following]=slots
+    const [expanded,setExpanded]=React.useState(()=>following.some(slot=>
+      slot.rows.some(({event})=>'schedule-'+event.id===globalThis.history?.state?.evidenceLink)))
     const today=lead && lead.when.slice(0,10)===bj(now).slice(0,10)
     const sourceLink=(row,individual=false)=>{
       if (!row?.source) return null
@@ -282,10 +286,16 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       </div>
       {lead ? <>
         {group(lead,true)}
-        {following.length>0 && <div className="following">
-          <small>后续重要日程 · 北京时间</small>
-          {following.map(slot=>group(slot,false))}
-        </div>}
+        {following.length>0 && <>
+          <button type="button" className="scheduleToggle textlink" aria-controls="home-following"
+            aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}>
+            {expanded?'收起':'展开'}后续日程 · {following.length} 个时段 {expanded?'↑':'↓'}
+          </button>
+          <div id="home-following" className="following">
+            <small>后续重要日程 · 北京时间</small>
+            {following.map(slot=>group(slot,false))}
+          </div>
+        </>}
       </> : <button className="textlink" onClick={()=>go('calendar')}>暂无已收录日程 · 查看日历 ↗</button>}
     </section>
   }
@@ -332,10 +342,15 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const reason=stockCheck.some(r=>!r || r.missing) ? '纳指或 VIX 缺测，暂不合并解读。'
       : stockCheck.some(r=>!r.record) ? '纳指与 VIX 尚无可比的收盘读数。'
       : stockCheck.some(r=>!r.usable) ? '纳指或 VIX 未更新，暂不合并解读。' : check
+    const lead=!loading && overviewLead(m,now)
     const rateChange=readings.real?.delta
     return <div className={loading?'deskPending':'brief'} onFocus={e=>revealFocus(e.target)}
       ref={root} tabIndex={-1} role="region" aria-label="行情与今日研判">
       <div className="globalHome">
+        {!loading && <nav className="overviewNav" aria-label="总览分区">
+          {Object.entries(navLabels).map(([key,name])=><button key={key} type="button" value={key}
+            onClick={visitSection}>{name}</button>)}
+        </nav>}
         {loading ? <HomeLoading/> : <div className="deskStampRow">
           <small className="deskStamp">快照采集 · {asOf} 北京时间</small>
           <button type="button" className="homeChartJump" aria-label="跳到联动图" ref={jumpButton} onClick={visitChart}>
@@ -356,35 +371,56 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
             全球市场 · 品种对照 ↗</button>
         </div>}
       </div>
-      <div className="marketStrip">
-        {!loading && <div className="facts coreFacts" role="group" aria-label="利率、美元、波动率与美股指数">
+      {!loading && <section className="panel assessment" data-curve={lead ? "true" : undefined}>
+        <div className="head row">
+          <h2><LogicIcon/>今日市场研判</h2>
+          <small>{bj(now).slice(0,10)} 北京时间{dates.size>1 && ' · 跨日参考'}</small>
+          <button type="button" className="textlink homeTracking" data-return="home:tracking"
+            onClick={()=>go('asset','tracking',undefined,'home:tracking')}>研究跟踪 <span aria-hidden="true">↗</span></button>
+        </div>
+        <h3>{lead ? <>
+          {lead.title}
+          <small className="curveValues">
+            <time dateTime={lead.to}>{lead.to}</time>
+            <span>10Y {last(m.us10y)}% − 2Y {last(m.us2y)}% = <strong>{lead.current} bp</strong></span>
+          </small>
+        </> : summary}</h3>
+        {lead && <a className="textlink" id="brief-curve" data-evidence="" href={lead.href}
+          onClick={e=>rememberLink(e)}>查看利差走势 ↗</a>}
+        <details>
+          <summary>依据与反证</summary>
+          {lead && <p>10 年期与 2 年期美债名义收益率之差，{lead.from} 为 {lead.prior} bp，{lead.to} 为 {lead.current} bp。
+            短端利率变化也会改变利差，单凭利差不能判断增长前景。</p>}
+          <p>{lead && summary+'。'}{reason}</p>
+          <small>{rateChange && rateChange!=='—' ?
+            '10Y 实际利率较前次观测 '+rateChange+'。' : '日线变化以上次观测为基准。'}
+            ETF 为日终净额，不代表盘中流向。</small>
+        </details>
+      </section>}
+      {!loading && <div className="marketStrip">
+        <div className="facts coreFacts" role="group" aria-label="利率、美元、波动率与美股指数">
           {headlineKeys.map(fact)}
-        </div>}
+        </div>
+      </div>}
+      {!loading && <div className="deskLead">
+        <div className="deskAside">
+          <Event now={now} calendar={calendar} go={go}/>
+          {lead && <section className="panel overviewCheck">
+            <h2>交叉核对</h2>
+            <h3>{summary}</h3>
+            <p>{reason}</p>
+            <small>小图展示历史观测。采集时间不同于观测日期，待核实或较早的读数不参与当期研判。</small>
+          </section>}
+        </div>
+        <Comparison {...props} homeDrilldowns backToBrief={backToBrief} briefReturnLabel={manualChart?'返回顶部 ↑':undefined}/>
+      </div>}
+      <div className="overviewAux">
         <div className="spotGroup"><LiveSpot go={go} m={m}/></div>
         {!loading && <div className="facts flowFact" role="group" aria-label="BTC ETF 日终净额">
           {fact('etf')}
         </div>}
       </div>
       {!loading && <>
-        <div className="deskLead">
-          <div className="deskAside">
-            <section className="panel assessment">
-              <div className="head row">
-                <h2><LogicIcon/>今日市场研判</h2>
-                <button type="button" className="textlink homeTracking" data-return="home:tracking"
-                  onClick={()=>go('asset','tracking',undefined,'home:tracking')}>研究跟踪 <span aria-hidden="true">↗</span></button>
-                <small>{bj(now).slice(0,10)} 北京时间{dates.size>1 && ' · 跨日参考'}</small>
-              </div>
-              <h3>{summary}</h3>
-              <p>{reason}</p>
-              <small>{rateChange!=='—' ?
-                '10Y 实际利率较前次观测 '+rateChange+'。' : '日线变化以上次观测为基准。'}
-                ETF 为日终净额，不代表盘中流向。</small>
-            </section>
-            <Event now={now} calendar={calendar} go={go}/>
-          </div>
-          <Comparison {...props} homeDrilldowns backToBrief={backToBrief} briefReturnLabel={manualChart?'返回顶部 ↑':undefined}/>
-        </div>
         <div className="facts commodityFacts" role="group" aria-label="黄金和原油期货">
           {fact('gold')}{fact('oil')}
           <button type="button" className="textlink" data-return="home:commodities"

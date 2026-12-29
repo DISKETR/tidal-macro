@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {fileURLToPath} from 'node:url'
@@ -104,4 +105,38 @@ test('spot preview rejects cross-instrument, cached, mistimed and non-USD quotes
     assert.equal(spotDailyWindow('btc',{...s,...patch},now).length,0)
   assert.equal(spotDailyWindow('eth',s,now).length,0)
   assert.equal(spotDailyWindow('btc',undefined,now).length,0)
+})
+
+test('without a verified spread the overview retains risk context and six readings, without a curve shortcut',()=>{
+  const {brief}=overview(vix)
+  const assessment=nodes(brief.find(n=>n.props.className==='panel assessment'))
+  assert.equal(assessment.find(n=>n.type==='h3').children[0],'风险偏好待确认')
+  assert.ok(assessment.some(n=>n.type==='summary' && n.children.includes('依据与反证')))
+  assert.ok(!brief.some(n=>n.props.id==='brief-curve'))
+  const core=nodes(brief.find(n=>n.props.className==='facts coreFacts'))
+  assert.deepEqual(core.filter(n=>n.type?.name==='Fact').map(n=>n.props.id),
+    ['us2y','real','usd','vix','nasdaq','spx'])
+  const index=key=>brief.findIndex(n=>n.props.className===key)
+  assert.ok(index('deskLead')>=0 && index('deskLead')<index('spotGroup'))
+})
+
+test('the nominal headline exposes both same-day yields and links only a verified spread',()=>{
+  const snapshot=JSON.parse(readFileSync(new URL('../public/store/market.json',import.meta.url),'utf8'))
+  const date='2026-12-24',batch='2026-12-26T15:30:54Z'
+  const m={}
+  for(const [key,prior,current] of [['us10y',5.03,5.04],['us2y',4.86,4.85],['curve',17,19]]) {
+    m[key]={...snapshot.series[key],snapshotAt:batch,retrievedAt:batch,asOf:date,cached:false,
+      points:[['2026-12-22',prior],['2026-12-23',prior],[date,current]]}
+  }
+  const read=()=>{
+    const home=nodes(Home({m,calendar:[],now:Date.parse(batch),selection:{days:90,assets:['btc'],hidden:[]}}))
+    return nodes(render(home.find(n=>n.type?.name==='Brief')))
+  }
+  const text=n=>Array.isArray(n)?n.map(text).join(''):n?.type?text(n.children):String(n??'')
+  const brief=read()
+  const heading=brief.find(n=>n.type==='h3')
+  assert.match(text(heading).replaceAll('\u00a0',' '),/名义利差走阔 2 bp.*2026-12-24.*10Y 5\.04% − 2Y 4\.85% = 19 bp/)
+  assert.equal(brief.find(n=>n.props.id==='brief-curve').props.href,'#asset/desk-curve?days=90&on='+date)
+  m.us2y.cached=true
+  assert.ok(!read().some(n=>n.props.id==='brief-curve'))
 })

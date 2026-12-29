@@ -32,7 +32,7 @@ async function layout(page,press) {
   const metrics=await page.evaluate(()=>{
     const box=s=>document.querySelector(s).getBoundingClientRect()
     const etf=box('.etfPanel'),risk=box('.homeDerivatives'),logic=box('.dash .logic')
-    const feed=box('.dash .feed'),fed=box('.homeFed')
+    const dash=box('.dash.homeOverview'),feed=box('.dash .feed'),fed=box('.homeFed'),agenda=box('.dash .agenda')
     const spare=s=>{
       const panel=document.querySelector(s)
       const bottom=Math.max(...[...panel.children].map(n=>n.getBoundingClientRect().bottom))
@@ -40,14 +40,23 @@ async function layout(page,press) {
     }
     return {sideBySide:etf.right<=risk.left || risk.right<=etf.left,
       riskGap:logic.top-risk.bottom,etfGap:risk.top-etf.bottom,
-      balance:Math.abs(etf.bottom-risk.bottom),feedBalance:Math.abs(fed.bottom-feed.bottom),
-      pads:['.homeDerivatives','.etfPanel','.dash .feed','.homeFed','.logic'].map(spare)}
+      balance:Math.abs(etf.bottom-risk.bottom),
+      feedInset:Math.max(Math.abs(feed.left-dash.left),Math.abs(feed.right-dash.right)),
+      feedGap:Math.min(agenda.top,fed.top)-feed.bottom,
+      pairGap:etf.top-Math.max(agenda.bottom,fed.bottom),
+      agendaBesideFed:agenda.right<=fed.left || fed.right<=agenda.left,
+      agendaBalance:Math.abs(agenda.bottom-fed.bottom),agendaGap:fed.top-agenda.bottom,
+      pads:['.homeDerivatives','.etfPanel','.dash .feed','.dash .agenda','.homeFed','.logic'].map(spare)}
   })
   console.log('layout',metrics)
   const desktop=page.viewportSize().width>1000
   assert.equal(metrics.sideBySide,desktop)
   assert(metrics.riskGap>=0 && metrics.riskGap<=40)
-  assert(desktop?metrics.balance<=40 && metrics.feedBalance<=96:metrics.etfGap>=0 && metrics.etfGap<=40)
+  assert(desktop?metrics.balance<=40:metrics.etfGap>=0 && metrics.etfGap<=40)
+  assert(metrics.feedInset<=2,'News must span the full overview')
+  for(const gap of [metrics.feedGap,metrics.pairGap]) assert(gap>=0 && gap<=40,'Gap between overview rows: '+gap)
+  assert.equal(metrics.agendaBesideFed,desktop)
+  assert(desktop?metrics.agendaBalance<=96:metrics.agendaGap>=0 && metrics.agendaGap<=40)
   assert(Math.max(...metrics.pads)<130,'Large empty area inside a panel')
   const summary=page.locator('.dash .signals>details>summary')
   await press(summary)

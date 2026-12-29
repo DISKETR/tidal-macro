@@ -1,6 +1,8 @@
 import {fmt,signed} from '../lib/research.ts'
 import {lineGeometry,nearestSample} from './homeChartPaths.js'
-import {historyWindow} from './snapshotHistory.js'
+import {routeHash} from './state.js'
+import {saveVisit} from './visit.js'
+import {historyDeskPatch,historyWindow} from './snapshotHistory.js'
 
 const ranges=[[1,'1个月'],[3,'3个月'],[12,'1年'],[0,'全部']]
 const inks=['var(--market-down)','var(--mt)','var(--market-up)']
@@ -51,7 +53,7 @@ function geometry(rows,bars,flow,breaks,width,height,digits) {
 
 export function createSnapshotHistory(React) {
   const {useState,useMemo,useRef,useLayoutEffect,useId}=React
-  function Plot({rows,bars,history,choose,index,readout,digits}) {
+  function Plot({rows,bars,history,choose,index,readout,digits,locked}) {
     const ref=useRef(null),gradient=useId()
     const [[width,height],size]=useState([320,240])
     useLayoutEffect(()=>{
@@ -69,11 +71,11 @@ export function createSnapshotHistory(React) {
     function select(event) {
       if (!event.isPrimary || event.button>0) return
       const rect=event.currentTarget.getBoundingClientRect()
-      choose(nearestSample(g.xs,(event.clientX-rect.left)*width/rect.width))
+      choose(nearestSample(g.xs,(event.clientX-rect.left)*width/rect.width),event.type==='pointerdown' || !!event.buttons)
     }
     return <div className="snapshotPlot" ref={ref} role="slider" tabIndex={0} aria-label="历史观测"
       aria-valuemin={1} aria-valuemax={rows.length} aria-valuenow={index+1} aria-valuetext={readout}
-      onPointerDown={select} onPointerMove={select}
+      onPointerDown={select} onPointerMove={event=>{if (!locked || event.buttons) select(event)}}
       onKeyDown={event=>{
         const keys={ArrowLeft:index-1,ArrowRight:index+1,ArrowDown:index-1,ArrowUp:index+1,
           PageUp:index+10,PageDown:index-10,Home:0,End:rows.length-1}
@@ -106,10 +108,16 @@ export function createSnapshotHistory(React) {
       </svg>
     </div>
   }
-  return function SnapshotHistory({id,item,history}) {
-    const [months,period]=useState(3)
-    const [line,setLine]=useState(false)
-    const [date,inspect]=useState(null)
+  return function SnapshotHistory({id,item,history,selection,go}) {
+    const origin='history-desk:'+id
+    const saved=window.history.state?.snapshotInspection
+    const restore=saved?.hash===location.hash && saved.id===id && ranges.some(([n])=>n===saved.months)
+    const [months,period]=useState(restore?saved.months:3)
+    const [line,setLine]=useState(restore && saved.line===true)
+    const [date,inspect]=useState(restore?saved.date:null)
+    // Once explicitly selected, crossing the plot to reach the link
+    // must not change the day. A new click, drag or key still selects.
+    const [locked,lock]=useState(restore)
     const {flow,price,breaks}=history
     const {rows,bars,gaps,missing}=useMemo(()=>historyWindow(history,months),[history,months])
     const candles=!line && bars
@@ -119,6 +127,7 @@ export function createSnapshotHistory(React) {
     if (!rows.length) return <p role="status">本批历史不足或口径待核实，暂不绘图。</p>
     const [selected,v]=rows[index]
     const [first,start]=rows[0],[last,end]=rows.at(-1)
+    const patch=historyDeskPatch(id,item,months,selected)
     const quote=candles?.[index] ? ['开','高','低','收'].map((s,i)=>s+' '+label(candles[index][i+1],digits)) : candles ? ['仅单值'] : []
     const value=(flow && v>0?'+':'')+label(v,digits)+' '+item.unit
     const readout=[selected,value,...quote].join(' · ')
@@ -129,7 +138,7 @@ export function createSnapshotHistory(React) {
       <div className="snapshotToolbar">
         <div className="snapshotTools" role="group" aria-label="历史范围">
           {ranges.map(([n,text])=><button type="button" key={n} aria-pressed={months===n}
-            onClick={()=>{period(n);inspect(null)}}>{text}</button>)}
+            onClick={()=>{period(n);inspect(null);lock(false)}}>{text}</button>)}
         </div>
         {bars ? <div className="snapshotTools" role="group" aria-label="图表类型">
           <button type="button" aria-pressed={!line} onClick={()=>setLine(false)}>日K</button>
@@ -141,9 +150,19 @@ export function createSnapshotHistory(React) {
           {candles && <div className="snapshotQuote">{quote.map(q=><span key={q}>{q}</span>)}</div>}
         </div>
         {rows.length>1 ? <Plot rows={rows} bars={candles} history={history} index={index} readout={readout}
-          digits={digits} choose={i=>inspect(rows[i][0])}/> : <p>只有一次观测，可切换到更长区间。</p>}
+          digits={digits} locked={locked} choose={(i,pin=true)=>{inspect(rows[i][0]);lock(pin)}}/> : <p>只有一次观测，可切换到更长区间。</p>}
       </div>
       <div className="snapshotStats"><span>{first} 至 {last} · {rows.length} 期</span><b>{summary}</b></div>
+      {patch && <div className="snapshotDesk">
+        <a className="textlink" data-return={origin} href={routeHash('asset','desk-'+id,{...selection,...patch})}
+          onClick={event=>{
+            if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+            event.preventDefault()
+            saveVisit({snapshotInspection:{hash:location.hash,id,months,line,date:selected}})
+            go('asset','desk-'+id,patch,origin)
+          }}>在全球市场同日对照 →</a>
+        <span>{selected} · 回溯 {patch.days} 天 · 以最新可用快照为准</span>
+      </div>}
       <p className="snapshotNote">点按图表或用左右键查值。按观测日等距排列，使用本批历史，未保存旧版历史序列。
         {history.cached && '含缓存观测。'}{history.omitted && '已排除未核实观测。'}
         {gaps && '区间有缺测，未补值。'}

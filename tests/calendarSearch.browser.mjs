@@ -106,8 +106,15 @@ async function history(){
  })
 }
 async function pagination(){
- const expected=cal.items.filter(e=>e.source==='BEA').map(e=>e.id);assert.equal(expected.length,38)
- expected.push(...historicalReleases.map(e=>e.id))
+ const scheduled=cal.items.filter(e=>e.source==='BEA').map(e=>e.id)
+ const archived=historicalReleases.map(e=>e.id)
+ assert.equal(scheduled.length,38)
+ for(const source of [scheduled,archived])assert.equal(new Set(source).size,source.length)
+ // The schedule and archive share both December releases. Only merge
+ // across sources by ID; the two events have the same timestamp.
+ assert.deepEqual(archived.filter(id=>scheduled.includes(id)).sort(),dec)
+ assert.equal(getEvent(dec[0]).iso,getEvent(dec[1]).iso)
+ const expected=[...new Set([...scheduled,...archived])]
  assert(expected.includes('bea-pce-2026-11-25')&&expected.includes('bea-gdp-2026-11-25'))
  const timestamp=e=>Date.parse(getEvent(e).iso),now=Date.parse(frozen)
  expected.sort((a,b)=>{const ta=timestamp(a),tb=timestamp(b);const af=ta>now,bf=tb>now;return Number(bf)-Number(af)||(af?ta-tb:tb-ta)||(a<b?-1:a>b?1:0)})
@@ -116,7 +123,11 @@ async function pagination(){
   assert.equal(await all(p).count(),30);assert(n>=expected.length);const seen=await ids(p)
   await shot(p,'desktop-bea-first');while(await more(p).count()){const was=await all(p).count();await more(p).click();assert.equal(await all(p).count(),Math.min(was+30,n))}
   const targets=await all(p).evaluateAll(es=>es.map(e=>e.dataset.searchTarget))
-  assert.equal(new Set(targets).size,n);assert.deepEqual(await ids(p),expected);assert.deepEqual(seen,expected.slice(0,seen.length))
+  assert.equal(targets.length,n);assert.equal(new Set(targets).size,n)
+  const actual=await ids(p)
+  assert.equal(new Set(actual).size,actual.length)
+  assert.deepEqual(actual.filter(id=>dec.includes(id)),dec)
+  assert.deepEqual(actual,expected);assert.deepEqual(seen,expected.slice(0,seen.length))
   await shot(p,'desktop-bea-expanded');console.log('BEA',JSON.stringify({all:n,calendar:expected.length,tail:expected.at(-1)}))
   await expectedDay(p,'2026-12-23',dec);await box(p).fill('BEA');assert.equal(await all(p).count(),30)
   await expectedDay(p,'2026-11-25',['bea-gdp-2026-11-25','bea-pce-2026-11-25'])

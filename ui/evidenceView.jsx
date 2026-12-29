@@ -99,6 +99,9 @@ export function createEvidence({React,OriginalAsset,MarketLink}) {
   function Evidence({title,children,back,label,returnId,chart=false}) {
     const heading=React.useRef(null)
     React.useLayoutEffect(()=>{
+      // Let the router restore the exact inspection link on a desk return.
+      const desk=chart && heading.current.parentElement.querySelector('.snapshotDesk a')
+      if (desk && desk.dataset.return===history.state?.tidalSpot?.key) return
       heading.current.focus({preventScroll:true})
       heading.current.scrollIntoView({block:'start',behavior:'instant'})
     },[title])
@@ -165,7 +168,7 @@ export function createEvidence({React,OriginalAsset,MarketLink}) {
         back={back} returnId={'brief-history-'+key} label="返回首页研判">
         {through ? <>
           <p>仅展示截至 {through} 的已核实历史，不代表最新行情。</p>
-          <SnapshotHistory key={key} id={key} item={item} history={history}/>
+          <SnapshotHistory key={key} go={props.go} selection={selection} id={key} item={item} history={history}/>
           <dl>
             <dt>来源</dt><dd>{item.source} · {item.frequency}</dd>
             <dt>行情批次</dt><dd>{bjTime(item.snapshotAt)}（北京时间）</dd>
@@ -209,7 +212,7 @@ export function createEvidence({React,OriginalAsset,MarketLink}) {
     return <Evidence chart title={item.name+' · 首页快照'} back={back} returnId={'brief-'+key} label="返回首页研判">
       <p>{snapshot?'快照参考，未确认收盘':flow?'日终净额':'日线观测'} · {status.label}
         {expired && ' · 采集已过期'} · 以下时刻均为北京时间</p>
-      <SnapshotHistory key={key} id={key} item={item} history={snapshotHistory(m,key,now,record.observed)}/>
+      <SnapshotHistory key={key} go={props.go} selection={selection} id={key} item={item} history={snapshotHistory(m,key,now,record.observed)}/>
       <dl>
         <dt>{flow?'已披露交易日':'观测日'}</dt><dd>{record.observed}</dd>
         <dt>{flow?'日终净流量':'本期读数'}</dt><dd><strong>{flow?signed(last(item),1,' '+item.unit):reading(0)}</strong></dd>

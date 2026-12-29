@@ -210,7 +210,12 @@ try {
       await page.locator('header.top .status[data-state=synced]').waitFor()
     }
     const brief=page.locator('.brief')
-    assert((await brief.innerText()).includes(riskContext(series,clock).summary))
+    const rationale=brief.locator('.assessment details')
+    await rationale.locator('summary').click()
+    await rationale.locator('p').last().waitFor()
+    assert((await brief.locator('.assessment').innerText()).includes(riskContext(series,clock).summary))
+    await rationale.locator('summary').click()
+    assert.equal(await rationale.evaluate(el=>el.open),false)
     assert((await brief.locator('[data-series=etf].observation').innerText()).includes('已披露交易日 '+series.etf.points.at(-1)[0]))
     await brief.locator('.provenance summary').click()
     const ledger=page.locator('.sourceLedger')
@@ -753,7 +758,26 @@ try {
       await page.reload()
       const observation=brief.locator('.observation[data-series='+key+']')
       await observation.filter({hasText:key==='vix'?'盘中读数':'缓存'}).waitFor()
-      assert.equal(await brief.locator('h3').first().innerText(),'风险偏好待确认')
+      const assessment=brief.locator('.assessment'), headline=assessment.locator('h3')
+      const details=assessment.locator('details'), disclosure=details.locator('summary')
+      assert.equal(await disclosure.innerText(),'依据与反证')
+      assert.equal(await details.evaluate(el=>el.open),false)
+      await disclosure.click()
+      await details.locator('p').last().waitFor()
+      // An unverified equity input must not displace an independent nominal spread.
+      // Some archived snapshots lack a verified yield pair and lead with the risk summary.
+      if(!snapshot || await assessment.locator('#brief-curve').count()){
+        const {us10y,us2y}=response.series
+        const spread=i=>+((us10y.points.at(i)[1]-us2y.points.at(i)[1])*100).toFixed(8)
+        const current=spread(-1),delta=+(current-spread(-2)).toFixed(8)
+        const move=delta===0?'持平':(delta>0?'走阔 ':'收窄 ')+Math.abs(delta)+' bp'
+        const text=(await headline.innerText()).replaceAll('\u00a0',' ')
+        assert(text.startsWith('美债 10 年与 2 年名义利差'+move),text)
+        assert(text.includes('10Y '+us10y.points.at(-1)[1]+'% − 2Y '+us2y.points.at(-1)[1]+'% = '+current+' bp'),text)
+        assert.equal((await details.locator('p').last().innerText()).split('。')[0],'风险偏好待确认')
+      }else assert.equal(await headline.innerText(),'风险偏好待确认')
+      await disclosure.click()
+      assert.equal(await details.evaluate(el=>el.open),false)
       const equity=group('equity').locator('summary')
       assert.match(await equity.innerText(),/方向待确认/)
       assert.match(await equity.innerText(),key==='vix'?/盘中读数/:/沿用缓存/)

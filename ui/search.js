@@ -59,8 +59,24 @@ function entry(kind,page,id,name,fields=[],item) {
     text:[name,id,identity,...equivalents,...fields].map(normalize).join(' ')}
 }
 
+// Match complete rate queries only. A bare tenor also occurs in the curve
+// name, and the two ten-year series share the same maturity.
+const treasuryIds=new Set(['us2y','us10y','real','curve'])
+function treasuryTarget(term) {
+  const key=term.replaceAll(' ','').replace(/[两二]/g,'2').replace(/十/g,'10')
+    .replace(/年期?/g,'y').replace(/[−–—减]/g,'-')
+  if (/^(?:美债|美国国债)?(?:期限利差|利差|2y10y|10y-2y(?:美债)?(?:期限)?(?:利差)?)$/.test(key)) return 'curve'
+  if (/^(?:美国|美债)?10y(?:美债|国债)?(?:实际收益率|实际利率|tips)$/.test(key)) return 'real'
+  const nominal=key.match(/^(?:美国|美债|美国国债)?(2y|10y)(?:名义)?(?:美债|国债)?(?:名义)?(?:收益率|利率)?$/)
+  return nominal && 'us'+nominal[1]
+}
+
 function score(item,term) {
   if (!term) return 9
+  if ((item.kind==='asset' || item.kind==='atlas') && treasuryIds.has(item.id)) {
+    const target=treasuryTarget(term)
+    if (target) return item.id===target ? 0 : Infinity
+  }
   const code=exactCode(term)
   if (code && item.kind==='asset' && item.codes.includes(code)) return 0
   if (item.display===term) return 1

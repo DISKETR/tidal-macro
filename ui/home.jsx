@@ -15,13 +15,14 @@ import {createHomeChart} from './homeChart.jsx'
 import {createGoldView} from './goldView.jsx'
 import {freshness,bjTime,validDay} from './freshness.js'
 import {createConditions} from './conditionCards.jsx'
+import {reviewedBls} from './calendarSearch.js'
 import {calendarSource} from './eventContext.js'
 import {observations, riskContext, upcomingEventGroups} from './insights.js'
 import {signedReadingClass} from './signedInk.js'
 
-const navLabels={assessment:'研判',compare:'联动图',dashboard:'看板',conditions:'观察',agenda:'日历',feed:'快讯'}
-const homeSections=[
-  ['nextEvent','今日重要日程'],['assessment','今日市场研判'],['compare','多资产联动'],
+const navLabels={assessment:'研判',compare:'联动图',dashboard:'看板',conditions:'观察',agenda:'本页日程 ↓',feed:'快讯'}
+const homeSections=title=>[
+  ['nextEvent',title],['assessment','今日市场研判'],['compare','多资产联动'],
   ['dashboard','我的看板'],['conditions','宏观与市场观察'],['feed','全球财经快讯'],
   ['agenda','重要日历'],['homeFed','利率预期'],['etfPanel','现货 ETF 资金流'],
   ['homeDerivatives','合约与清算'],['logic','核心驱动与反证'],['graph','事件传导图']
@@ -220,11 +221,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     </div>
   }
 
-  function Event({now,calendar,go}) {
-    const link=event=>({
-      id:'schedule-'+event.id, 'data-evidence':'',
-      onClick:trigger=>{rememberLink(trigger,undefined,{preserveScroll:true});go('calendar',event.id)}
-    })
+  function schedule(now,calendar) {
     const slots=[]
     let count=0
     for (const {at,items} of upcomingEventGroups([...events,...calendar],now)) {
@@ -238,10 +235,29 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       count+=rows.length
       if (count>=3) break // Never move the tail of a simultaneous group into another slot.
     }
+    const lead=slots[0]
+    const today=lead && lead.when.slice(0,10)===bj(now).slice(0,10)
+    const title=!lead?'重要日程':today?'今日重要日程':lead.rows.length>1?'下一时段重要日程':'下一项重要日程'
+    return {slots,title}
+  }
+
+  function Event({slots,title,go,calendarData,batchState}) {
+    const link=event=>({
+      id:'schedule-'+event.id, 'data-evidence':'',
+      onClick:trigger=>{rememberLink(trigger,undefined,{preserveScroll:true});go('calendar',event.id)}
+    })
     const [lead,...following]=slots
+    const cautions=new Set()
+    if (batchState==='local') cautions.add('本地快照，排期待确认')
+    for (const {rows} of slots) {
+      for (const {event} of rows) {
+        const stale=calendarData?.sources?.[event.source]?.ok===false
+        const label=reviewedBls(event,stale)
+        if (label || stale) cautions.add(label || event.source+' 未更新')
+      }
+    }
     const [expanded,setExpanded]=React.useState(()=>following.some(slot=>
       slot.rows.some(({event})=>'schedule-'+event.id===globalThis.history?.state?.evidenceLink)))
-    const today=lead && lead.when.slice(0,10)===bj(now).slice(0,10)
     const sourceLink=(row,individual=false)=>{
       if (!row?.source) return null
       const {event,source}=row
@@ -263,8 +279,9 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
           const ownSource=!shared || (!featured && !multi)
           return <div className="scheduleRow" key={e.id}>
             {featured && !multi ? <button className="eventLink" {...link(e)}>
-              <time dateTime={e.iso}>{when.slice(11)}</time><b>{e.title} ↗</b>
-              <small>{when.slice(0,10)} 北京时间 · 未公布</small>
+              <span className="scheduleStamp">{when.slice(0,10)} <time dateTime={e.iso}>{when.slice(11)}</time></span>
+              <small>北京时间 · 未公布</small>
+              <b>{e.title} ↗</b>
             </button> : <button className={featured?'eventLink slotButton':multi?'slotButton':undefined}
               {...link(e)} aria-describedby={multi?stampId:undefined}>
               {/* Keep the first button's machine-readable time; its visible caption belongs to the group. */}
@@ -281,11 +298,12 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     }
     return <section className="panel nextEvent">
       <div className="row head">
-        <h2><CalendarIcon/>{today?'今日重要日程':lead?.rows.length>1?'下一时段重要日程':'下一项重要日程'}</h2>
+        <h2><CalendarIcon/>{title}</h2>
         {sourceLink(lead?.shared)}
       </div>
       {lead ? <>
         {group(lead,true)}
+        {[...cautions].map(note=><small className="scheduleSource" key={note}>{note}</small>)}
         {following.length>0 && <>
           <button type="button" className="scheduleToggle textlink" aria-controls="home-following"
             aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}>
@@ -342,6 +360,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const reason=stockCheck.some(r=>!r || r.missing) ? '纳指或 VIX 缺测，暂不合并解读。'
       : stockCheck.some(r=>!r.record) ? '纳指与 VIX 尚无可比的收盘读数。'
       : stockCheck.some(r=>!r.usable) ? '纳指或 VIX 未更新，暂不合并解读。' : check
+    const agenda=!loading && schedule(now,calendar)
     const lead=!loading && overviewLead(m,now)
     const rateChange=readings.real?.delta
     return <div className={loading?'deskPending':'brief'} onFocus={e=>revealFocus(e.target)}
@@ -359,7 +378,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
           <label className="homeSectionJump">
             <select aria-label="总览分区跳转" value="" onChange={visitSection}>
               <option value="" disabled>目录</option>
-              {homeSections.map(([key,name])=><option key={key} value={key}>{name}</option>)}
+              {homeSections(agenda.title).map(([key,name])=><option key={key} value={key}>{name}</option>)}
             </select>
             <span aria-hidden="true">▾</span>
           </label>
@@ -404,7 +423,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       </div>}
       {!loading && <div className="deskLead">
         <div className="deskAside">
-          <Event now={now} calendar={calendar} go={go}/>
+          <Event {...agenda} go={go} calendarData={props.calendarData} batchState={props.batchState}/>
           {lead && <section className="panel overviewCheck">
             <h2>交叉核对</h2>
             <h3>{summary}</h3>

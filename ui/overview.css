@@ -110,3 +110,63 @@
     grid-column:2; width:100%; max-width:100px; height:17px; justify-self:end
   }
 }
+
+/* Keep the full Beijing date and time together when the status wraps. */
+.brief .nextEvent .eventLink:not(.slotButton) {
+  display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline;
+  gap:var(--ui-space-1); padding:0
+}
+.brief .nextEvent .scheduleStamp {
+  font:600 var(--ui-section)/var(--ui-line-section) var(--number-font); color:var(--accent); white-space:nowrap
+}
+.brief .nextEvent .scheduleStamp time { font:inherit; letter-spacing:normal }
+.brief .nextEvent .eventLink:not(.slotButton) b {
+  flex:1 0 100%; line-height:var(--ui-line-body); font-size:var(--ui-body)
+}
+.brief .nextEvent .scheduleSource {
+  display:block; font-size:var(--ui-caption); line-height:var(--ui-line-caption); color:var(--ui-warning); text-wrap:balance; overflow-wrap:anywhere
+}
+@media(max-width:365px) {
+  .brief .nextEvent .scheduleStamp { font-size:var(--ui-body) }
+}
+@media(min-width:961px) {
+  .brief .deskAside { gap:var(--ui-space-3) }
+  .app .brief .deskAside .panel { padding:var(--ui-space-3) var(--ui-space-4) }
+  .brief .deskAside .nextEvent .head { margin:0 0 var(--ui-space-2) }
+  .brief .deskAside .nextEvent p {
+    font-size:var(--ui-caption); line-height:var(--ui-line-caption); margin:var(--ui-space-1) 0
+  }
+  .brief .following { padding-top:var(--ui-space-1); margin-top:var(--ui-space-2) }
+  .brief .following .scheduleRow { padding:0; gap:var(--ui-space-2) }
+  .brief .following .scheduleRow a { font-size:var(--ui-caption) }
+  .brief .following .scheduleRow button { gap:0 }
+  .brief .overviewCheck {
+    display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; gap:var(--ui-space-1) var(--ui-space-2)
+  }
+  .brief .overviewCheck :is(p,small) { grid-column:1/-1; margin:0 }
+  .brief .overviewCheck h3 { margin:0; text-align:right }
+}
+@media(min-width:961px) and (max-width:1340px) {
+  .app .brief .deskAside .panel { padding-inline:var(--ui-space-3) }
+  .brief .following .scheduleRow { gap:var(--ui-space-1) }
+}
+@media(min-width:1261px) and (max-width:1340px) and (max-height:740px) {
+  .brief .deskAside { gap:var(--ui-space-2) }
+  .app .brief .deskAside .panel { padding-block:var(--ui-space-2) }
+  .brief .deskAside .nextEvent p { margin-top:0 }
+  .brief .following { margin-top:var(--ui-space-1) }
+}
+
+/* In the local edition keep the notice beside the leading link if it fits.
+   A longer notice wraps onto its own line without displacing the link. */
+@media(min-width:1261px) and (max-height:800px) {
+  .viewport>a.textlink:first-child+.store-notice:has(+.brief) {
+    display:inline-block; max-width:100%; padding-inline-start:var(--ui-space-4); margin:0
+  }
+  .store-notice+.brief { margin-block-start:0 }
+  .app .viewport:has(>.store-notice+.brief) { padding-block-start:var(--ui-space-2) }
+  .store-notice+.brief .deskAside { gap:var(--ui-space-2) }
+  .app .store-notice+.brief .deskAside .panel { padding-block:var(--ui-space-2) }
+  .store-notice+.brief .deskAside .nextEvent p { margin-top:0 }
+  .store-notice+.brief .following { margin-top:var(--ui-space-1) }
+}

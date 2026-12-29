@@ -108,6 +108,9 @@
 .stock-paper .stock-heading .desk-choices button[aria-current=true]{color:var(--heading-ink);background:#fff6db}
 .stock-paper .stock-heading .desk-choices .mb-badge{filter:brightness(.68)}
 .stock-paper .stock-heading .desk-choices svg{color:var(--ui-active)}
+@media(min-width:1080px) and (max-height:899px) {
+  .stock-workbench.stock-paper .desk-nav.stock-heading{min-height:var(--ui-tap);padding-block:var(--ui-space-1)}
+}
 @media(max-width:600px){
   .stock-workbench.stock-paper .desk-nav.stock-heading{padding:6px 5px;min-height:60px;gap:2px}
   .stock-paper .stock-heading .desk-step small{display:none}

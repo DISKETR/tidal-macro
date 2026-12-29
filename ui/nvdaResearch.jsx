@@ -73,7 +73,7 @@ export function createNvdaResearch(React) {
     </section>
   }
 
-  return function NvdaResearch({m,feed,batchState,now=Date.now(),onRecord,recordStatus,clearRecordStatus}) {
+  return function NvdaResearch({m,feed,batchState,now=Date.now(),onRecord,recordStatus,clearRecordStatus,returnButton}) {
     const [tab,setTab]=useEntryState(React,'nvdaResearchTab',0)
     const [selected,setDay]=useEntryState(React,'nvdaResearchDate','')
     const page=Number.isInteger(tab) && pages[tab]?tab:0
@@ -132,10 +132,13 @@ export function createNvdaResearch(React) {
       <button type="button" disabled={data.pending} onClick={()=>retry(n=>n+1)}>{data.pending?'核对中':data.issue || data.stale || !rows.length?'重试':'刷新日线'}</button>
     </div>
     return <div className="nvResearch" data-journal={page===4 || undefined}>
-      <nav ref={tabs} aria-label="研究台分区">
-        {pages.map((label,i)=><button type="button" key={label} aria-pressed={page===i}
-          onClick={()=>setTab(i)}>{label}</button>)}
-      </nav>
+      <div className="nrNavigation">
+        {returnButton}
+        <nav ref={tabs} aria-label="研究台分区">
+          {pages.map((label,i)=><button type="button" key={label} aria-pressed={page===i}
+            onClick={()=>setTab(i)}>{label}</button>)}
+        </nav>
+      </div>
       <section className="nrBar">
         <div className="nrIdentity"><strong>NVDA</strong>
           <small>英伟达 · 美东交易日</small>

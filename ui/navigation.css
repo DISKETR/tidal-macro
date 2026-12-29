@@ -1,3 +1,25 @@
+/* Keep the first keyboard stop outside both scrolling containers. */
+.skipContent {
+  position:fixed; z-index:100; top:var(--ui-space-2); left:var(--ui-space-2);
+  padding:0 var(--ui-space-4); min-height:var(--ui-tap); border-radius:var(--ui-radius);
+  background:var(--ui-primary); color:var(--ui-on-primary); font-size:var(--ui-body)
+}
+.skipContent:not(:focus) { transform:translateY(-150%) }
+.work > .viewport[tabindex="-1"]:focus-visible { outline:2px solid var(--ui-focus); outline-offset:-2px }
+/* A single leading link can share the overview navigation. Its flex row
+   flows below the link if the remaining space cannot hold the controls. */
+@media (min-width:1261px) {
+  .viewport:has(> a.textlink:first-child + .brief > .globalHome > .overviewNav) {
+    & > a.textlink:first-child {
+      float:inline-start; max-width:100%; overflow-wrap:anywhere;
+      margin-inline-end:var(--ui-space-4); padding-inline-end:var(--ui-space-4);
+      border-inline-end:1px solid var(--line); min-height:var(--ui-tap)
+    }
+    & > .brief { margin-block-start:0 }
+    & > .brief > .globalHome { min-width:min(100%,42rem) }
+    & > .brief > .assessment { clear:both }
+  }
+}
 /* Keep the close button out of the scrolling list, even in a short drawer. */
 .app .side { overflow:hidden }
 .app .side nav {
@@ -10,13 +32,21 @@
 .app .side nav button.active svg { color:var(--ui-active) }
 .app .sideFoot { padding:var(--ui-space-3) var(--ui-space-6); flex:none }
 .app .sideFoot small { color:var(--text) }
+.menuHint { display:none }
 .app .side nav button:focus-visible,.siteQuick button:focus-visible { outline-color:var(--ui-focus); outline-offset:-3px }
 .siteQuick { display:none }
 
-@media (max-height:865px) {
-  .app .side:not(.on) .sideFoot { padding-block:8px }
-  .app .side:not(.on) .sideFoot div { display:flex; align-items:center; gap:8px }
-  .app .side:not(.on) .sideFoot small { font-size:var(--ui-caption) }
+@media (min-width:1131px) {
+  .app .side .sideFoot { padding:var(--ui-space-2) var(--ui-space-3); gap:var(--ui-space-1); min-height:60px }
+  .app .side .sideFoot div { white-space:nowrap; font-size:var(--ui-caption); line-height:var(--ui-line-caption) }
+  .app .side .sideFoot small { display:block }
+  .app .side[data-more] .sideFoot svg { display:none }
+  .side .menuHint {
+    display:inline-flex; align-items:center; gap:var(--ui-space-1); min-height:var(--ui-tap); margin-left:auto;
+    padding:0 var(--ui-space-1); font-size:var(--ui-caption); color:var(--ui-active); white-space:nowrap;
+    border-radius:var(--ui-radius)
+  }
+  .side .menuHint:hover { background:var(--selected) }
 }
 @media (max-width:1130px) {
   .app .menuDrawer { width:min(392px,92vw); overflow:hidden }
@@ -42,10 +72,11 @@
   .siteQuick + .work > .top { margin-bottom:var(--quick-size) }
   .siteQuick {
     position:absolute; inset:var(--quick-top) 0 auto; z-index:1; display:grid;
-    grid-template-columns:repeat(4,minmax(0,1fr)); height:var(--quick-size);
+    grid-template-columns:1fr 1fr 1.35fr 1fr; height:var(--quick-size);
     padding-inline:max(4px,env(safe-area-inset-left)) max(4px,env(safe-area-inset-right));
     background:var(--panel); color:var(--ui-muted); box-shadow:inset 0 -1px var(--line)
   }
+  .siteQuick:has(>button:nth-child(5)) { grid-template-columns:1fr 1fr 1fr 1.35fr 1fr }
   .siteQuick button {
     position:relative; display:flex; gap:var(--ui-space-2); align-items:center; justify-content:center;
     min-height:var(--ui-tap); font-size:var(--ui-body); line-height:1.25; color:inherit; scroll-margin-top:var(--quick-top)
@@ -63,13 +94,16 @@
     --ui-active:var(--action); --ui-muted:var(--mt); --ui-focus:var(--emphasis)
   }
 }
+@media (max-width:430px) {
+  .siteQuick:has(>button:nth-child(5)) svg { display:none }
+}
 @media (max-width:670px) {
   .app { --quick-top:56px }
 }
 @media (max-width:370px) {
   .app .side.on nav { padding-inline:7px }
   .app .side.on nav button { gap:6px; padding-inline:7px }
-  .siteQuick button { gap:var(--ui-space-1) }
+  .siteQuick button { gap:var(--ui-space-1); padding-inline:0 }
   /* On a 320px home screen the offline notice takes three lines. Keep
      the next event visible without removing any dates or status labels. */
   .siteQuick + .work .viewport:has(> .brief) { padding-block-start:5px }

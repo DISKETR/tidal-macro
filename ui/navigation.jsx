@@ -1,6 +1,7 @@
 import {isNvdaRoute} from './nvdaRoute.js'
 import {deskId,readRoute} from './state.js'
 import {hasPin} from './evidence.js'
+import {writingNativeFragment} from './visit.js'
 
 // A source citation must still pass through the evidence reader, even if
 // incomplete. Never treat a malformed asset link as a personal workspace.
@@ -15,7 +16,15 @@ const sections=[
   ['研究与复盘',['replay','learn','atlas']],
   ['系统',['sources']],
 ]
-const shortcuts=[['home','总览'],['stocks','股市'],['watchlist','自选'],['calendar','日历'],['tracking','跟踪']]
+const shortcuts=[['home','总览'],['stocks','股市'],['watchlist','自选'],['calendar','经济日历'],['tracking','跟踪']]
+
+function skipNavigation() {
+  const content=document.querySelector('main.work .viewport')
+  if (!content) return
+  content.tabIndex=-1
+  content.focus({preventScroll:true})
+  window.scrollTo({top:0,behavior:'instant'})
+}
 
 function currentSection(page,hash) {
   if (page==='market-stock') return 'stocks'
@@ -61,10 +70,50 @@ export function createNavigation({React,links=[],Clock,ClockIcon,Modal,CloseIcon
     const items=React.useMemo(menuItems,[])
     const selected=currentSection(page,location.hash)
     const list=React.useRef(null)
+    const [more,setMore]=React.useState('')
     React.useLayoutEffect(()=>{
       const active=list.current?.querySelector('[aria-current]')
       if (active) revealItem(active)
     },[selected,open])
+    React.useLayoutEffect(()=>{
+      const nav=list.current
+      if (!nav || open) return
+      const hint=()=>{
+        const below=nav.scrollHeight-nav.clientHeight-nav.scrollTop>1
+        setMore(below?'below':nav.scrollTop>1?'above':'')
+      }
+      const resized=()=>{
+        const current=nav.querySelector('[aria-current]')
+        if (current && nav.clientHeight) revealItem(nav.contains(document.activeElement)?document.activeElement:current)
+        hint()
+      }
+      const observer=new ResizeObserver(resized)
+      observer.observe(nav)
+      for (const group of nav.children) observer.observe(group)
+      nav.addEventListener('scroll',hint,{passive:true})
+      hint()
+      return ()=>{observer.disconnect();nav.removeEventListener('scroll',hint)}
+    },[open])
+    React.useEffect(()=>{
+      let frame
+      function alignMenu() {
+        if (writingNativeFragment()) return
+        cancelAnimationFrame(frame)
+        const old=document.activeElement
+        const nav=old?.closest('.side:not(.on) nav,.siteQuick')
+        // Only a menu that still owns focus can move it. A detail return,
+        // evidence anchor or user action always retains its own target.
+        if (!nav || history.state?.tidalSpot || history.state?.evidenceLink) return
+        const hash=location.hash
+        frame=requestAnimationFrame(()=>{
+          if (location.hash!==hash || document.activeElement!==old || document.querySelector('dialog[open]')) return
+          const current=nav.querySelector('[aria-current]')
+          if (current && current!==old && current.clientWidth) current.focus({preventScroll:true})
+        })
+      }
+      window.addEventListener('popstate',alignMenu)
+      return ()=>{cancelAnimationFrame(frame);window.removeEventListener('popstate',alignMenu)}
+    },[])
     React.useEffect(()=>{
       if (!open) return
       const wide=matchMedia('(min-width: 1131px)')
@@ -85,12 +134,18 @@ export function createNavigation({React,links=[],Clock,ClockIcon,Modal,CloseIcon
         <Icon aria-hidden="true"/>{short || title}
       </button>
     }
-    const side=<aside className={'side'+(open?' on':'')}>
+    function scrollMenu() {
+      const nav=list.current
+      if (!nav) return
+      const step=Math.max(44,nav.clientHeight-44)
+      nav.scrollTo({top:more==='above'?0:nav.scrollTop+step,behavior:'instant'})
+    }
+    const side=<aside className={'side'+(open?' on':'')} data-more={!open&&more||undefined}>
       {open && <div className="drawerHead">
         <b>导航</b>
         <button type="button" className="icon" aria-label="关闭菜单" onClick={close}><CloseIcon size={18}/></button>
       </div>}
-      <nav aria-label="主要导航" ref={list} onFocus={e=>revealItem(e.target)}>
+      <nav id="siteNavigation" aria-label="主要导航" ref={list} onFocus={e=>revealItem(e.target)}>
         {sections.map(([label,ids])=><div key={label} role="group" aria-label={label}>
           <small aria-hidden="true">{label}</small>
           {ids.map(id=>button(id))}
@@ -99,10 +154,15 @@ export function createNavigation({React,links=[],Clock,ClockIcon,Modal,CloseIcon
       <div className="sideFoot">
         <ClockIcon size={16}/>
         <div>北京时间<small><Clock/></small></div>
+        {!open && more && <button type="button" className="menuHint" aria-controls="siteNavigation" onClick={scrollMenu}>
+          <span aria-hidden="true">{more==='above'?'↑':'↓'}</span>
+          {more==='above'?'上方菜单':'更多菜单'}
+        </button>}
       </div>
     </aside>
     const quick=page!=='stock' && page!=='market-stock' && page!=='replay'
     return <>
+      <button type="button" className="skipContent" onClick={skipNavigation}>跳至正文</button>
       {open ? <Modal name="站点导航" kind="menuDrawer" close={close}>{side}</Modal> : side}
       {quick && <nav className="siteQuick" aria-label="快捷导航" onFocus={e=>{
         const bar=document.querySelector('header.top')

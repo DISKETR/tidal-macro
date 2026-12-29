@@ -71,6 +71,22 @@
   justify-self:end;
 }
 .brief .deskLead .compare > .legend { margin:0 }
+/* On short desktops the lock action can share the chart's controls.
+   A warning, changed window or return link keeps its normal dedicated row. */
+@media (min-width:1131px) and (max-height:800px) {
+  .brief .deskLead .compare:has(> .head + .chartBasis + .chartLock > button:only-child):not(:has(.backToBrief)) > .head {
+    grid-area:1/1;
+  }
+  .brief .deskLead .compare:not(:has(.backToBrief)) > .head + .chartBasis:has(+ .chartLock > button:only-child) {
+    grid-column:1/-1;
+    padding-block:var(--ui-space-1);
+  }
+  .brief .deskLead .compare:not(:has(.backToBrief)) > .head + .chartBasis + .chartLock:has(> button:only-child) {
+    grid-row:1;
+    align-self:center;
+    margin-bottom:var(--ui-space-1);
+  }
+}
 @media (min-width:372px) and (max-width:670px) {
   .brief .deskLead .compare > .legend {
     display:grid;
@@ -119,4 +135,23 @@
   }
   .app .compare[data-full] .head .seg button { padding-inline:0; font-size:var(--ui-body) }
   .app .compare[data-full] .chartBasis { line-height:1.45 }
+}
+
+/* Keep every preset one action away. Use the available panel width, which
+   changes at the drawer breakpoint even for adjacent viewport sizes. */
+@media (min-width:961px) {
+  .app .compare[data-full] { container:comparison / inline-size }
+  .app .compare .chartPresets {
+    display:grid;
+    align-items:stretch;
+    grid-template-columns:repeat(4,minmax(0,1fr));
+    gap:var(--ui-space-2)
+  }
+  .app .compare .chartPresets button { min-width:0; white-space:normal; overflow-wrap:anywhere }
+  @container comparison (min-width:980px) {
+    .app .compare .chartPresets {
+      display:flex; flex-wrap:nowrap; gap:clamp(4px,calc(4cqi - 39px),8px)
+    }
+    .app .compare .chartPresets button { padding-inline:clamp(4px,calc(5cqi - 46px),12px) }
+  }
 }

@@ -8,6 +8,10 @@
 .tracking .nvdaToggle { flex:1; flex-wrap:wrap; gap:0 8px; color:var(--ui-muted) }
 .nvdaToggle b { color:var(--text) }
 .nvdaEntry .trackingLink { flex:none }
+@media(min-width:671px) {
+  .nvdaEntry .trackingLink { display:flex; align-items:center; gap:var(--ui-space-1) }
+  .nvdaEntry .trackingLink::before { content:""; height:var(--ui-line-body); border-left:1px solid var(--line); margin-right:var(--ui-space-3) }
+}
 .nvdaEntry button:focus-visible { outline:2px solid var(--ui-focus); outline-offset:-2px }
 .nvdaEntry button:hover { color:var(--text) }
 #nvda-message { padding:12px 0 6px; border-top:1px solid var(--line) }

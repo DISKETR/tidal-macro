@@ -141,7 +141,7 @@ export function createCalendar(api) {
       clearLocate()
     },[entry,hash,focus,!!target,filtered])
     return <>
-      <section className="panel agenda" onFocus={e=>revealFocus(e.target)}>
+      <section className="panel agenda" data-calendar-full={compact?undefined:""} onFocus={e=>revealFocus(e.target)}>
         <div className="head row">
           <h2><CalendarIcon/>{compact ? '重要日历' : '事件时间表'}</h2>
           {compact ? <button className="textlink" onClick={()=>go('calendar')}>全部 ↗</button>
@@ -228,20 +228,22 @@ export function createCalendar(api) {
               {!compact && <>
                 <p>{cpi ? cpiLabel(event) : event.before}</p>
                 {releaseIdentity(event) ? <ReleaseActions {...{event,go,future,official}}/> : <div className="wrap">
-                  <small>预期　{cpi ? prior.forecast || '未核实' : forecast}</small>
+                  <small className="agendaEstimate">预期　{cpi ? prior.forecast || '未核实' : forecast}</small>
                   {cpi && !future && <button className="textlink" aria-expanded={visible}
                     onClick={()=>update({disclosed:visible?'':event.id})}>{visible?'隐藏公布值':'揭晓公布值'}</button>}
                   {visible && <>
-                    <small>实际　{future ? '未公布' : cpi ? release?.result || '未核实' : result}</small>
-                    <small>预期差　{future ? (forecast==='未收录' || !forecast ? '不适用' : '未公布') : !cpi || Number.isFinite(release?.surprise) ? delta : '未核实'}</small>
-                    {(!cpi || release) && (official ?
+                    <small className="agendaResult">实际　{future ? '未公布' : cpi ? release?.result || '未核实' : result}</small>
+                    <small className="agendaDelta">预期差　{future ? (forecast==='未收录' || !forecast ? '不适用' : '未公布') : !cpi || Number.isFinite(release?.surprise) ? delta : '未核实'}</small>
+                  </>}
+                  {cpi && future && <small className="agendaResult">实际　未公布</small>}
+                  <div className="wrap agendaLinks">
+                    {visible && (!cpi || release) && (official ?
                       <a className="textlink" href={official.href} target="_blank" rel="noreferrer">
                         {official.label} ↗</a> : <small>来源链接待核实</small>)}
-                  </>}
-                  {cpi && future && <small>实际　未公布</small>}
-                  {sourceUrl(event.forecastUrl) && (!cpi || prior.forecast) && <a className="textlink" href={event.forecastUrl} target="_blank" rel="noreferrer">预期来源 ↗</a>}
-                  {hasReplay && cpi && <button className="textlink"
-                    onClick={()=>go('graph','cpi:'+event.id)}>传导图 ↗</button>}
+                    {sourceUrl(event.forecastUrl) && (!cpi || prior.forecast) && <a className="textlink" href={event.forecastUrl} target="_blank" rel="noreferrer">预期来源 ↗</a>}
+                    {hasReplay && cpi && <button className="textlink"
+                      onClick={()=>go('graph','cpi:'+event.id)}>传导图 ↗</button>}
+                  </div>
                 </div>}
                 {expanded && <ScheduleDetail {...{event,go,future}}/>}
               </>}

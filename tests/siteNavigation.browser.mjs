@@ -99,7 +99,7 @@ async function check(width,height,isPrivate,tab) {
     assert.equal(await quick.isVisible(),mobile,'shortcut navigation visibility')
     assert.equal(await menu.isVisible(),!mobile)
     if (mobile) {
-      assert.deepEqual(await quick.getByRole('button').allTextContents(),['总览',short,'日历','跟踪'])
+      assert.deepEqual(await quick.getByRole('button').allTextContents(),['总览',short,'经济日历','跟踪'])
       for (const control of await quick.getByRole('button').all()) await visible(control)
       assert.deepEqual(await current(quick),[])
     }
@@ -144,7 +144,7 @@ async function check(width,height,isPrivate,tab) {
     assert.deepEqual(api,[])
 
     const routes=[
-      ['日历','经济日历','#calendar','.agenda'],
+      ['经济日历','经济日历','#calendar','.agenda'],
       ['跟踪','研究跟踪','#asset/tracking','.trackingPanel'],
       [short,normal,isPrivate?'#watchlist':'#stocks',isPrivate?'.watch-head':directory],
       ['总览','市场总览','#home','.homeTracking']

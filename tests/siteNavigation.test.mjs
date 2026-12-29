@@ -7,7 +7,7 @@ const {createNavigation}=await import('data:text/javascript;base64,'+Buffer.from
 const React={
   Fragment:Symbol('fragment'),
   createElement:(type,props,...children)=>({type,props:props || {},children:children.flat(Infinity).filter(Boolean)}),
-  useMemo:fn=>fn(),useRef:()=>({current:null}),useLayoutEffect(){},useEffect(){}
+  useMemo:fn=>fn(),useRef:()=>({current:null}),useState:value=>[value,()=>{}],useLayoutEffect(){},useEffect(){}
 }
 
 test('Chart-only views can initialise without constructing the navigation catalogue',()=>{
@@ -25,7 +25,10 @@ function render(hash,mode='public') {
   const previous=globalThis.location
   try {
     globalThis.location={hash}
-    const [side,quick]=Navigation({page,go:(...args)=>calls.push(args),open:false}).children
+    const [skip,side,quick]=Navigation({page,go:(...args)=>calls.push(args),open:false}).children
+    assert.equal(skip.type,'button')
+    assert.equal(skip.children[0],'跳至正文')
+    assert.equal(typeof skip.props.onClick,'function')
     const menu=side.children.find(el=>el.type==='nav')
     return {calls,menu:menu.children.flatMap(group=>group.children.filter(c=>c.type==='button')),quick:quick?.children}
   } finally {
@@ -42,7 +45,7 @@ for (const [mode,directory,caption] of [['public','stocks','股市'],['private',
     const {menu,quick,calls}=render('#news',mode)
     assert.deepEqual(labels(menu),['home','研究跟踪','report','news','calendar',directory,'全球市场','btc',
       'fed','cross','graph','replay','learn','atlas','sources'])
-    assert.deepEqual(labels(quick),['总览',caption,'日历','跟踪'])
+    assert.deepEqual(labels(quick),['总览',caption,'经济日历','跟踪'])
     for (const button of quick) button.props.onClick()
     assert.deepEqual(calls,[['home'],[directory],['calendar'],['asset','tracking']])
     menu[6].props.onClick()
@@ -60,7 +63,7 @@ test('Site navigation highlights one parent for each old detail route, excluding
     ['#asset/tracking?hash=broken','home','总览'],
     ['#asset/tracking/malformed','home','总览'],
     ['#asset/tracking?days=7','研究跟踪','跟踪'],
-    ['#calendar/auto-pce-2026-12-23','calendar','日历'],
+    ['#calendar/auto-pce-2026-12-23','calendar','经济日历'],
     ['#cross/sectors?group=memory','cross'],
     ['#replay/release%3Abea-pce-2026-11-25','replay',null]
   ]) {

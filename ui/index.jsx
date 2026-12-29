@@ -212,16 +212,14 @@ export function createViews(api) {
     if (isNvdaRoute(location.hash)) {
       const stock=history.state?.tidalFrom?.page==='market-stock'
       const from=stock?'market-stock':'asset'
-      return <>
-        <button type="button" className="textlink contextReturn" onClick={()=>backTo(from) ||
+      const returnButton=<button type="button" className="textlink contextReturn" onClick={()=>backTo(from) ||
           (stock ? props.go('market-stock','NVDA') : props.go('asset','tracking'))}>
           <span aria-hidden="true">← </span>返回{stock?'NVDA 个股详情':'研究跟踪'}
         </button>
-        <ResearchRecorder key={visitIdentity()} calendar={props.calendar} m={props.m}>
-          {(onRecord,recordStatus,clearRecordStatus)=>
-            <NvdaResearch {...props} {...{onRecord,recordStatus,clearRecordStatus}}/>}
-        </ResearchRecorder>
-      </>
+      return <ResearchRecorder key={visitIdentity()} calendar={props.calendar} m={props.m}>
+        {(onRecord,recordStatus,clearRecordStatus)=>
+          <NvdaResearch {...props} returnButton={returnButton} {...{onRecord,recordStatus,clearRecordStatus}}/>}
+      </ResearchRecorder>
     }
     if (isTrackingRoute(location.hash)) return <Tracking key={visitIdentity()} go={props.go} calendar={props.calendar} m={props.m}
       feed={props.feed} batchState={props.batchState}/>

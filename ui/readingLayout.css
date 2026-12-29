@@ -68,3 +68,50 @@
   .app .agendaTools select { padding-inline:2px; font-size:var(--ui-body) }
   .agendaTools [data-calendar-practice]>summary { padding-inline:0; font-size:var(--ui-caption) }
 }
+
+/* The report remains one mounted edition when the toolbar changes position. */
+@media(min-width:1261px) {
+  .app .daily-report:has(>.report-lab) {
+    display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; column-gap:var(--ui-space-3)
+  }
+  .app .daily-report:has(>.report-lab)>* { grid-column:1/-1; min-width:0 }
+  .app .daily-report:has(>.report-lab)>.rp-tools:first-child { grid-area:1/1; margin:0 }
+  .app .daily-report:has(>.report-lab)>.rp-downloads { grid-area:1/2; margin:0 }
+  .app .daily-report>.report-lab:not([open]) { grid-area:1/3; margin:0 }
+  .app .daily-report>.report-lab>summary { padding:var(--ui-space-2) var(--ui-space-3) }
+  .app .daily-report>.report-lab[open] { margin-top:var(--ui-space-3) }
+  .app .daily-report>.rp-hero { margin-top:var(--ui-space-3) }
+}
+
+.agenda .agendaLinks:empty { display:none }
+@media(min-width:1131px) {
+  .app .agenda[data-calendar-full] article {
+    display:grid; grid-template-columns:84px minmax(0,1fr) repeat(3,minmax(100px,11%)) 116px;
+    gap:0 var(--ui-space-3); align-items:center; padding-block:var(--ui-space-2); overflow-wrap:anywhere
+  }
+  .agenda[data-calendar-full] article>.row,
+  .agenda[data-calendar-full] article>.wrap:not(.releaseActions) { display:contents }
+  .agenda[data-calendar-full] .agendaDate { grid-area:1/1 }
+  .agenda[data-calendar-full] article .wide { grid-area:1/2 }
+  .agenda[data-calendar-full] article .num { grid-area:1/6 }
+  .agenda[data-calendar-full] article .agendaEstimate { grid-area:1/3 }
+  .agenda[data-calendar-full] article .agendaResult { grid-area:1/4 }
+  .agenda[data-calendar-full] article .agendaDelta { grid-area:1/5 }
+  .agenda[data-calendar-full] article>.wrap>small { text-align:right; font-variant-numeric:tabular-nums }
+  .agenda[data-calendar-full] article>.wrap>button[aria-expanded] { grid-area:2/1 }
+  .agenda[data-calendar-full] article>.releaseActions { grid-area:1/3/2/6; justify-content:flex-end }
+  .agenda[data-calendar-full] article>p {
+    grid-area:2/2/3/4; margin:0; line-height:var(--ui-line-body)
+  }
+  .agenda[data-calendar-full] article .agendaLinks { grid-area:2/4/3/-1; justify-content:flex-end }
+  .agenda[data-calendar-full] article .scheduleDetail { grid-column:1/-1 }
+  .agenda[data-calendar-full] article .textlink { min-height:var(--ui-tap) }
+}
+@media(min-width:1261px) and (max-width:1340px) and (max-height:740px) {
+  .app .agenda[data-calendar-full] { padding-top:var(--ui-space-3) }
+  .app .agenda[data-calendar-full]>.head { margin-bottom:var(--ui-space-2) }
+}
+@media(min-width:1261px) and (max-height:800px) {
+  .app .store-notice+.agenda[data-calendar-full] { padding-top:var(--ui-space-3) }
+  .app .store-notice+.agenda[data-calendar-full]>.head { margin-bottom:var(--ui-space-2) }
+}

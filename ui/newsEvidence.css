@@ -48,3 +48,9 @@
 .newsEndpoints span:last-child { text-align:right }
 .newsEndpoints [aria-hidden] { color:var(--ui-muted) }
 .newsIntervalHead strong { font:600 var(--ui-section)/var(--ui-line-section) var(--number-font) }
+
+@media(min-width:961px) {
+  .app .feed .newsline { grid-template-columns:64px 68px minmax(0,1fr) auto }
+  .app .feed .newsline .stars { grid-area:1/2; align-self:start; justify-self:end; line-height:var(--ui-line-body) }
+  .app .feed .newsline>div { grid-area:1/3; align-self:start }
+}

@@ -17,6 +17,9 @@ import {createReportLab,sampleDates} from './reportLab.jsx'
 import {reportReading} from './reportReading.js'
 import {startReportJudgment} from './trackingReport.js'
 
+// Keep the tab sequence in reading order when the desktop actions move above the report.
+const toolbarWidth='(min-width: 1261px)'
+
 const readingEdition='阅读版，可能含展示勘误'
 const archiveIdentityNote='仅标识原始存档，不校验本导出文件。'
 const number=index=>String(index+1).padStart(2,'0')
@@ -196,8 +199,17 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
       heading.focus({preventScroll:true})
       heading.scrollIntoView({block:'start',behavior:'instant'})
     }
-    return <>
-      <header className="rp-hero" data-btc-move={signedReadingDirection(report.metrics.find(m=>m.key==='btc')?.move)}>
+    const [wide,setWide]=React.useState(()=>globalThis.matchMedia?.(toolbarWidth).matches ?? false)
+    React.useLayoutEffect(()=>{
+      const media=globalThis.matchMedia?.(toolbarWidth)
+      if (!media) return
+      const update=()=>setWide(media.matches)
+      update()
+      media.addEventListener('change',update)
+      return ()=>media.removeEventListener('change',update)
+    },[])
+    const actions=<React.Fragment key="actions">{children}</React.Fragment>
+    const hero=<header key="edition" className="rp-hero" data-btc-move={signedReadingDirection(report.metrics.find(m=>m.key==='btc')?.move)}>
         <div>
           <div className="rp-time"><b>{report.mode}</b>　{bjTime(report.created)} 北京时间
             <span id="report-reading-edition">　当前为{readingEdition}</span>
@@ -222,7 +234,8 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
           {!issue && <p className="rp-hint">{downloadHint}</p>}
         </div>
       </header>
-      {children}
+    return <>
+      {wide ? [actions,hero] : [hero,actions]}
       <div className="rp-layout">
         <nav aria-label="日报目录">{report.sections.map((s,i)=>
           <button key={i} aria-current={current===i?'location':undefined} onClick={()=>jump(i)}>

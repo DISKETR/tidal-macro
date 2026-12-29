@@ -71,8 +71,22 @@ try {
       const theme=loc('.rp-hero h2'), tools=loc('.rp-downloads'), lab=loc('.report-lab')
       await theme.waitFor()
       const lead=await theme.boundingBox()
-      assert(lead.y<(await tools.boundingBox()).y)
-      assert(lead.y<(await lab.boundingBox()).y)
+      if (mobile) {
+        assert(lead.y<(await tools.boundingBox()).y)
+        assert(lead.y<(await lab.boundingBox()).y)
+      } else {
+        const date=await loc('.rp-tools label.lab-date').boundingBox()
+        const center=box=>box.y+box.height/2
+        for (const action of [tools,lab]) {
+          const box=await action.boundingBox()
+          assert(box.y+box.height<lead.y,'desktop report actions precede the theme')
+          assert(Math.abs(center(box)-center(date))<=2,'report actions share the date row')
+        }
+        const hero=await loc('.rp-hero').boundingBox()
+        const first=await loc('#rp-block-0 h3').boundingBox()
+        assert(first.y>=hero.y+hero.height && first.y-hero.y-hero.height<60,
+          'desktop first section follows the summary without an intervening tool row')
+      }
       await capture('report')
       console.log(width,'report lead / first section',Math.round(lead.y),Math.round((await loc('#rp-block-0 h3').boundingBox()).y))
       await act(loc('.rp-edition summary'))

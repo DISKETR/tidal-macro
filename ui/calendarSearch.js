@@ -30,10 +30,10 @@ export function parseCalendarQuery(query) {
   return {kind:'keyword',day:'',words}
 }
 
-export function reviewedBls(event) {
+export function reviewedBls(event,stale=false) {
   if (event?.source!=='BLS' || event.fallback!=='reviewed') return ''
   const date=typeof event.reviewed==='string' && validDay(event.reviewed) ? event.reviewed : '日期待核'
-  return 'BLS 官网摘录 · '+date+' 核对 · 非实时'
+  return 'BLS '+(stale?'未更新 · ':'')+'官网摘录 · '+date+' 核对 · 非实时'
 }
 
 const stars=['','一星','二星','三星','四星','五星']

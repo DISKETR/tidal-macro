@@ -650,3 +650,14 @@ dialog:is(.searchDialog,.chartDialog)::backdrop { background:var(--scrim); backd
 @media(max-width:400px) {
   .feed .news-batches small { width:100% }
 }
+
+/* Match the two rows of scenarios by column. The narrow disclosure is
+   independent and retains its existing open/close keyboard behaviour. */
+@media (min-width:921px) {
+  .graphTopics .pills {
+    display:grid; grid-template-columns:repeat(6,auto); align-items:stretch; justify-content:start; gap:var(--ui-space-2)
+  }
+  .app .graphTopics .pills button {
+    min-width:0; padding-inline:var(--ui-space-2); white-space:normal; overflow-wrap:anywhere
+  }
+}

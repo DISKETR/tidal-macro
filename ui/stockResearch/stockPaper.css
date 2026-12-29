@@ -44,6 +44,9 @@
   padding:var(--ui-space-3) var(--ui-space-5) 10px;display:grid;grid-template-columns:minmax(210px,.85fr) minmax(0,2fr);
   gap:var(--ui-space-5);align-items:center
 }
+.stock-paper .iex-switch .stock-quote:has(.long-price){
+  grid-template-columns:minmax(max-content,.85fr) minmax(0,2fr)
+}
 .stock-paper .iex-price{min-width:0}
 .stock-paper .iex-price>div{color:var(--wb-ink);font-size:var(--ui-body);gap:6px}
 .stock-paper .stock-quote .quote-last{display:block;color:var(--wb-ink);font-weight:620;line-height:1.2;letter-spacing:-.02em;font-size:36px}
@@ -60,6 +63,31 @@
 }
 .stock-paper .stock-quote dt,.stock-paper .stock-quote dd{font-size:var(--ui-body);line-height:1.55;color:var(--wb-muted);margin:0}
 .stock-paper .stock-quote dd{font-size:var(--ui-section);color:var(--wb-ink);font-weight:550;overflow-wrap:anywhere}
+/* Share the row when the quote and session figures fit. Long quotes
+   wrap without taking any height from the chart axes. */
+@media(min-width:1080px) and (max-height:899px) {
+  .stock-paper .iex-public-detail:not(.desk-wide) .stock-quote{
+    display:flex;flex-wrap:wrap;gap:var(--ui-space-2) var(--ui-space-6);padding-block:var(--ui-space-2) var(--ui-space-1)
+  }
+  .stock-paper .iex-public-detail:not(.desk-wide) .stock-quote .iex-price{
+    display:flex;flex-wrap:wrap;align-items:center;gap:var(--ui-space-1) var(--ui-space-4)
+  }
+  .stock-paper .iex-public-detail:not(.desk-wide) .stock-quote :is(.quote-top,.quote-reference .quote-close){
+    min-height:var(--ui-tap);align-items:center
+  }
+  .stock-paper .iex-public-detail:not(.desk-wide) .stock-quote .quote-reference{
+    padding-left:var(--ui-space-4);border-left:1px solid var(--wb-rule)
+  }
+  .stock-paper .iex-public-detail:not(.desk-wide) .stock-quote dl{
+    flex:1 1 360px;width:auto;justify-content:space-between
+  }
+  .stock-paper .iex-public-detail:not(.desk-wide) [data-terminal] .watch-market-plot{
+    --plot-height:clamp(346px,48dvh,510px)
+  }
+  .stock-paper .iex-public-detail:not(.desk-wide) :is(.stock-stamp,.venue-meta){
+    border-bottom:1px solid var(--wb-rule);padding-block:var(--ui-space-1)
+  }
+}
 .stock-paper .iex-public-detail .iex-meta{color:var(--wb-muted);font-size:var(--ui-caption);line-height:1.45;padding:0 18px 7px;gap:1px 6px}
 .stock-paper .iex-public-detail :is(.stock-stamp,.venue-meta){font-variant-numeric:tabular-nums;border-bottom:5px solid #f5f6f8}
 .stock-paper .stock-stamp b{font-weight:600;color:var(--wb-ink)}
@@ -140,6 +168,11 @@
   .stock-paper .stock-quote .quote-top{height:21px}
   .stock-paper .stock-quote .quote-last{font-size:clamp(27px,8.35vw,34px)}
   .stock-paper .stock-quote .long-price{font-size:clamp(21px,6.8vw,28px)}
+  /* Keep the full price together. Let session figures move below it
+     when they cannot share a row at their normal size. */
+  .stock-paper .iex-switch .stock-quote:has(.long-price){display:flex;flex-wrap:wrap}
+  .stock-paper .stock-quote:has(.long-price) .iex-price{flex:1 1 auto}
+  .stock-paper .stock-quote:has(.long-price) dl{flex:1 1 calc(50% - var(--ui-space-1))}
   .stock-paper .iex-public-detail .quote-trigger{font-size:13px}
   .stock-paper .stock-quote .quote-change,.stock-paper .stock-quote .quote-close{font-size:13px;gap:4px}
   .stock-paper .stock-quote .quote-change b{font-size:13px}

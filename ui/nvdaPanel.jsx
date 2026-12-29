@@ -181,7 +181,7 @@ export function createNvdaPanel(React) {
           <b>NVDA</b>
           {row && <time dateTime={row.date}>{row.date.slice(0,4)===rows[0].date.slice(0,4)
             ? row.date.slice(5).replace('-','/') : row.date}</time>}
-          <span>{pending?'核对中':row?.verdict || '暂无消息'}</span>
+          <span>{pending?'消息核对中':row?.verdict?'消息 · '+row.verdict:'暂无消息'}</span>
         </button>
         <button type="button" className="trackingLink" data-return={trackingAnchor}
           onClick={()=>research(row && row!==rows[0] ? row.date : undefined)}>

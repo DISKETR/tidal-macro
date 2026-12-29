@@ -79,7 +79,7 @@ try {
       await fire(page.locator('.story summary'))
       assert.equal(await page.locator('.story p[lang=en]').innerText(),original)
       await fits()
-      await fire(page.locator('.story').getByRole('button',{name:/新闻中心/}))
+      await fire(page.locator('.story').getByRole('button',{name:/返回财经新闻/}))
       await focus(target)
       const after=await target.boundingBox()
       assert(Math.abs(before.y-after.y)<=2,'same URL should return to its previous screen position')

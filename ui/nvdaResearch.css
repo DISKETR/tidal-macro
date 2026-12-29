@@ -1,6 +1,6 @@
 .nvResearch {
-  --nrPad:clamp(12px,1.3vw,20px);
-  display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0;
+  --nrPad:clamp(12px,2vw,24px);
+  display:grid; grid-template-columns:minmax(0,1fr); gap:16px; min-width:0;
   color:var(--text); font-size:14px; line-height:1.6; font-variant-numeric:tabular-nums;
   overflow-wrap:anywhere
 }
@@ -85,6 +85,7 @@
 }
 @media(max-width:670px) {
   .nvResearch { gap:6px }
+  .nvResearch[data-journal] .nrIdentity { display:none }
   .contextReturn+.nvResearch { margin-top:-8px }
   .nrIdentity:has(.nrQuick) small { display:none }
   .nrQuick { display:flex; flex-wrap:wrap; gap:0 12px; font-size:13px; color:var(--mt) }

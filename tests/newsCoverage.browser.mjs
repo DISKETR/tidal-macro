@@ -50,6 +50,14 @@ try {
       await page.goto('about:blank')
       await page.goto(site+'#'+target,{waitUntil:'domcontentloaded'})
       await page.locator('.status:not([data-state=pending])').first().waitFor()
+      if (target==='calendar') {
+        const summary=page.locator('.calendarScope summary')
+        assert(await summary.isVisible())
+        assert(!await coverage.isVisible())
+        if (offline) assert.match(await summary.innerText(),/本地快照/)
+        await summary.click()
+        await coverage.waitFor()
+      }
     }
     try {
       await page.goto(site+'#news',{waitUntil:'domcontentloaded'})

@@ -126,10 +126,12 @@ try {
       // The shorter bundled list can only place it against the sticky top.
       const bottom=await headline.evaluate(el=>el.getBoundingClientRect().bottom+scrollY)
       const y=await headline.evaluate((el,header)=>{
-        el.scrollIntoView({block:'end',behavior:'instant'})
+        // Align the row itself, without scrollIntoView's CSS scroll margins.
+        // Leave at most one physical CSS pixel below the row after rounding.
         const box=el.getBoundingClientRect()
-        if (box.bottom>innerHeight) window.scrollBy(0,1)
-        if (box.bottom<innerHeight-2) window.scrollBy(0,box.top-header-1)
+        const top=box.bottom+scrollY<innerHeight-2 ?
+          Math.floor(box.top+scrollY-header) : Math.ceil(box.bottom+scrollY-innerHeight)
+        window.scrollTo({top,behavior:'instant'})
         return el.getBoundingClientRect().top
       },header)
       if (bottom<height-2) assert(y>=header && y<header+2)
@@ -197,7 +199,7 @@ try {
     await blind(pce)
     await press(back)
     await active(practice)
-    const newsBack=page.getByRole('button',{name:/新闻中心/}).and(find('.story button'))
+    const newsBack=page.getByRole('button',{name:/返回财经新闻/}).and(find('.story button'))
     await press(newsBack)
     await active(headline)
     const restored=await headline.boundingBox()

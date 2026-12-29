@@ -1,9 +1,11 @@
+import {createAnnotations} from './chartAnnotations.jsx'
+import {returnLabel} from './chartAnnotations.js'
 import {dialogOrigin,observeVisitChanges,focusTrigger,mayRestore,saveVisit,visitIdentity,watchRestore} from './visit.js'
 import {searchLimit} from './search.js'
 import {readRoute} from './state.js'
 import {filterStockDirectory,stockShortName} from './stockDirectory.js'
 import {sectorStocks} from './market.js'
-import {fmt,pct,signed} from '../lib/research.ts'
+import {fmt,pct} from '../lib/research.ts'
 import {createChartRange} from './chartRange.jsx'
 import {detailAxes} from './chartWindow.js'
 import {createChartSeriesFocus} from './chartSeriesFocus.jsx'
@@ -485,21 +487,24 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
   }
 
   const {useSeriesFocus,SeriesFocus}=createChartSeriesFocus(React)
+  const {useAnnotations,EventList}=createAnnotations(React)
   function ChartDialog({data,close}) {
-    const {dates,values,raw,labels,colors,mixed,marks,seriesKeys=[]}=data
+    const {dates,values,raw,labels,colors,mixed,events,seriesKeys=[]}=data
     const range=useRange(dates.length)
     const {start,end}=range
+    const shown=dates.slice(start,end+1)
+    const annotations=useAnnotations(events,shown)
     const trace=useSeriesFocus(seriesKeys,colors,dates.length>=2)
     const swatch=id=>trace.enabled&&(!trace.active||trace.active===id)
     const reading=value=>Number.isFinite(value) ? fmt(value,mixed?3:4)+(mixed?'σ':'%') : '缺测'
     return <Modal kind="chartDialog" name="多资产联动大图" close={close}>
-      <section className="chartSheet">
+      <section className="chartSheet" ref={annotations.container}>
         <div className="chartHeading">
           <h2>多资产联动</h2>
           <button onClick={close} aria-label="关闭大图">关闭</button>
         </div>
         <p className="chartOrigin">{mixed ? '曲线按原区间 '+dates[0]+' 至 '+dates.at(-1)+' 标准化' : '曲线累计涨跌幅 · 基准日 '+dates[0]}
-          {marks && ' · 大图省略事件线'} · 开图批次 {bjTime(data.batch)}（北京时间）</p>
+           · 开图批次 {bjTime(data.batch)}（北京时间）</p>
         {data.note && <p className="trustNote">{data.note}</p>}
         <RangeButtons {...range}/>
         <p className="chartPeriod" role="status">{dates[start]} 至 {dates[end]} · {end-start+1} 个观测日</p>
@@ -509,14 +514,15 @@ export function createDialogs({React,Chart,SearchIcon,CloseIcon,stockFilter}) {
             <i data-trace-swatch={swatch(seriesKeys[i])||undefined}
               style={{background:swatch(seriesKeys[i])?trace.paint[i]:colors[i]}}/>{label}
             <b style={{color:colors[i]}}>{mixed ? reading(values[i][end])
-              : signed(pct(raw[i][start],raw[i][end]),2)}</b>
+              : returnLabel(pct(raw[i][start],raw[i][end]),2)}</b>
           </span>)}
         </div>
         <SeriesFocus controller={trace} keys={seriesKeys} labels={labels}/>
-        <Chart values={values.map(row=>row.slice(start,end+1))} dates={dates.slice(start,end+1)}
+        <Chart values={values.map(row=>row.slice(start,end+1))} dates={shown} marks={annotations.lines}
           colors={trace.paint} labels={labels} axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={reading}
           h="clamp(220px,100dvh - 290px,740px)"/>
         <RangeInputs {...range} labels={dates} describe={dateIndexText}/>
+        <EventList rows={annotations.rows}/>
         <table>
           <thead><tr><th scope="col">曲线读数<small className="curveBasis">{mixed ? "按开图全段" : "相对 "+dates[0]}</small></th><th scope="col">起点<time>{dates[start]}</time></th>
             <th scope="col">终点<time>{dates[end]}</time></th></tr></thead>

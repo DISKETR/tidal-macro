@@ -1,3 +1,5 @@
+import {createAnnotations} from './chartAnnotations.jsx'
+import {returnLabel} from './chartAnnotations.js'
 import {createSectors} from './sectorView.jsx'
 import {backTo} from './visit.js'
 import {comparisonInputs,comparisonNote} from './observation.js'
@@ -12,7 +14,7 @@ import {revealFocus,updateWithLocalFocus} from './focus.js'
 import {isKnownMarketSeries} from './market.js'
 import {comparisonIssues,comparisonIssueText,comparisonDeclaredUnit,pausedPair} from './compareReadiness.js'
 import {calendarDependencyNote,chartRebaseNote,dateIndexText,dateSpan,lowFrequencySubset,mainRecovery,plotValues,plotWindow} from './chartContext.js'
-import {common, signed, names, palette} from '../lib/research.ts'
+import {common, pct, signed, names, palette} from '../lib/research.ts'
 import {ranges, windows, visibleAssets, paired, rangeSuggestion, metricMode, removeAsset} from './state.js'
 
 const modeText=(mode,unit)=>{
@@ -48,6 +50,7 @@ function checkedNote(records,keys,dates) {
 }
 
 export function createComparison({React, Chart, ChartDialog, Source, CompareIcon, events}) {
+  const {useAnnotations,EventList}=createAnnotations(React)
   const HomeChart=createHomeChart({React,events})
   const {useSeriesFocus,SeriesFocus}=createChartSeriesFocus(React)
   const {Provenance}=createObservationView(React)
@@ -198,6 +201,13 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
       wasOpen.current=!!detail
     },[detail,dates.length])
     const choose = keys => update({assets:keys, hidden:[], through:null})
+    const presets=full ? ['nasdaq','gold','usd','real','globalm2','etf','liquidity']
+      .filter(key=>series[key]?.points.length)
+      .map(key=>({keys:['btc',key],label:'BTC / '+name(key)})) : []
+    if (full && ['qqq','nvda','tech'].every(key=>series[key]?.points.length))
+      presets.push({keys:['qqq','nvda','tech','btc'],label:'QQQ / NVDA / XLK / BTC'})
+    const preset=presets.find(choice=>choice.keys.join()===visible.join())
+    const annotations=useAnnotations(full && marks && events,dates)
     const pair = visible.slice(0,2)
     const plotted={values:chart,dates,seriesKeys:visible,labels:visible.map(name),colors:visible.map(k=>palette[assets.indexOf(k)])}
     const drawing=!hold && dates.length>=2
@@ -219,7 +229,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
       })
     }
     return <>
-      <section className="panel compare" tabIndex={-1} aria-label="多资产联动图表" onFocus={e=>revealFocus(e.target)}>
+      <section className="panel compare" ref={annotations.container} data-full={full||undefined} tabIndex={-1} aria-label="多资产联动图表" onFocus={e=>revealFocus(e.target)}>
         <div className="row head">
           <h2><CompareIcon/>多资产联动</h2>
           {full && globalThis.history?.state?.tidalFrom?.sectorContext && <button type="button" className="textlink"
@@ -229,7 +239,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           </button>}
           {dates.length>=2 && <button className="expandChart" aria-haspopup="dialog" onClick={e=>{
             e.currentTarget.focus({preventScroll:true})
-            setDetail({...plotted,mixed,marks,raw:values,note:[note,calendarNote].filter(Boolean).join(' · '),batch:records[visible[0]].snapshotAt})
+            setDetail({...plotted,mixed,events:full && marks && events,raw:values,note:[note,calendarNote].filter(Boolean).join(' · '),batch:records[visible[0]].snapshotAt})
           }}>放大图表</button>}
           <div className="seg">
             {[...ranges].map(([n,label]) => (full || n <= 365 || days === n) &&
@@ -259,17 +269,23 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           <small>比较截止日 {through} · 只使用当日及以前的观测</small>
           <button className="textlink" onClick={()=>update({through:null})}>恢复最新</button>
         </div>}
-        {full && <div className="wrap pills">
-          {['nasdaq','gold','usd','real','globalm2','etf','liquidity'].filter(key=>series[key]?.points.length).map(key=>
-            <button key={key} onClick={()=>choose(['btc',key])} aria-pressed={visible.join() === 'btc,'+key}>
-              BTC / {name(key)}</button>)}
-          {['qqq','nvda','tech'].every(key=>series[key]?.points.length) &&
-            <button onClick={()=>choose(['qqq','nvda','tech','btc'])} aria-pressed={visible.join()==='qqq,nvda,tech,btc'}>
-              QQQ / NVDA / XLK / BTC</button>}
-        </div>}
+        {presets.length>0 && <>
+          <div className="wrap pills chartPresets">
+            {presets.map(choice=><button key={choice.keys.join()} onClick={()=>choose(choice.keys)}
+              aria-pressed={choice===preset}>{choice.label}</button>)}
+          </div>
+          <label className="chartPresetSelect">
+            <span>{preset?.label || '自选组合'}</span>
+            <select aria-label="更换组合" value="" onChange={e=>choose(presets[+e.target.value].keys)}>
+              <option value="" disabled>更换组合</option>
+              {presets.map(({keys,label},i)=><option key={keys.join()} value={i}>{label}</option>)}
+            </select>
+          </label>
+        </>}
         <div className="wrap legend">
           {assets.map((key,index)=>{
             const active = !hidden.includes(key)
+            const row=values[visible.indexOf(key)]
             const swatch=trace.enabled&&drawing&&active&&(!trace.active||trace.active===key)
             return <span key={key} className="inline">
               <button aria-pressed={active} disabled={active && visible.length===1}
@@ -278,7 +294,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
                 <i data-trace-swatch={swatch||undefined} style={{background:swatch?painted.get(key):palette[index]}}/>{name(key)}
                 {!series[key]?.points?.length && <small>缺少有效读数</small>}
                 {!mixed && active && dates.length>1 && <em style={{color:palette[index]}}>
-                  {signed(chart[visible.indexOf(key)].at(-1),1)}</em>}
+                  {returnLabel(pct(row[0],row.at(-1)),1)}</em>}
               </button>
               {full && assets.length > 1 && <button className="removeSeries" aria-label={'移除'+name(key)}
                 onClick={()=>remove(key,index)}>×</button>}
@@ -293,7 +309,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
           </label>}
         </div>
         <SeriesFocus controller={trace} keys={visible} labels={plotted.labels}/>
-        {drawing ? <PlotChart {...plotted} colors={trace.paint} kind={mixed?'sigma':'percent'} unit={mixed ? 'σ' : '%'} h={full ? 320 : 'clamp(208px,21vw,312px)'} marks={marks}
+        {drawing ? <PlotChart {...plotted} colors={trace.paint} kind={mixed?'sigma':'percent'} unit={mixed ? 'σ' : '%'} h={full ? 320 : 'clamp(208px,21vw,312px)'} marks={annotations.lines}
           axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={v=>signed(v,mixed?3:4,mixed?'σ':'%')}/> :
           <div className="empty mainEmpty">
             {hold ? <span role="status">{hold}，暂停主图。{locked
@@ -318,6 +334,7 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
             : <button className="textlink" data-return={correlationReturn}
               onClick={()=>go('cross',undefined,undefined,correlationReturn)}>相关性分析 ↗</button>}
         </div>
+        <EventList rows={annotations.rows}/>
         {dates.length>1 && <DailyReader data={plotted} mixed={mixed}/>}
         <details className="quoteAudit">
           <summary>数据来源与频率</summary>

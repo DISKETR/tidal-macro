@@ -109,6 +109,7 @@ async function exercise(browser,width) {
     if (page.url()==='about:blank') await page.goto(site+'#asset/tracking')
     else await page.reload()
     await page.locator('.top .status[data-state=synced]').waitFor()
+    await press(panel.locator('.nvdaToggle'))
     await select.waitFor()
     await page.locator('.trackingBar .trackingPrimary:enabled').waitFor()
     assert.deepEqual(await select.locator('option').evaluateAll(options=>options.map(o=>o.value)),dates.slice(1).reverse())

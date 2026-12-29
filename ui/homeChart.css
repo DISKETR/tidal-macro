@@ -86,3 +86,36 @@
   }
   .brief .deskLead .compare > .legend button > :is(em,small) { grid-column:2 }
 }
+
+.chartEvents {
+  border-top:1px solid var(--line);
+  color:var(--mt);
+  font-size:14px;
+}
+.chartEvents summary { min-height:44px; padding:11px 0; cursor:pointer; color:var(--accent) }
+.chartEvents ul { margin:0 0 12px; padding:0; list-style:none }
+.chartEvents li { display:flex; flex-wrap:wrap; gap:0 12px; padding:4px 0; color:var(--text); overflow-wrap:anywhere }
+.chartEvents li span { color:var(--mt); font-variant-numeric:tabular-nums }
+.chartPresetSelect { display:none }
+@media(max-width:960px) {
+  .app .compare .chartPresets { display:none }
+  .chartPresetSelect {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:8px;
+    font-size:14px;
+    margin-bottom:8px;
+  }
+  .chartPresetSelect span { min-width:0; overflow-wrap:anywhere }
+  .chartPresetSelect select { flex:none; width:7em; min-height:44px; font-size:14px; padding-inline:8px }
+}
+@media(max-width:670px) {
+  .app .compare[data-full] .head .seg:has(button:nth-child(6)) {
+    display:grid;
+    grid-template-columns:repeat(6,minmax(0,1fr));
+    gap:0;
+  }
+  .app .compare[data-full] .head .seg button { padding-inline:0; font-size:13px }
+  .app .compare[data-full] .chartBasis { line-height:1.45 }
+}

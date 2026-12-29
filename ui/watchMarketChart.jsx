@@ -892,7 +892,7 @@ export function createMarketChart(React){
     </div>
     const readout=<div className="watch-market-float">
       {samples.length>0&&<div className="watch-market-legends" aria-label="所示桶的收盘均线">{samples.map(({n,point:p,label,color})=>
-        <span key={label??n} data-study-readout={label} style={color?{color}:undefined} data-average={n}>
+        <span key={label??n} data-study-readout={label} style={color?{'--study-swatch':color,color:'var(--study-label,var(--study-swatch))'}:undefined} data-average={n}>
           {label??('SMA('+n+(dayMode&&!terminalDate?'日K':'')+')')}: {axisAmount(p?.value)}
         </span>)}</div>}
       {withdrawn||picker}

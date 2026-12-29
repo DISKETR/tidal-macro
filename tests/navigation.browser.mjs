@@ -1,3 +1,4 @@
+import {showGraphTopics} from './graphTopic.mjs'
 // node --experimental-strip-types tests/navigation.browser.mjs [N01 ... N07]
 // Optional TIDAL_NAV_STORE is a directory of archived public JSON responses.
 // Keep the HTML under test local; never modify or refresh a production feed.
@@ -156,7 +157,7 @@ async function check(width) {
         await chosen(button('重要'))
         assert.equal(await loc('.newsline').count(),3)
         assert.equal(page.url(),entry+'#news'+query)
-      },button(/← 新闻中心/))
+      },button(/← 返回财经新闻/))
       await page.reload()
       await ready()
       await focus(link)
@@ -171,7 +172,7 @@ async function check(width) {
       const revised={...a,iso:'2026-09-29T13:30:00Z',title:raw+' 修订',raw:raw+' 修订'}
       const filtered={...revised,title:'更新待核实',raw:'更新待核实',score:1,source:'审计其他来源'}
       const viewport=loc('.viewport')
-      const heading=viewport.getByRole('heading',{name:'全球财经快讯'})
+      const heading=viewport.getByRole('heading',{name:'新闻列表'})
       const term=loc('.filters input'), sourcePicker=page.getByLabel('选择来源')
       const rank=page.getByLabel('筛选等级'), note=viewport.locator('.returnStatus')
       const link=loc('.newsline[data-return="'+url+'"]')
@@ -234,13 +235,13 @@ async function check(width) {
       await page.goForward()
       await refresh([filtered,b])
       await viewport.getByRole('heading',{name:filtered.title,exact:true}).waitFor()
-      await fire(button(/← 新闻中心/))
+      await fire(button(/← 返回财经新闻/))
       await unavailable('已不符合当前筛选')
       assert.equal(await loc('.newsline').count(),1)
       await page.goForward()
       await refresh([])
       await viewport.getByText('本地缓存未收录这条报道。',{exact:false}).waitFor()
-      await fire(button('返回新闻中心'))
+      await fire(button('返回财经新闻'))
       await unavailable('已不在当前快照中')
       assert.equal(await loc('.newsline').count(),0)
       await page.keyboard.press('Tab')
@@ -597,6 +598,7 @@ async function check(width) {
       assert.equal(await choices.count(),12)
       let total=0
       for(let i=0;i<12;i++) {
+        await showGraphTopics(root,fire)
         const scene=choices.nth(i)
         await fire(scene)
         const count=await nodes.count()
@@ -668,8 +670,10 @@ async function check(width) {
       await picked('us22')
       await inspect('graph','nov26')
       await inspect('replay','cpi26')
+      await showGraphTopics(root,fire)
       await fire(button('联储释放宽松信号',root))
       await audit.waitFor({state:'hidden'})
+      await showGraphTopics(root,fire)
       await fire(button('美国 CPI 超预期',root))
       await picked('cpi26')
       await fire(button('反向情景',root))
@@ -730,6 +734,7 @@ async function check(width) {
         await page.goto(entry+'#story/'+encodeURIComponent(story.url)+query)
       }
       await enterStory('dec26')
+      await showGraphTopics(loc('.viewport .graph'),fire)
       await fire(button('美国 CPI 超预期',loc('.viewport .graph')))
       await picked('us22')
       await inspect('replay','nov26')

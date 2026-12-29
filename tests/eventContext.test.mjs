@@ -303,8 +303,12 @@ test('E05: shipped practice prints small positive and negative differences witho
     ['3.1','3.1',/3\.10 %.*较前值 0\.00 个百分点.*符合预期/,'neutral'],
     ['3.1000000001','3.1',/差值小于 10⁻⁹.*按零差处理/,'neutral']
   ]) {
-    const views=bundled(Date.parse('2026-12-16T03:00:00Z'),['fed',[prior,'3.1',actual]])
-    const panel=tree(views.Calendar({go(){}})).find(node=>node.tag==='details' && 'data-calendar-practice' in node)
+    const now=Date.parse('2026-12-16T03:00:00Z')
+    const views=bundled(now,[null,'fed',[prior,'3.1',actual]],{
+      globals:{history:{state:{tidalEntry:'practice'}}},hooks:{useLayoutEffect(){}}})
+    const schedule=tree(views.Calendar({go(){},calendar:[],now})).find(node=>typeof node.tag==='function')
+    const panel=tree(schedule.tag(schedule)).find(node=>node.tag==='details' && 'data-calendar-practice' in node)
+    assert(!panel?.open,'starts closed until the reader chooses to practise')
     assert(panel,'calendar practice disclosure')
     const practice=panel.children.find(node=>typeof node?.tag==='function')
     assert(practice,'practice component inside the disclosure')

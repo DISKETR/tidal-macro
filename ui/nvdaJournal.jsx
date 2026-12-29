@@ -56,7 +56,7 @@ export function createNvdaJournal(React) {
     </article>
   }
 
-  return function Journal({rows,date,pending,onReview}) {
+  return function Journal({rows,date,pending,status,onReview}) {
     const [market,setMarket]=React.useState(false)
     const [scope,setScope]=React.useState('common')
     const [direction,setDirection]=React.useState('全部')
@@ -81,6 +81,7 @@ export function createNvdaJournal(React) {
     const period=market?n:5
     const records=React.useMemo(()=>path==='all'?stats.records:
       stats.records.filter(entry=>matches(entry,path,period)),[stats,path,period])
+    const resultLabel=results.find(([id])=>id===path)?.[1] || '全部'
     const count=Math.ceil(records.length/pageSize)
     const page=cursor?.records===records?cursor.page:0
     const start=page*pageSize
@@ -90,7 +91,7 @@ export function createNvdaJournal(React) {
       heading.current?.scrollIntoView({block:'start'})
     }
     const exportCsv=all=>{
-      const filterLabel=all?'全部':results.find(([id])=>id===path)?.[1] || '全部'
+      const filterLabel=all?'全部':resultLabel
       const options={asOf:journal.asOf,n,mode,side,regime,filterLabel}
       const ok=all?downloadNvda(common.records,{...options,side:'全部',regime:'全部',groups:common.groups})
         :downloadNvda(records,options)
@@ -104,7 +105,7 @@ export function createNvdaJournal(React) {
           {toggle(false,'逐日记录',market,switchView)}
           {toggle(true,'市场环境',market,switchView)}
         </div>
-        <small>{journal.asOf?'验证截至 '+journal.asOf:'暂无可验证日线'} · 美东收盘</small>
+        {status || <small>{journal.asOf?'验证截至 '+journal.asOf:'暂无可验证日线'} · 美东收盘</small>}
       </div>
       {date && journal.asOf && date!==journal.asOf &&
         <p className="njWarning">{date} 收盘缺档，仅核对至 {journal.asOf}。</p>}
@@ -127,8 +128,7 @@ export function createNvdaJournal(React) {
           </button>)}
         </div>
         <p className="njCaption">{market && group && group.side+' · '+group.regime+' · '}
-          {mode==='common'?'只比较三个周期均已到期的同一批起点。':'各周期独立统计已到期起点，分母可能不同。'}
-          持平计入分母，不算同向。未到期、缺数据和中性判断不纳入同向率。</p>
+          {mode==='common'?'统计基于 '+stats.records.length+' 条 · 三个周期均已到期':'各周期独立统计到期记录，分母可能不同。'}</p>
       </div>
       {market && <Environment groups={common.groups} n={n} side={side} regime={regime}
         onPick={(side,regime)=>setPicked({side,regime})}/>}
@@ -141,14 +141,18 @@ export function createNvdaJournal(React) {
             </select>
           </label>}
           <div className="njExports">
-            <button type="button" disabled={!records.length} onClick={()=>exportCsv(false)}>导出列表</button>
+            <button type="button" aria-describedby="nj-export-scope" disabled={!records.length} onClick={()=>exportCsv(false)}>导出列表</button>
             {market && <button type="button" disabled={!common.records.length} onClick={()=>exportCsv(true)}>导出全部分组</button>}
           </div>
         </div>
-        <div role="status" className="njCaption">{side} · {market?regime+' · ':''}{records.length} 条
-          {mode==='common' && ' / 共 '+stats.records.length+' 条 · 仅筛选明细与列表导出'}
-          {count>0 && ' · 第 '+(page+1)+' / '+count+' 页'} · 列表导出包含全部分页
-          {message?.records===records && ' · '+message.text}</div>
+        <div className="njCaption njScope">
+          <span role="status">{side==='全部'?'方向不限':side} · {market?regime+' · ':''}
+            {mode==='common' && path!=='all' && 'T+'+period+' '+resultLabel+' · '}
+            {records.length}{mode==='common' && '/'+stats.records.length} 条
+            {count>0 && ' · 第 '+(page+1)+'/'+count+' 页'}
+            {message?.records===records && ' · '+message.text}</span>
+          <span id="nj-export-scope">导出{path==='all'?'当前列表':'筛选结果'}，含全部分页</span>
+        </div>
         {records.length?records.slice(start,start+pageSize).map(entry=>
           <Record key={entry.date} entry={entry} n={n} onReview={onReview}/>):
           <p>{pending?'正在核对日线…':!journal.asOf?'缺少可验证的日线，请重试。':'当前筛选暂无符合条件的到期样本。'}</p>}
@@ -159,6 +163,7 @@ export function createNvdaJournal(React) {
         </div>}
       </section>
       <p className="njCaption">按当前公开日线回算，前 20 个交易日用于预热。偏多后收涨、偏空后收跌记同向。
+        持平计入分母，不算同向。未到期、缺数据和中性判断不纳入同向率。
         失效位固定在研判日，仅收盘严格越线记失效，期末仍按原方向核对。历史修订与样本重叠会影响结果。
         这里只验证量价方向，不含个人判断，不代表真实盈亏。</p>
     </section>

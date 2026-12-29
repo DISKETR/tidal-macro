@@ -1,3 +1,4 @@
+import {showGraphTopics} from './graphTopic.mjs'
 import assert from 'node:assert/strict'
 
 const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
@@ -57,11 +58,12 @@ async function scenario(browser,base,clock,width,frameFirst) {
   const button=(name,root=page)=>root.getByRole('button',{name,exact:true})
   const graph=page.locator('.viewport .graph').first()
   const action=graph.locator('.replayAnalogy .analogyEntry')
-  const topic=button('利好或利空提前兑现',graph.locator('.pills'))
+  const topic=graph.locator('.pills button').filter({hasText:/^利好或利空提前兑现$/})
   const node=graph.locator('.nodes button').nth(1)
   async function open(reverse) {
     if(phone)await act(button('打开菜单'))
     await act(button('事件传导图',page.locator('nav:visible')))
+    await showGraphTopics(graph,act)
     await act(topic)
     await act(button(reverse?'反向情景':'传导路径',graph))
     await act(node)

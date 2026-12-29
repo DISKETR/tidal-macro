@@ -124,7 +124,14 @@ export function createNvdaResearch(React) {
       {evidence.issues.map(issue=><span key={issue}>{issue}</span>)}
       <span>按美东前收后至当收（含）归档。消息和量价独立研判，不能证明因果或预测次日涨跌。</span>
     </div>
-    return <div className="nvResearch">
+    const compactStatus=page===4 && !historical && !data.pending && !data.issue && !data.stale && rows.length>0
+    const status=<div className="nrStatus" role="status">
+      {compactStatus?<span>美东收盘<br/>{date}</span>:
+        <span>{historical?'历史回看':'美东收盘'} · {data.pending?'日线加载中…':rows.length?'独立站截至 '+rows.at(-1).date:'日线暂缺'}
+          {data.issue && ' · '+data.issue}</span>}
+      <button type="button" disabled={data.pending} onClick={()=>retry(n=>n+1)}>{data.pending?'核对中':data.issue || data.stale || !rows.length?'重试':'刷新日线'}</button>
+    </div>
+    return <div className="nvResearch" data-journal={page===4 || undefined}>
       <nav ref={tabs} aria-label="研究台分区">
         {pages.map((label,i)=><button type="button" key={label} aria-pressed={page===i}
           onClick={()=>setTab(i)}>{label}</button>)}
@@ -146,11 +153,7 @@ export function createNvdaResearch(React) {
           <button type="button" aria-label="下一交易日" disabled={prev<=0} onClick={()=>choose(days[prev-1])}>›</button>
           <button type="button" className="nrLatest" aria-pressed={!historical} onClick={()=>setDay('')}>最新</button>
         </div>
-        <div className="nrStatus" role="status">
-          <span>{historical?'历史回看':'美东收盘'} · {data.pending?'日线加载中…':rows.length?'独立站截至 '+rows.at(-1).date:'日线暂缺'}
-            {data.issue && ' · '+data.issue}</span>
-          <button type="button" disabled={data.pending} onClick={()=>retry(n=>n+1)}>{data.pending?'核对中':data.issue || data.stale || !rows.length?'重试':'刷新日线'}</button>
-        </div>
+        {!compactStatus && status}
       </section>
       {page<2 && <>
         {quote ? <div className="nrQuotes">
@@ -205,7 +208,7 @@ export function createNvdaResearch(React) {
         <div className="nrNote">同业采用主站统一日线，与独立站的收盘及复权口径可能不同。</div>
         <Peers date={date} m={m} rows={rows} index={index} now={now}/>
       </>}
-      {page===4 && <Journal rows={rows} date={date} pending={data.pending}
+      {page===4 && <Journal rows={rows} date={date} pending={data.pending} status={compactStatus && status}
         onReview={day=>{choose(day);open(1)}}/>}
       <footer>{page===3?'同业行情 · 主站 Yahoo Finance 日线':<>量价来源 · <a href="https://disketr.github.io/nvda/" target="_blank" rel="noopener noreferrer">英伟达独立站 ↗</a></>}
         <span>美元计价 · 非实时行情</span>

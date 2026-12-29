@@ -77,7 +77,13 @@ test('only the full calendar offers the official link and filters do not manufac
     const schedule=Calendar({calendarData:{items},calendar:items,now,...props}).children.at(-1)
     const tree=hooks.snapshot(()=>schedule.type(schedule.props))
     const section=tree.children[0]
-    const note=section.children.find(child=>child?.props?.['data-calendar-coverage']==='')
+    const disclosure=section.children.find(child=>child?.props?.className==='calendarScope')
+    if (disclosure) {
+      assert.equal(disclosure.type,'details')
+      assert(!disclosure.props.open)
+      assert.equal(disclosure.children[0].type,'summary')
+    }
+    const note=disclosure?.children.find(child=>child?.props?.['data-calendar-coverage']==='')
     const link=note?.children.find(child=>child?.type==='a')
     return {note,link,empty:section.children.at(-1)}
   }

@@ -380,7 +380,11 @@ try {
     await layout('cross')
     await button(/扩至/).click()
     await page.locator('.correlation svg').waitFor()
-    await button(/QQQ \/ NVDA/).click()
+    const presetSelect=compare.getByRole('combobox',{name:'更换组合',exact:true})
+    if (await presetSelect.isVisible()) {
+      await presetSelect.selectOption({label:'QQQ / NVDA / XLK / BTC'})
+      assert.equal(await compare.locator('.chartPresetSelect span').innerText(),'QQQ / NVDA / XLK / BTC')
+    } else await button(/QQQ \/ NVDA/,compare).click()
     assert.match(await page.locator('.correlation h2').innerText(),/纳指 100 ETF \/ 英伟达/)
 
     await nav('财经新闻')
@@ -393,7 +397,7 @@ try {
       await row.click()
       await page.locator('.story summary').click()
       assert((await page.locator('.story').innerText()).includes(original))
-      await button(/新闻中心/,page.locator('.story')).click()
+      await button(/返回财经新闻/,page.locator('.story')).click()
     }
     for(const item of cases) {
       const row=page.locator('.newsline').filter({hasText:item.title})
@@ -412,7 +416,7 @@ try {
       if(item.check) assert((await story.innerText()).includes(item.check))
       else assert.doesNotMatch(await story.innerText(),/条件推演|核验要点|合约持仓|强平|保证金|OI|传导图/)
       await layout('story')
-      await button(/新闻中心/,story).click()
+      await button(/返回财经新闻/,story).click()
     }
 
     await nav('每日研报')
@@ -446,7 +450,7 @@ try {
     const agenda=page.locator('.agenda')
     await agenda.getByText(/实际\s+未公布/).first().waitFor()
     await button('历史回放').click()
-    await agenda.getByText('2022 年').waitFor()
+    await agenda.getByRole('heading',{name:'2022 年',level:3,exact:true}).waitFor()
     const years=await agenda.locator('.year').allTextContents()
     assert.deepEqual(years,[...new Set(years)].sort().reverse())
     assert.match(await agenda.innerText(),/未收录/)

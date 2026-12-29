@@ -71,8 +71,8 @@ export function createNewsFeed(React,{useValue,useNewsReturn,newsSourceChoices},
     }
     return <section className="panel feed" ref={landing.ref}>
       <div className="row head">
-        <h2 {...landing.heading}><NewsIcon/>全球财经快讯</h2>
-        {compact ? <button className="textlink" onClick={()=>go('news')}>新闻中心 ↗</button>
+        <h2 {...landing.heading}><NewsIcon/>{compact?'全球财经快讯':'新闻列表'}</h2>
+        {compact ? <button className="textlink" onClick={()=>go('news')}>财经新闻 ↗</button>
           : <div className="seg">{['最新','重要'].map(name=>
             <button key={name} aria-pressed={name===order} onClick={()=>change(setOrder,name)}>{name}</button>)}</div>}
       </div>

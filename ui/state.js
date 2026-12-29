@@ -233,7 +233,8 @@ export function createRouter(React, pages) {
       }
       const revisit=matched && !loading
       if ((revisit || (sameAddress && !spot)) && !history.state?.evidenceLink && document.activeElement===document.body) {
-        const heading=document.querySelector('header.top h1')
+        const heading=page==='story' ? document.querySelector('.viewport h1[data-page-title]') ||
+          document.querySelector('header.top .storyContext') : document.querySelector('header.top h1')
         if (heading && mayRestore(guard.current,heading)) focusRouteHeading(heading,guard.current)
       }
     },[hash,entry,spot,sameAddress,loading,page])

@@ -11,8 +11,12 @@ import {releaseIdentity} from './releaseStudy.js'
 import {calendarRowAnchor,mayRestore,restoringCalendarRow,saveVisit,useEntryField,visitIdentity,watchRestore} from './visit.js'
 
 // Coverage describes the whole calendar, independently of the active tab and score filter.
-export function calendarCoverage({calendarData,calendar,events,now,batchState,loading}) {
-  if (loading || batchState==='pending') return '正在读取日历…'
+export function calendarCoverage(input) {
+  return calendarStatus(input).detail
+}
+
+function calendarStatus({calendarData,calendar,events,now,batchState,loading}) {
+  if (loading || batchState==='pending') return {summary:'正在读取日历…',detail:'正在读取日历…'}
   const scheduled=calendarData?.items ?? calendar ?? []
   function sources(rows,future=false) {
     return new Set(rows.filter(e=>future ? Date.parse(e.iso)>now : Number.isFinite(Date.parse(e.iso)))
@@ -23,9 +27,14 @@ export function calendarCoverage({calendarData,calendar,events,now,batchState,lo
   const covered=sources(automatic), upcoming=sources(automatic,true), manual=sources(events,true)
   const stale=Object.entries(calendarData?.sources ?? {}).filter(([,value])=>value?.ok===false).map(([name])=>name)
   const parts=batchState==='local' ? ['本地日历快照，未确认最新排期'] : []
+  const alerts=batchState==='local'?['本地快照，排期待确认']:[]
   if (upcoming.size) parts.push('自动日历未来排期涵盖 '+[...upcoming].join('、'))
   else parts.push('暂无自动收录的未来排期')
   const historical=[...covered].filter(name=>!upcoming.has(name))
+  if (!upcoming.size) alerts.push('无自动未来排期')
+  else if (historical.length) alerts.push(historical.join('、')+' 仅历史')
+  if (stale.length) alerts.push(stale.join('、')+' 未更新')
+  if (reviewed) alerts.push(reviewedBls(reviewed))
   if (historical.length) parts.push(historical.join('、')+' 的自动日程仅有历史记录')
   if (stale.length) parts.push(stale.join('、')+' 在该快照中未更新')
   if (reviewed) parts.push(reviewedBls(reviewed)+'，本批自动排期未更新')
@@ -33,15 +42,18 @@ export function calendarCoverage({calendarData,calendar,events,now,batchState,lo
     const bls=scheduled.filter(row=>row.source==='BLS' && Date.parse(row.iso)>now)
     const topics={jobs:'非农',cpi:'CPI',ppi:'PPI',jolts:'JOLTS'}
     const missing=Object.keys(topics).filter(key=>!bls.some(row=>row.topic===key))
+    if (missing.length) alerts.push('BLS 未收录 '+missing.map(k=>topics[k]).join('、'))
     const last=bls.map(row=>bj(row.iso).slice(0,10)).sort().at(-1)
     parts.push('BLS 已收录的最晚日期为 '+last+(missing.length?'，未来未收录 '+missing.map(k=>topics[k]).join('、'):''))
   } else {
+    alerts.push(manual.has('BLS')?'BLS 仅手工精选':'未收录 BLS 未来排期')
     if (manual.has('BLS')) parts.push('BLS 未来排期仅收录手工精选事件，可能不完整')
     else parts.push('当前未收录 BLS 未来排期')
   }
   const otherManual=[...manual].filter(name=>name!=='BLS' || upcoming.has('BLS'))
   if (otherManual.length) parts.push('另有手工收录的未来事件（'+otherManual.join('、')+'）')
-  return parts.join('。')+'。排期空档仅表示未收录，仍可能有公告。'
+  return {summary:alerts.length?alerts.join(' · '):'排期空档仍可能有公告',
+    detail:parts.join('。')+'。排期空档仅表示未收录，仍可能有公告。'}
 }
 
 export function createCalendar(api) {
@@ -81,7 +93,7 @@ export function createCalendar(api) {
 
   function Calendar({now,go,calendar,calendarData,batchState,loading,compact,focus=''}) {
     const reading=loading || batchState==='pending'
-    const coverage=!compact && calendarCoverage({calendarData,calendar,events,now,batchState,loading})
+    const coverage=!compact && calendarStatus({calendarData,calendar,events,now,batchState,loading})
     const items=[...events,...calendarRows(calendar)].filter(e=>Number.isFinite(Date.parse(e.iso)))
     const target=!compact && focus && items.find(e=>e.id===focus)
     const entry=visitIdentity(), hash=location.hash
@@ -138,16 +150,24 @@ export function createCalendar(api) {
               <button onClick={()=>update({future:false})} aria-pressed={!future}>历史回放</button>
             </div>}
         </div>
-        {!compact && <div className="row">
-          <small>北京时间 · 未公布指尚未到计划时间，未收录指缺少记录。没有可比预期时，预期差不适用。BEA 日程按美东发布年份归类，不是统计年份。</small>
+        {!compact && <div className="agendaTools">
+          <small>北京时间</small>
           <select aria-label="重要程度" value={minScore} onChange={event=>update({minScore:+event.target.value})}>
             {[0,3,4,5].map(score=><option key={score} value={score}>{score ? score+' 星及以上' : '全部等级'}</option>)}
           </select>
+          <details data-calendar-practice="">
+            <summary>预期差练习</summary>
+            <Practice go={go}/>
+          </details>
         </div>}
-        {coverage && <div className="coverage-note" data-calendar-coverage="" role="status">
-          {coverage}
-          <a className="textlink" href="https://www.bls.gov/schedule/" target="_blank" rel="noreferrer">核对 BLS 官方日程 ↗</a>
-        </div>}
+        {coverage && <details className="calendarScope">
+          <summary><span role="status">{coverage.summary}</span> <b>排期与口径</b></summary>
+          <div className="coverage-note" data-calendar-coverage="" role="status">
+            {coverage.detail}
+            <a className="textlink" href="https://www.bls.gov/schedule/" target="_blank" rel="noreferrer">核对 BLS 官方日程 ↗</a>
+            <p>未公布指尚未到计划时间，未收录指缺少记录。没有可比预期时，预期差不适用。BEA 日程按美东发布年份归类，不是统计年份。</p>
+          </div>
+        </details>}
         {!compact && !reading && focus && !target && <p role="status">当前日历未收录指定事件，请核对日程或稍后同步。</p>}
         {filtered && <p role="status">当前筛选隐藏了「{target.title}」。
           <button className="textlink" onClick={()=>{
@@ -233,10 +253,6 @@ export function createCalendar(api) {
     </>
   }
   return props=><>
-    {!props.compact && <details data-calendar-practice="">
-      <summary>预期差练习 <small>手动输入 · CPI 盲测</small></summary>
-      <Practice go={props.go}/>
-    </details>}
     <Calendar key={props.focus} {...props}/>
   </>
 }

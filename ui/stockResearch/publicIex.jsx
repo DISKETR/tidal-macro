@@ -406,7 +406,10 @@ export function createIexDisplay(React,Session){
     const secondary=id=>narrow&&['5Min','1Week','1Month'].includes(id)
     const grain=([id,label])=><button key={id} type="button" data-grain={id} aria-pressed={mode===id}
       title={id==='1Day'&&choice!=='regular'?'全时段日K':multi&&allowed[id]?'切换至 IEX 历史图':id==='line'?'分时走势':'每根 '+findPeriod(id).span}
-      onClick={()=>select(id)}>{label}{full&&['1Week','1Month'].includes(id)&&'·盘中'}</button>
+      aria-label={id.endsWith('Hour')?label:undefined}
+      onClick={()=>select(id)}>{id.endsWith('Hour')?
+        <><span className="grain-hour">{label}</span><span className="grain-hour-short" aria-hidden="true">{id[0]}h</span></>:
+        label}{full&&['1Week','1Month'].includes(id)&&'·盘中'}</button>
     return <section ref={root} className={'watch watch-private-detail iex-public-detail'+(wide?' desk-wide':'')} aria-label={symbol+(multi?' · 分时段互动行情':night?' · BOATS 夜盘报价 · IEX 互动图表':settlement?' · SIP 常规收盘 · IEX 互动图表':after?' · SIP 盘后报价 · IEX 互动图表':daily.overnight?' · 夜盘待核实 · IEX 互动图表':' · Alpaca IEX 互动行情')}
       role={wide?'dialog':undefined} aria-modal={wide||undefined}
       data-full-window={view?(view.file?view.quarter:'daily'):undefined}

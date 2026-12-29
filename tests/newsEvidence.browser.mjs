@@ -198,7 +198,7 @@ async function run(width) {
     await target.evaluate(el=>el.scrollIntoView({block:'center'}))
     const pos=await target.boundingBox()
     await press(target)
-    await press(page.locator('.story').getByRole('button',{name:/新闻中心/}))
+    await press(page.locator('.story').getByRole('button',{name:/返回财经新闻/}))
     await focus(key)
     assert(Math.abs((await target.boundingBox()).y-pos.y)<=2)
     await press(target)

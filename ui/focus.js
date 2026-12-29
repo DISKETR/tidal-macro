@@ -18,8 +18,12 @@ function revealPosition(target,track) {
   // the label is still clipped by the scrollport.
   const bounds=track?.getBoundingClientRect()
   const clipped=bounds && (box.left<bounds.left+3 || box.right>bounds.right-3)
-  if (clipped || box.top<Math.max(header,top)+6 || box.bottom>bottom-6 || !target.contains(center)) {
-    target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+  // A pinch zoom narrows the visual viewport without changing the layout
+  // viewport. Centre only if a whole control fits and is cut off sideways.
+  const cropped=viewport?.scale>1 && box.width+8<=viewport.width &&
+    (box.left<viewport.offsetLeft+4 || box.right>viewport.offsetLeft+viewport.width-4)
+  if (cropped || clipped || box.top<Math.max(header,top)+6 || box.bottom>bottom-6 || !target.contains(center)) {
+    target.scrollIntoView({block:'center',inline:cropped?'center':'nearest',behavior:'instant'})
   }
 }
 

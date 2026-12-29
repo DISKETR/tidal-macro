@@ -31,9 +31,9 @@ export function createTracking({React,Modal}) {
   // A return from an explicit public-source lookup may re-open one row.
   // Its ID lives in this document only, never in the router or native history.
   const visits=new Map()
-  function remember(entry,tab,open=null,day=null) {
+  function remember(entry,tab,open=null,day=null,showNvda=false) {
     if (!entry) return
-    visits.set(entry,{tab,open,day})
+    visits.set(entry,{tab,open,day,showNvda})
     if (visits.size>32) visits.delete(visits.keys().next().value)
   }
   function openTracking(go,tab) {
@@ -276,6 +276,7 @@ export function createTracking({React,Modal}) {
     const [tab,choose]=React.useState(arrival?.tab??'judgments')
     const [day,selectDay]=React.useState(()=>arrival ? arrival.day :
       history.state?.tidalSpot?.key===trackingAnchor ? history.state.tidalView?.nvdaTrackingDate : undefined)
+    const [showNvda,setShowNvda]=React.useState(()=>arrival?.showNvda ?? history.state?.tidalSpot?.key==='tracking:nvda')
     const [seed]=React.useState(()=>trackingSeed())
     const [draft,setDraft]=React.useState(null)
     const editor=React.useRef(null)
@@ -359,6 +360,7 @@ export function createTracking({React,Modal}) {
     function browse(next,match='') {
       remember(entry,next)
       choose(next)
+      setShowNvda(false)
       search(match)
       select('all')
       expand(null)
@@ -445,10 +447,10 @@ export function createTracking({React,Modal}) {
           个人记录仅存当前浏览器，清除站点数据后会丢失。记录时间为北京时间。
         </div>
       </div>
-      {tab==='judgments' && <NvdaPanel {...{m,now,day,selectDay,feed,batchState}} disabled={!snapshot?.ok}
+      {tab==='judgments' && <NvdaPanel {...{m,now,day,selectDay,feed,batchState,showNvda,setShowNvda}} disabled={!snapshot?.ok}
         research={historicalDay=>{
           if (!entry || entry!==visitIdentity()) return
-          remember(entry,tab,null,historicalDay)
+          remember(entry,tab,null,historicalDay,showNvda)
           // The source and destination have independent picks, even after reload.
           if (historicalDay || history.state?.tidalView?.nvdaTrackingDate)
             saveVisit({tidalView:{...history.state?.tidalView,nvdaTrackingDate:historicalDay}})
@@ -458,7 +460,7 @@ export function createTracking({React,Modal}) {
             saveVisit({tidalView:{...history.state?.tidalView,nvdaResearchDate:historicalDay}})
         }}
         stock={()=>{
-          remember(entry,tab,null,day)
+          remember(entry,tab,null,day,true)
           go('market-stock','NVDA',undefined,'tracking:nvda',true)
         }}
         record={(e,seed)=>{
@@ -468,11 +470,6 @@ export function createTracking({React,Modal}) {
         }}/>}
       {snapshot && !snapshot.ok && <p role="alert">{snapshot.error} <button onClick={read}>重新读取</button></p>}
       {tab==='notes' && !study.ok && <p role="alert">{study.error}</p>}
-      {tab==='judgments' && judgments.length>0 && <Recap judgments={judgments} now={now} open={row=>{
-        browse('judgments')
-        expand(row.id)
-        focus.current='row'
-      }}/>}
       {!snapshot ? <p role="status">正在读取本地记录…</p> : <div className="trackingPanel">
         <div className="trackingFilters">
           {tab==='judgments' ? <div className="trackingChoice" role="group" aria-label="判断状态">
@@ -517,6 +514,11 @@ export function createTracking({React,Modal}) {
           </article>
         })}
       </div>}
+      {tab==='judgments' && judgments.length>0 && <Recap judgments={judgments} now={now} open={row=>{
+        browse('judgments')
+        expand(row.id)
+        focus.current='row'
+      }}/>}
       {draft && <Editor store={store} draft={draft} cancel={cancel} finish={finish} calendar={calendar} m={m}/>}
     </section>
   }

@@ -1,3 +1,4 @@
+import {showGraphTopics} from './graphTopic.mjs'
 // Native Chromium controls on approved static public snapshot; never open an external source link.
 import assert from 'node:assert/strict'
 import {readFileSync,writeFileSync} from 'node:fs'
@@ -93,10 +94,12 @@ try {
         // twice without moving or rewriting the independently opened card.
         if(id==='dvol'){
           assert.match(oldScenario,/大事件临近/)
+          await showGraphTopics(teaching,act)
           await act(teaching.getByRole('button',{name:'联储释放宽松信号',exact:true}))
           assert.notEqual(await teaching.innerText(),oldScenario)
           assert.equal(await card.innerText(),before)
         }
+        await showGraphTopics(teaching,act)
         await act(teaching.getByRole('button',{name:scenario,exact:true}))
         const newScenario=await teaching.innerText()
         assert.notEqual(oldScenario,newScenario)

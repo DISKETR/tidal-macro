@@ -5,7 +5,7 @@
 .app .work .stock-workbench.stock-paper {
   --wb-ink:#16191f;--wb-muted:#686f7a;--wb-rule:#eceef1;--wb-bg:#fff;--wb-accent:#725700;
   --board-text:var(--wb-ink);--board-muted:var(--wb-muted);--muted:var(--wb-muted);
-  --up:#099e73;--down:#ee4161;--green:var(--up);--red:var(--down);
+  --up:#007d5b;--down:#cf304e;--green:var(--up);--red:var(--down);
   font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,"PingFang SC","Microsoft Yahei",sans-serif;
   color-scheme:light; background:white; color:var(--wb-ink); border:0; border-radius:0;
   margin:0; width:100%;max-width:none; padding:0;overflow:visible
@@ -19,7 +19,7 @@
 .app .stock-paper .stock-workbench-tabs{padding:0 18px;gap:28px}
 .app .stock-paper .stock-workbench-tabs button{
   font-size:16px;font-weight:500;min-width:0;min-height:45px;padding:3px 0 0;
-  color:#747983;line-height:1.2
+  color:var(--wb-muted);line-height:1.2
 }
 .app .stock-paper .stock-workbench-tabs button[aria-selected=true]{border-color:#fcd535;color:#111419;font-weight:650}
 .stock-paper .desk-id h1[tabindex="-1"]:focus{outline:none}
@@ -38,8 +38,8 @@
 .stock-paper .iex-price{min-width:0}
 .stock-paper .iex-price>div{color:var(--wb-ink);font-size:14px;gap:6px}
 .stock-paper .stock-quote .quote-last{display:block;color:var(--wb-ink);font-weight:620;line-height:1.2;letter-spacing:-.02em;font-size:36px}
-.stock-paper .stock-quote .up{color:#08ab7c}
-.stock-paper .stock-quote .down{color:#ef3f5c}
+.stock-paper .stock-quote .up{color:var(--up)}
+.stock-paper .stock-quote .down{color:var(--down)}
 .stock-paper .stock-quote .quote-change{font-size:13px;line-height:1.55}
 .stock-paper .stock-quote .quote-change b{margin:0;font-size:15px;white-space:nowrap;font-weight:550}
 .stock-paper .stock-quote .quote-close{font-size:14px;line-height:1.5;font-weight:500}
@@ -64,7 +64,7 @@
 .stock-paper .quote-disclosure{position:relative}
 .stock-paper .iex-public-detail .quote-trigger{
   border:0;background:transparent;display:flex;align-items:center;gap:5px;
-  min-width:0;min-height:40px;padding:0;color:#717680;font-weight:450;font-size:14px;white-space:nowrap
+  min-width:0;min-height:44px;padding:0;color:var(--wb-muted);font-weight:450;font-size:14px;white-space:nowrap
 }
 .stock-paper .stock-quote .quote-reference .quote-close{
   min-height:24px;align-items:baseline;color:var(--wb-ink);font-weight:500
@@ -94,7 +94,7 @@
 .stock-paper .desk-strip{padding:0 15px;border-top:0;flex-wrap:nowrap;gap:8px}
 .stock-paper .desk-strip .desk-grain{display:flex;justify-content:space-between;gap:10px;width:auto}
 .stock-paper .desk-strip .iex-tools button{
-  font-size:15px;min-width:0;padding:0 6px;color:var(--wb-muted);background:none;line-height:1.1;font-weight:450
+  font-size:15px;min-height:44px;min-width:32px;padding:0 6px;color:var(--wb-muted);background:none;line-height:1.1;font-weight:450
 }
 .stock-paper .desk-strip .desk-controls button{min-width:40px;color:#171a20}
 .stock-paper .desk-strip .desk-grain button[data-grain="1Day"]{margin-left:0}
@@ -126,7 +126,7 @@
 }
 @media(max-width:650px){
   .app .stock-paper .stock-workbench-tabs{gap:26px;padding-inline:15px}
-  .app .stock-paper .stock-workbench-tabs button{min-height:42px;font-size:15px}
+  .app .stock-paper .stock-workbench-tabs button{min-height:44px;font-size:15px}
   .stock-paper .iex-switch .stock-quote{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:10px 15px 8px}
   .stock-paper .stock-quote .quote-top{height:21px}
   .stock-paper .stock-quote .quote-last{font-size:clamp(27px,8.35vw,34px)}
@@ -138,13 +138,13 @@
   .stock-paper .stock-quote dl>div{display:flex;width:100%;justify-content:space-between;align-items:baseline;gap:3px}
   .stock-paper .stock-quote dt,.stock-paper .stock-quote dd{font-size:13px;line-height:1.64;text-align:right}
   .stock-paper .stock-quote dt{white-space:nowrap;text-align:left}
-  .stock-paper .iex-public-detail .iex-meta{font-size:11px;padding-inline:14px}
+  .stock-paper .iex-public-detail .iex-meta{padding-inline:14px}
   .stock-paper .desk-strip .desk-grain{gap:0}
-  .stock-paper .desk-strip .iex-tools button{font-size:clamp(12px,3.5vw,14px);min-height:40px}
+  .stock-paper .desk-strip .iex-tools button{font-size:clamp(12px,3.5vw,14px)}
   .stock-paper .desk-strip .desk-controls button{min-width:32px}
   .stock-paper .desk-strip .desk-controls{gap:0}
   .stock-paper .desk-strip .desk-controls svg{width:17px}
-  .stock-paper .desk-window small{font-size:11px}
+  .stock-paper .desk-window small{font-size:12px}
 }
 @media(max-width:383px){
   .stock-paper .stock-stamp .stamp-basis{display:none}
@@ -153,12 +153,22 @@
 @media(max-width:360px){
   .stock-paper .iex-switch .stock-quote{padding-inline:10px;gap:4px}
   .stock-paper .stock-quote :is(dt,dd),.stock-paper .stock-quote .quote-change b{font-size:12px}
-  .stock-paper .stock-quote dl>div:last-child :is(dt,dd){font-size:11px}
   .stock-paper .stock-quote .quote-top{gap:2px}
   .stock-paper .stock-quote .desk-wide-id{font-size:14px}
-  .stock-paper .desk-strip{padding:0 5px}
-  .stock-paper .desk-strip .desk-controls button{min-width:27px}
-  .stock-paper .iex-public-detail .iex-meta{padding-inline:9px;font-size:10.5px}
+  .stock-paper .iex-public-detail .iex-meta{padding-inline:9px}
+}
+.desk-grain .grain-hour-short{display:none}
+@media(max-width:359px){
+  .stock-paper .desk-grain .grain-hour{display:none}
+  .stock-paper .desk-grain .grain-hour-short{display:inline}
+}
+/* Keep every period shortcut and the three tool targets on a single row. */
+@media(max-width:379px){
+  .stock-paper .desk-strip{padding:0;gap:0}
+  .stock-paper .desk-strip .iex-tools button{padding-inline:0;font-size:12px}
+  .stock-paper .desk-strip .desk-grain{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+  .stock-paper .desk-strip .desk-grain .quote-trigger{width:100%}
+  .stock-paper .extra-periods .quote-trigger svg{display:none}
 }
 .stock-paper .desk-strip .chart-source .quote-options{right:-22px;left:auto}
 .stock-paper .chart-source .quote-options>strong{display:block;font-size:13px;color:#626b75;padding:7px 10px;font-weight:500}

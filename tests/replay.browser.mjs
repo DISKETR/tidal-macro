@@ -1,3 +1,4 @@
+import {showGraphTopics} from './graphTopic.mjs'
 import assert from 'node:assert/strict'
 import {traversalKey} from './linkTraversal.mjs'
 import {openNewsRow} from './newsBatch.mjs'
@@ -474,6 +475,7 @@ async function checkAnalogyButtons(browser,base,clock,width) {
   ]
   async function select([topic,name,reverse,id,at]) {
     const direction=reverse?'反向情景':'传导路径'
+    await showGraphTopics(graph,act)
     await act(button(name,graph.locator('.pills')))
     await act(button(direction,graph))
     await act(graph.locator('.nodes button').nth(1))
@@ -512,7 +514,8 @@ async function checkAnalogyButtons(browser,base,clock,width) {
     await page.waitForURL(s.source.href)
     await action.waitFor()
     assert.equal(await action.getAttribute('data-return'),s.key)
-    assert.equal(await button(s.name,graph.locator('.pills')).getAttribute('aria-pressed'),'true')
+    assert.equal(await graph.locator('.pills button[aria-pressed=true]').textContent(),s.name)
+    assert.equal(await graph.locator('.graphTitle b').innerText(),s.name)
     assert.equal(await button(s.direction,graph).getAttribute('aria-pressed'),'true')
     assert.equal(await graph.locator('.nodes button').nth(1).getAttribute('aria-pressed'),'true')
     await page.waitForFunction(key=>document.activeElement?.getAttribute('data-return')===key,s.key)

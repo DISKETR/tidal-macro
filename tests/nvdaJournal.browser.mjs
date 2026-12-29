@@ -39,8 +39,8 @@ try {
     page.setDefaultTimeout(12000)
     const errors=[]
     let payload=csv,offline=false
-    const secret='PM146Private',leaks=[]
-    page.on('request',r=>{if((r.url()+r.postData()).includes(secret)) leaks.push('request')})
+    const syntheticMarker='PM146Private',leaks=[]
+    page.on('request',r=>{if((r.url()+r.postData()).includes(syntheticMarker)) leaks.push('request')})
     page.on('pageerror',e=>errors.push(e.message))
     await page.clock.setFixedTime(now)
     await page.context().routeWebSocket('**/*',s=>s.close())
@@ -74,7 +74,7 @@ try {
       await act(button(all?'导出全部分组':'导出列表'))
       const file=await pending
       const raw=readFileSync(await file.path(),'utf8').trim()
-      assert(!raw.includes(secret))
+      assert(!raw.includes(syntheticMarker))
       const [header,...lines]=raw.split(/\r?\n/).map(line=>line.slice(1,-1).split('","'))
       return lines.map(line=>{
         assert.equal(line.length,header.length)
@@ -88,6 +88,7 @@ try {
     await page.locator('.status[data-state=synced]').first().waitFor({state:'attached'})
     const launch=button('英伟达研究台',page)
     const source=page.locator('.nvdaPanel select[aria-label="美股交易日"]')
+    await act(page.locator('.nvdaToggle'))
     await source.selectOption(previous)
     await page.evaluate(()=>scrollTo({top:48,behavior:'instant'}))
     await launch.focus()
@@ -102,17 +103,17 @@ try {
     const field=name=>dialog.getByRole('textbox',{name,exact:true})
     await act(edit)
     assert((await field('事前证据').inputValue()).includes(previous))
-    await field('判断').fill(secret+'Cancel')
+    await field('判断').fill(syntheticMarker+'Cancel')
     await act(button('取消',dialog))
     await act(edit)
     assert.equal(await field('判断').inputValue(),'')
-    await field('判断').fill(secret+'Save')
+    await field('判断').fill(syntheticMarker+'Save')
     await field('失效条件').fill('收盘低于前低')
     await dialog.locator('input[type=datetime-local]').fill(new Date(now+86400000*7).toISOString().slice(0,16))
     await act(button('保存判断',dialog))
     await dialog.waitFor({state:'hidden'})
     await root.getByText(/已保存到本机/).waitFor()
-    assert(!await page.evaluate(s=>(location.href+JSON.stringify(history.state)).includes(s),secret))
+    assert(!await page.evaluate(s=>(location.href+JSON.stringify(history.state)).includes(s),syntheticMarker))
     await act(button('查看逐日验证'))
     await cards.first().waitFor()
     assert((await journal.innerText()).includes(previous))
@@ -179,6 +180,10 @@ try {
         await filter.selectOption({label:name})
         const expected=list.filter(test)
         assert.equal(await summary(),before)
+        const scope=await journal.locator('.njScope [role=status]').innerText()
+        assert(scope.includes(name) && scope.includes(expected.length+'/'+list.length+' 条'),scope)
+        if(!market) assert(scope.includes('方向不限'),scope)
+        assert.match(await journal.locator('#nj-export-scope').innerText(),/筛选结果.*全部分页/)
         if(expected.length){
           const actual=await download()
           assert.deepEqual(dates(actual),dates(expected))
@@ -207,6 +212,8 @@ try {
     await filter.selectOption({label:'期间收盘失效'})
     const cross=await download()
     assert(cross.every(r=>r.所选周期==='T+1' && r.筛选周期==='T+5'))
+    assert.match(await journal.locator('.njRecords h2').innerText(),/T\+1/)
+    assert.match(await journal.locator('.njScope [role=status]').innerText(),/T\+5 期间收盘失效/)
     await shot('filter',journal.locator('.njRecords'))
     await filter.selectOption({label:'全部'})
     await act(button('回看研判日',cards.first()))
@@ -219,8 +226,8 @@ try {
     assert(Math.abs(await page.evaluate(()=>scrollY)-y)<=2)
     await act(page.locator('.trackingRow > button'))
     assert.equal(await page.locator('.trackingRow').count(),1)
-    await page.getByText(secret+'Save',{exact:true}).first().waitFor()
-    assert(!(await page.locator('body').innerText()).includes(secret+'Cancel'))
+    await page.getByText(syntheticMarker+'Save',{exact:true}).first().waitFor()
+    assert(!(await page.locator('body').innerText()).includes(syntheticMarker+'Cancel'))
     await page.goto(site+'#market-stock?symbol=NVDA')
     const stock=button('深度研究',page)
     await stock.scrollIntoViewIfNeeded()
@@ -231,6 +238,16 @@ try {
     if(mobile) await tab.tap()
     else await tab.press('Enter')
     await cards.first().waitFor()
+    if(last===sessions.at(-1) && await pick.inputValue()===last && mobile){
+      // The default validation page must keep the filter and the first return visible.
+      for(const [w,h] of [[320,640],[390,844]]){
+        await page.setViewportSize({width:w,height:h})
+        const target=w===320?filter:cards.first().locator('.njOutcomes b').first()
+        const box=await target.boundingBox()
+        assert(box.y>=0 && box.y+box.height<=h,'journal '+w+' '+JSON.stringify(box))
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0)
+      }
+    }
     await act(button('返回NVDA 个股详情',page))
     await page.waitForURL(origin)
     await page.waitForFunction(el=>el===document.activeElement,await stock.elementHandle())

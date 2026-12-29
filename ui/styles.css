@@ -38,6 +38,7 @@
 @import "./nvdaJournal.css";
 @import "./nvdaEnvironment.css";
 @import "./overview.css";
+@import "./readingLayout.css";
 
 /* Touch targets shared by the shell, comparison and report. */
 .top :is(.icon,.searchBtn,.status),.side nav button,.daily-report .rp-tools button,

@@ -1,3 +1,4 @@
+import {showGraphTopics} from './graphTopic.mjs'
 import assert from 'node:assert/strict'
 import {traversalKey} from './linkTraversal.mjs'
 import {atlas} from '../content/atlas.ts'
@@ -374,7 +375,10 @@ async function checkCourseReturns(browser,base,width) {
       await page.waitForURL(base+'#'+route+'/'+id+query)
       if(route==='replay')assert.equal(await page.getByLabel('选择历史事件').inputValue(),id)
       if(route==='atlas')await page.locator('.atlas').getByRole('heading',{name:atlas.find(m=>m.id===id).name,exact:true}).first().waitFor()
-      if(route==='graph')await page.locator('.graph').getByRole('button',{name:/MSCI/}).first().waitFor()
+      if(route==='graph') {
+        await showGraphTopics(page.locator('.graph'),act)
+        await page.locator('.graph').getByRole('button',{name:/MSCI/}).first().waitFor()
+      }
       await returnStudy(page,origin,related)
       await sameLesson()
       if(i===0) {

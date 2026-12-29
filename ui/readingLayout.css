@@ -1,0 +1,49 @@
+/* The article owns the page heading. Keep its section name in the global bar. */
+.app .top .storyContext { font-size:21px; line-height:1.25; font-weight:620; white-space:nowrap }
+.graphPicker { display:none }
+.graphTopics .pills { margin-block:12px }
+.graph .graphTitle { flex-wrap:wrap; gap:8px 12px }
+.graph .graphTitle .seg { flex-shrink:0 }
+.graph .graphTitle b { min-width:0; overflow-wrap:anywhere }
+.agenda .agendaTools { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px }
+.agendaTools [data-calendar-practice] { margin-inline-start:auto }
+.agendaTools [data-calendar-practice][open] { width:100% }
+.agendaTools [data-calendar-practice]>summary {
+  padding:10px 4px; color:var(--accent); background:none; border:0; font-size:14px; font-weight:500
+}
+.agendaTools [data-calendar-practice][open]>summary { width:fit-content; margin-inline-start:auto }
+.agenda .calendarScope { margin-block:8px; font-size:13px; line-height:1.55; overflow-wrap:anywhere }
+.calendarScope summary { min-height:44px; padding:10px 12px; background:var(--bg); border-radius:7px; color:var(--mt) }
+.calendarScope summary b { color:var(--accent); font-weight:500; white-space:nowrap }
+.calendarScope .coverage-note { margin-block:4px; color:var(--mt) }
+.agenda .calendarScope ~ h3.year:first-of-type { margin-top:8px }
+.app .daily-report .rp-downloads { margin-block:12px; justify-content:flex-end }
+.daily-report .rp-edition { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0 12px }
+.daily-report .rp-edition details[open] { width:100% }
+.rp-edition summary { color:var(--accent); min-height:44px; align-content:center; cursor:pointer; font-size:14px }
+@media(max-width:920px) {
+  .graphPicker {
+    display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 12px;
+    margin-top:8px; width:100%; min-height:44px; font-size:14px; border:1px solid var(--line);
+    background:var(--surface); color:var(--accent); border-radius:7px; scroll-margin-block:80px 12px
+  }
+  .graphPicker[aria-expanded=false]+.pills { display:none }
+  .graph .graphTitle { margin:8px 0 12px }
+}
+@media(max-width:710px) {
+  .app .top .storyContext { font-size:16px }
+  .app .agendaTools { gap:4px 8px; justify-content:space-between }
+  .app .agendaTools select { min-width:0; height:44px; padding-inline:6px; font-size:15px }
+  .app .daily-report .rp-tools>span { display:none }
+  .app .daily-report .rp-tools label.lab-date { width:100%; flex:1 1 auto }
+  .app .daily-report .rp-tools { margin-bottom:8px }
+  .app .daily-report .rp-notice { margin:8px 0; font-size:13px; line-height:1.55 }
+  .app .daily-report .rp-downloads { gap:8px; margin-block:8px }
+  .app .daily-report .rp-downloads button { flex:1 1 135px; justify-content:center }
+  .app .daily-report .rp-hero h2 { margin:6px 0 }
+}
+@media(max-width:360px) {
+  .app .agendaTools { gap:4px }
+  .app .agendaTools select { padding-inline:2px; font-size:14px }
+  .agendaTools [data-calendar-practice]>summary { padding-inline:0; font-size:13px }
+}

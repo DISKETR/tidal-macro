@@ -181,7 +181,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
     </div>
   }
 
-  function Contents({report,selection,now,origin,issue,quotes,fixed,retained,downloadHint,go}) {
+  function Contents({report,selection,now,origin,issue,quotes,fixed,retained,downloadHint,go,children}) {
     const entry=visitIdentity()
     const [selected,setSelected]=React.useState(null)
     const section=/^ref-(\d+)-/.exec(history.state?.evidenceLink)?.[1]
@@ -208,15 +208,21 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
         </div>
         {chartAvailable(report) && <ReportChart r={report}/>}
         <div className="rp-asof">行情批次 {bjTime(report.asOf)}　消息截至 {bjTime(report.newsAsOf)}　{report.note}
-          {issue && <a className="textlink" href={origin} aria-describedby="report-link-scope">本期链接 · {report.day} ↗</a>}
-          {issue && <p className="rp-hint" id="report-link-scope">
+          {issue && <div className="rp-edition">
+            <a className="textlink" href={origin} aria-describedby="report-link-scope">本期链接 · {report.day} ↗</a>
+            <details>
+              <summary>签发与下载说明</summary>
+              <p className="rp-hint" id="report-link-scope">
             签发时间（UTC）：{sourceIsoUTC(issue.issued)}。链接只指向这一版；旧版若不在现有目录，不能用新版替代。
             {retained?'目前仅列出已核实的保留版，不代表完整历史。':'日期索引每天仅保留当前一版，普通固定链接更新后可能失效。'}
             {downloadHint}
-          </p>}
+              </p>
+            </details>
+          </div>}
           {!issue && <p className="rp-hint">{downloadHint}</p>}
         </div>
       </header>
+      {children}
       <div className="rp-layout">
         <nav aria-label="日报目录">{report.sections.map((s,i)=>
           <button key={i} aria-current={current===i?'location':undefined} onClick={()=>jump(i)}>
@@ -295,9 +301,6 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
             {reports.map((r,i)=><option key={i} value={r.day}>{r.day}{marked.has(r.day)?' · AI 样例':''}</option>)}
           </select><DownIcon size={14}/>
         </label>
-        {canExport && <button type="button" aria-describedby="report-reading-edition" onClick={download}><DownloadIcon size={15}/>导出 Markdown</button>}
-        {canDownloadOriginal && <button type="button" aria-describedby="report-link-scope"
-          onClick={()=>downloadOriginalReport(originalReportMarkdown(raw,issue,origin,{...coverage,carry}))}><DownloadIcon size={15}/>{downloadScope.label}</button>}
       </div>
       {notice && <p className="rp-notice" role="status">{typeof notice==='string'?notice:<RateNotice {...{notice}}/>}</p>}
       {carry && <aside className="rp-notice" role="status" data-report-carry={carryRetained?'retained':'verified'}>
@@ -314,13 +317,20 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
           </React.Fragment>)}</>}
         {currentDayHref && <>{' '}<a className="textlink" href={currentDayHref}>查看该日日报当前版 ↗</a></>}
       </div>}
-      {raw && !metric && <ReportLab key={issue?.hash || raw.day} raw={raw} hasSamples={marked.size>0}/>}
       {!report ? <Evidence title="这条日报存档不可用" back={evidenceHref('report','',selection)} label="查看现有日报">
         <p role="status">{validDay(day) && day+' 期'}未找到匹配的存档内容。{fixed
           ?'当前日期索引及已核实保留版中均没有与此链接完全匹配的原稿。不能据此判断原版已删除或过期，也不会以其他版本替代。'
           :'当前没有可读取的这期日报。'}可重新选择日期查看现存版本。</p>
       </Evidence> : metric ? <ArchiveEvidence report={report} metric={metric} back={origin}/> :
-        <Contents key={report.day} {...{report,selection,now,origin,issue,quotes,fixed,retained,downloadHint,go}}/>}
+        <Contents key={report.day} {...{report,selection,now,origin,issue,quotes,fixed,retained,downloadHint,go}}>
+          {issue && !canDownloadOriginal && <p className="rp-notice">{downloadHint}</p>}
+          {canExport && <div className="rp-tools rp-downloads" role="group" aria-label="下载日报">
+            <button type="button" aria-describedby="report-reading-edition" onClick={download}><DownloadIcon size={15}/>导出 Markdown</button>
+            {canDownloadOriginal && <button type="button" aria-describedby="report-link-scope"
+              onClick={()=>downloadOriginalReport(originalReportMarkdown(raw,issue,origin,{...coverage,carry}))}><DownloadIcon size={15}/>{downloadScope.label}</button>}
+          </div>}
+          <ReportLab key={issue?.hash || raw.day} raw={raw} hasSamples={marked.size>0}/>
+        </Contents>}
     </div>
   }
 }

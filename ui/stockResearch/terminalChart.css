@@ -294,7 +294,11 @@
   & [data-latest-edge="below"]::after {top:100%;border-top:6px solid var(--last-color)}
   & .watch-market-last-guide {stroke-dasharray:4 3;opacity:1}
   & .watch-market-session {color:color-mix(in srgb,var(--session-color) 62%,#141920)}
-  & .watch-market-legends {font-weight:500}
+  & .watch-market-legends {font-weight:500;--study-label:var(--watch-terminal-ink)}
+  & .watch-market-legends [data-study-readout]::before {
+    content:""; display:inline-block; width:6px; height:6px;
+    background:var(--study-swatch); border-radius:50%; margin-right:3px; vertical-align:2px;
+  }
   & [data-average="5"], & [data-volume-average="5"] .watch-volume-value {color:var(--ma5-ink)}
   & [data-average="10"] {color:var(--ma10-ink)}
   & [data-average="20"], & [data-volume-average="10"] .watch-volume-value {color:var(--ma20-ink)}
@@ -307,8 +311,8 @@
   .stock-workbench.stock-paper .iex-public-detail [data-terminal] {
     & .watch-market-float {padding:5px 8px 2px;gap:1px;line-height:17px}
     & .watch-market-legends {
-      flex-wrap:nowrap;
-      font-size:clamp(10px,3.25cqi,12px);
+      flex-wrap:wrap;
+      font-size:12px;
       gap:clamp(4px,1.7cqi,12px);
       line-height:17px;
     }
@@ -324,7 +328,9 @@
        also need the session name, volume and move relative to prior close. */
     & .watch-market-float {min-height:43px}
     &[data-terminal-sessions] .watch-market-float {min-height:79px}
-    & .watch-market-readout small {font-size:11px;line-height:17px}
+    & .watch-market-readout small {font-size:12px;line-height:17px}
+    & .watch-market-readout-clock time span {font-size:12px}
+    & .watch-market-volume-key {font-size:12px}
     & .watch-market-legends:has(+ .watch-market-readout small) {display:none}
     &:not([data-terminal-sessions]) {
       & .watch-market-legends + [data-tone], & [data-tone]:has(small) {

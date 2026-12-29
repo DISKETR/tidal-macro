@@ -164,7 +164,7 @@ export function createNvdaPanel(React) {
     </section>
   }
 
-  return function NvdaPanel({m,feed,batchState,now,day,selectDay,research,stock,record,disabled}) {
+  return function NvdaPanel({m,feed,batchState,now,day,selectDay,research,stock,record,disabled,showNvda,setShowNvda}) {
     const {rows,live,issues}=React.useMemo(()=>nvdaEvidence(feed,now),[feed,now])
     const market=React.useMemo(()=>nvdaDaily(m,now),[m,now])
     const row=rows.find(r=>r.date===day) || rows[0]
@@ -174,59 +174,71 @@ export function createNvdaPanel(React) {
     const allowed=!pending && row?.events.length>0 && ['利多','利空','中性','分歧'].includes(row.verdict)
     const checked=reportSourceClock(feed?.checked)?.millis<=now && eastern(feed.checked)
     return <section className="nvdaPanel" aria-label="英伟达每日判断">
-      <div className="nvdaHead">
-        <h2>英伟达 <small>NVDA · 消息研判</small></h2>
-        <button type="button" className="trackingPrimary" data-return={trackingAnchor}
+      <div className="nvdaEntry">
+        <button type="button" aria-expanded={showNvda} aria-controls="nvda-message"
+          onClick={()=>setShowNvda(!showNvda)} className="nvdaToggle">
+          <span aria-hidden="true">{showNvda?'▾':'▸'}</span>
+          <b>NVDA</b>
+          {row && <time dateTime={row.date}>{row.date.slice(0,4)===rows[0].date.slice(0,4)
+            ? row.date.slice(5).replace('-','/') : row.date}</time>}
+          <span>{pending?'核对中':row?.verdict || '暂无消息'}</span>
+        </button>
+        <button type="button" className="trackingLink" data-return={trackingAnchor}
           onClick={()=>research(row && row!==rows[0] ? row.date : undefined)}>
           英伟达研究台 <span aria-hidden="true">→</span>
         </button>
-        {row && <label>美股交易日
-          <select ref={dayPicker} aria-label="美股交易日" value={row.date} onChange={e=>selectDay(e.target.value)}>
-            {rows.map(r=><option value={r.date} key={r.date}>{r.date} · {r.verdict} · {r.events.length} 条</option>)}
-          </select>
-        </label>}
-        {!pending && recent && recent!==rows[0] && recent!==row &&
-          <button type="button" className="nvdaGuide" onClick={e=>{
-            if (document.activeElement===e.currentTarget) dayPicker.current?.focus({preventScroll:true})
-            selectDay(recent.date)
-          }}>
-            最近有明确影响 · <time dateTime={recent.date}>{recent.date.slice(0,4)===rows[0].date.slice(0,4)
-              ? recent.date.slice(5).replace('-','/') : recent.date}</time> {recent.verdict} →
-          </button>}
       </div>
-      {live ? <details className="nvdaLive">
-        <summary>收盘后至今 <b className="nvdaLiveVerdict" data-state={live.verdict}>{live.verdict}</b>
-          <small>暂评 · {live.events.length?live.events.length+' 条':'未收录'}</small></summary>
-        <Window row={live} feed={feed}/>
-      </details> : <small>暂无收盘后观察时段</small>}
-      {row && <section className="nvdaDay" data-date={row.date}>
-        <div className="nvdaSummary" aria-live="polite" aria-atomic="true">
-          <strong className="nvdaVerdict" data-state={row.verdict}>{row.verdict}</strong>
-          <small>{row.date} · {row===rows[0]?'最近收盘':'历史回看'} · {row.events.length ? row.events.length+' 条材料' : '未收录材料'}</small>
+      <div id="nvda-message" hidden={!showNvda}>
+        <div className="nvdaHead">
+          <h2>英伟达 <small>NVDA · 消息研判</small></h2>
+          {row && <label>美股交易日
+            <select ref={dayPicker} aria-label="美股交易日" value={row.date} onChange={e=>selectDay(e.target.value)}>
+              {rows.map(r=><option value={r.date} key={r.date}>{r.date} · {r.verdict} · {r.events.length} 条</option>)}
+            </select>
+          </label>}
+          {!pending && recent && recent!==rows[0] && recent!==row &&
+            <button type="button" className="nvdaGuide" onClick={e=>{
+              if (document.activeElement===e.currentTarget) dayPicker.current?.focus({preventScroll:true})
+              selectDay(recent.date)
+            }}>
+              最近有明确影响 · <time dateTime={recent.date}>{recent.date.slice(0,4)===rows[0].date.slice(0,4)
+                ? recent.date.slice(5).replace('-','/') : recent.date}</time> {recent.verdict} →
+            </button>}
         </div>
-        <Window row={row} feed={feed}/>
-      </section>}
-      <div className="nvdaIssues">
-        {pending ? '正在核对新闻快照…' : <>
-          {batchState==='local' && '保留快照 · '}
-          {issues.map((issue,i)=><span key={i}>{issue}</span>)}
-          {checked && <small>新闻核对至 {checked} 美东</small>}
-        </>}
-      </div>
-      <small className="nvdaLimit">标题不能证明股价因果，也不能预测次日涨跌。</small>
-      <div className="nvdaFoot">
-        <div className="nvdaControls">
-          <button className="trackingLink" data-return="tracking:nvda" onClick={stock}>个股详情</button>
-          <button className="trackingLink" disabled={disabled || !allowed}
-            onClick={e=>record(e,evidence(row))}>记录 NVDA 判断</button>
+        {live ? <details className="nvdaLive">
+          <summary>收盘后至今 <b className="nvdaLiveVerdict" data-state={live.verdict}>{live.verdict}</b>
+            <small>暂评 · {live.events.length?live.events.length+' 条':'未收录'}</small></summary>
+          <Window row={live} feed={feed}/>
+        </details> : <small>暂无收盘后观察时段</small>}
+        {row && <section className="nvdaDay" data-date={row.date}>
+          <div className="nvdaSummary" aria-live="polite" aria-atomic="true">
+            <strong className="nvdaVerdict" data-state={row.verdict}>{row.verdict}</strong>
+            <small>{row.date} · {row===rows[0]?'最近收盘':'历史回看'} · {row.events.length ? row.events.length+' 条材料' : '未收录材料'}</small>
+          </div>
+          <Window row={row} feed={feed}/>
+        </section>}
+        <div className="nvdaIssues">
+          {pending ? '正在核对新闻快照…' : <>
+            {batchState==='local' && '保留快照 · '}
+            {issues.map((issue,i)=><span key={i}>{issue}</span>)}
+            {checked && <small>新闻核对至 {checked} 美东</small>}
+          </>}
         </div>
-        <details className="nvdaMethod">
-          <summary>研判方法与来源</summary>
-          <p>美东前次收盘后至当次收盘，含当次收盘时刻。盘后及休市新消息暂列，待下次收盘再归日。历史按发布时间回看，收录可能滞后。</p>
-          <p>按事件核对影响，重复报道不增加权重。传闻、待核条款和未确认的订单不作多空依据。未收录不代表没有消息。</p>
-        </details>
+        <small className="nvdaLimit">标题不能证明股价因果，也不能预测次日涨跌。</small>
+        <div className="nvdaFoot">
+          <div className="nvdaControls">
+            <button className="trackingLink" data-return="tracking:nvda" onClick={stock}>个股详情</button>
+            <button className="trackingLink" disabled={disabled || !allowed}
+              onClick={e=>record(e,evidence(row))}>记录 NVDA 判断</button>
+          </div>
+          <details className="nvdaMethod">
+            <summary>研判方法与来源</summary>
+            <p>美东前次收盘后至当次收盘，含当次收盘时刻。盘后及休市新消息暂列，待下次收盘再归日。历史按发布时间回看，收录可能滞后。</p>
+            <p>按事件核对影响，重复报道不增加权重。传闻、待核条款和未确认的订单不作多空依据。未收录不代表没有消息。</p>
+          </details>
+        </div>
+        <Market market={market} date={row?.date}/>
       </div>
-      <Market market={market} date={row?.date}/>
     </section>
   }
 }

@@ -179,6 +179,7 @@ async function history(page,key,press,shot,unverified=false) {
 async function tracking(page,data,press,shot) {
   const panel=page.locator('.nvdaPanel')
   const select=panel.getByRole('combobox',{name:'美股交易日'})
+  await press(panel.locator('.nvdaToggle'))
   await select.waitFor()
   const dates=await select.locator('option').evaluateAll(options=>options.map(o=>o.value))
   const sessions=data.nvda.points.slice(-11).map(([date])=>date).reverse()

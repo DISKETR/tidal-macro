@@ -86,6 +86,7 @@ try {
       const launch=button(entry,page)
       const tracking=entry==='英伟达研究台'
       const sourceDate=page.locator('.nvdaPanel select[aria-label="美股交易日"]')
+      if(tracking) await act(page.locator('.nvdaToggle'))
       if(tracking) await sourceDate.selectOption(previous)
       await launch.scrollIntoViewIfNeeded()
       if(tracking){

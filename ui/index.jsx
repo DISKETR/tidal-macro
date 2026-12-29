@@ -43,6 +43,30 @@ export {expandFrozenMarket} from './frozenMarket.js'
 // chart renderer, source links and the exact calendar / replay catalog.
 export function createViews(api) {
   const {React, pages} = api
+  // Keep every scenario in the document for wider screens. On small screens
+  // the current path and its reverse remain outside the disclosure.
+  function GraphTopics({topics,current,compact,choose}) {
+    const [open,setOpen]=React.useState(false)
+    const trigger=React.useRef(null)
+    const id=React.useId()
+    function close() {
+      setOpen(false)
+      trigger.current?.focus({preventScroll:true})
+    }
+    return <div className={compact?'':'graphTopics'} onKeyDown={e=>{
+      if (e.key==='Escape' && open) close()
+    }}>
+      {!compact && <button className="graphPicker" type="button" ref={trigger}
+        aria-expanded={open} aria-controls={id} onClick={()=>setOpen(!open)}>
+        {open?'收起情景':'更换情景'} · {topics.length} 项 <span aria-hidden="true">{open?'▴':'▾'}</span>
+      </button>}
+      <div className="wrap pills" id={id}>
+        {(compact?topics.slice(0,4):topics).map(item=>
+          <button key={item.topic} type="button" aria-pressed={item.topic===current}
+            onClick={()=>{if (open) close();choose(item.topic)}}>{item.name}</button>)}
+      </div>
+    </div>
+  }
   const sources=createSources(React)
   const {StorySource}=sources
   const offline=()=>location.protocol==='file:' || navigator.onLine===false
@@ -251,7 +275,7 @@ export function createViews(api) {
     const guide=story.title===story.raw && headlineGuide(story.source,story.raw)
     return <><section className="panel story" onFocus={e=>revealFocus(e.target)}>
       <div className="head row">
-        <button className="textlink" onClick={()=>backTo('news') || go('news')}>← 新闻中心</button>
+        <button className="textlink" onClick={()=>backTo('news') || go('news')}>← 返回财经新闻</button>
         <span className="stars">{'★'.repeat(story.score)}</span>
       </div>
       <h1 data-page-title tabIndex={-1}>{story.title}</h1>
@@ -285,7 +309,7 @@ export function createViews(api) {
     return groups
   }
   return {BtcEvidence:createBtcEvidence(api),Watchlist,StockDirectory,StockDetails,PublicStockPages,keepPublicStockDirectory,StockSnapshotNotice,isPrivateMarketView,Search,Atlas,findSearch,filterMarketRows,searchIdentity,useSearchLanding,useSearchSession,isSearchShortcut,Navigation,Home,ReturnLink,fedLiquidityState,fedRatePoints,...visits,NewsFeed,
-    useMarketSeries,useRoute,Comparison,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
+    useMarketSeries,useRoute,Comparison,GraphTopics,Calendar,Headline,StoryMarket, StoryRelease, storyRelease,
     ...sources,useSnapshotRefresh,...createHistoryChart(React,api.Chart),
     ...createStudy({...api,openTracking}),...createReplay({...api,Modal,ReleaseView}),reviewStory, headlineTerms, Report, Asset}
 }

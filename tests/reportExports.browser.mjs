@@ -81,6 +81,8 @@ try {
       const link=tab.locator('.rp-asof a')
       assert((await link.getAttribute('href')).includes(originalPin.hash))
       const invited=tab.locator('#report-link-scope')
+      await click(tab.locator('.rp-edition summary'))
+      await tab.locator('#report-link-scope').waitFor()
       assert.match(await invited.innerText(),/旧版若不在现有目录，不能用新版替代/)
       assert(await fits())
       const draft=await save('下载签发原稿')

@@ -148,6 +148,8 @@ try{
       assert.match(await download(originalFile,true,B),/历史保留版/)
       await click(page.getByRole('link',{name:/查看该日日报当前版/}))
       await page.waitForURL(url=>url.hash==='#report/'+day+'?'+trail)
+      await click(page.locator('.rp-edition summary'))
+      await page.locator('#report-link-scope').waitFor()
       assert.match(await note.innerText(),/日期索引每天仅保留当前一版，普通固定链接更新后可能失效/)
       assert.equal(await link.getAttribute('href'),full(C))
       await page.goto(base+old.replace(issueRecord(A).hash,'0'.repeat(64)))

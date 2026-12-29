@@ -1,3 +1,4 @@
+import {showGraphTopics} from './graphTopic.mjs'
 import assert from 'node:assert/strict'
 
 const query='?days=7&assets=btc%2Cnasdaq%2Cgold%2Cusd'
@@ -46,6 +47,7 @@ export async function checkHomeDrilldownReturn(page,base,width,{collect=false,ex
       await press(trigger)
       await page.waitForURL(url=>c.route.test(routePath(url)))
       e.dest=page.url()
+      if(c.id==='compact-graph')await showGraphTopics(page.locator('.viewport > .graph'),press)
       await page.locator(c.body).first().waitFor()
       if(c.id==='compact-graph')assert.equal(await page.locator('.viewport > .graph .pills button').count(),12)
       e.destinationHasHomeSource=await page.evaluate(()=>history.state?.tidalFrom?.page==='home')

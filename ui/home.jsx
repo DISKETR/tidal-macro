@@ -258,12 +258,18 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     }
     const [expanded,setExpanded]=React.useState(()=>following.some(slot=>
       slot.rows.some(({event})=>'schedule-'+event.id===globalThis.history?.state?.evidenceLink)))
-    const sourceLink=(row,individual=false)=>{
+    // A shared institution alone does not guarantee a shared calendar URL.
+    // Keep simultaneous groups and mixed sources attributed individually.
+    const commonSchedule=following.length>0 && lead.shared && slots.every(({rows,shared})=>
+      rows.length===1 && shared?.event.source===lead.shared.event.source &&
+      shared.source.href===lead.shared.source.href && shared.source.label===lead.shared.source.label)
+    const sourceLink=(row,individual=false,count=0)=>{
       if (!row?.source) return null
       const {event,source}=row
       const label=event.source==='BEA' || !event.source ? source.label : event.source+' 排期'
       return <a href={source.href} className="textlink" target="_blank" rel="noreferrer"
-        aria-label={individual ? event.title+' · '+label : undefined}>{label} ↗</a>
+        id={count?'schedule-source':undefined}
+        aria-label={individual ? event.title+' · '+label : undefined}>{label}{count?' · '+count+' 项':''} ↗</a>
     }
     const group=(slot,featured)=>{
       const {at,rows,when,shared}=slot
@@ -276,17 +282,20 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
         </div>}
         {rows.map((row,i)=>{
           const e=row.event
-          const ownSource=!shared || (!featured && !multi)
+          const monthly=featured && !multi && /^(.+?\d{4} 年 \d{1,2} 月)(\S.*)$/.exec(e.title)
+          const ownSource=!shared || (!featured && !multi && !commonSchedule)
+          const description=multi?stampId:commonSchedule?'schedule-source':undefined
           return <div className="scheduleRow" key={e.id}>
-            {featured && !multi ? <button className="eventLink" {...link(e)}>
+            {featured && !multi ? <button className="eventLink" {...link(e)} aria-describedby={description}>
               <span className="scheduleStamp">{when.slice(0,10)} <time dateTime={e.iso}>{when.slice(11)}</time></span>
               <small>北京时间 · 未公布</small>
-              <b>{e.title} ↗</b>
+              <b>{monthly?<>{monthly[1]}<span>{monthly[2]} ↗</span></>:e.title+' ↗'}</b>
             </button> : <button className={featured?'eventLink slotButton':multi?'slotButton':undefined}
-              {...link(e)} aria-describedby={multi?stampId:undefined}>
+              {...link(e)} aria-describedby={description}>
               {/* Keep the first button's machine-readable time; its visible caption belongs to the group. */}
               {multi && i===0 && <time dateTime={e.iso} hidden/>}
               {!multi && <time dateTime={e.iso}>{when}</time>}
+              {commonSchedule && slot===following[0] && <small>后续日程 · 北京时间</small>}
               {featured ? <b>{e.title} ↗</b> : <span>{e.title}</span>}
               {multi && <small>未公布</small>}
             </button>}
@@ -299,7 +308,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     return <section className="panel nextEvent">
       <div className="row head">
         <h2><CalendarIcon/>{title}</h2>
-        {sourceLink(lead?.shared)}
+        {sourceLink(lead?.shared,false,commonSchedule?slots.length:0)}
       </div>
       {lead ? <>
         {group(lead,true)}
@@ -310,7 +319,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
             {expanded?'收起':'展开'}后续日程 · {following.length} 个时段 {expanded?'↑':'↓'}
           </button>
           <div id="home-following" className="following">
-            <small>后续重要日程 · 北京时间</small>
+            {!commonSchedule && <small>后续重要日程 · 北京时间</small>}
             {following.map(slot=>group(slot,false))}
           </div>
         </>}
@@ -428,7 +437,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
             <h2>交叉核对</h2>
             <h3>{summary}</h3>
             <p>{reason}</p>
-            <small>小图展示历史观测。采集时间不同于观测日期，待核实或较早的读数不参与当期研判。</small>
+            <small><span>小图展示历史观测。</span>采集时间不同于观测日期，待核实或较早的读数不参与当期研判。</small>
           </section>}
         </div>
         <Comparison {...props} homeDrilldowns backToBrief={backToBrief} briefReturnLabel={manualChart?'返回顶部 ↑':undefined}/>

@@ -88,6 +88,10 @@
   display:grid; justify-items:start; text-align:left; gap:2px; padding:0; align-content:center
 }
 .brief .following time { font:var(--ui-caption)/var(--ui-line-caption) var(--number-font) }
+.brief .following .scheduleRow button:has(time+small) {
+  display:flex; flex-flow:row wrap; align-items:baseline; justify-content:space-between
+}
+.brief .following button:has(time+small) span { flex-basis:100% }
 .brief .following .scheduleRow+.scheduleRow { border-top:1px solid var(--line) }
 @media(max-width:670px) {
   .brief .coreFacts .readout { flex-wrap:nowrap; column-gap:var(--ui-space-1) }
@@ -124,6 +128,7 @@
 .brief .nextEvent .eventLink:not(.slotButton) b {
   flex:1 0 100%; line-height:var(--ui-line-body); font-size:var(--ui-body)
 }
+.brief .nextEvent .eventLink b span { display:inline-block; max-width:100% }
 .brief .nextEvent .scheduleSource {
   display:block; font-size:var(--ui-caption); line-height:var(--ui-line-caption); color:var(--ui-warning); text-wrap:balance; overflow-wrap:anywhere
 }
@@ -131,6 +136,13 @@
   .brief .nextEvent .scheduleStamp { font-size:var(--ui-body) }
 }
 @media(min-width:961px) {
+  .brief .deskLead,.brief .overviewAux {
+    grid-template-columns:minmax(0,1fr) minmax(300px,29%); column-gap:var(--sp)
+  }
+  .brief .overviewAux { border:0; background:none }
+  .brief .overviewAux :is(.spotGroup,.flowFact) {
+    min-width:0; background:var(--panel); border:1px solid var(--line); border-radius:var(--corner)
+  }
   .brief .deskAside {
     /* The notice consumes the first 80px of extra height in the local edition.
        Grow spacing continuously instead of changing several rows at once. */
@@ -142,6 +154,7 @@
   }
   .app .brief .deskAside .panel { padding:var(--agenda-space) var(--ui-space-4) }
   .brief .deskAside .nextEvent .head { margin:0 0 var(--ui-space-2) }
+  .brief .deskAside .nextEvent .head .textlink { margin-block:0 }
   .brief .deskAside .nextEvent p {
     font-size:var(--ui-caption); line-height:var(--ui-line-caption); margin:calc(var(--agenda-space) - var(--ui-space-2)) 0 var(--ui-space-1)
   }
@@ -149,12 +162,21 @@
   .brief .following .scheduleRow { padding:0; gap:var(--ui-space-2) }
   .brief .following .scheduleRow a { font-size:var(--ui-caption) }
   .brief .following .scheduleRow button { gap:0 }
-  .brief .nextEvent :is(.eventLink b,.following button span) { text-wrap:balance }
+  .brief .following .scheduleRow button span { font-size:var(--ui-body); line-height:var(--ui-line-body) }
+  .brief .following .scheduleGroup+.scheduleGroup { border-top:1px solid var(--line) }
+  .brief .nextEvent :is(.eventLink b,.following button span) { text-wrap:pretty }
   .brief .overviewCheck {
-    display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; gap:var(--ui-space-1) var(--ui-space-2)
+    display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:var(--ui-space-1) var(--ui-space-3)
   }
   .brief .overviewCheck :is(p,small) { grid-column:1/-1; margin:0 }
-  .brief .overviewCheck h3 { margin:0; text-align:right }
+  .app .brief .overviewCheck h2 { font-size:var(--ui-body); font-weight:500; color:var(--ui-muted) }
+  .brief .overviewCheck h3 { display:block; margin:0; text-align:right }
+  .app .brief .deskAside .overviewCheck { padding-bottom:var(--ui-space-4) }
+  .brief .overviewCheck small {
+    border-top:1px solid var(--line); margin-top:var(--ui-space-2); padding-top:var(--ui-space-3);
+    font-size:var(--ui-caption); line-height:var(--ui-line-body); text-wrap:balance
+  }
+  .brief .overviewCheck small span { display:block; color:var(--text); font-size:var(--ui-body) }
 }
 @media(min-width:961px) and (max-width:1340px) {
   .app .brief .deskAside .panel { padding-inline:var(--ui-space-3) }
@@ -170,8 +192,17 @@
   .store-notice+.brief { margin-block-start:0 }
   .app .viewport:has(>.store-notice+.brief) { padding-block-start:var(--ui-space-2) }
 }
-@media(min-width:1440px) {
-  .brief .nextEvent .eventLink:not(.slotButton) b { font-size:var(--ui-section); line-height:var(--ui-line-section) }
+@media(min-width:1341px) {
+  .brief .nextEvent .eventLink:not(.slotButton) { row-gap:var(--ui-space-2) }
   .brief .following .scheduleRow :is(button,time) { font-size:var(--ui-body) }
   .brief .following .scheduleRow { padding-block:calc((var(--agenda-space) - var(--ui-space-2)) / 2) }
+  .brief .following .scheduleRow button:not(.slotButton) { gap:calc(var(--agenda-space) - var(--ui-space-2)) }
+  .brief .overviewCheck { row-gap:calc(var(--agenda-space) - var(--ui-space-1)) }
+}
+@media(min-width:1440px) {
+  .brief .deskAside { --agenda-space:clamp(var(--ui-space-2),5vh - 28px,var(--ui-space-3)) }
+  .store-notice+.brief .deskAside { --agenda-space:clamp(var(--ui-space-2),5vh - 32px,var(--ui-space-3)) }
+  .app .brief .deskAside .nextEvent { padding-top:var(--ui-space-5) }
+  .brief .deskAside .nextEvent .head { margin-bottom:var(--ui-space-4) }
+  .brief .nextEvent .eventLink:not(.slotButton) b { font-size:var(--ui-section); line-height:var(--ui-line-section) }
 }

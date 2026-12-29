@@ -56,6 +56,11 @@
 .brief .commodityFacts .textlink { padding:10px; border-left:1px solid var(--line); min-height:var(--ui-tap) }
 .brief .commodityFacts .textlink:hover:not(:disabled) { background:var(--surface) }
 
+@media (min-width:961px) {
+  .brief .flowFact .observation { display:flex; flex-flow:row wrap; min-width:0 }
+  .brief .flowFact .readingName { width:auto }
+  .brief .flowFact .readout { min-width:0; overflow-wrap:anywhere }
+}
 @media (min-width:1131px) {
   .brief .coreFacts .observation { padding-inline:clamp(var(--ui-space-2),calc((100vw - 964px) / 24),var(--ui-space-4)) }
 }

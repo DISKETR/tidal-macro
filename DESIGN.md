@@ -77,6 +77,9 @@
 
 - 大屏页头跟随工作区的 1760 px 外层宽度。页内筛选与表格对齐。研报正文可用更窄的内层容器，避免一行文字横跨整台显示器。
 - 总览强调一条主结论。宽屏主结论用 24 px，横排报价用 20 px。把周期、锁定窗口等工具按用途排布。日程完整保留日期、时区和来源，优先让标题与末尾的链接标记在一起。
+- 在总览向下滚动时，桌面单行图例在曲线范围内跟随，左侧给纵轴刻度留位。检查鼠标悬浮读数和键盘焦点，图例随曲线离开，不能遮住图下操作。窄屏或长图例按原顺序换行，图表仍使用整行宽度。
+- 图下的三个分析入口与两个展开项分组。空间充足时并排，展开的逐日读数和来源占整行。下方现货报价和 ETF 净额按主图与日程的列线对齐，保留各自的时刻、单位和时效说明。
+- 多条日程只有在机构、来源名称和排期链接都相同且每个时段只有一件事时，才共用含数量的来源链接。将每个相关事件与这个链接关联。混合来源、不同网址和同时发布的事件仍按原分组显示出处。
 - 在相同内容下连续增高窗口，已能看到的读数、横轴和操作应继续可见。对照 799–801 px 的本机提醒和 899–901 px 的个股报价。宽度跨过 1130 / 1131 px 时，若原导航持有焦点，将其交给新布局中的对应入口。正文的输入和阅读焦点保持不变。
 - 股市列表在表头标明走势图的时段和比较方式。逐行区分当前报价与上个常规时段的走势。切换明暗偏好后进入个股并返回，保留列表的选择。
 - 滚动研报时，固定目录的当前项随正文更新。目录点击可定位，手动滚动不改变焦点。记录判断时，标题与底部操作始终可见，字段区允许滚动到末项和校验提示。新闻计数与筛选区相邻，宽度不足时允许换行。
@@ -103,6 +106,8 @@ npm test
 npx playwright install chromium --only-shell
 npm run test:browser
 node --experimental-strip-types tests/navigationDesktop.browser.mjs
+node --experimental-strip-types tests/homeScroll.browser.mjs
+node --experimental-strip-types tests/overviewRail.browser.mjs
 node --experimental-strip-types tests/readingDesktop.browser.mjs
 node --experimental-strip-types tests/stockDesktop.browser.mjs
 node --experimental-strip-types tests/historyDesk.browser.mjs

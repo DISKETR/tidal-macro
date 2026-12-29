@@ -214,6 +214,22 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
     const trace=useSeriesFocus(visible,plotted.colors,drawing)
     const painted=new Map(visible.map((key,i)=>[key,trace.paint[i]]))
     const PlotChart=full ? Chart : HomeChart
+    const legend=React.useRef(null)
+    React.useLayoutEffect(()=>{
+      const node=legend.current
+      if (!node || full || !drawing || !globalThis.ResizeObserver) return
+      // A multi-row legend stays in the document flow. Observe wrapping,
+      // not scroll, so changing assets, fonts or zoom cannot hide the plot.
+      const size=new ResizeObserver(()=>{
+        const first=node.querySelector('button')
+        node.toggleAttribute('data-single-row',!!first && node.clientHeight<=first.offsetHeight+1)
+      })
+      size.observe(node)
+      return ()=>{
+        size.disconnect()
+        node.removeAttribute('data-single-row')
+      }
+    },[full,drawing])
     function recoverMain(trigger,patch,moveFromRetained=false) {
       updateWithLocalFocus(trigger,()=>update(patch),()=>activePeriod.current,{moveFromRetained})
     }
@@ -282,75 +298,79 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
             </select>
           </label>
         </>}
-        <div className="wrap legend">
-          {assets.map((key,index)=>{
-            const active = !hidden.includes(key)
-            const row=values[visible.indexOf(key)]
-            const swatch=trace.enabled&&drawing&&active&&(!trace.active||trace.active===key)
-            return <span key={key} className="inline">
-              <button aria-pressed={active} disabled={active && visible.length===1}
-                data-trace-emphasis={trace.active===key||undefined}
-                onClick={()=>update({hidden: active ? [...hidden,key] : hidden.filter(k=>k!==key)})}>
-                <i data-trace-swatch={swatch||undefined} style={{background:swatch?painted.get(key):palette[index]}}/>{name(key)}
-                {!series[key]?.points?.length && <small>缺少有效读数</small>}
-                {!mixed && active && dates.length>1 && <em style={{color:palette[index]}}>
-                  {returnLabel(pct(row[0],row.at(-1)),1)}</em>}
-              </button>
-              {full && assets.length > 1 && <button className="removeSeries" aria-label={'移除'+name(key)}
-                onClick={()=>remove(key,index)}>×</button>}
-            </span>
-          })}
-          {full && assets.length < 6 && <label className="selectAdd">＋ 添加指标
-            <select aria-label="添加联动指标" value="" onChange={e=>update({assets:[...assets,e.target.value]})}>
-              <option value="" disabled>添加指标</option>
-              {Object.entries(series).filter(([key,s])=>!assets.includes(key) && s?.points?.length>1 && isKnownMarketSeries(key,market))
-                .map(([key,s])=><option key={key} value={key}>{globalInfo(key)?.name || s.name}</option>)}
-            </select>
-          </label>}
-        </div>
-        <SeriesFocus controller={trace} keys={visible} labels={plotted.labels}/>
-        {drawing ? <PlotChart {...plotted} colors={trace.paint} kind={mixed?'sigma':'percent'} unit={mixed ? 'σ' : '%'} h={full ? 320 : 'clamp(208px,21vw,312px)'} marks={annotations.lines}
-          axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={v=>signed(v,mixed?3:4,mixed?'σ':'%')}/> :
-          <div className="empty mainEmpty">
-            {hold ? <span role="status">{hold}，暂停主图。{locked
-              ? '已保留原资产与区间。' : '不会替换资产。'}</span>
-              : lockMissing ? <span role="status">锁定端点缺少共同读数，暂停计算。可解除锁定。</span>
-              : '共同观测点不足：主图至少需要 2 个共同日。只有 '+dates.length+' 个，不补齐休市日或未披露数据。'}
-            {shortage && <div className="wrap">
-              {suggestion && <button className="textlink" onClick={e=>recoverMain(e.currentTarget,{days:suggestion.days},true)}>
-                主图扩至{suggestion.name}（{suggestion.count} 个共同日）</button>}
-              {low.length>0 && <button className="textlink" onClick={e=>recoverMain(e.currentTarget,{assets:assets.filter(k=>!low.includes(k)),
-                hidden:hidden.filter(k=>!low.includes(k))},true)}>移除低频项：{low.map(name).join('、')}</button>}
-              {!suggestion && !low.length && <small>更长区间仍不足。可换资产组合。</small>}
-            </div>}
-          </div>}
-        {detail && <ChartDialog data={detail} close={()=>setDetail(null)}/>}
-        <div className="row foot matchLinks">
-          <button className="textlink" data-return={similarReturn}
-            onClick={()=>go('replay','similar',{matchDate:through},similarReturn)}>历史相似行情 ↗</button>
-          <button className="textlink" data-return="sectors"
-            onClick={()=>go('cross','sectors',{basis:'snapshot',sectorDays:!full&&!query?30:days},'sectors')}>美股行业对照 ↗</button>
-          {full ? <label><input type="checkbox" checked={marks} onChange={()=>setMarks(!marks)}/> 事件标记</label>
-            : <button className="textlink" data-return={correlationReturn}
-              onClick={()=>go('cross',undefined,undefined,correlationReturn)}>相关性分析 ↗</button>}
-        </div>
-        <EventList rows={annotations.rows}/>
-        <div className="compareDetails">
-          {dates.length>1 && <DailyReader data={plotted} mixed={mixed}/>}
-          <details className="quoteAudit">
-            <summary>数据来源与频率</summary>
-            <small>普通联动按共同观测日截取，未必是收盘；行业快照只用收盘序列。下列为各源末次标记，不代表图中每一点的采集时刻。</small>
-            {(locked ? assets : visible).map(key=>{
-              const unverified=records[key].seriesIssue && !records[key].points.length
-              const unit=!unverified && !series[key]?.points?.length && comparisonDeclaredUnit(market[key])
-              return <div key={key}>
-                {locked && hidden.includes(key) && <small>未绘制 · 仅约束锁定日历</small>}
-                {unverified ? <small>{name(key)} · {records[key].seriesIssue}</small> : <Provenance record={records[key]}/>}
-                {unit && <small>快照标注单位：{unit} · 暂无有效读数，不参与计算</small>}
-                {!unverified && market[key] && <Source m={market} id={key}/>}
-              </div>
+        <div className="compareFrame">
+          <div className="wrap legend" ref={legend}>
+            {assets.map((key,index)=>{
+              const active = !hidden.includes(key)
+              const row=values[visible.indexOf(key)]
+              const swatch=trace.enabled&&drawing&&active&&(!trace.active||trace.active===key)
+              return <span key={key} className="inline">
+                <button aria-pressed={active} disabled={active && visible.length===1}
+                  data-trace-emphasis={trace.active===key||undefined}
+                  onClick={()=>update({hidden: active ? [...hidden,key] : hidden.filter(k=>k!==key)})}>
+                  <i data-trace-swatch={swatch||undefined} style={{background:swatch?painted.get(key):palette[index]}}/>{name(key)}
+                  {!series[key]?.points?.length && <small>缺少有效读数</small>}
+                  {!mixed && active && dates.length>1 && <em style={{color:palette[index]}}>
+                    {returnLabel(pct(row[0],row.at(-1)),1)}</em>}
+                </button>
+                {full && assets.length > 1 && <button className="removeSeries" aria-label={'移除'+name(key)}
+                  onClick={()=>remove(key,index)}>×</button>}
+              </span>
             })}
-          </details>
+            {full && assets.length < 6 && <label className="selectAdd">＋ 添加指标
+              <select aria-label="添加联动指标" value="" onChange={e=>update({assets:[...assets,e.target.value]})}>
+                <option value="" disabled>添加指标</option>
+                {Object.entries(series).filter(([key,s])=>!assets.includes(key) && s?.points?.length>1 && isKnownMarketSeries(key,market))
+                  .map(([key,s])=><option key={key} value={key}>{globalInfo(key)?.name || s.name}</option>)}
+              </select>
+            </label>}
+          </div>
+          <SeriesFocus controller={trace} keys={visible} labels={plotted.labels}/>
+          {drawing ? <PlotChart {...plotted} legendRef={full?undefined:legend} colors={trace.paint} kind={mixed?'sigma':'percent'} unit={mixed ? 'σ' : '%'} h={full ? 320 : 'clamp(208px,21vw,312px)'} marks={annotations.lines}
+            axes={(x,y)=>detailAxes(x,y,mixed)} formatValue={v=>signed(v,mixed?3:4,mixed?'σ':'%')}/> :
+            <div className="empty mainEmpty">
+              {hold ? <span role="status">{hold}，暂停主图。{locked
+                ? '已保留原资产与区间。' : '不会替换资产。'}</span>
+                : lockMissing ? <span role="status">锁定端点缺少共同读数，暂停计算。可解除锁定。</span>
+                : '共同观测点不足：主图至少需要 2 个共同日。只有 '+dates.length+' 个，不补齐休市日或未披露数据。'}
+              {shortage && <div className="wrap">
+                {suggestion && <button className="textlink" onClick={e=>recoverMain(e.currentTarget,{days:suggestion.days},true)}>
+                  主图扩至{suggestion.name}（{suggestion.count} 个共同日）</button>}
+                {low.length>0 && <button className="textlink" onClick={e=>recoverMain(e.currentTarget,{assets:assets.filter(k=>!low.includes(k)),
+                  hidden:hidden.filter(k=>!low.includes(k))},true)}>移除低频项：{low.map(name).join('、')}</button>}
+                {!suggestion && !low.length && <small>更长区间仍不足。可换资产组合。</small>}
+              </div>}
+            </div>}
+        </div>
+        {detail && <ChartDialog data={detail} close={()=>setDetail(null)}/>}
+        <div className="compareTools">
+          <div className="row foot matchLinks">
+            <button className="textlink" data-return={similarReturn}
+              onClick={()=>go('replay','similar',{matchDate:through},similarReturn)}>历史相似行情 ↗</button>
+            <button className="textlink" data-return="sectors"
+              onClick={()=>go('cross','sectors',{basis:'snapshot',sectorDays:!full&&!query?30:days},'sectors')}>美股行业对照 ↗</button>
+            {full ? <label><input type="checkbox" checked={marks} onChange={()=>setMarks(!marks)}/> 事件标记</label>
+              : <button className="textlink" data-return={correlationReturn}
+                onClick={()=>go('cross',undefined,undefined,correlationReturn)}>相关性分析 ↗</button>}
+          </div>
+          <EventList rows={annotations.rows}/>
+          <div className="compareDetails">
+            {dates.length>1 && <DailyReader data={plotted} mixed={mixed}/>}
+            <details className="quoteAudit">
+              <summary>数据来源与频率</summary>
+              <small>普通联动按共同观测日截取，未必是收盘；行业快照只用收盘序列。下列为各源末次标记，不代表图中每一点的采集时刻。</small>
+              {(locked ? assets : visible).map(key=>{
+                const unverified=records[key].seriesIssue && !records[key].points.length
+                const unit=!unverified && !series[key]?.points?.length && comparisonDeclaredUnit(market[key])
+                return <div key={key}>
+                  {locked && hidden.includes(key) && <small>未绘制 · 仅约束锁定日历</small>}
+                  {unverified ? <small>{name(key)} · {records[key].seriesIssue}</small> : <Provenance record={records[key]}/>}
+                  {unit && <small>快照标注单位：{unit} · 暂无有效读数，不参与计算</small>}
+                  {!unverified && market[key] && <Source m={market} id={key}/>}
+                </div>
+              })}
+            </details>
+          </div>
         </div>
       </section>
       {full && (pair.length===2 ? <Correlation pair={pair} series={series} records={records} mainDates={dates} name={name} state={state} update={update}/>

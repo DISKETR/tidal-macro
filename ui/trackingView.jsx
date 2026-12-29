@@ -1,3 +1,4 @@
+import {nvdaRecordSeed} from './nvdaRecord.js'
 import {isNvdaRoute,researchId,trackingAnchor} from './nvdaRoute.js'
 import {createTrackingStore,readStudyNotes,trackingState,trackingTime} from './tracking.js'
 import {trackingDestination,trackingSeed} from './trackingSource.js'
@@ -227,6 +228,42 @@ export function createTracking({React,Modal}) {
         </div>
       </form>
     </Modal>
+  }
+
+  // Open in place so the chart, selected trading day and original return
+  // receipt survive both cancellation and saving. Never route a private draft.
+  function ResearchRecorder({children,calendar,m}) {
+    const [store]=React.useState(()=>createTrackingStore())
+    const [draft,edit]=React.useState(null)
+    const [message,announce]=React.useState('')
+    const pending=React.useRef(null)
+    // A different day or tab also invalidates a slow local read.
+    const clearRecordStatus=React.useCallback(()=>{
+      pending.current=null
+      announce('')
+    },[])
+    async function record(selection) {
+      if (pending.current || draft) return
+      const seed=nvdaRecordSeed(selection)
+      if (!seed) return announce('请重新选择有收盘价的交易日。')
+      const request=store.read()
+      pending.current=request
+      announce('正在读取本地记录…')
+      const snapshot=await request
+      if (pending.current!==request) return
+      pending.current=null
+      if (!snapshot.ok) return announce(snapshot.error)
+      announce('')
+      edit({type:'judgment',seed,snapshot})
+    }
+    return <>
+      {children(record,message,clearRecordStatus)}
+      {draft && <Editor store={store} draft={draft} calendar={calendar} m={m}
+        cancel={()=>edit(null)} finish={()=>{
+          edit(null)
+          announce('已保存到本机，可在研究跟踪的判断记录中查看。')
+        }}/>}
+    </>
   }
 
   function Tracking({go,calendar,m,feed,batchState}) {
@@ -483,5 +520,5 @@ export function createTracking({React,Modal}) {
       {draft && <Editor store={store} draft={draft} cancel={cancel} finish={finish} calendar={calendar} m={m}/>}
     </section>
   }
-  return {Tracking,openTracking}
+  return {Tracking,openTracking,ResearchRecorder}
 }

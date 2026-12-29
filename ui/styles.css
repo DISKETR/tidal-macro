@@ -35,6 +35,8 @@
 @import "./nvdaResearch.css";
 @import "./nvdaChart.css";
 @import "./nvdaPeers.css";
+@import "./nvdaJournal.css";
+@import "./nvdaEnvironment.css";
 @import "./overview.css";
 
 /* Touch targets shared by the shell, comparison and report. */

@@ -23,7 +23,7 @@
 .nvResearch :is(nav,.nrBar,.nrDays) button[aria-pressed=true] { color:var(--action); background:var(--selected); font-weight:600 }
 .nvResearch .nrBar button:disabled { cursor:default; opacity:.55 }
 .nvResearch nav,.nrDays,.nrQuotes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) }
-.nvResearch nav { grid-template-columns:repeat(4,minmax(116px,max-content)); border-bottom:1px solid var(--line); gap:4px }
+.nvResearch nav { grid-template-columns:repeat(5,minmax(108px,max-content)); border-bottom:1px solid var(--line); gap:4px }
 .nvResearch nav[aria-label] button { font-size:15px; position:relative }
 .nvResearch nav button[aria-pressed=true]::after {
   content:""; position:absolute; inset:auto 14px 0; height:3px; background:currentColor
@@ -90,8 +90,8 @@
   .nrQuick { display:flex; flex-wrap:wrap; gap:0 12px; font-size:13px; color:var(--mt) }
   .nrQuick b { color:var(--text) }
   .nrStatus { font-size:12px }
-  .nvResearch nav { grid-template-columns:4fr 4fr 5fr 4fr; gap:2px }
-  .nvResearch nav[aria-label] button { padding:0; white-space:nowrap; font-size:clamp(13px,3.7vw,15px) }
+  .nvResearch nav { grid-template-columns:4fr 4fr 5fr 4fr 4fr; gap:2px }
+  .nvResearch nav[aria-label] button { padding:0; white-space:nowrap; font-size:clamp(13px,3.65vw,15px) }
   .nrBar { gap:0 8px }
   .nrIdentity strong { font-size:20px }
   .nrPicker { margin:0; width:100% }
@@ -117,3 +117,15 @@
 @media(forced-colors:active) {
   .nvResearch [aria-pressed=true] { outline:2px solid Highlight; outline-offset:-3px }
 }
+
+.nrActions { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px }
+.nrActions button { min-height:44px; padding:0 12px; background:var(--panel); color:var(--accent); border:1px solid var(--line); border-radius:7px }
+.nrActions button:enabled:hover { background:var(--selected) }
+.nrActions button:disabled { cursor:default; opacity:.6 }
+.nrActions small { color:var(--mt); font-size:13px }
+@media(max-width:380px) {
+  .nrActions button { flex:1; padding:0 4px }
+  .nrActions small { flex-basis:100% }
+}
+.nrActions small[role=status] { flex-basis:100%; color:var(--attention); overflow-wrap:anywhere }
+.nrActions small[role=status]:empty { display:none }

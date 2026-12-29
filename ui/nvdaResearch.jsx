@@ -4,9 +4,10 @@ import {nvdaClose} from './nvdaClose.js'
 import {nvdaEvidence} from './nvdaEvidence.js'
 import {newYork} from './freshness.js'
 import {createNvdaChart} from './nvdaChart.jsx'
+import {createNvdaJournal} from './nvdaJournal.jsx'
 import {createNvdaPeers} from './nvdaPeers.jsx'
 
-const pages=['研究总览','每日研判','新闻与事件','同业比较']
+const pages=['研究总览','每日研判','新闻与事件','同业比较','逐日验证']
 const sources={nvidia:'英伟达投资者关系',blog:'英伟达博客',media:'Yahoo Finance',wire:'Google 新闻',
   policy:'美国联邦公报',micron:'美光投资者关系',sk:'SK 海力士',arm:'Arm 新闻室'}
 const categories={company:'公司动态',earnings:'财报与指引',policy:'政策监管',supply:'产业链'}
@@ -19,7 +20,7 @@ const et=iso=>{
 const priceChange=(rows,i)=>i>0?100*(rows[i].close/rows[i-1].close-1):null
 
 export function createNvdaResearch(React) {
-  const Chart=createNvdaChart(React),Peers=createNvdaPeers(React)
+  const Chart=createNvdaChart(React),Peers=createNvdaPeers(React),Journal=createNvdaJournal(React)
 
   function Story({item}) {
     const facts=item.facts
@@ -72,7 +73,7 @@ export function createNvdaResearch(React) {
     </section>
   }
 
-  return function NvdaResearch({m,feed,batchState,now=Date.now()}) {
+  return function NvdaResearch({m,feed,batchState,now=Date.now(),onRecord,recordStatus,clearRecordStatus}) {
     const [tab,setTab]=useEntryState(React,'nvdaResearchTab',0)
     const [selected,setDay]=useEntryState(React,'nvdaResearchDate','')
     const page=Number.isInteger(tab) && pages[tab]?tab:0
@@ -94,6 +95,7 @@ export function createNvdaResearch(React) {
     const days=React.useMemo(()=>[...new Set([...rows.map(r=>r.date),...evidence.rows.map(r=>r.date)])].sort().reverse(),[rows,evidence])
     const latest=days[0] || ''
     const date=typeof selected==='string' && /^\d{4}-\d{2}-\d{2}$/.test(selected) && selected<=latest ? selected : latest
+    React.useLayoutEffect(()=>{clearRecordStatus?.()},[date,page,clearRecordStatus])
     const historical=date!==latest
     const choose=d=>setDay(d===latest?'':d)
     const index=rows.findIndex(r=>r.date===date)
@@ -176,6 +178,13 @@ export function createNvdaResearch(React) {
         {limits}
       </>}
       {page===1 && <>
+        <div className="nrActions">
+          <button type="button" onClick={()=>open(4)}>查看逐日验证</button>
+          <button type="button" disabled={!quote || typeof onRecord!=='function'}
+            onClick={e=>{e.currentTarget.focus({preventScroll:true});onRecord({date,analysis,quote})}}>记录我的判断</button>
+          <small role="status">{recordStatus}</small>
+          <small>个人判断单独保存，不计入量价验证。</small>
+        </div>
         <div className="nrPair"><View analysis={analysis} full/><News row={news}/></div>
         <div className="nrPair"><Relative analysis={analysis}/>
           <section className="nrBlock"><h2>逐日回看</h2>
@@ -196,6 +205,8 @@ export function createNvdaResearch(React) {
         <div className="nrNote">同业采用主站统一日线，与独立站的收盘及复权口径可能不同。</div>
         <Peers date={date} m={m} rows={rows} index={index} now={now}/>
       </>}
+      {page===4 && <Journal rows={rows} date={date} pending={data.pending}
+        onReview={day=>{choose(day);open(1)}}/>}
       <footer>{page===3?'同业行情 · 主站 Yahoo Finance 日线':<>量价来源 · <a href="https://disketr.github.io/nvda/" target="_blank" rel="noopener noreferrer">英伟达独立站 ↗</a></>}
         <span>美元计价 · 非实时行情</span>
         {!historical && <a href="https://disketr.github.io/nvda/#journal" target="_blank" rel="noopener noreferrer">逐日验证 · 独立站 ↗</a>}

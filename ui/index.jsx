@@ -182,7 +182,7 @@ export function createViews(api) {
   const Home=createHome({...api,Comparison,Calendar,LiveSpot,GlobalGroups})
   const Navigation=createNavigation({...api,Modal})
   const evidence=createEvidence({...api,MarketLink})
-  const {Tracking,openTracking}=createTracking({React,Modal})
+  const {Tracking,openTracking,ResearchRecorder}=createTracking({React,Modal})
   const NvdaResearch=createNvdaResearch(React)
   function Asset(props) {
     if (isNvdaRoute(location.hash)) {
@@ -193,7 +193,10 @@ export function createViews(api) {
           (stock ? props.go('market-stock','NVDA') : props.go('asset','tracking'))}>
           <span aria-hidden="true">← </span>返回{stock?'NVDA 个股详情':'研究跟踪'}
         </button>
-        <NvdaResearch key={visitIdentity()} {...props}/>
+        <ResearchRecorder key={visitIdentity()} calendar={props.calendar} m={props.m}>
+          {(onRecord,recordStatus,clearRecordStatus)=>
+            <NvdaResearch {...props} {...{onRecord,recordStatus,clearRecordStatus}}/>}
+        </ResearchRecorder>
       </>
     }
     if (isTrackingRoute(location.hash)) return <Tracking key={visitIdentity()} go={props.go} calendar={props.calendar} m={props.m}

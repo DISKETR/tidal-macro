@@ -1,3 +1,4 @@
+import {trackingAnchor} from './nvdaRoute.js'
 import {nvdaDaily} from './nvdaDaily.js'
 import {newYork} from './freshness.js'
 import {nvdaEvidence} from './nvdaEvidence.js'
@@ -163,7 +164,7 @@ export function createNvdaPanel(React) {
     </section>
   }
 
-  return function NvdaPanel({m,feed,batchState,now,day,selectDay,stock,record,disabled}) {
+  return function NvdaPanel({m,feed,batchState,now,day,selectDay,research,stock,record,disabled}) {
     const {rows,live,issues}=React.useMemo(()=>nvdaEvidence(feed,now),[feed,now])
     const market=React.useMemo(()=>nvdaDaily(m,now),[m,now])
     const row=rows.find(r=>r.date===day) || rows[0]
@@ -175,6 +176,10 @@ export function createNvdaPanel(React) {
     return <section className="nvdaPanel" aria-label="英伟达每日判断">
       <div className="nvdaHead">
         <h2>英伟达 <small>NVDA · 消息研判</small></h2>
+        <button type="button" className="trackingPrimary" data-return={trackingAnchor}
+          onClick={()=>research(row && row!==rows[0] ? row.date : undefined)}>
+          英伟达研究台 <span aria-hidden="true">→</span>
+        </button>
         {row && <label>美股交易日
           <select ref={dayPicker} aria-label="美股交易日" value={row.date} onChange={e=>selectDay(e.target.value)}>
             {rows.map(r=><option value={r.date} key={r.date}>{r.date} · {r.verdict} · {r.events.length} 条</option>)}

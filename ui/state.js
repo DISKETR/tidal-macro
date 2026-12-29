@@ -1,3 +1,4 @@
+import {researchHash,researchId} from './nvdaRoute.js'
 import {symbolOK} from './watchlist.js'
 import {stockDirectoryRecord} from './stockDirectory.js'
 import {atlasEntryAnchor,cancelStudyVisit,completeStudyVisit,focusRouteHeading,mayRestore,prepareStudyVisit,pushVisit,rememberVisit,restoreVisit,saveVisit,studyReturn,syncVisit,useRestoreGuard,visitIdentity,writingNativeFragment} from './visit.js'
@@ -110,6 +111,7 @@ export function comparisonState(page, focus, query, series, observed) {
 }
 
 export function routeHash(page, focus, state) {
+  if (page==='asset' && focus===researchId) return researchHash
   if (page==='stock') return '#stock'+(symbolOK(focus)?'?symbol='+encodeURIComponent(focus):'')
   if (page==='watchlist') return '#watchlist'
   if (page==='stocks') return '#stocks'

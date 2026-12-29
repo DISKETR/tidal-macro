@@ -1,3 +1,4 @@
+import {researchId,stockAnchor} from './nvdaRoute.js'
 import {createMarketBoard} from './stockResearch/marketBoard.jsx'
 import {createBoardState,onPublicSite,initialBoard} from './stockResearch/boardModel.js'
 import {boardIcons} from './stockResearch/boardIcons.jsx'
@@ -161,7 +162,7 @@ export function createStockViews(React,stockFilter) {
     const group=sectorGroupForSymbol(focus)
     const returnKey='stock-sector:'+focus
     const trigger=history.state?.tidalSpot?.key
-    const returning=trigger==='tracking:stock' || group && trigger===returnKey
+    const returning=trigger===stockAnchor || trigger==='tracking:stock' || group && trigger===returnKey
     const saved=returning&&chartReturns.get(entry)
     const chart=React.useRef(null)
     const preferences={period,setPeriod,range,setRange,session,setSession,kind,setKind,indicators,setIndicators,interactive,selectSource,
@@ -172,6 +173,10 @@ export function createStockViews(React,stockFilter) {
         chartReturns.set(entry,chart.current)
         if(chartReturns.size>3)chartReturns.delete(chartReturns.keys().next().value)
       }
+    }
+    function openResearch(){
+      rememberChart()
+      go('asset',researchId,undefined,stockAnchor,true)
     }
     function track(){
       rememberChart()
@@ -197,6 +202,7 @@ export function createStockViews(React,stockFilter) {
     },[focus])
     if(row)return <Workbench key={row.symbol} row={row} heading={heading} macroNotice={macroNotice}
       desk={!hasPublicStockDisplay()} order={order} onSymbol={changeSymbol}
+      onResearch={focus==='NVDA'?openResearch:null}
       preferences={preferences} onTrack={track} onBack={()=>backTo('stocks')||go('stocks')}
       sector={group?{compare,returnKey,basket:sectorBasket(group,focus)}:null}/>
     return <section className="panel stock-directory stock-dir-detail"  aria-labelledby="stock-directory-detail-title">

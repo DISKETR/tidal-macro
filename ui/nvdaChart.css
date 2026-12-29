@@ -1,0 +1,28 @@
+.nvdaChart { min-width:0; font:13px/1.55 var(--number-font); color:var(--mt); container-type:inline-size }
+.nvChartTools,.nvChartStats { display:flex; align-items:center; flex-wrap:wrap; gap:2px 12px }
+.nvChartTools { justify-content:space-between }
+.nvChartTools strong { color:var(--text); font-size:15px }
+.nvChartTools > div { display:flex }
+.nvChartTools button { min-width:44px; min-height:44px; padding:0 8px; background:transparent; border:none; border-radius:6px; color:var(--mt); font:inherit }
+.nvChartTools button[aria-label] { font-size:23px }
+.nvChartTools button:enabled:hover { background:var(--surface); color:var(--text) }
+.nvChartTools button[aria-pressed=true] { color:var(--action); background:var(--selected); font-weight:600 }
+.nvChartTools button:disabled { opacity:.55; cursor:default }
+.nvChartStats { margin:4px 0; color:var(--text) }
+.nvChartStats > * { white-space:nowrap }
+.nvdaChart .ma5 { color:var(--attention) }
+.nvdaChart .ma20 { color:#acacff }
+.nvChartPlot { touch-action:pan-y pinch-zoom; user-select:none; cursor:crosshair }
+.nvChartPlot svg { display:block; font:12px var(--number-font); fill:var(--mt) }
+@container (max-width:480px) {
+  .nvChartStats { gap:2px 8px; font-size:12px }
+  .nvChartStats b { flex-basis:100% }
+  .nvChartTools { font-size:12px; gap:2px 4px }
+  .nvChartTools strong { font-size:13px }
+}
+@media(forced-colors:active) {
+  .nvChartTools button[aria-pressed=true] { text-decoration:underline }
+  .nvChartPlot svg { --mt:CanvasText; --text:CanvasText; --panel:Canvas; --line:GrayText; --market-up:Highlight; --market-down:CanvasText; forced-color-adjust:none }
+  .nvChartPlot .ma5 { color:LinkText }
+  .nvChartPlot .ma20 { color:CanvasText }
+}

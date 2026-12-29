@@ -1,6 +1,7 @@
+import {isNvdaRoute,researchId,trackingAnchor} from './nvdaRoute.js'
 import {createTrackingStore,readStudyNotes,trackingState,trackingTime} from './tracking.js'
 import {trackingDestination,trackingSeed} from './trackingSource.js'
-import {backTo,visitIdentity} from './visit.js'
+import {backTo,saveVisit,visitIdentity} from './visit.js'
 import {focusForExplicitScroll,revealFocus} from './focus.js'
 import {evidenceHref} from './evidence.js'
 import {captureEvidence} from './trackingEvidence.js'
@@ -236,7 +237,8 @@ export function createTracking({React,Modal}) {
     const [study,setStudy]=React.useState(()=>readStudyNotes())
     const [arrival]=React.useState(()=>visits.get(entry))
     const [tab,choose]=React.useState(arrival?.tab??'judgments')
-    const [day,selectDay]=React.useState(arrival?.day)
+    const [day,selectDay]=React.useState(()=>arrival ? arrival.day :
+      history.state?.tidalSpot?.key===trackingAnchor ? history.state.tidalView?.nvdaTrackingDate : undefined)
     const [seed]=React.useState(()=>trackingSeed())
     const [draft,setDraft]=React.useState(null)
     const editor=React.useRef(null)
@@ -407,6 +409,17 @@ export function createTracking({React,Modal}) {
         </div>
       </div>
       {tab==='judgments' && <NvdaPanel {...{m,now,day,selectDay,feed,batchState}} disabled={!snapshot?.ok}
+        research={historicalDay=>{
+          if (!entry || entry!==visitIdentity()) return
+          remember(entry,tab,null,historicalDay)
+          // The source and destination have independent picks, even after reload.
+          if (historicalDay || history.state?.tidalView?.nvdaTrackingDate)
+            saveVisit({tidalView:{...history.state?.tidalView,nvdaTrackingDate:historicalDay}})
+          const visit=go('asset',researchId,undefined,trackingAnchor,true)
+          if (historicalDay && visit?.entry && visit.entry!==entry && visit.entry===visitIdentity() &&
+              visit.hash===location.hash && isNvdaRoute(visit.hash) && history.state?.tidalFrom?.entry===entry)
+            saveVisit({tidalView:{...history.state?.tidalView,nvdaResearchDate:historicalDay}})
+        }}
         stock={()=>{
           remember(entry,tab,null,day)
           go('market-stock','NVDA',undefined,'tracking:nvda',true)

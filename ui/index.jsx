@@ -1,3 +1,4 @@
+import {isNvdaRoute} from './nvdaRoute.js'
 import {createWatchlist} from './watchlistView.jsx'
 import {stockFrames} from './stockResearch/marketPanels.jsx'
 import {createStockViews} from './stockDirectoryView.jsx'
@@ -19,6 +20,7 @@ import {createBtcEvidence} from './btcEvidence.jsx'
 import {createHome} from './home.jsx'
 import {createGlobalMarkets} from './globalMarketsView.jsx'
 import {createNavigation,isTrackingRoute} from './navigation.jsx'
+import {createNvdaResearch} from './nvdaResearch.jsx'
 import {createTracking} from './trackingView.jsx'
 import {createStudy} from './study.jsx'
 import {observeGoldDollar,currentGoldDollar,interruptGoldDollar} from './goldDollar.js'
@@ -156,6 +158,7 @@ export function createViews(api) {
   if (assetTitle) Object.defineProperty(pages,'asset',{enumerable:true,configurable:true,
     get:()=>{
       const hash=globalThis.location?.hash || ''
+      if (isNvdaRoute(hash)) return '英伟达研究台'
       if (isTrackingRoute(hash)) return '研究跟踪'
       const [page,focus,query]=readRoute(hash)
       return page==='asset' && deskId(focus,query) ? '全球市场' : assetTitle
@@ -180,7 +183,19 @@ export function createViews(api) {
   const Navigation=createNavigation({...api,Modal})
   const evidence=createEvidence({...api,MarketLink})
   const {Tracking,openTracking}=createTracking({React,Modal})
+  const NvdaResearch=createNvdaResearch(React)
   function Asset(props) {
+    if (isNvdaRoute(location.hash)) {
+      const stock=history.state?.tidalFrom?.page==='market-stock'
+      const from=stock?'market-stock':'asset'
+      return <>
+        <button type="button" className="textlink contextReturn" onClick={()=>backTo(from) ||
+          (stock ? props.go('market-stock','NVDA') : props.go('asset','tracking'))}>
+          <span aria-hidden="true">← </span>返回{stock?'NVDA 个股详情':'研究跟踪'}
+        </button>
+        <NvdaResearch key={visitIdentity()} {...props}/>
+      </>
+    }
     if (isTrackingRoute(location.hash)) return <Tracking key={visitIdentity()} go={props.go} calendar={props.calendar} m={props.m}
       feed={props.feed} batchState={props.batchState}/>
     const id=deskId(props.focus,props.query)
@@ -215,7 +230,7 @@ export function createViews(api) {
   const labels={graph:'传导图',atlas:'原指标',fed:'联储政策',asset:'行情详情',
     btc:'比特币分析',replay:'相似案例',sources:'数据与来源',story:'新闻详情',home:'市场总览',learn:'交易学习'}
   function ReturnLink({page,focus}) {
-    if (page==='asset' && isTrackingRoute(location.hash)) return null
+    if (page==='asset' && (isTrackingRoute(location.hash) || isNvdaRoute(location.hash))) return null
     const stored=history.state?.tidalFrom, from=stored?.page
     const needsFactorProof=!!stored && Object.hasOwn(stored,'factor')
     const factor=needsFactorProof ? factorReturnReceipt() : null

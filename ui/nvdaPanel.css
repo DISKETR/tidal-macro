@@ -99,3 +99,18 @@
   .nvdaControls { float:none }
   .nvdaMethod summary { margin-left:0 }
 }
+
+.app .stock-workbench .stock-sector-nav .nvdaStockLink {
+  flex:none; min-height:44px; padding-inline:10px; font-size:14px; font-weight:650;
+  color:var(--wb-accent); background:transparent; border:0
+}
+.app .stock-workbench .nvdaStockLink:hover { text-decoration:underline; text-underline-offset:4px }
+@media(max-width:580px) {
+  .app .stock-workbench .stock-sector-nav:has(.nvdaStockLink) { flex-wrap:wrap }
+  .app .stock-workbench .stock-sector-nav:has(.nvdaStockLink) .stock-workbench-tabs {
+    flex-basis:100%; justify-content:space-around; gap:0; padding-inline:0
+  }
+  .app .stock-workbench .stock-sector-nav:has(.nvdaStockLink) > button {
+    flex:1; font-size:13px; padding-inline:2px; white-space:nowrap
+  }
+}

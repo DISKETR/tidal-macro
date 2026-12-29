@@ -19,6 +19,7 @@ const componentEnd=indexSource.indexOf('  function Headline(',componentStart)
 assert(componentStart>=0 && componentEnd>componentStart,'locate actual production ReturnLink JSX')
 const result=await build({stdin:{loader:'jsx',resolveDir:process.cwd(),contents:[
   "import {isTrackingRoute} from './ui/navigation.jsx';",
+  "import {isNvdaRoute} from './ui/nvdaRoute.js';",
   "export {createHome} from './ui/home.jsx';",
   "export {createRouter} from './ui/state.js';",
   "export {createDashboard} from './ui/dashboardView.jsx';",

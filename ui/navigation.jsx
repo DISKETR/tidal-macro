@@ -1,3 +1,4 @@
+import {isNvdaRoute} from './nvdaRoute.js'
 import {deskId,readRoute} from './state.js'
 import {hasPin} from './evidence.js'
 
@@ -21,7 +22,7 @@ function currentSection(page,hash) {
   if (page==='stock') return 'watchlist'
   if (page==='story') return 'news'
   if (page!=='asset') return page
-  if (isTrackingRoute(hash)) return 'tracking'
+  if (isTrackingRoute(hash) || isNvdaRoute(hash)) return 'tracking'
   const [,focus,query]=readRoute(hash)
   return deskId(focus,query) ? 'desk' : 'home'
 }
@@ -78,7 +79,7 @@ export function createNavigation({React,links=[],Clock,ClockIcon,Modal,CloseIcon
       const current=id===selected
       // A selected shortcut can represent an active filter or a dated event.
       // Preserve that view on a repeated tap. The full menu remains a root link.
-      const stay=short && (id===page || (id==='tracking' && current))
+      const stay=short && (id===page || (id==='tracking' && isTrackingRoute(location.hash)))
       return <button type="button" key={id} aria-current={current?'page':undefined}
           className={current?'active':''} onClick={()=>{if (!stay) go(...route)}}>
         <Icon aria-hidden="true"/>{short || title}

@@ -8,7 +8,7 @@
 .work > .viewport[tabindex="-1"]:focus-visible { outline:2px solid var(--ui-focus); outline-offset:-2px }
 /* A single leading link can share the overview navigation. Its flex row
    flows below the link if the remaining space cannot hold the controls. */
-@media (min-width:1261px) {
+@media (min-width:1131px) {
   .viewport:has(> a.textlink:first-child + .brief > .globalHome > .overviewNav) {
     & > a.textlink:first-child {
       float:inline-start; max-width:100%; overflow-wrap:anywhere;

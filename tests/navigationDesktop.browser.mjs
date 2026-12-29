@@ -41,7 +41,13 @@ async function audit([width,height]) {
     if(u===base) return r.fulfill({body:html,contentType:'text/html;charset=utf-8'})
     const file=/(?:^|\/)store\/(calendar|market|news|report|version)\.json$/.exec(u.slice(base.length))?.[1]
     if(!u.startsWith(base)||!file) return r.abort()
-    return r.fulfill({path:join(QA_STORE||'public/store',file+'.json'),contentType:'application/json'})
+    const path=join(QA_STORE||'public/store',file+'.json')
+    if (width===1366 && QA_STORE && file==='version' && html.includes('/local-ui/store/')) {
+      // Match the Mac receipt: only the batch checksum and build time are available.
+      const {hash,built}=JSON.parse(readFileSync(path))
+      return r.fulfill({json:{hash,built}})
+    }
+    return r.fulfill({path,contentType:'application/json'})
   })
   const frame=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
   const fits=async()=>assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
@@ -144,6 +150,62 @@ async function audit([width,height]) {
       await page.goBack()
       await loc('.newsline:focus').waitFor()
       assert.equal(await loc('.newsline:focus').getAttribute('data-return'),key)
+
+      const resize=async (width,height)=>{
+        await page.setViewportSize({width,height})
+        await frame()
+        await fits()
+      }
+      await go('home','.brief .compare .homePlot')
+      const bottom=async selector=>loc(selector).first().evaluate(node=>node.getBoundingClientRect().bottom)
+      const plot='.brief .compare .homePlot'
+      // The bundled offline snapshot can lack a usable yield curve. Only that
+      // state omits the cross-check panel; the schedule still shows its status.
+      const hasCurve=await loc('.brief .assessment[data-curve]').count()
+      const reason=QA_STORE || hasCurve ? '.brief .overviewCheck p' : '.brief .nextEvent'
+      await resize(1366,800)
+      const axis=await bottom(plot), check=await bottom(reason)
+      await resize(1366,801)
+      assert(Math.abs(await bottom(plot)-axis)<2,'the chart toolbar must not jump as the window gets taller')
+      assert(Math.abs(await bottom(reason)-check)<2,'notice and schedule stay readable at 801px')
+      await resize(2560,1440)
+      const title=await loc('.top h1').boundingBox(),brief=await loc('.brief').boundingBox()
+      assert(Math.abs(title.x-brief.x)<1,'ultrawide title aligns with centered content')
+      const reader=loc('.compare .dailyReader summary'),source=loc('.compare .quoteAudit summary')
+      const frames=await Promise.all([reader.boundingBox(),source.boundingBox()])
+      assert(frames.every(rect=>rect.height>=44) && Math.abs(frames[0].y-frames[1].y)<1)
+      await reader.press('Enter')
+      assert((await reader.boundingBox()).width>(await loc(plot).boundingBox()).width-2)
+      await reader.press('Enter')
+      await resize(1131,height)
+      await calendar.press('Enter')
+      await loc('.agenda').waitFor()
+      // Wait for the media-query focus transfer and the revealed button's hit
+      // area, without moving focus or scrolling it into view from the test.
+      const focused=selector=>page.waitForFunction(selector=>{
+        const el=document.activeElement
+        if (!el?.matches(selector)) return false
+        const b=el.getBoundingClientRect()
+        return b.height>=44 && el.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))
+      },selector,{timeout:2000})
+      // Exercise both possible orders of focusout and the media-query change.
+      for (let turn=0;turn<10;turn++) {
+        await resize(1130,height)
+        await focused('.siteQuick button[aria-current]')
+        await resize(1131,height)
+        await focused('.side nav button[aria-current]')
+      }
+      await calendar.evaluate(button=>button.blur())
+      await resize(1130,height)
+      assert(await page.evaluate(()=>document.activeElement===document.body),'do not restore a deliberately blurred button')
+      await resize(1131,height)
+      // A section with no shortcut uses the drawer trigger. Content owns its own focus.
+      await action('财经新闻').focus()
+      await resize(1130,height)
+      await focused('.top .mobile')
+      await loc('.top .searchBtn').focus()
+      await resize(width,height)
+      await focused('.top .searchBtn')
     }
     const result=[]
     if (width>960) {

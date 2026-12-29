@@ -46,6 +46,18 @@ function revealItem(item) {
   else if (rect.bottom>bounds.bottom-4) scroller.scrollTop+=rect.bottom-bounds.bottom+4
 }
 
+// Both navigations stay mounted. A browser may blur the hidden button
+// either before or after reporting the media change.
+function transferMenuFocus({matches:wide},old=document.activeElement) {
+  if (!old?.matches(wide?'.siteQuick button,.top .mobile':'.side:not(.on) button') ||
+      !old.isConnected || old.clientWidth || !document.hasFocus() || document.querySelector('dialog[open]')) return
+  const nav=document.querySelector(wide?'#siteNavigation':'.siteQuick')
+  const id=old.dataset.section
+  const next=id && nav?.querySelector(`[data-section="${id}"]`)
+  const fallback=wide ? nav?.querySelector('[aria-current]') || nav?.querySelector('button') : document.querySelector('.top .mobile')
+  ;(next || fallback)?.focus({preventScroll:true})
+}
+
 export function createNavigation({React,links=[],Clock,ClockIcon,Modal,CloseIcon}) {
   function Globe() {
     return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
@@ -115,11 +127,18 @@ export function createNavigation({React,links=[],Clock,ClockIcon,Modal,CloseIcon
       return ()=>{cancelAnimationFrame(frame);window.removeEventListener('popstate',alignMenu)}
     },[])
     React.useEffect(()=>{
-      if (!open) return
       const wide=matchMedia('(min-width: 1131px)')
-      if (wide.matches) close()
-      wide.addEventListener('change',close)
-      return ()=>wide.removeEventListener('change',close)
+      if (open && wide.matches) close()
+      const onChange=open ? close : transferMenuFocus
+      const onBlur=e=>{
+        if (!e.relatedTarget && document.activeElement===document.body) transferMenuFocus(wide,e.target)
+      }
+      wide.addEventListener('change',onChange)
+      if (!open) document.addEventListener('focusout',onBlur)
+      return ()=>{
+        wide.removeEventListener('change',onChange)
+        document.removeEventListener('focusout',onBlur)
+      }
     },[open,close])
     function button(id,short) {
       const item=items.get(id)
@@ -129,7 +148,7 @@ export function createNavigation({React,links=[],Clock,ClockIcon,Modal,CloseIcon
       // A selected shortcut can represent an active filter or a dated event.
       // Preserve that view on a repeated tap. The full menu remains a root link.
       const stay=short && (id===page || (id==='tracking' && isTrackingRoute(location.hash)))
-      return <button type="button" key={id} aria-current={current?'page':undefined}
+      return <button type="button" key={id} data-section={id} aria-current={current?'page':undefined}
           className={current?'active':''} onClick={()=>{if (!stay) go(...route)}}>
         <Icon aria-hidden="true"/>{short || title}
       </button>

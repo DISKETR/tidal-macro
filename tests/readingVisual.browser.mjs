@@ -65,8 +65,8 @@ try {
     }
     await visit('home','.brief .coreFacts .observation')
     assert.equal(await p.locator('.coreFacts .observation').count(),6)
-    await typography('.brief .assessment h3',width<=365?16:width<=1260?20:24)
-    await typography('.coreFacts .readout strong',width<=365?16:width<=670?20:24)
+    await typography('.brief .assessment h3',width<=365?16:width<=1130?20:24)
+    await typography('.coreFacts .readout strong',width<=365?16:20)
     await tap('.brief .assessment summary')
     if (width===1366) {
       const delayed=/披露滞后 · 待核实/

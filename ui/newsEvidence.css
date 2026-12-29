@@ -18,6 +18,13 @@
 .app .newsline small [data-news-depth="release"] { color:var(--teal) }
 .app .newsline small [data-news-depth="analysis"] { color:#b0c6ff }
 .app .newsline small [data-news-depth="headline"] { color:var(--ui-muted); background:var(--surface) }
+@media (min-width:921px) {
+  .feed:has(>.newsFilters) { container-type:inline-size }
+  @container (min-width:940px) {
+    .feed .newsFilters { grid-template-columns:minmax(220px,2fr) minmax(144px,1fr) repeat(2,minmax(112px,.8fr)) auto }
+    .newsFilters .newsFilterInfo { grid-column:auto; gap:var(--ui-space-3) }
+  }
+}
 @media (max-width:920px) {
   .feed .newsFilters { grid-template-columns:1fr 1fr 1fr; gap:6px }
   .feed .newsFilters input { grid-column:1/-1 }

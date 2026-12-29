@@ -94,8 +94,9 @@ export function createMarketBoard(React,store,stockFilter){
             {vol(v.volume)}{night?<small>夜盘量</small>:v.volume!=null&&(selected.settlement||feed.daily?.generatedAt||['offline','older','invalid'].includes(feed.daily?.dailyState))&&
               <small>{selected.settlement?'SIP 日量':volume}</small>}
           </span>
-          <span className="mb-range">{range?<><span>{money(v.low)}</span><span>{money(v.high)}</span>
-            <span className="mb-track">{position!=null&&<i style={{left:position+'%'}}/>}</span></>:'—'}</span>
+          <span className="mb-range">{range?<><span>{money(v.low)}</span>
+            {position==null&&<span aria-hidden="true">–</span>}<span>{money(v.high)}</span>
+            {position!=null&&<span className="mb-track"><i style={{left:position+'%'}}/></span>}</>:'—'}</span>
           <span className="mb-trend" title={feed?.history?feed.history.tradingDate+' 美东常规时段 · 采样收盘价':'暂无常规时段走势'}>
             <Spark history={feed?.history} symbol={symbol}/>
             {feed?.history&&feed.history.tradingDate!==latestDay&&<small>{feed.history.tradingDate}</small>}
@@ -293,15 +294,16 @@ export function createMarketBoard(React,store,stockFilter){
             {[['volume','成交量'],['trend','走势']].map(([id,label])=><button key={id} type="button"
               data-board-column={id} aria-pressed={column===id} onClick={()=>update({...settings,column:id})}>{label}</button>)}
           </div>
+          {(!!prior||!!missing)&&<div className="mb-stale">{prior>0&&<span>较早 {prior}</span>}{missing>0&&<span>缺值 {missing}</span>}</div>}
         </div>
-        {(!!prior||!!missing)&&<div className="mb-stale">{prior>0&&<span>较早 {prior}</span>}{missing>0&&<span>缺值 {missing}</span>}</div>}
         {settings.query&&<button type="button" className="stock-query" aria-label={'清除筛选 '+settings.query} onClick={clear}>
           <span>{settings.query}</span><span aria-hidden="true">×</span></button>}
         {favorites.temporary&&<p className="mb-notice">浏览器存储不可用，自选仅在本页有效。</p>}
         {landing.message&&<p className="mb-notice" id={landing.messageId} role="status">{landing.message}</p>}
         <div className="mb-head mb-cells">
           {columns.map(([field,label])=><Sort key={field} {...{field,label,settings,update}}/>)}
-          <span className="mb-range">日内区间</span><span className="mb-trend">盘中走势</span>
+          <span className="mb-range">报价时段区间</span>
+          <span className="mb-trend">常规时段<span>走势 · </span><span>首末采样</span></span>
         </div>
         <ul className="mb-list" role="list" aria-label="固定标的" id="fixed-stock-directory"
           onPointerDown={lockOrder}>

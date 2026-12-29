@@ -189,6 +189,55 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
     const [selected,setSelected]=React.useState(null)
     const section=/^ref-(\d+)-/.exec(history.state?.evidenceLink)?.[1]
     const current=selected?.entry===entry ? selected.index : Number(section || 0)
+    const content=React.useRef(null)
+    React.useLayoutEffect(()=>{
+      const root=content.current
+      if (!root) return
+      const sections=[...root.children]
+      const bar=root.closest('main')?.querySelector('header.top')
+      let frame,focused,position
+      function locate() {
+        frame=null
+        // Respect an explicit jump or a restored citation until the reader
+        // scrolls away. A short final section may not reach the top at all.
+        const offset=window.scrollY
+        if (focused && root.contains(focused) && document.activeElement===focused &&
+            (position===undefined || position===offset)) {
+          position=offset
+          const index=sections.indexOf(focused.closest('section'))
+          if (index>=0) return select(index)
+        }
+        focused=null
+        const edge=(bar?.getBoundingClientRect().bottom || 0)+64
+        const bottom=offset>0 && offset+window.innerHeight>=document.documentElement.scrollHeight-2
+        const index=bottom ? sections.length-1 : sections.findLastIndex(s=>s.getBoundingClientRect().top<=edge)
+        select(Math.max(0,index))
+      }
+      function select(index) {
+        setSelected(previous=>previous?.entry===entry && previous.index===index ? previous : {entry,index})
+      }
+      function queue() {
+        if (frame==null) frame=requestAnimationFrame(locate)
+      }
+      function focus(event) {
+        focused=event.target
+        position=undefined
+        queue()
+      }
+      root.addEventListener('focusin',focus)
+      window.addEventListener('scroll',queue,{passive:true})
+      window.addEventListener('resize',queue)
+      const observer=window.ResizeObserver && new ResizeObserver(queue)
+      observer?.observe(root.closest('.daily-report') || root)
+      queue()
+      return ()=>{
+        root.removeEventListener('focusin',focus)
+        window.removeEventListener('scroll',queue)
+        window.removeEventListener('resize',queue)
+        observer?.disconnect()
+        if (frame!=null) cancelAnimationFrame(frame)
+      }
+    },[entry,report])
     const linkProps=(metric,id)=>({
       href:evidenceHref('report',report.day,selection,quotes.get(metric.key)),
       id,'data-evidence':'',onClick:event=>rememberLink(event,origin),
@@ -240,7 +289,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
         <nav aria-label="日报目录">{report.sections.map((s,i)=>
           <button key={i} aria-current={current===i?'location':undefined} onClick={()=>jump(i)}>
             <span>{number(i)}</span>{s.title}</button>)}</nav>
-        <div className="rp-content">{report.sections.map((section,i)=>
+        <div className="rp-content" ref={content}>{report.sections.map((section,i)=>
           <section id={'rp-block-'+i} key={i}>
             <h3 tabIndex={-1}><span>{number(i)}</span>{section.title}</h3>
             <div className="rp-hint">{section.hint}</div>

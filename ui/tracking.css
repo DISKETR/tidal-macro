@@ -94,13 +94,25 @@
 
 dialog.trackingEditor {
   width:min(552px,calc(100% - 24px)); max-width:none; max-height:calc(100dvh - 24px);
-  margin:auto; inset:0; overflow:auto; overscroll-behavior:contain;
+  margin:auto; inset:0; overflow:hidden; overscroll-behavior:contain;
   background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:0
 }
 dialog.trackingEditor::backdrop { background:var(--scrim) }
-.trackingEditor form { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--ui-space-3); padding:var(--trackSpace) }
-.trackingEditor h2 { font-size:var(--ui-title) }
-.trackingEditor form>p:not([role]) { color:var(--ui-muted); font-size:var(--ui-caption) }
+.trackingEditor form {
+  display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto;
+  max-height:calc(100dvh - 26px)
+}
+.trackingEditor form>h2 {
+  display:flex; align-items:center; min-height:56px; padding-inline:var(--trackSpace);
+  font-size:var(--ui-title); border-bottom:1px solid var(--line)
+}
+.trackingFields {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:var(--ui-space-3); padding:var(--trackSpace);
+  min-height:0; overflow:auto; overscroll-behavior:contain
+}
+.trackingFooter { border-top:1px solid var(--line); padding-inline:var(--trackSpace) }
+.trackingFooter [role=alert] { max-height:24dvh; overflow:auto; font-size:var(--ui-caption) }
+.trackingFields>p:not([role]) { color:var(--ui-muted); font-size:var(--ui-caption) }
 .trackingEditor form label { display:block; color:var(--accent); font-size:var(--ui-body) }
 .trackingEditor :is(input,textarea) { margin-top:5px; scroll-margin-block:12px }
 .trackingEditor form .trackingAssociation { display:flex; gap:var(--ui-space-2); align-items:center; min-height:var(--ui-tap); font-size:var(--ui-caption) }
@@ -109,7 +121,7 @@ dialog.trackingEditor::backdrop { background:var(--scrim) }
 .trackingEditor summary { cursor:pointer; color:var(--accent); min-height:var(--ui-tap); padding:10px 0 }
 .trackingEditor details[open] { padding-bottom:8px; border-bottom:1px solid var(--line) }
 .trackingEditor button { scroll-margin-block:12px }
-.trackingSubmit { justify-content:flex-end; margin-top:4px }
+.trackingFooter .trackingSubmit { justify-content:flex-end; min-height:55px }
 .trackingSubmit button { min-width:88px }
 @media(max-width:780px) {
   .tracking :is(input:not([type=checkbox]),textarea) { font-size:var(--ui-section) }
@@ -136,7 +148,7 @@ dialog.trackingEditor::backdrop { background:var(--scrim) }
   .trackingFacts dt { font-size:13px }
   .trackingFacts dd+dt { margin-top:8px }
   .trackingActions button { padding-inline:9px }
-  .trackingEditor form { gap:10px }
+  .trackingFields { gap:10px }
   .trackingEditor input[type=datetime-local] { appearance:none; text-align:left }
   .trackingEditor input::-webkit-date-and-time-value { text-align:left }
 }

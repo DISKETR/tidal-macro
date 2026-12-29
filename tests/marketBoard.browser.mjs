@@ -289,8 +289,9 @@ try{
         return {width:el.clientWidth,labels:[...head.children].map(c=>c.textContent),
           visible:cells.map(c=>c.textContent),tracks:tracks(head),misaligned}
       })
-      const labels=['代码','最新价','涨跌幅','成交量','日内区间','盘中走势']
-      const columns=labels.filter(label=>label==='日内区间'?layout.width>920:label!=='盘中走势'||layout.width>760)
+      const trend='常规时段走势 · 首末采样'
+      const labels=['代码','最新价','涨跌幅','成交量','报价时段区间',trend]
+      const columns=labels.filter(label=>label==='报价时段区间'?layout.width>920:label!==trend||layout.width>760)
       assert.deepEqual(layout.labels,labels)
       assert.deepEqual(layout.visible,columns)
       assert.equal(layout.tracks,columns.length,'No trailing empty grid track')
@@ -356,7 +357,7 @@ try{
         await switchColumn('trend')
         assert.equal(await row('AAPL').locator('.mb-vol').isVisible(),false)
         assert.equal(await row('AAPL').locator('.mb-spark').isVisible(),true)
-        assert.equal(await board.locator('.mb-head .mb-trend').innerText(),'盘中走势')
+        assert.equal(await board.locator('.mb-head .mb-trend').innerText(),'常规时段\n首末采样')
         await snap('trend')
         await overflow()
         await switchColumn('volume')
@@ -511,7 +512,7 @@ try{
       await filter('favorites')
       assert.deepEqual(await codes(),['AAPL','TSLA'])
       assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('tidal.public.favorites.v1'))),['AAPL','TSLA'])
-      await open('AAPL',columns.includes('盘中走势')?'trend':'click')
+      await open('AAPL',columns.includes(trend)?'trend':'click')
       const fifteen=detail.getByRole('button',{name:'15分',exact:true})
       assert.deepEqual(historyRequests,[])
       await Promise.all([p.waitForRequest(r=>r.url().startsWith(historyFeed+'AAPL.json?')),press(fifteen)])

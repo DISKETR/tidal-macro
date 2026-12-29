@@ -56,7 +56,10 @@
 .brief .commodityFacts .textlink { padding:10px; border-left:1px solid var(--line); min-height:var(--ui-tap) }
 .brief .commodityFacts .textlink:hover:not(:disabled) { background:var(--surface) }
 
-@media (max-width:1260px) {
+@media (min-width:1131px) {
+  .brief .coreFacts .observation { padding-inline:clamp(var(--ui-space-2),calc((100vw - 964px) / 24),var(--ui-space-4)) }
+}
+@media (max-width:1130px) {
   .brief .coreFacts { grid-template-columns:repeat(3,minmax(0,1fr)) }
   .brief .coreFacts .observation:nth-child(4) { border-left:0 }
   .brief .coreFacts .observation:nth-child(n+4) { border-top:1px solid var(--line) }
@@ -183,7 +186,7 @@
   .homeOverview .signals:has(.signalAlerts)>details { grid-column:1/-1 }
   .homeOverview .signals>details { grid-column:1 }
 }
-@media(max-width:1260px) {
+@media(max-width:1130px) {
   .historyFact { border-left:0; border-top:1px solid var(--line) }
 }
 @media(max-width:1000px) {

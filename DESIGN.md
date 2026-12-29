@@ -27,8 +27,8 @@
 | 辨认时间、来源、单位和坐标刻度 | `--ui-caption` | 12 / 20 px |
 | 阅读正文、切换菜单、使用一般按钮 | `--ui-body` | 14 / 22 px |
 | 扫描模块标题 | `--ui-section` | 16 / 24 px |
-| 识别当前页面 | `--ui-title` | 20 / 28 px |
-| 横向比较关键读数 | `--ui-value` | 24 px |
+| 识别当前页面或比较总览六项读数 | `--ui-title` | 20 / 28 px |
+| 阅读总览主结论或独立数据面板的关键读数 | `--ui-value` | 24 px |
 | 突出主要读数或判断 | `--ui-hero` | 28 px |
 
 前四档行高使用对应的 `--ui-line-*`。小屏标题、单标的大报价和等宽密集表可按可用空间调整。图轴优先通过减少显示的刻度来避免相邻标签重叠，原始数据点、精度、时间窗和逐条读数保持不变。
@@ -73,6 +73,14 @@
 
 首屏回归使用同一快照和时钟。记录可完整看见的量柱数、核对依据下沿、研报首排行情数、前四条日程下沿和预设每行数量。另验跨年、不同步、长标题和空值，避免把样本的日期、价格或条数写入界面。
 
+### 窗口变化与连续阅读
+
+- 大屏页头跟随工作区的 1760 px 外层宽度。页内筛选与表格对齐。研报正文可用更窄的内层容器，避免一行文字横跨整台显示器。
+- 总览强调一条主结论。宽屏主结论用 24 px，横排报价用 20 px。把周期、锁定窗口等工具按用途排布。日程完整保留日期、时区和来源，优先让标题与末尾的链接标记在一起。
+- 在相同内容下连续增高窗口，已能看到的读数、横轴和操作应继续可见。对照 799–801 px 的本机提醒和 899–901 px 的个股报价。宽度跨过 1130 / 1131 px 时，若原导航持有焦点，将其交给新布局中的对应入口。正文的输入和阅读焦点保持不变。
+- 股市列表在表头标明走势图的时段和比较方式。逐行区分当前报价与上个常规时段的走势。切换明暗偏好后进入个股并返回，保留列表的选择。
+- 滚动研报时，固定目录的当前项随正文更新。目录点击可定位，手动滚动不改变焦点。记录判断时，标题与底部操作始终可见，字段区允许滚动到末项和校验提示。新闻计数与筛选区相邻，宽度不足时允许换行。
+
 ## 在其他页面复用
 
 | 场景 | 可复用的布局和判断 |
@@ -94,6 +102,9 @@ npm run build:ui
 npm test
 npx playwright install chromium --only-shell
 npm run test:browser
+node --experimental-strip-types tests/navigationDesktop.browser.mjs
+node --experimental-strip-types tests/readingDesktop.browser.mjs
+node --experimental-strip-types tests/stockDesktop.browser.mjs
 node --experimental-strip-types tests/historyDesk.browser.mjs
 node --experimental-strip-types tests/treasurySearch.browser.mjs
 # 另备 WebKit 浏览器或指定 WEBKIT_PATH 时：

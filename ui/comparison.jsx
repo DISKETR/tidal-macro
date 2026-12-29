@@ -335,21 +335,23 @@ export function createComparison({React, Chart, ChartDialog, Source, CompareIcon
               onClick={()=>go('cross',undefined,undefined,correlationReturn)}>相关性分析 ↗</button>}
         </div>
         <EventList rows={annotations.rows}/>
-        {dates.length>1 && <DailyReader data={plotted} mixed={mixed}/>}
-        <details className="quoteAudit">
-          <summary>数据来源与频率</summary>
-          <small>普通联动按共同观测日截取，未必是收盘；行业快照只用收盘序列。下列为各源末次标记，不代表图中每一点的采集时刻。</small>
-          {(locked ? assets : visible).map(key=>{
-            const unverified=records[key].seriesIssue && !records[key].points.length
-            const unit=!unverified && !series[key]?.points?.length && comparisonDeclaredUnit(market[key])
-            return <div key={key}>
-              {locked && hidden.includes(key) && <small>未绘制 · 仅约束锁定日历</small>}
-              {unverified ? <small>{name(key)} · {records[key].seriesIssue}</small> : <Provenance record={records[key]}/>}
-              {unit && <small>快照标注单位：{unit} · 暂无有效读数，不参与计算</small>}
-              {!unverified && market[key] && <Source m={market} id={key}/>}
-            </div>
-          })}
-        </details>
+        <div className="compareDetails">
+          {dates.length>1 && <DailyReader data={plotted} mixed={mixed}/>}
+          <details className="quoteAudit">
+            <summary>数据来源与频率</summary>
+            <small>普通联动按共同观测日截取，未必是收盘；行业快照只用收盘序列。下列为各源末次标记，不代表图中每一点的采集时刻。</small>
+            {(locked ? assets : visible).map(key=>{
+              const unverified=records[key].seriesIssue && !records[key].points.length
+              const unit=!unverified && !series[key]?.points?.length && comparisonDeclaredUnit(market[key])
+              return <div key={key}>
+                {locked && hidden.includes(key) && <small>未绘制 · 仅约束锁定日历</small>}
+                {unverified ? <small>{name(key)} · {records[key].seriesIssue}</small> : <Provenance record={records[key]}/>}
+                {unit && <small>快照标注单位：{unit} · 暂无有效读数，不参与计算</small>}
+                {!unverified && market[key] && <Source m={market} id={key}/>}
+              </div>
+            })}
+          </details>
+        </div>
       </section>
       {full && (pair.length===2 ? <Correlation pair={pair} series={series} records={records} mainDates={dates} name={name} state={state} update={update}/>
         : <p className="notice">至少显示两个指标才能计算相关性。</p>)}

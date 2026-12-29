@@ -91,15 +91,41 @@ async function check(width,height){
   const stamp='[data-stock-code="NVDA"] .mb-session-time'
   await page.locator(stamp).waitFor()
   const results={}
+  if(width>=1280){
+    results.grid=await page.evaluate(()=>{
+      const rect=s=>document.querySelector(s).getBoundingClientRect()
+      const title=rect('.top h1'),filters=rect('.mb-filters'),stats=rect('.mb-overview')
+      const theme=rect('.mb-theme'),search=rect('#global-search'),board=rect('.market-board')
+      const stale=document.querySelector('.mb-stale')?.getBoundingClientRect()
+      const row=rect('.mb-item'),last=rect('.mb-item .mb-last'),id=rect('.mb-item .mb-id')
+      return {width:board.width,title:title.left,filters:filters.left,stats:stats.left,theme:board.right-theme.right,
+        searchGap:theme.left-search.right,staleAligned:!stale||stale.top<stats.bottom&&stale.bottom>stats.top,
+        priceSpan:last.right-id.left,rowHeight:row.height}
+    })
+    const grid=results.grid
+    assert(Math.abs(grid.title-grid.filters)<1&&Math.abs(grid.title-grid.stats)<1)
+    assert(Math.abs(grid.theme-(grid.filters-(await page.locator('.market-board').boundingBox()).x))<1)
+    assert(grid.width<=1760&&grid.searchGap>=0&&grid.staleAligned)
+    assert(grid.rowHeight>=44&&grid.priceSpan<500)
+    assert.equal(await page.locator('.mb-head .mb-trend').innerText(),'常规时段走势 · 首末采样')
+  }
   for(const mode of ['dark','light']){
     if(mode==='light')await act('.mb-theme')
-    await page.locator('.market-board[data-board-theme="'+mode+'"]').waitFor()
+    const activeBoard=page.locator('.market-board[data-active-board][data-board-theme="'+mode+'"]')
+    await activeBoard.waitFor()
     const [time]=await contrast(page,stamp)
     const [warning]=await contrast(page,'.mb-warning')
     assert.notEqual(time.ink,warning.ink)
     assert(await page.locator(stamp).evaluate(el=>el.scrollWidth<=el.clientWidth+1))
     results[mode]=[time.ratio,warning.ratio]
     await fits()
+    await act('[data-stock-code="NVDA"] .stock-dir-open')
+    await page.locator('.stock-stamp[data-quote-source="BOATS"]').waitFor()
+    await page.locator('[data-market-volume]').first().waitFor({state:'attached'})
+    assert.equal(await page.locator('.stock-workbench.stock-paper').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(255, 255, 255)')
+    await act('[aria-label="返回股市目录"]')
+    await activeBoard.waitFor()
+    await page.locator(stamp).waitFor()
   }
   await act('[data-stock-code="NVDA"] .stock-dir-open')
   await page.locator('.stock-stamp[data-quote-source="BOATS"]').waitFor()
@@ -131,5 +157,5 @@ async function check(width,height){
   await page.close()
 }
 try{
-  for(const [w,h] of [[320,640],[390,844],[768,1024],[1280,720],[1366,768],[1440,900],[1920,1080]])await check(w,h)
+  for(const [w,h] of [[320,640],[390,844],[768,1024],[1280,720],[1366,768],[1440,900],[1920,1080],[2560,1440]])await check(w,h)
 } finally {await browser.close()}

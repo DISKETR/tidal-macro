@@ -94,6 +94,32 @@ export function createTracking({React,Modal}) {
     const source=seed?.source??row?.source??null
     const [linked,associate]=React.useState(!!source)
     const sourceName=source && trackingDestination(source,calendar)?.label.replace(/^查看\s*/,'')
+    // Native focus scrolling can leave a partially visible input underneath
+    // the fixed title or action row, especially after the keyboard opens.
+    React.useLayoutEffect(()=>{
+      const fields=form.current.querySelector('.trackingFields')
+      let frame
+      function reveal() {
+        frame=null
+        const input=document.activeElement
+        if (!fields.contains(input) || input===fields) return
+        const box=input.getBoundingClientRect(),body=fields.getBoundingClientRect()
+        const pad=Math.min(8,Math.max(0,(body.height-box.height)/2))
+        if (box.top<body.top+pad) fields.scrollTop+=box.top-body.top-pad
+        else if (box.bottom>body.bottom-pad) fields.scrollTop+=box.bottom-body.bottom+pad
+      }
+      function queue() {
+        if (frame==null) frame=requestAnimationFrame(reveal)
+      }
+      fields.addEventListener('focusin',queue)
+      const observer=window.ResizeObserver && new ResizeObserver(queue)
+      observer?.observe(fields)
+      return ()=>{
+        fields.removeEventListener('focusin',queue)
+        observer?.disconnect()
+        if (frame!=null) cancelAnimationFrame(frame)
+      }
+    },[])
     // Native Escape and Modal's backdrop handler can close the dialog before
     // its close callback runs. Guard both paths for this editor alone.
     React.useLayoutEffect(()=>{
@@ -181,50 +207,54 @@ export function createTracking({React,Modal}) {
       <form ref={form} method="dialog" aria-busy={busy} onSubmit={save} autoComplete="off" spellCheck={false} autoCorrect="off"
           onFocus={e=>revealFocus(e.target)}>
         <h2>{name}</h2>
-        {remove ? <>
-          <h3>{row.target}</h3>
-          <p>将永久删除这条{lists[list].name}{list==='judgments'?'和全部复查记录':''}，操作无法撤销。</p>
-        </> : review ? <>
-          <h3>{row.target}</h3>
-          <details><summary>对照初始判断与复查记录</summary><Original row={row}/></details>
-          <Assess {...{data,setData,busy,field,row,comparison}}/>
-          {field('conclusion','复查结论','与原判断相比，哪些证据发生了变化？')}
-          <div className="trackingChoice" role="group" aria-label="复查处理">
-            {['continue','closed'].map(value=><button type="button" key={value} disabled={busy}
-              aria-pressed={data.result===value} onClick={()=>setData({...data,result:value})}>
-              {value==='continue'?'继续跟踪':'结案'}</button>)}
-          </div>
-          {data.result==='continue' ? field('nextAt','下次复查时间（北京时间）',undefined,0)
-            : <p>结案后保留原判断与历次复查，停止跟踪。</p>}
-        </> : <>
-          {type==='judgment' && <p>保存后保留原文，后续复查单独追加。</p>}
-          {seed?.notice && <small className="trackingNotice">{seed.notice}</small>}
-          {row?.text && <details>
-            <summary>对照{row.legacy?'学习笔记':'研究笔记'} · 只读</summary>
-            <p className="trackingText">{row.text}</p>
-          </details>}
-          {field('target','观察目标','资产、事件或研究主题',80)}
-          {source && <label className="trackingAssociation">
-            <input type="checkbox" checked={linked} disabled={busy} onChange={e=>associate(e.target.checked)}/>
-            关联来源 · {sourceName||source.id}
-          </label>}
-          {type==='note' && field('text','笔记内容','记录观察、出处或待核实的问题')}
-          {type==='judgment' && <>
-            {field('judgment','判断','预计在什么时间内发生什么变化？')}
-            {field('benchmark','比较基准','对照的标的、日期或基准值',160)}
-            {field('evidence','事前证据','写下当时可核实的依据、时间与来源')}
-            <Prepare {...{data,setData,busy,field,...receipt}} report={seed?.report}/>
-            {field('invalidation','失效条件','什么情况会推翻这项判断？')}
-            {field('reviewAt','复查时间（北京时间）',undefined,0)}
+        <div className="trackingFields">
+          {remove ? <>
+            <h3>{row.target}</h3>
+            <p>将永久删除这条{lists[list].name}{list==='judgments'?'和全部复查记录':''}，操作无法撤销。</p>
+          </> : review ? <>
+            <h3>{row.target}</h3>
+            <details><summary>对照初始判断与复查记录</summary><Original row={row}/></details>
+            <Assess {...{data,setData,busy,field,row,comparison}}/>
+            {field('conclusion','复查结论','与原判断相比，哪些证据发生了变化？')}
+            <div className="trackingChoice" role="group" aria-label="复查处理">
+              {['continue','closed'].map(value=><button type="button" key={value} disabled={busy}
+                aria-pressed={data.result===value} onClick={()=>setData({...data,result:value})}>
+                {value==='continue'?'继续跟踪':'结案'}</button>)}
+            </div>
+            {data.result==='continue' ? field('nextAt','下次复查时间（北京时间）',undefined,0)
+              : <p>结案后保留原判断与历次复查，停止跟踪。</p>}
+          </> : <>
+            {type==='judgment' && <p>保存后保留原文，后续复查单独追加。</p>}
+            {seed?.notice && <small className="trackingNotice">{seed.notice}</small>}
+            {row?.text && <details>
+              <summary>对照{row.legacy?'学习笔记':'研究笔记'} · 只读</summary>
+              <p className="trackingText">{row.text}</p>
+            </details>}
+            {field('target','观察目标','资产、事件或研究主题',80)}
+            {source && <label className="trackingAssociation">
+              <input type="checkbox" checked={linked} disabled={busy} onChange={e=>associate(e.target.checked)}/>
+              关联来源 · {sourceName||source.id}
+            </label>}
+            {type==='note' && field('text','笔记内容','记录观察、出处或待核实的问题')}
+            {type==='judgment' && <>
+              {field('judgment','判断','预计在什么时间内发生什么变化？')}
+              {field('benchmark','比较基准','对照的标的、日期或基准值',160)}
+              {field('evidence','事前证据','写下当时可核实的依据、时间与来源')}
+              <Prepare {...{data,setData,busy,field,...receipt}} report={seed?.report}/>
+              {field('invalidation','失效条件','什么情况会推翻这项判断？')}
+              {field('reviewAt','复查时间（北京时间）',undefined,0)}
+            </>}
           </>}
-        </>}
-        {error && <p role="alert">{error}</p>}
-        <div className="trackingSubmit" ref={feedback} tabIndex={busy?-1:undefined}
-            role={busy?'status':undefined} aria-label={busy?'正在处理，请稍候':undefined}>
-          <button type="button" onClick={dismiss} disabled={busy}>取消</button>
-          <button type="submit" ref={submitButton} className={remove?'trackingDanger':'trackingPrimary'} disabled={busy}>
-            {busy?'正在处理…':submit}
-          </button>
+        </div>
+        <div className="trackingFooter">
+          {error && <p role="alert">{error}</p>}
+          <div className="trackingSubmit" ref={feedback} tabIndex={busy?-1:undefined}
+              role={busy?'status':undefined} aria-label={busy?'正在处理，请稍候':undefined}>
+            <button type="button" onClick={dismiss} disabled={busy}>取消</button>
+            <button type="submit" ref={submitButton} className={remove?'trackingDanger':'trackingPrimary'} disabled={busy}>
+              {busy?'正在处理…':submit}
+            </button>
+          </div>
         </div>
       </form>
     </Modal>

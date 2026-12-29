@@ -1,5 +1,6 @@
 // Offline desktop regression. Optionally supply the same public overnight
-// snapshot directory and clock as stockVisual.browser.mjs.
+// snapshot directory and clock as stockVisual.browser.mjs. For a premarket
+// snapshot with a retained IEX print, set STOCK_VISUAL_SOURCE=IEX.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
@@ -13,6 +14,8 @@ const site='https://disketr.github.io/tidal-macro/'
 const html=readFileSync(process.env.INDEX_HTML || 'public/index.html')
 const snapshot=process.env.TIDAL_STOCK_VISUAL_DIR
 const clock=process.env.STOCK_VISUAL_TIME || (snapshot?'2026-12-29T08:27:04Z':'2026-12-21T05:16:30Z')
+const source=process.env.STOCK_VISUAL_SOURCE || 'BOATS'
+assert(['BOATS','IEX'].includes(source))
 const store=storeFixture(publicationAt(snapshot || 'public/store'))
 const fixtures=snapshot?null:sample()
 const csv=snapshot?readFileSync(join(snapshot,'daily.csv'),'utf8'):
@@ -48,14 +51,17 @@ try {
   const settle=()=>p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
   const fits=async()=>assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0)
   const btn=name=>p.getByRole('button',{name,exact:true})
-  const sizes=[[1280,720],[1366,768],[1280,800],[1440,900],[1920,1080],[1152,720],[1093,614]]
+  const sizes=[[1280,720],[1366,768],[1280,800],[1440,899],[1440,900],[1440,901],[1920,1080],[2560,1440],[1152,720],[1093,614]]
   await p.goto(site+'#market-stock?symbol=NVDA')
-  await p.locator('.stock-stamp[data-quote-source="BOATS"]').waitFor()
+  await p.locator('.stock-stamp[data-quote-source="'+source+'"]').waitFor()
   await p.locator('[data-market-volume]').first().waitFor({state:'attached'})
   await p.locator('.venue-meta').filter({hasText:'图至'}).waitFor()
-  assert.match(await p.locator('.stock-stamp').innerText(),/夜盘分钟价.*\d\d:\d\d 美东.*BOATS 延迟至少 15 分钟/s)
+  const quoteStamp=await p.locator('.stock-stamp').innerText()
+  if(source==='IEX')assert.match(quoteStamp,/盘后.*\d\d:\d\d:\d\d 美东.*较早成交.*IEX.*非逐笔/s)
+  else assert.match(quoteStamp,/夜盘分钟价.*\d\d:\d\d 美东.*BOATS 延迟至少 15 分钟/s)
   assert.match(await p.locator('.venue-meta').innerText(),/图至.*\d\d:\d\d 美东.*BOATS \+ SIP · 延迟至少 15 分钟，可能与最新价格不同/s)
   const summary=await p.locator('.stock-quote').textContent()
+  let topAt899
   for(const [width,height] of sizes){
     await p.setViewportSize({width,height})
     await settle()
@@ -70,12 +76,21 @@ try {
       }
       const phase=rect('.desk-id [data-market-phase]'),heading=rect('.desk-id h1')
       const essential=['.stock-stamp','.venue-meta','.watch-market-time-band','.watch-market-volume-key','.watch-market-readout']
+      const controls=[...document.querySelectorAll('[data-watch-nav] button,.study-types button')].filter(e=>e.offsetHeight)
       return {top:plot.top,height:plot.height,bottom:plot.bottom,bars:bars.length,visible:bars.filter(fullyVisible).length,
+        controls:controls.length,usable:controls.filter(e=>fullyVisible(e)&&e.offsetHeight>=44&&e.getBoundingClientRect().top>=plot.bottom-.5).length,
         phaseBelow:phase.top>=heading.bottom,missing:essential.filter(s=>!fullyVisible(document.querySelector(s)))}
     })
     console.log('stock',width,height,stats)
     assert(stats.phaseBelow&&stats.height>=346)
     if(height>=900)assert(stats.height>=Math.min(510,height*.48)-.1)
+    if(width===1440){
+      if(height===899)topAt899=stats.top
+      assert(Math.abs(stats.top-topAt899)<1,'the quote row moved when only height changed')
+      // The in-memory series already fits the whole 96-bar window and
+      // therefore has no oldest/latest navigation pair.
+      assert(stats.controls>=(snapshot?10:8)&&stats.usable===stats.controls,'chart controls left the first screen')
+    }
     assert(stats.bars>0)
     if(!snapshot)assert.equal(stats.bars,fixtures['public-sessions-v1-NVDA'].sessions.overnight.length)
     if(height>=720){
@@ -87,7 +102,7 @@ try {
   }
   // Stress the layout with independent text lengths, without bypassing
   // data validation or changing any of the quote or chart calculations.
-  for(const width of [1093,768,651,650,390,320]){
+  for(const width of [1920,1440,1093,768,651,650,390,320]){
     await p.setViewportSize({width,height:844})
     for(const value of ['123,456.78','800,000.1234','999,999,999.9999','—']){
       const conflicts=await p.locator('.stock-quote').evaluate((root,value)=>{

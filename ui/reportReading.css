@@ -1,17 +1,17 @@
 .daily-report .rp-entry .rp-original,
 .daily-report .rp-entry .rp-reading p {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--ui-body);
   line-height: 1.65;
-  color: var(--mt);
+  color: var(--ui-muted);
 }
 .daily-report .rp-entry .rp-reading {
-  margin-top: 12px;
-  padding: 12px 14px;
+  margin-top: var(--ui-space-3);
+  padding: var(--ui-space-3);
   background: var(--surface);
-  border-radius: 8px;
+  border-radius: var(--ui-radius);
   display: grid;
-  gap: 6px;
+  gap: var(--ui-space-2);
 }
 .daily-report .rp-reading b {
   font-weight: 600;
@@ -23,19 +23,19 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 12px;
-  font-size: 13px;
-  color: var(--mt);
+  gap: 8px 12px;
+  font-size: var(--ui-caption);
+  color: var(--ui-muted);
   font-variant-numeric: tabular-nums;
 }
 .daily-report .rp-reading button {
   color: var(--text);
   border: 1px solid var(--control-edge);
   background: var(--panel);
-  border-radius: 6px;
-  font-size: 14px;
-  min-height: 44px;
-  padding: 8px 14px;
+  border-radius: var(--ui-radius);
+  font-size: var(--ui-body);
+  min-height: var(--ui-tap);
+  padding: 8px 12px;
   cursor: pointer;
 }
 .daily-report .rp-reading button:hover { border-color: var(--action) }

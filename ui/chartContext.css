@@ -1,15 +1,15 @@
 .historyChart { min-width:0; overflow-wrap:anywhere; container:history-plot / inline-size }
 .historyYearAxis,.historyYearAxis ol { display:flex; flex-wrap:wrap; gap:2px 9px }
-.historyYearAxis { color:var(--mt); line-height:1.45; font-size:12px; margin:0 0 5px; font-variant-numeric:tabular-nums }
+.historyYearAxis { color:var(--ui-muted); line-height:1.45; font-size:var(--ui-caption); margin:0 0 5px; font-variant-numeric:tabular-nums }
 .historyYearAxis ol { margin:0; padding:0; list-style:none }
 @container history-plot (min-width:420px) {
   .historyYearAxis:not([data-dense=true]) { display:none }
 }
-.historySpan { color:var(--mt); line-height:1.5; font-size:13px; margin:8px 0 2px; font-variant-numeric:tabular-nums }
+.historySpan { color:var(--ui-muted); line-height:1.5; font-size:var(--ui-caption); margin:8px 0 2px; font-variant-numeric:tabular-nums }
 .historySpan b { color:var(--text) }
 .historyPeriods { flex-wrap:wrap; max-width:100% }
 .historyPeriods button { white-space:normal }
-.chartLock,.chartUnitNote,.pairCoverage { color:var(--mt); font-size:13px; line-height:1.55; overflow-wrap:anywhere }
+.chartLock,.chartUnitNote,.pairCoverage { color:var(--ui-muted); font-size:var(--ui-caption); line-height:1.55; overflow-wrap:anywhere }
 .chartUnitNote { margin:4px 0 }
 .chartLock { display:flex; flex-wrap:wrap; align-items:center; gap:2px 12px; margin-block:0 3px }
 .compare .chartLock button { margin:0; min-height:44px; text-align:left }
@@ -19,9 +19,9 @@
 .mainEmpty button,.correlation .textlink { white-space:normal; overflow-wrap:anywhere; text-align:left }
 .pairCoverage { display:flex; flex-direction:column; align-items:flex-start; gap:3px; margin:6px 0 }
 .pairCoverage button { min-height:44px }
-.curveBasis { display:block; font-size:12px; color:var(--mt) }
+.curveBasis { display:block; font-size:var(--ui-caption); color:var(--ui-muted) }
 
-.historyReadings { border-top:1px solid var(--line); color:var(--mt); margin:7px 0 0; min-width:0 }
+.historyReadings { border-top:1px solid var(--line); color:var(--ui-muted); margin:7px 0 0; min-width:0 }
 .historyReadings summary { color:var(--accent); padding:11px 0; line-height:1.5; min-height:44px; cursor:pointer }
 .historyExact { color:var(--text); font-variant-numeric:tabular-nums; margin:0 0 6px; overflow-wrap:anywhere }
 .historyScrubber,.historyLookup { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px }
@@ -29,10 +29,10 @@
 .historyReadingControls { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 6px }
 .historyReadingControls button,.historyLookup button,.historyLookup input { min-height:44px }
 .historyReadingControls button,.historyLookup button { padding:4px 10px; color:var(--accent); background:var(--surface); border:1px solid var(--line); border-radius:7px }
-.historyReadings [aria-disabled=true]:is(button,input) { color:var(--mt); cursor:default }
-.historyScrubber input[data-unselected=true] { accent-color:var(--mt) }
+.historyReadings [aria-disabled=true]:is(button,input) { color:var(--ui-muted); cursor:default }
+.historyScrubber input[data-unselected=true] { accent-color:var(--ui-muted) }
 .historyLookup label { display:flex; flex-wrap:wrap; align-items:center; gap:5px 8px; min-width:0; max-width:100% }
-.historyLookup input { width:min(100%,12em); min-width:0; font-size:16px }
+.historyLookup input { width:min(100%,12em); min-width:0; font-size:var(--ui-section) }
 .historyReadings :is(input,button,summary) { scroll-margin-top:84px }
 .historyReadingNotice { margin:6px 0; overflow-wrap:anywhere }
 
@@ -52,6 +52,6 @@
 }
 .chartSeriesFocus label { display:flex; align-items:center; min-height:44px; gap:8px; overflow-wrap:anywhere }
 .chartSeriesFocus input { flex:none }
-.chartSeriesFocus p { margin:3px 0 6px; font-size:13px; color:var(--mt) }
+.chartSeriesFocus p { margin:3px 0 6px; font-size:var(--ui-caption); color:var(--ui-muted) }
 :is(.compare,.chartDialog) i[data-trace-swatch] { forced-color-adjust:none }
 :is(.compare,.chartDialog) [data-trace-emphasis] { text-decoration:underline; text-underline-offset:3px }

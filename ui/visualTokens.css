@@ -1,0 +1,32 @@
+/* Shared reading and control roles. The dark palette lives in desk.css.
+   Light paper surfaces can resolve these roles locally without changing
+   the chrome, signed market values or asset-series colours. */
+:root {
+  --ui-caption:12px;
+  --ui-body:14px;
+  --ui-section:16px;
+  --ui-title:20px;
+  --ui-value:24px;
+  --ui-hero:28px;
+
+  --ui-line-caption:20px;
+  --ui-line-body:22px;
+  --ui-line-section:24px;
+  --ui-line-title:28px;
+
+  --ui-space-1:4px;
+  --ui-space-2:8px;
+  --ui-space-3:12px;
+  --ui-space-4:16px;
+  --ui-space-5:20px;
+  --ui-space-6:24px;
+  --ui-tap:44px;
+  --ui-radius:8px;
+
+  --ui-primary:var(--action);
+  --ui-on-primary:var(--action-ink);
+  --ui-active:var(--action);
+  --ui-warning:var(--attention);
+  --ui-muted:var(--mt);
+  --ui-focus:var(--focus);
+}

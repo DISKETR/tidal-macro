@@ -1,27 +1,30 @@
 .feed .newsFilters {
   display:grid; grid-template-columns:minmax(220px,2fr) minmax(120px,1fr) repeat(2,minmax(108px,.8fr));
-  gap:6px 8px; margin:12px 0 4px
+  gap:var(--ui-space-2); margin:12px 0 4px
 }
 .feed .newsFilters :is(input,select) { width:100%; min-width:0; scroll-margin-top:82px }
-.newsFilterInfo { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:2px 6px; min-height:44px }
-.newsFilterInfo small { color:var(--mt); font-size:13px }
-.newsFilterInfo button { min-height:44px }
+.newsFilterInfo { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:2px 6px; min-height:var(--ui-tap) }
+.app .feed [data-news-coverage] { color:var(--ui-warning); border-inline-start-color:var(--ui-warning) }
+.app .feed .newsline { padding-block:var(--ui-space-3) }
+.app .feed .newsline b { line-height:var(--ui-line-body) }
+.app .feed .newsline small { line-height:var(--ui-line-caption) }
+.newsFilterInfo small { color:var(--ui-muted) }
+.newsFilterInfo button { min-height:var(--ui-tap) }
 .app .newsline small [data-news-depth] {
-  display:inline-block; padding:1px 6px; margin-right:7px; border-radius:4px;
-  background:var(--selected); color:var(--text); font-size:12px; line-height:1.55; white-space:nowrap
+  display:inline-block; padding:1px 6px; margin-right:8px; border-radius:4px;
+  background:var(--selected); color:var(--text); font-size:var(--ui-caption); line-height:1.55; white-space:nowrap
 }
 .app .newsline small [data-news-depth="event"] { color:var(--attention) }
 .app .newsline small [data-news-depth="release"] { color:var(--teal) }
 .app .newsline small [data-news-depth="analysis"] { color:#b0c6ff }
-.app .newsline small [data-news-depth="headline"] { color:var(--mt); background:var(--surface) }
+.app .newsline small [data-news-depth="headline"] { color:var(--ui-muted); background:var(--surface) }
 @media (max-width:920px) {
   .feed .newsFilters { grid-template-columns:1fr 1fr 1fr; gap:6px }
   .feed .newsFilters input { grid-column:1/-1 }
-  .app .feed .newsFilters select { padding-inline:5px; font-size:15px }
+  .app .feed .newsFilters select { padding-inline:5px; font-size:var(--ui-section) }
 }
 @media (max-width:365px) {
-  .app .feed .newsFilters select { padding-inline:2px; font-size:14px }
-  .newsFilterInfo small { font-size:12px }
+  .app .feed .newsFilters select { padding-inline:2px; font-size:var(--ui-body) }
 }
 @media (max-width:670px) {
   .feed .newsFilters ~ .newsline {
@@ -36,12 +39,12 @@
   }
 }
 
-.newsWindow { margin:10px 0; color:var(--text); font-variant-numeric:tabular-nums }
-.newsIntervals { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:8px; margin:8px 0 }
-.newsIntervals [data-interval] { background:var(--surface); border-radius:8px; padding:10px 12px }
+.newsWindow { margin:12px 0; color:var(--text); font-variant-numeric:tabular-nums }
+.newsIntervals { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:var(--ui-space-2); margin:8px 0 }
+.newsIntervals [data-interval] { background:var(--surface); border-radius:var(--ui-radius); padding:var(--ui-space-3) }
 .newsWindowTitle,.newsIntervalHead,.newsEndpoints { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:3px 6px }
-.newsWindow :is(time,small,.newsWindowTitle span,.newsIntervalHead span) { display:block; color:var(--mt); font-size:13px }
-.newsEndpoints { margin-top:6px; font:500 15px/1.55 var(--number-font) }
+.newsWindow :is(time,small,.newsWindowTitle span,.newsIntervalHead span) { display:block; color:var(--ui-muted); font-size:var(--ui-caption) }
+.newsEndpoints { margin-top:6px; font:500 var(--ui-body)/var(--ui-line-body) var(--number-font) }
 .newsEndpoints span:last-child { text-align:right }
-.newsEndpoints [aria-hidden] { color:var(--mt) }
-.newsIntervalHead strong { font:600 16px/1.5 var(--number-font) }
+.newsEndpoints [aria-hidden] { color:var(--ui-muted) }
+.newsIntervalHead strong { font:600 var(--ui-section)/var(--ui-line-section) var(--number-font) }

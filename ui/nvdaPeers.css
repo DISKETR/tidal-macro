@@ -1,21 +1,21 @@
 .nvPeers {
-  container-type:inline-size; padding:clamp(12px,2vw,24px); min-width:0;
+  container-type:inline-size; padding:clamp(var(--ui-space-3),2vw,var(--ui-space-6)); min-width:0;
   background:var(--panel); border:1px solid var(--line); border-radius:var(--corner);
-  color:var(--text); font-size:14px; line-height:1.6; font-variant-numeric:tabular-nums;
+  color:var(--text); font-size:var(--ui-body); line-height:1.6; font-variant-numeric:tabular-nums;
 }
 .nvPeers .nvpTop,.nvPeers .nvpRange {
   display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;
 }
-.nvPeers h2 { margin:0; font-size:18px }
-.nvPeers .nvpNote,.nvPeers small,.nvPeers .nvpHead { display:block; color:var(--mt); font-size:12px }
-.nvPeers .nvpPeriods { display:flex; background:var(--bg); border-radius:8px; padding:3px; gap:3px }
+.nvPeers h2 { margin:0; font-size:var(--ui-section) }
+.nvPeers .nvpNote,.nvPeers small,.nvPeers .nvpHead { display:block; color:var(--ui-muted); font-size:var(--ui-caption) }
+.nvPeers .nvpPeriods { display:flex; background:var(--bg); border-radius:var(--ui-radius); padding:3px; gap:3px }
 .nvPeers .nvpPeriods button {
-  min-height:44px; min-width:46px; color:var(--mt); background:transparent; border:0;
-  border-radius:6px; font-size:14px; flex:1; white-space:nowrap;
+  min-height:var(--ui-tap); min-width:46px; color:var(--ui-muted); background:transparent; border:0;
+  border-radius:6px; font-size:var(--ui-body); flex:1; white-space:nowrap;
 }
-.nvPeers .nvpPeriods button[aria-pressed=true] { color:var(--action); background:var(--selected); font-weight:700 }
+.nvPeers .nvpPeriods button[aria-pressed=true] { color:var(--ui-active); background:var(--selected); font-weight:700 }
 .nvPeers .nvpPeriods button:hover { color:var(--text) }
-.nvPeers .nvpRange { margin:18px 0 10px; gap:4px; font-size:14px }
+.nvPeers .nvpRange { margin:18px 0 10px; gap:4px; font-size:var(--ui-body) }
 .nvPeers .nvpRange span { color:var(--accent) }
 .nvPeers .nvpGrid {
   display:grid; grid-template-columns:1fr 1fr minmax(100px,2fr) 1fr; text-align:right;
@@ -23,19 +23,19 @@
 }
 .nvPeers .nvpHead { padding:8px 0 }
 .nvPeers .nvpGrid>:first-child { text-align:left }
-.nvPeers .nvpRow { font-size:16px; overflow-wrap:anywhere }
+.nvPeers .nvpRow { font-size:var(--ui-section); overflow-wrap:anywhere }
 .nvPeers .nvpRow b { letter-spacing:.03em }
-.nvPeers .nvpHead+.nvpRow b { color:var(--action) }
-.nvPeers .nvpIssue { grid-column:1/-1; color:var(--attention); text-align:left }
+.nvPeers .nvpHead+.nvpRow b { color:var(--ui-active) }
+.nvPeers .nvpIssue { grid-column:1/-1; color:var(--ui-warning); text-align:left }
 .nvPeers [data-tone=up] { color:var(--market-up) }
 .nvPeers [data-tone=down] { color:var(--market-down); background:var(--market-down-surface) }
 .nvPeers .nvpTrack { position:relative; background:var(--line); height:5px; margin:5px 0; border-radius:3px }
-.nvPeers .nvpTrack::after { content:''; position:absolute; left:50%; top:-2px; height:9px; width:1px; background:var(--mt) }
+.nvPeers .nvpTrack::after { content:''; position:absolute; left:50%; top:-2px; height:9px; width:1px; background:var(--ui-muted) }
 .nvPeers .nvpTrack i { position:absolute; top:0; height:100%; background:currentColor; border-radius:3px }
 .nvPeers>.nvpNote { margin-top:10px }
 @container (max-width:520px) {
   .nvPeers .nvpPeriods { width:100% }
   .nvPeers .nvpGrid { grid-template-columns:1fr .95fr 1.2fr 1fr; column-gap:4px }
   .nvPeers .nvpRow,.nvPeers .nvpRange { font-size:13px }
-  .nvPeers .nvpRow small { font-size:11px }
+  .nvPeers .nvpRow small { font-size:var(--ui-caption) }
 }

@@ -95,8 +95,8 @@
 .iex-public-detail [data-terminal] .watch-market-legends {
   order:1;
   flex-wrap:wrap;
-  gap:2px 16px;
-  font-size:13px;
+  gap:2px var(--ui-space-4);
+  font-size:var(--ui-body);
   line-height:18px;
 }
 .iex-public-detail [data-terminal] [data-average] {white-space:nowrap}
@@ -111,7 +111,7 @@
 .iex-public-detail [data-terminal] .watch-market-axis>small,
 .iex-public-detail [data-terminal] .watch-market-axis-date,
 .iex-public-detail [data-terminal] .watch-market-picked-time,
-.iex-public-detail [data-terminal] .watch-market-grain-mark {font-size:12px}
+.iex-public-detail [data-terminal] .watch-market-grain-mark {font-size:var(--ui-caption)}
 .iex-public-detail [data-terminal] .watch-market-picked-time {line-height:14px;padding-block:1px}
 .iex-public-detail [data-terminal] .watch-market-axis [data-price-tick] {transform:translateY(-50%)}
 .iex-public-detail [data-terminal] .watch-market-axis :is(.watch-market-last-chip,.watch-market-price-chip) {
@@ -120,7 +120,7 @@
   border:none;
   border-radius:2px;
   color:#101419;
-  font-size:13px;
+  font-size:var(--ui-body);
   font-weight:600;
   line-height:18px;
   text-align:center;
@@ -152,7 +152,7 @@
   color:var(--watch-terminal-muted);
   min-height:44px;
 }
-.iex-public-detail [data-terminal] :is(.watch-market-chart-foot,.watch-market-pan-tools) small {font-size:13px;line-height:1.4}
+.iex-public-detail [data-terminal] :is(.watch-market-chart-foot,.watch-market-pan-tools) small {font-size:var(--ui-body);line-height:1.4}
 .iex-public-detail [data-terminal] .watch-market-pan-tools>button {font-size:14px}
 .iex-public-detail [data-terminal] :is(.watch-market-chart-foot,.watch-market-pan-tools) button {
   color:var(--watch-terminal-ink);
@@ -200,7 +200,6 @@
 @container (max-width:355px) {
   .iex-public-detail [data-terminal] .watch-market-float,
   .iex-public-detail [data-terminal] .watch-market-axis,
-  .iex-public-detail [data-terminal] .watch-market-axis-date,
   .iex-public-detail [data-terminal] .watch-market-picked-time,
   .iex-public-detail [data-terminal] :is(.watch-market-chart-foot,.watch-market-pan-tools) small {font-size:11px}
   .iex-public-detail [data-terminal] .watch-market-pan-tools>button {font-size:12px}
@@ -241,11 +240,11 @@
   --watch-terminal:#fff;
   --watch-terminal-surface:#fff;
   --watch-terminal-ink:#1e2329;
-  --watch-terminal-muted:#687384;
+  --watch-terminal-muted:var(--ui-muted);
   --watch-terminal-line:#edf0f3;
   --watch-terminal-cross:#596474;
   --watch-terminal-selected:#343c48;
-  --watch-terminal-focus:#926400;
+  --watch-terminal-focus:var(--ui-focus);
   --watch-up:#0ecb81;
   --watch-down:#f6465d;
   --watch-text-up:#008258;

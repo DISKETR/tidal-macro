@@ -1,7 +1,7 @@
 /* The article owns the page heading. Keep its section name in the global bar. */
-.app .top .storyContext { font-size:21px; line-height:1.25; font-weight:620; white-space:nowrap }
+.app .top .storyContext { font-size:var(--ui-title); line-height:var(--ui-line-title); font-weight:620; white-space:nowrap }
 .graphPicker { display:none }
-.graphTopics .pills { margin-block:12px }
+.graphTopics .pills { margin-block:var(--ui-space-3) }
 .graph .graphTitle { flex-wrap:wrap; gap:8px 12px }
 .graph .graphTitle .seg { flex-shrink:0 }
 .graph .graphTitle b { min-width:0; overflow-wrap:anywhere }
@@ -9,41 +9,62 @@
 .agendaTools [data-calendar-practice] { margin-inline-start:auto }
 .agendaTools [data-calendar-practice][open] { width:100% }
 .agendaTools [data-calendar-practice]>summary {
-  padding:10px 4px; color:var(--accent); background:none; border:0; font-size:14px; font-weight:500
+  padding:8px 4px; line-height:var(--ui-line-title); min-height:var(--ui-tap); color:var(--accent); background:none; border:0; font-size:var(--ui-body); font-weight:500
 }
 .agendaTools [data-calendar-practice][open]>summary { width:fit-content; margin-inline-start:auto }
-.agenda .calendarScope { margin-block:8px; font-size:13px; line-height:1.55; overflow-wrap:anywhere }
-.calendarScope summary { min-height:44px; padding:10px 12px; background:var(--bg); border-radius:7px; color:var(--mt) }
+.agenda .calendarScope { margin-block:var(--ui-space-2); font-size:var(--ui-caption); line-height:var(--ui-line-caption); overflow-wrap:anywhere }
+.calendarScope summary { word-break:keep-all; min-height:var(--ui-tap); padding:var(--ui-space-3); background:var(--bg); border-radius:var(--ui-radius); color:var(--ui-muted) }
+.calendarScope [data-warning=true],.daily-report .rp-notice[data-warning=true],
+.daily-report .rp-notice[data-report-carry=retained] { color:var(--ui-warning) }
+.app .agenda article { padding-block:var(--ui-space-3) }
+.app .agenda article :is(.num,small) { line-height:var(--ui-line-caption) }
+.app .agenda article .wide b { line-height:var(--ui-line-body) }
 .calendarScope summary b { color:var(--accent); font-weight:500; white-space:nowrap }
-.calendarScope .coverage-note { margin-block:4px; color:var(--mt) }
-.agenda .calendarScope ~ h3.year:first-of-type { margin-top:8px }
-.app .daily-report .rp-downloads { margin-block:12px; justify-content:flex-end }
+.calendarScope .coverage-note { margin-block:var(--ui-space-1); color:var(--ui-muted) }
+.agenda .calendarScope ~ h3.year:first-of-type { margin-top:var(--ui-space-2) }
+/* The embedded edition supplies a separate sheet for the report. Keep its
+   responsive layout and match the same type roles as the market overview. */
+.daily-report .rp-tools { gap:var(--ui-space-2) }
+.daily-report .rp-hero h2 { font-size:var(--ui-value); margin:8px 0 }
+.daily-report .rp-chart b,.daily-report .rp-quotes :is(a,div)>strong { font-size:var(--ui-title) }
+.daily-report .rp-layout nav button { font-size:var(--ui-body); border-radius:var(--ui-radius) }
+.daily-report .rp-content :is(h3,h4) { font-size:var(--ui-section); line-height:var(--ui-line-section) }
+.daily-report .rp-content .rp-entry { padding-block:var(--ui-space-4) }
+.daily-report .rp-entry h4 span,.daily-report .rp-entry p.rp-check { font-size:var(--ui-caption); line-height:var(--ui-line-caption) }
+.daily-report .rp-hero .rp-time small { font-size:var(--ui-caption) }
+.daily-report .rp-quotes>div>small:last-child { color:var(--ui-warning) }
+.app .daily-report .rp-downloads { margin-block:var(--ui-space-3); justify-content:flex-end }
 .daily-report .rp-edition { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0 12px }
 .daily-report .rp-edition details[open] { width:100% }
-.rp-edition summary { color:var(--accent); min-height:44px; align-content:center; cursor:pointer; font-size:14px }
+.rp-edition summary { color:var(--accent); min-height:var(--ui-tap); align-content:center; cursor:pointer; font-size:var(--ui-body) }
+@media(min-width:921px) {
+  .daily-report .rp-hero { padding:24px 24px 16px; row-gap:var(--ui-space-5) }
+  .daily-report .rp-content section { padding:20px 24px 4px }
+}
 @media(max-width:920px) {
+  .daily-report .rp-hero h2 { font-size:var(--ui-title); line-height:var(--ui-line-title) }
+  .daily-report .rp-quotes :is(a,div)>strong { font-size:var(--ui-section) }
   .graphPicker {
-    display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 12px;
-    margin-top:8px; width:100%; min-height:44px; font-size:14px; border:1px solid var(--line);
-    background:var(--surface); color:var(--accent); border-radius:7px; scroll-margin-block:80px 12px
+    display:flex; justify-content:space-between; align-items:center; gap:var(--ui-space-2); padding:8px 12px;
+    margin-top:var(--ui-space-2); width:100%; min-height:var(--ui-tap); font-size:var(--ui-body); border:1px solid var(--line);
+    background:var(--surface); color:var(--accent); border-radius:var(--ui-radius); scroll-margin-block:80px 12px
   }
   .graphPicker[aria-expanded=false]+.pills { display:none }
   .graph .graphTitle { margin:8px 0 12px }
 }
 @media(max-width:710px) {
-  .app .top .storyContext { font-size:16px }
+  .app .top .storyContext { font-size:var(--ui-section) }
   .app .agendaTools { gap:4px 8px; justify-content:space-between }
-  .app .agendaTools select { min-width:0; height:44px; padding-inline:6px; font-size:15px }
+  .app .agendaTools select { min-width:0; height:var(--ui-tap); padding-inline:6px; font-size:var(--ui-section) }
   .app .daily-report .rp-tools>span { display:none }
   .app .daily-report .rp-tools label.lab-date { width:100%; flex:1 1 auto }
   .app .daily-report .rp-tools { margin-bottom:8px }
-  .app .daily-report .rp-notice { margin:8px 0; font-size:13px; line-height:1.55 }
-  .app .daily-report .rp-downloads { gap:8px; margin-block:8px }
+  .app .daily-report .rp-notice { margin:8px 0; font-size:var(--ui-caption); line-height:var(--ui-line-caption) }
+  .app .daily-report .rp-downloads { gap:var(--ui-space-2); margin-block:var(--ui-space-2) }
   .app .daily-report .rp-downloads button { flex:1 1 135px; justify-content:center }
-  .app .daily-report .rp-hero h2 { margin:6px 0 }
 }
 @media(max-width:360px) {
-  .app .agendaTools { gap:4px }
-  .app .agendaTools select { padding-inline:2px; font-size:14px }
-  .agendaTools [data-calendar-practice]>summary { padding-inline:0; font-size:13px }
+  .app .agendaTools { gap:var(--ui-space-1) }
+  .app .agendaTools select { padding-inline:2px; font-size:var(--ui-body) }
+  .agendaTools [data-calendar-practice]>summary { padding-inline:0; font-size:var(--ui-caption) }
 }

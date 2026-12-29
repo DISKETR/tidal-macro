@@ -302,7 +302,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
           </select><DownIcon size={14}/>
         </label>
       </div>
-      {notice && <p className="rp-notice" role="status">{typeof notice==='string'?notice:<RateNotice {...{notice}}/>}</p>}
+      {notice && <p className="rp-notice" role="status" data-warning={fromLastRead || !source?.paired}>{typeof notice==='string'?notice:<RateNotice {...{notice}}/>}</p>}
       {carry && <aside className="rp-notice" role="status" data-report-carry={carryRetained?'retained':'verified'}>
         <strong>{carry.title}</strong><p>{carry.explanation}</p><p>{carry.edition}</p><p>{carry.proof}</p>
       </aside>}
@@ -323,7 +323,7 @@ export function createReport(api,{Evidence,ArchiveEvidence}) {
           :'当前没有可读取的这期日报。'}可重新选择日期查看现存版本。</p>
       </Evidence> : metric ? <ArchiveEvidence report={report} metric={metric} back={origin}/> :
         <Contents key={report.day} {...{report,selection,now,origin,issue,quotes,fixed,retained,downloadHint,go}}>
-          {issue && !canDownloadOriginal && <p className="rp-notice">{downloadHint}</p>}
+          {issue && !canDownloadOriginal && <p className="rp-notice" data-warning="true">{downloadHint}</p>}
           {canExport && <div className="rp-tools rp-downloads" role="group" aria-label="下载日报">
             <button type="button" aria-describedby="report-reading-edition" onClick={download}><DownloadIcon size={15}/>导出 Markdown</button>
             {canDownloadOriginal && <button type="button" aria-describedby="report-link-scope"

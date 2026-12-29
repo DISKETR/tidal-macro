@@ -1,35 +1,38 @@
-.brief .globalHome { display:flex; align-items:center; gap:16px; min-width:0 }
+.brief .globalHome { display:flex; align-items:center; gap:var(--ui-space-4); min-width:0 }
 .brief .overviewHeading { flex:none; margin-left:auto }
 .brief .overviewHeading h2 { display:none }
-.overviewNav { display:flex; min-width:0; overflow-x:auto; gap:clamp(6px,1.4vw,22px); scrollbar-width:thin }
-.overviewNav button { flex:none; padding:0; min-width:44px; min-height:44px; font-size:14px; color:var(--mt) }
+.overviewNav { display:flex; min-width:0; overflow-x:auto; gap:var(--ui-space-4); scrollbar-width:thin }
+.overviewNav button { flex:none; padding:0; min-width:var(--ui-tap); min-height:var(--ui-tap); font-size:var(--ui-body); color:var(--ui-muted) }
 .overviewNav button:hover { color:var(--accent) }
-.overviewNav button:focus-visible { outline:2px solid var(--focus); outline-offset:-2px }
+.overviewNav button:focus-visible { outline:2px solid var(--ui-focus); outline-offset:-2px }
 .brief .assessment {
-  display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; column-gap:12px;
-  border-radius:var(--corner) var(--corner) 0 0; padding:5px 16px; border-bottom:0
+  display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; column-gap:var(--ui-space-3);
+  border-radius:var(--corner) var(--corner) 0 0; padding:4px 16px; border-bottom:0
 }
 .brief .assessment .head { grid-column:1/-1; margin:0; justify-content:flex-start; gap:0 12px }
 .brief .assessment .homeTracking { margin-left:auto }
-.brief .assessment h3 { display:block; grid-column:1; margin:0; font-size:clamp(19px,1.7vw,28px); line-height:1.4; text-wrap:balance }
-.brief .assessment .curveValues { display:inline-flex; flex-wrap:wrap; gap:2px 12px; margin-left:14px; color:var(--mt); font:14px/1.4 var(--number-font) }
+.brief .assessment h3 { display:block; grid-column:1; margin:0; font-size:var(--ui-value); line-height:var(--ui-line-title); text-wrap:balance }
+.brief .assessment .curveValues { display:inline-flex; flex-wrap:wrap; gap:2px 12px; margin-left:12px; color:var(--ui-muted); font:var(--ui-body)/var(--ui-line-body) var(--number-font) }
 .curveValues span { white-space:nowrap; color:var(--text) }
-.curveValues strong { color:var(--attention) }
+.curveValues strong { color:var(--text) }
 .brief .assessment details[open] { grid-column:1/-1 }
-.brief .assessment details { color:var(--mt); font-size:14px }
-.brief .assessment summary { cursor:pointer; width:fit-content; padding:7px 0; color:var(--accent) }
+.brief .assessment details { color:var(--ui-muted); font-size:var(--ui-body) }
+.brief .assessment summary { cursor:pointer; width:fit-content; padding:8px 0; line-height:var(--ui-line-title); min-height:var(--ui-tap); color:var(--accent) }
 .brief .assessment #brief-curve { color:var(--accent); font-weight:600 }
-.brief .assessment p { margin:0 0 6px; line-height:1.6; color:var(--text) }
+.brief .assessment p { margin:0 0 8px; line-height:1.6; color:var(--text) }
 .brief .marketStrip { border-radius:0 0 var(--corner) var(--corner); grid-template-columns:minmax(0,1fr) }
 .brief .deskAside { grid-template:auto / minmax(0,1fr); align-self:start }
-.overviewCheck h3 { font-size:17px; line-height:1.5; margin:10px 0 4px }
-.overviewCheck p { color:var(--mt); line-height:1.6; margin:4px 0 12px }
+.overviewCheck h3 { font-size:var(--ui-section); line-height:var(--ui-line-section); margin:8px 0 4px }
+.overviewCheck p { color:var(--ui-muted); line-height:1.6; margin:4px 0 12px }
+@media(min-width:671px) and (max-width:1260px) {
+  .brief .assessment h3 { font-size:var(--ui-title) }
+}
 @media(max-width:960px) {
   .brief .overviewCheck { display:none }
 }
 @media(min-width:671px) and (max-width:1000px) {
-  .brief .overviewNav { gap:8px; flex-wrap:wrap }
-  .brief .overviewNav button { font-size:13px }
+  .brief .overviewNav { gap:var(--ui-space-2); flex-wrap:wrap }
+  .brief .overviewNav button { font-size:var(--ui-caption) }
 }
 .brief .nextEvent .scheduleToggle { display:none }
 .overviewAux { display:grid; margin-top:var(--sp); background:var(--panel); border:1px solid var(--line); border-radius:var(--corner) }
@@ -44,15 +47,14 @@
   .app .brief .globalHome { display:grid; row-gap:0 }
   .brief .overviewHeading { margin-left:0 }
   .brief .overviewNav { display:none }
-  .brief .assessment { padding:3px 10px 0; grid-template-columns:1fr 1fr }
+  .brief .assessment { padding:4px 12px 0; grid-template-columns:1fr 1fr }
   .brief .assessment .head { gap:0 6px }
   .brief .assessment .head small { display:none }
-  .brief .assessment h3 { font-size:18px; grid-column:1/-1 }
-  .brief .assessment .curveValues { display:flex; margin:2px 0 0; font-size:13px; gap:2px 8px }
+  .brief .assessment h3 { font-size:var(--ui-title); grid-column:1/-1 }
+  .brief .assessment .curveValues { display:flex; margin:2px 0 0; font-size:var(--ui-caption); gap:2px 8px }
   .brief .assessment[data-curve] details:not([open]) { justify-self:end }
   .brief .assessment details { grid-row:auto }
-  .brief .assessment summary { min-height:44px; line-height:30px }
-  .brief .assessment #brief-curve { min-height:44px; display:flex; align-items:center }
+  .brief .assessment #brief-curve { min-height:var(--ui-tap); display:flex; align-items:center }
   .brief .nextEvent .scheduleToggle { display:block; margin:0 }
   .brief .scheduleToggle[aria-expanded=false]+.following { display:none }
 }
@@ -63,40 +65,41 @@
   .brief .homeSectionJump { display:flex; align-items:center; position:relative }
   .brief .homeSectionJump span { position:absolute; right:6px; pointer-events:none }
   .brief .homeSectionJump select {
-    appearance:none; width:66px; height:44px; padding:0 20px 0 10px; font-size:14px;
+    appearance:none; width:66px; height:var(--ui-tap); padding:0 20px 0 10px; font-size:var(--ui-body);
     border:0; background:transparent; color:var(--accent); cursor:pointer
   }
   .brief .homeSectionJump option { background:var(--panel) }
-  .brief .homeSectionJump select:focus-visible { outline:2px solid var(--focus); outline-offset:-2px }
-  .brief .coreFacts .observation { padding-block:7px; gap:1px }
+  .brief .homeSectionJump select:focus-visible { outline:2px solid var(--ui-focus); outline-offset:-2px }
+  .brief .coreFacts .observation { padding-block:var(--ui-space-2); gap:1px }
   .brief .coreFacts .readout {
     display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-rows:auto 21px;
-    align-items:center; gap:1px 8px; font-size:14px
+    align-items:center; gap:1px 8px; font-size:var(--ui-body)
   }
-  .brief .coreFacts .readout strong { grid-column:1/-1; font-size:clamp(22px,1.7vw,26px) }
+  .brief .coreFacts .readout strong { grid-column:1/-1; font-size:var(--ui-value); line-height:var(--ui-line-title) }
   .brief .coreFacts .readout .factHistory { width:100%; max-width:110px; min-width:0; justify-self:end; grid-column:2 }
   .brief .coreFacts .readout small { grid-column:1/-1; text-align:left }
   .brief .coreFacts .factDate { margin-top:auto }
 }
 .brief .factHistory[data-ink=pos] { color:var(--market-up) }
 .brief .factHistory[data-ink=neg] { color:var(--market-down) }
-.brief .following .scheduleRow { align-items:flex-start; padding-block:4px }
+.brief .following .scheduleRow { align-items:flex-start; padding-block:var(--ui-space-1) }
 .brief .following button:not(.slotButton) {
   display:grid; justify-items:start; text-align:left; gap:2px; padding:0; align-content:center
 }
-.brief .following time { font:13px/1.5 var(--number-font) }
+.brief .following time { font:var(--ui-caption)/var(--ui-line-caption) var(--number-font) }
 .brief .following .scheduleRow+.scheduleRow { border-top:1px solid var(--line) }
 @media(max-width:670px) {
-  .brief .coreFacts .readout { flex-wrap:nowrap; column-gap:4px }
+  .brief .coreFacts .readout { flex-wrap:nowrap; column-gap:var(--ui-space-1) }
   .brief .coreFacts .readout .factHistory { min-width:0; width:0 }
   .app .brief .deskAside .nextEvent { padding-block:6px 2px }
-  .app .brief .nextEvent .scheduleToggle { margin:0; min-height:44px }
+  .app .brief .nextEvent .scheduleToggle { margin:0; min-height:var(--ui-tap) }
   .brief .nextEvent .head { margin-bottom:0 }
-  .brief .deskLead { gap:8px; margin-top:8px }
+  .brief .deskLead { gap:var(--ui-space-2); margin-top:var(--ui-space-2) }
 }
 @media(max-width:365px) {
-  .brief .assessment .curveValues { font-size:12px; gap:2px 6px }
-  .brief .coreFacts .readout strong { font-size:17px }
+  .brief .assessment .curveValues { gap:2px 6px }
+  .brief .assessment h3 { font-size:var(--ui-section); line-height:var(--ui-line-section) }
+  .brief .coreFacts .readout strong { font-size:var(--ui-section) }
 }
 @media(max-width:400px) {
   .brief .coreFacts :is([data-series=nasdaq],[data-series=spx]) .readout {

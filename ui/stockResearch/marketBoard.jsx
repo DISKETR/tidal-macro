@@ -80,8 +80,8 @@ export function createMarketBoard(React,store,stockFilter){
         {info?<span className="mb-description">韩国 · KRX　仅资料</span>:<>
           <span id={numeric} className="mb-last" data-quote-source={source} title={origin}>
             <b className={price.length>=8?'mb-precise':undefined}>{price}</b>
-            {!v.observed?<small title={v.status}>待核验</small>:
-              night?<small className="mb-earlier">夜盘 {stamp.slice(11,16)}</small>:
+            {!v.observed?<small className="mb-earlier" title={v.status}>待核验</small>:
+              night?<small className="mb-session-time">夜盘 {stamp.slice(11,16)}</small>:
               fallback?<small className="mb-earlier">{v.day.slice(5)} 收盘</small>:
               old?<small className="mb-earlier">较早行情<br/>{v.day}</small>:
               v.status&&<small className="mb-earlier">{v.status}</small>}

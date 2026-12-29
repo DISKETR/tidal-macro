@@ -25,10 +25,10 @@ export function detailAxes(xAxis,yAxis,mixed) {
   const crossesYear=dates[0].slice(0,4)!==dates.at(-1).slice(0,4)
   const tick=value=>Number(value.toFixed(mixed?3:4))+(mixed?'σ':'%')
   return {
-    grid:{top:16,right:32,bottom:8,left:8,containLabel:true},
-    xAxis:{...xAxis,axisLabel:{...xAxis.axisLabel,fontSize:11,color:'#adbed1',
+    grid:{top:16,right:crossesYear?40:32,bottom:8,left:8,containLabel:true},
+    xAxis:{...xAxis,axisLabel:{...xAxis.axisLabel,fontSize:12,margin:14,color:'#adbed1',hideOverlap:true,
       formatter:crossesYear ? day=>day : xAxis.axisLabel.formatter}},
     yAxis:{...yAxis,minInterval:mixed?0.001:0.0001,axisLabel:{...yAxis.axisLabel,
-      formatter:tick,fontSize:11,color:'#adbed1',hideOverlap:true}},
+      formatter:tick,fontSize:12,color:'#adbed1',hideOverlap:true}},
   }
 }

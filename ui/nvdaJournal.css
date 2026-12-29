@@ -1,5 +1,5 @@
 .nvJournal {
-  display:grid; grid-template-columns:minmax(0,1fr); gap:16px; font-variant-numeric:tabular-nums;
+  display:grid; grid-template-columns:minmax(0,1fr); gap:var(--ui-space-4); font-variant-numeric:tabular-nums;
   min-width:0; color:var(--text)
 }
 .njBar,.njChoice,.njPager,.njExports,.njOrigin,.njBreach {
@@ -8,27 +8,27 @@
 .njBar,.njBreach { justify-content:space-between }
 .njBar .nrStatus { flex:1 0 auto; justify-content:flex-end }
 .njBar .nrStatus span { text-align:right; line-height:1.4 }
-.nvResearch .njBar .nrStatus button { min-height:44px; font-size:14px }
+.nvResearch .njBar .nrStatus button { min-height:var(--ui-tap); font-size:var(--ui-body) }
 .njPanel { background:var(--panel); border:1px solid var(--line); border-radius:var(--corner); padding:var(--nrPad); min-width:0 }
 .njPanel p,.nvJournal>p { margin:0; line-height:1.65 }
-.njPanel h2 { font-size:16px; scroll-margin-top:114px }
-.njCaption,.njBar small,.njRecord small,.njSummary small { font-size:13px; color:var(--mt) }
-.njWarning { color:var(--attention) }
-.njChoice { gap:2px; border-radius:7px; background:var(--input) }
+.njPanel h2 { font-size:var(--ui-section); scroll-margin-top:114px }
+.njCaption,.njBar small,.njRecord small,.njSummary small { font-size:var(--ui-caption); color:var(--ui-muted) }
+.njWarning { color:var(--ui-warning) }
+.njChoice { gap:2px; border-radius:var(--ui-radius); background:var(--input) }
 .njChoice button,.njPager button,.njExports button,.njRecord button {
-  min-width:44px; min-height:44px; padding:0 12px; border-radius:7px; color:var(--accent); font-size:14px
+  min-width:var(--ui-tap); min-height:var(--ui-tap); padding:0 12px; border-radius:var(--ui-radius); color:var(--accent); font-size:var(--ui-body)
 }
-.njChoice button[aria-pressed=true] { background:var(--selected); color:var(--action); font-weight:600 }
+.njChoice button[aria-pressed=true] { background:var(--selected); color:var(--ui-active); font-weight:600 }
 .njSummary,.njOutcomes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) }
-.njSummary { margin:12px 0; gap:8px }
+.njSummary { margin:12px 0; gap:var(--ui-space-2) }
 .njSummary button {
   display:grid; grid-template-columns:1fr auto; align-items:baseline; gap:4px; padding:10px 14px;
-  border:1px solid var(--line); border-radius:8px; background:var(--surface); text-align:left;
-  font:14px/1.45 var(--number-font); color:var(--text)
+  border:1px solid var(--line); border-radius:var(--ui-radius); background:var(--surface); text-align:left;
+  font:var(--ui-body)/1.45 var(--number-font); color:var(--text)
 }
-.njSummary button[aria-pressed=true] { border-color:var(--action); background:var(--selected) }
-.njSummary button[aria-pressed=true] span:first-child { color:var(--action) }
-.njSummary strong { font-size:clamp(20px,1.6vw,26px) }
+.njSummary button[aria-pressed=true] { border-color:var(--ui-active); background:var(--selected) }
+.njSummary button[aria-pressed=true] span:first-child { color:var(--ui-active) }
+.njSummary strong { font-size:clamp(var(--ui-title),1.6vw,var(--ui-value)) }
 .njSummary small { text-align:right }
 .njExports { gap:4px }
 .njExports button,.njPager button { border:1px solid var(--line) }
@@ -38,19 +38,19 @@
 .njScope [role=status] { color:var(--text) }
 .njRecord {
   display:grid; grid-template-columns:minmax(215px,1fr) minmax(325px,1.45fr) minmax(168px,.8fr);
-  align-items:center; column-gap:16px; padding:12px 0 4px; border-top:1px solid var(--line)
+  align-items:center; column-gap:var(--ui-space-4); padding:12px 0 4px; border-top:1px solid var(--line)
 }
 .njOrigin small { flex-basis:100% }
-.njOrigin b { font:600 16px var(--number-font) }
-.njOrigin span { color:var(--mt); font-size:13px }
+.njOrigin b { font:600 var(--ui-section) var(--number-font) }
+.njOrigin span { color:var(--ui-muted); font-size:var(--ui-caption) }
 .njOutcomes>div { display:grid; gap:2px; text-align:center; padding:6px 0; border-radius:6px }
 .njOutcomes [data-selected=true] { background:var(--selected) }
-.njOutcomes [data-selected=true] small:first-child { color:var(--action) }
-.njOutcomes b { font:600 16px var(--number-font) }
+.njOutcomes [data-selected=true] small:first-child { color:var(--ui-active) }
+.njOutcomes b { font:600 var(--ui-section) var(--number-font) }
 .njRecord button { color:var(--accent); padding:0; text-decoration:underline; text-underline-offset:4px }
-.njBreach { font-size:13px; color:var(--mt); gap:0 10px }
-.njRecord details { grid-column:1/-1; color:var(--mt) }
-.njRecord summary { width:fit-content; cursor:pointer; min-height:44px; padding-block:10px; color:var(--accent) }
+.njBreach { font-size:var(--ui-caption); color:var(--ui-muted); gap:0 10px }
+.njRecord details { grid-column:1/-1; color:var(--ui-muted) }
+.njRecord summary { width:fit-content; cursor:pointer; min-height:var(--ui-tap); padding-block:10px; color:var(--accent) }
 .njRecord details p { margin:0 0 6px }
 .njPager { justify-content:center; padding-top:12px; border-top:1px solid var(--line) }
 @media(hover:hover) and (pointer:fine) {
@@ -73,26 +73,26 @@
   .njSummary { gap:4px; margin-block:8px }
   .njSummary button { font-size:13px; padding:8px 2px }
   .njOutcomes { margin:8px 0 0 }
-  .njSummary small,.njOutcomes small { font-size:12px }
+  .njSummary small,.njOutcomes small { font-size:var(--ui-caption) }
   .njBreach { justify-content:space-between }
 }
 @media(max-width:390px) {
   .njSummary small { justify-self:center }
-  .njOutcomes b { font-size:14px }
+  .njOutcomes b { font-size:var(--ui-body) }
 }
 @media(forced-colors:active) {
   .njOutcomes [data-selected=true] { outline:2px solid Highlight; outline-offset:-2px }
 }
-.njFilter { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; min-width:0; color:var(--mt); font-size:13px }
+.njFilter { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; min-width:0; color:var(--ui-muted); font-size:13px }
 .njFilter select {
-  min-width:0; max-width:100%; height:44px; padding:0 6px; border-radius:7px; color:var(--text);
-  border:1px solid var(--line); background:var(--surface); font-size:14px
+  min-width:0; max-width:100%; height:var(--ui-tap); padding:0 6px; border-radius:7px; color:var(--text);
+  border:1px solid var(--line); background:var(--surface); font-size:var(--ui-body)
 }
 .njSummary small span { display:inline-block; white-space:nowrap }
 .njSummary small span+span { margin-left:5px }
 @media(max-width:670px) {
   .njFilter { order:3; width:100% }
-  .njFilter select { flex:1; font-size:16px }
+  .njFilter select { flex:1; font-size:var(--ui-section) }
   .njSummary small { display:flex; justify-content:center; flex-wrap:wrap; gap:0 4px }
   .njSummary small span+span { margin:0 }
 }
@@ -103,5 +103,5 @@
   .njChoice button { padding-inline:6px }
   .njFilter { gap:4px }
   .njFilter select { font-size:15px; padding:0 2px }
-  .nvJournal>.njBar small { font-size:12px }
+  .nvJournal>.njBar small { font-size:var(--ui-caption) }
 }

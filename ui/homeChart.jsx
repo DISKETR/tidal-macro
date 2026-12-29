@@ -40,7 +40,7 @@ const flowColor=value=>Number.isFinite(value) && value!==0
   ? value>0 ? 'var(--market-up)' : 'var(--market-down)' : colors.flow
 const sampleLabel=(val,unit,kind)=>
   ((kind==='flow'?tinyFlowReadout(val):null)??fmt(val,Math.abs(val)<.01?5:2))+unit
-const layoutEqual=(a,b)=>a!==null&&a.width===b.width&&a.height===b.height&&a.font===b.font&&a.epoch===b.epoch
+const layoutEqual=(a,b)=>a!==null&&a.width===b.width&&a.height===b.height&&a.font===b.font&&a.fontSize===b.fontSize&&a.epoch===b.epoch
 const plotBottom=box=>box.y+box.height
 
 function scrollOrigin(surface,{left,top}=surface.getBoundingClientRect()){
@@ -63,7 +63,7 @@ export function createHomeChart({React,events=emptyEvents}) {
         if (!alive) return
         const style=host.ownerDocument.defaultView.getComputedStyle(host)
         const width=host.clientWidth,height=host.clientHeight
-        const next={width,height,font:style.fontFamily||fallback,epoch}
+        const next={width,height,font:style.fontFamily||fallback,fontSize:parseFloat(style.fontSize)||12,epoch}
         setBox(old=>layoutEqual(old,next)?old:next)
       }
       function watchFonts() {
@@ -96,7 +96,7 @@ export function createHomeChart({React,events=emptyEvents}) {
   function ChartStructure({g,kind,seriesColors,seriesKeys,marks,id}) {
     const {plot,axis,xs,ys,bars,baseY}=g
     const flow=kind==='flow', axisColor=flow?colors.flow:colors.compare
-    const size=flow?10:11, graphBottom=plotBottom(plot)
+    const size=axis.fontSize, graphBottom=plotBottom(plot)
     const xLine=Number.isFinite(g.axisLineY)?g.axisLineY:graphBottom
     const series=flow ? [] : ys.map((row,i)=>lineGeometry(xs,row,i===0?baseY:undefined))
     return <>
@@ -129,7 +129,7 @@ export function createHomeChart({React,events=emptyEvents}) {
           {marks.map(({slot,title},i)=><line key={i} x1={xs[slot]} x2={xs[slot]} y1={plot.y} y2={graphBottom}
             stroke="#6d7d90" strokeDasharray="4 4"><title>{title}</title></line>)}
         </g>}
-      {marks.map(({slot,label},i)=><text key={i} x={xs[slot]} y={graphBottom-13} fontSize={10}
+      {marks.map(({slot,label},i)=><text key={i} x={xs[slot]} y={graphBottom-13} fontSize={size}
         textAnchor="middle" fill="#a6b6c8">{label}</text>)}
     </>
   }
@@ -144,7 +144,7 @@ export function createHomeChart({React,events=emptyEvents}) {
       if (!view || view.width<=0 || view.height<=0) return null
       const node=host.current
       const measure=(text,size,axisBox=false)=>textWidth(node,axisBox?'sans-serif':view.font,text,size)
-      return homeChartGeometry({dates,values,width:view.width,height:view.height,kind,measure})
+      return homeChartGeometry({dates,values,width:view.width,height:view.height,kind,measure,fontSize:view.fontSize})
     },[view,dates,values,kind])
     const marks=useMemo(()=>{
       if (!withMarks) return emptyEvents

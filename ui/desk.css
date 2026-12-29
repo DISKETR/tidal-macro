@@ -22,11 +22,11 @@
   --market-down-surface:var(--bg);
   --red:#ff8292; /* Non-market feedback may sit on a lighter surface. */
   --attention:#f4c781;
-  --corner:10px;
-  --sp:16px;
+  --corner:var(--ui-radius);
+  --sp:var(--ui-space-4);
   --number-font:"Inter","SF Pro Text","Segoe UI",Arial,var(--ui-font);
 }
-body { font-variant-numeric:tabular-nums }
+body { font-size:var(--ui-body); font-variant-numeric:tabular-nums }
 body :is(button,a,summary,input,select,textarea):focus-visible { outline:2px solid var(--focus); outline-offset:2px }
 .graph .replayAnalogy .analogyEntry:focus-visible { outline-offset:-3px }
 body :is(button,summary) { touch-action:manipulation }
@@ -35,13 +35,13 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   body :is(button,a,input,select,textarea) { transition:none }
 }
 .app .side { background:var(--panel); border-color:var(--line); overscroll-behavior:contain }
-.app .side nav { padding:4px 12px 16px }
+
 .app .side nav small {
-  display:flex; align-items:center; gap:12px; font-size:12px; letter-spacing:.04em;
-  font-weight:500; margin:18px 10px 6px; color:var(--mt)
+  display:flex; align-items:center; gap:var(--ui-space-3); font-size:var(--ui-caption); letter-spacing:.04em;
+  font-weight:500; color:var(--ui-muted)
 }
 .app .side nav small::after { content:""; height:1px; background:var(--line); flex:1 }
-.app .side nav button { margin:0; font-size:14px; color:var(--accent); gap:12px; padding:9px 11px }
+.app .side nav button { margin:0; font-size:var(--ui-body); color:var(--accent); gap:var(--ui-space-3); padding-inline:var(--ui-space-3); border-radius:var(--ui-radius); line-height:var(--ui-line-body) }
 .app .side nav button svg { width:18px; height:18px }
 .app .side nav button:hover { background:var(--surface); color:var(--text) }
 .app .side nav button.active { position:relative; background:var(--selected); color:var(--text) }
@@ -49,53 +49,53 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   content:""; position:absolute; inset-block:9px; inset-inline-start:0;
   border-inline-start:3px solid var(--emphasis); pointer-events:none
 }
-.app .sideFoot { color:var(--mt); padding:16px 22px }
-.app .sideFoot small { font-size:15px; font-family:var(--number-font); letter-spacing:.06em }
+.app .sideFoot { color:var(--ui-muted) }
+.app .sideFoot small { font-size:var(--ui-body); font-family:var(--number-font); letter-spacing:.06em }
 .menuDrawer { background:var(--panel); color:var(--text); border:0; padding:0; margin:0; height:100dvh; max-height:none;
   width:min(260px,84vw); max-width:none; overscroll-behavior:contain }
 .menuDrawer::backdrop { background:var(--scrim) }
 .menuDrawer .side.on { position:static; width:100%; height:auto; min-height:100%; padding-bottom:env(safe-area-inset-bottom) }
 .drawerHead { display:flex; align-items:center; justify-content:space-between; padding:8px 12px 0 22px }
-.drawerHead .icon { width:44px; height:44px; color:var(--text) }
-.app .top { height:60px; padding-inline:clamp(16px,1.7vw,28px); background:var(--bg); border-color:var(--line) }
-.app .top h1 { font-weight:620; letter-spacing:0 }
-.app .top .searchBtn { background:var(--panel); border-color:var(--line); font-size:13px }
-.app .top .searchBtn kbd { color:var(--mt); border-color:var(--line); font-size:11px }
-.app .top .status { font-size:13px; gap:6px; color:var(--accent) }
+.drawerHead .icon { width:var(--ui-tap); height:var(--ui-tap); color:var(--text) }
+.app .top { height:60px; padding-inline:var(--ui-space-6); background:var(--bg); border-color:var(--line) }
+.app .top h1 { font-size:var(--ui-title); line-height:var(--ui-line-title); font-weight:620; letter-spacing:0 }
+.app .top .searchBtn { background:var(--panel); border-color:var(--line); font-size:var(--ui-body) }
+.app .top .searchBtn kbd { color:var(--ui-muted); border-color:var(--line); font-size:var(--ui-caption) }
+.app .top .status { font-size:var(--ui-caption); gap:6px; color:var(--accent) }
 .app .top .status i { margin-left:4px; background:var(--mt) }
-.app .top .status[data-state=local] i { background:var(--attention) }
+.app .top .status[data-state=local] i { background:var(--ui-warning) }
 .app .top .status[data-state=pending] i { background:var(--mt); box-shadow:none }
 .app .top :is(.icon,.searchBtn,.status):hover { color:var(--accent) }
 .app .chartDialog button,.app .conditionToggle { color:var(--accent) }
 .app .chartDialog button { background:var(--surface); border-color:var(--line) }
 .app .chartDialog button[aria-disabled=true] { color:var(--mt) }
 .app .chartDialog button:hover:not([aria-disabled=true]) { background:var(--selected); border-color:var(--control-edge) }
-.app .viewport { padding:18px clamp(16px,1.7vw,28px) 12px }
-.app .viewport footer { color:var(--mt); font-size:12px }
+.app .viewport { padding:var(--ui-space-4) var(--ui-space-6) var(--ui-space-3) }
+.app .viewport footer { color:var(--mt); font-size:var(--ui-caption) }
 .app .panel,.app .tile { border-radius:var(--corner) }
-.app .panel h2 { color:var(--text); font-size:16px; letter-spacing:.01em; gap:9px }
+.app .panel h2 { color:var(--text); font-size:var(--ui-section); line-height:var(--ui-line-section); letter-spacing:.01em; gap:var(--ui-space-2) }
 .app .panel h2 svg,.app .panel h3 svg { color:var(--accent) }
-.app .textlink { font-size:14px; color:var(--accent) }
+.app .textlink { font-size:var(--ui-body); color:var(--accent) }
 .app .textlink:hover,.app a:hover { color:var(--text) }
 .app .textlink:focus-visible { text-decoration:underline; text-underline-offset:3px }
-.app .seg,.app .seg button { border-radius:7px }
+.app .seg,.app .seg button { border-radius:var(--ui-radius) }
 .app .seg { background:var(--input); border:1px solid var(--line); padding:2px }
-.app .seg button { font-size:14px; color:var(--mt) }
+.app .seg button { font-size:var(--ui-body); color:var(--ui-muted) }
 .app .seg button:hover:not(:disabled) { background:var(--surface); color:var(--text) }
 .app .seg button[aria-pressed=true],.app .pills button[aria-pressed=true] {
-  color:var(--text); background:var(--selected); border-color:var(--control-edge); font-weight:600
+  color:var(--ui-active); background:var(--selected); border-color:var(--control-edge); font-weight:600
 }
 .app :is(select,input:not([type=range],[type=checkbox]),textarea) { background:var(--input); border-color:var(--control-edge) }
 .app input[type=range] { accent-color:var(--control-edge) }
 .app input[type=checkbox] { accent-color:var(--accent) }
-.app .pills :is(button,a) { font-size:14px; color:var(--accent); background:var(--surface); border:1px solid var(--line) }
+.app .pills :is(button,a) { border-radius:var(--ui-radius); font-size:var(--ui-body); color:var(--accent); background:var(--surface); border:1px solid var(--line) }
 .app :is(.boardToggle,.expandChart,.rollNotice button,.sectorCursor button) {
-  background:var(--surface); color:var(--accent); border:1px solid var(--line); border-radius:7px; font-size:14px
+  background:var(--surface); color:var(--accent); border:1px solid var(--line); border-radius:var(--ui-radius); font-size:var(--ui-body)
 }
 .app :is(.boardToggle,.expandChart,.rollNotice button,.sectorCursor button):hover:not(:disabled) {
   border-color:var(--control-edge); color:var(--text); background:var(--selected)
 }
-.app :is(.boardToggle,.expandChart,.seg button,.pills button,.filters select,.filters input) { min-height:44px }
+.app :is(.boardToggle,.expandChart,.seg button,.pills button,.filters select,.filters input) { min-height:var(--ui-tap) }
 
 /* The two intraday tickers have their own clock. Keep the four daily
    observations separate, with their own dates, status and pinned links. */
@@ -114,14 +114,14 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   border:none; gap:0; background:transparent; align-items:stretch; grid-template-rows:1fr auto
 }
 .spotGroup .liveSpot.localQuote { display:flex; align-items:center; gap:8px; padding:16px }
-.spotGroup .localQuote button { min-height:44px }
+.spotGroup .localQuote button { min-height:var(--ui-tap) }
 .spotGroup .liveSpotLabel {
   grid-column:1/-1; grid-row:2; min-width:0; display:flex; gap:2px 10px;
   align-items:baseline; flex-wrap:wrap; padding:0 16px 13px; overflow-wrap:anywhere
 }
 .spotGroup .liveSpot.localQuote .liveSpotLabel { padding:0 }
-.spotGroup .liveSpot .liveSpotLabel b { font-size:12px; font-weight:500; color:var(--mt) }
-.spotGroup .liveSpotLabel small { font-size:12px }
+.spotGroup .liveSpot .liveSpotLabel b { font-size:var(--ui-caption); font-weight:500; color:var(--mt) }
+.spotGroup .liveSpotLabel small { font-size:var(--ui-caption) }
 .facts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.18fr); min-width:0 }
 .spotGroup .liveSpot .spotButton,.facts .observation {
   min-width:0; display:flex; flex-direction:column; align-items:flex-start; justify-content:flex-start;
@@ -130,22 +130,22 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 }
 .spotGroup .liveSpot .spotButton { padding-bottom:4px }
 .spotGroup .liveSpot .spotButton:first-of-type { border:0 }
-.spotGroup .liveSpot .spotButton>span,.facts .readingName { color:var(--accent); font-size:14px; font-weight:500 }
-.facts .readingName>span { color:var(--mt); padding-left:5px; font-size:12px }
+.spotGroup .liveSpot .spotButton>span,.facts .readingName { color:var(--accent); font-size:var(--ui-body); font-weight:500 }
+.facts .readingName>span { color:var(--mt); padding-left:5px; font-size:var(--ui-caption) }
 .spotGroup .liveSpot .spotButton:hover,.facts a.observation[href]:hover { background:var(--surface); color:var(--text) }
 .spotGroup .liveSpot .spotButton:hover>span,.facts a[href]:hover .readingName { color:var(--accent) }
 .spotGroup .liveSpot strong,.facts .observation strong {
-  font:600 clamp(20px,1.65vw,26px)/1.3 var(--number-font);
+  font:600 var(--ui-value)/1.3 var(--number-font);
   font-variant-numeric:tabular-nums; margin:3px 0; letter-spacing:-.025em
 }
-.facts .observation strong>span { font:400 12px/1.5 var(--ui-font); letter-spacing:0; color:var(--mt); white-space:nowrap }
-.facts .observation .readout { display:flex; flex-direction:column; gap:2px; font-size:14px; font-weight:550; line-height:20px }
+.facts .observation strong>span { font:400 var(--ui-caption)/1.5 var(--ui-font); letter-spacing:0; color:var(--mt); white-space:nowrap }
+.facts .observation .readout { display:flex; flex-direction:column; gap:2px; font-size:var(--ui-body); font-weight:550; line-height:20px }
 .facts .factDate { display:flex; flex-direction:column; gap:2px }
 .facts .factDate time { white-space:nowrap }
 .facts .observation .flowUnit { color:var(--mt) }
-.spotGroup .liveSpot .spotButton small,.facts .observation small { line-height:1.45; font-size:12px; color:var(--mt) }
-.spotGroup .liveSpot .spotButton small { font-size:13px }
-.spotGroup :is(.warn,.liveSpot .warn),.facts .observation .attention { color:var(--attention) }
+.spotGroup .liveSpot .spotButton small,.facts .observation small { line-height:1.45; font-size:var(--ui-caption); color:var(--mt) }
+.spotGroup .liveSpot .spotButton small { font-size:var(--ui-caption) }
+.spotGroup :is(.warn,.liveSpot .warn),.facts .observation .attention { color:var(--ui-warning) }
 
 /* A single evidence surface: chart and event sit side by side on desktop.
    A changed selection never changes the headline or the snapshot scope. */
@@ -159,20 +159,20 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 .deskLead>.compare .homePlot>svg,.etfPanel>.homePlot>svg { max-width:100% }
 .deskAside .head { margin-bottom:11px; gap:4px 10px }
 .deskAside .assessment .head small { flex-basis:100% }
-.deskAside .assessment h3 { font-size:clamp(18px,1.45vw,24px); line-height:1.4; color:var(--text); font-weight:620 }
+.deskAside .assessment h3 { font-size:var(--ui-title); line-height:1.4; color:var(--text); font-weight:620 }
 .deskAside .assessment p,.deskAside .nextEvent p { line-height:1.7; color:#c5cfdd; margin:8px 0 12px }
 .deskAside .assessment>small { display:block; border-top:1px solid var(--line); padding-top:12px }
 .deskAside .nextEvent .head { margin-bottom:6px }
-.deskAside .nextEvent .textlink { min-height:44px; margin-block:-8px }
+.deskAside .nextEvent .textlink { min-height:var(--ui-tap); margin-block:-8px }
 .deskAside .nextEvent p { margin-bottom:0 }
-.eventLink { width:100%; text-align:left; padding:6px 0; min-height:44px;
+.eventLink { width:100%; text-align:left; padding:6px 0; min-height:var(--ui-tap);
   display:grid; gap:4px 14px; grid-template-columns:auto minmax(0,1fr); align-items:baseline }
-.eventLink time { font:600 26px/1.25 var(--number-font); color:var(--accent); letter-spacing:-.02em }
-.eventLink b { font-size:16px }
+.eventLink time { font:600 var(--ui-value)/var(--ui-line-title) var(--number-font); color:var(--accent); letter-spacing:-.02em }
+.eventLink b { font-size:var(--ui-section) }
 .eventLink small { grid-column:1/-1 }
 .following { border-top:1px solid var(--line); padding-top:10px; margin-top:14px }
-.following button { display:flex; width:100%; justify-content:space-between; align-items:baseline; min-height:44px;
-  gap:3px 12px; text-align:right; padding:7px 0; font-size:13px; color:#d9e1ed; line-height:1.5 }
+.following button { display:flex; width:100%; justify-content:space-between; align-items:baseline; min-height:var(--ui-tap);
+  gap:3px 12px; text-align:right; padding:7px 0; font-size:var(--ui-caption); color:var(--accent); line-height:var(--ui-line-caption) }
 .following time { color:var(--mt); white-space:nowrap }
 .following button:hover span,.eventLink:hover b { color:var(--accent) }
 .nextEvent .slotHead { flex-wrap:wrap; gap:2px 10px; color:var(--mt) }
@@ -180,51 +180,51 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 .nextEvent .scheduleRow>button { flex:1 1 0; min-width:0; overflow-wrap:anywhere }
 .nextEvent .scheduleRow>.textlink { flex:0 1 auto; max-width:42%; margin:0; overflow-wrap:anywhere }
 .nextEvent .scheduleGroup .slotButton { display:grid; grid-template-columns:minmax(0,1fr) auto;
-  gap:3px 8px; align-items:center; min-height:44px; text-align:left }
+  gap:3px 8px; align-items:center; min-height:var(--ui-tap); text-align:left }
 .nextEvent .slotButton small { grid-column:auto; white-space:nowrap; color:var(--mt); font-weight:400 }
 .nextEvent .following .scheduleRow>button { color:var(--text) }
 .deskLead .compare { scroll-margin-top:76px }
-.app .compare .backToBrief { font-size:13px }
+.app .compare .backToBrief { font-size:var(--ui-body) }
 .app .compare:focus,.brief:focus { outline:0 }
-.windowKey { display:flex; flex-wrap:wrap; gap:6px 22px; color:var(--mt); padding:12px 0; font-size:14px;
+.windowKey { display:flex; flex-wrap:wrap; gap:6px 22px; color:var(--mt); padding:12px 0; font-size:var(--ui-body);
   border-top:1px solid var(--line); line-height:1.5 }
 .windowKey>span:not(:first-child) { display:inline-flex; align-items:center; gap:6px; color:var(--text); flex-wrap:wrap }
 .windowKey i { width:10px; height:10px; display:inline-block; border-radius:3px }
 .windowKey b { font-family:var(--number-font); font-weight:600 }
 @media(max-width:670px) {
-  .windowKey { gap:5px 14px; font-size:13px }
+  .windowKey { gap:5px 14px; font-size:var(--ui-caption) }
   .windowKey>span:first-child { flex-basis:100% }
 }
 .brief .briefSources { gap:0 18px; padding:4px 2px; border-bottom:1px solid var(--line) }
-.brief .briefSources>small { margin-right:auto; font-size:13px }
-.brief .briefSources :is(a,summary) { color:var(--accent); font-size:14px; text-decoration:none }
+.brief .briefSources>small { margin-right:auto; font-size:var(--ui-caption) }
+.brief .briefSources :is(a,summary) { color:var(--accent); font-size:var(--ui-body); text-decoration:none }
 .provenance[open] { flex-basis:100% }
-.brief .provenance summary { min-height:44px; line-height:1.5; padding:11px 0 }
-.brief .provenance p { margin:0 0 12px; line-height:1.7; font-size:14px }
+.brief .provenance summary { min-height:var(--ui-tap); line-height:1.5; padding:11px 0 }
+.brief .provenance p { margin:0 0 12px; line-height:1.7; font-size:var(--ui-body) }
 .brief .sourceLedger { margin:16px 0 }
 .brief .sourceLedger>div { gap:5px 18px }
-.brief .sourceLedger small { font-size:13px }
-.brief .sourceLedger a { font-size:13px; min-height:32px }
+.brief .sourceLedger small { font-size:var(--ui-caption) }
+.brief .sourceLedger a { font-size:var(--ui-caption); min-height:32px }
 
 /* One timeline and identical colours for the keys, plot and daily reader. */
 .app .compare .head { gap:8px 12px; margin-bottom:8px }
 .app .compare .head h2 { margin-right:auto }
 .app .compare .head .seg button { padding-inline:12px }
-.chartBasis { display:flex; flex-wrap:wrap; gap:2px 14px; justify-content:space-between; font-size:13px; color:var(--mt) }
+.chartBasis { display:flex; flex-wrap:wrap; gap:2px 14px; justify-content:space-between; font-size:var(--ui-caption); color:var(--mt) }
 .app .compare .legend { margin:6px 0 4px; gap:4px 24px }
-.app .compare .legend button { gap:7px; font-size:14px; padding:0; color:#d5deeb }
+.app .compare .legend button { gap:7px; font-size:var(--ui-body); padding:0; color:#d5deeb }
 .app .compare .legend button[aria-pressed=true]:disabled { opacity:1 }
 .app .compare .legend button[aria-pressed=false] { opacity:1; color:#9aaabd }
 .app .compare .legend button:hover:not(:disabled) { color:#fff }
 .app .compare .legend i,.dailyReader i { display:inline-block; width:9px; height:9px; border-radius:3px }
-.app .compare .legend em { font-size:14px; font-family:var(--number-font); font-weight:600 }
+.app .compare .legend em { font-size:var(--ui-body); font-family:var(--number-font); font-weight:600 }
 .app .compare .foot { border-top:1px solid var(--line); padding-top:4px; margin-top:7px; gap:0 16px }
-.app .compare .foot button { min-height:44px }
+.app .compare .foot button { min-height:var(--ui-tap) }
 .app .compare .dailyReader { margin-top:0; color:var(--mt); border-top:1px solid var(--line) }
-.app .compare details summary { font-size:14px; color:var(--accent); min-height:44px; line-height:1.5; padding:11px 0 }
+.app .compare details summary { font-size:var(--ui-body); color:var(--accent); min-height:var(--ui-tap); line-height:1.5; padding:11px 0 }
 .app .compare details+.dailyReader,.app .compare .dailyReader+details { margin-top:0 }
 .readerLine { display:flex; gap:12px; flex-wrap:wrap; align-items:center; color:var(--text); margin-bottom:6px }
-.readerLine input { flex:1 1 120px; min-width:0; min-height:44px; scroll-margin-top:84px }
+.readerLine input { flex:1 1 120px; min-width:0; min-height:var(--ui-tap); scroll-margin-top:84px }
 .readerData { display:grid; gap:0 24px; grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr)); margin:2px 0 10px }
 .readerData>div { display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap; border-bottom:1px solid var(--line); padding:8px 0 }
 .readerData b { color:var(--text) }
@@ -243,20 +243,20 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 .tileOpen small { line-height:1.5 }
 .tileOpen { margin-bottom:auto }
 .app .marketCards .tile .move { display:flex; align-items:center; gap:12px; min-height:31px; margin:2px 0 6px; width:100% }
-.app .tile .tileName { font-size:14px; font-weight:500; color:#c5d2e3; gap:7px }
-.app .tile strong { font:600 clamp(18px,1.48vw,24px)/1.3 var(--number-font);
+.app .tile .tileName { font-size:var(--ui-body); font-weight:500; color:#c5d2e3; gap:7px }
+.app .tile strong { font:600 var(--ui-title)/1.3 var(--number-font);
   font-variant-numeric:tabular-nums; margin:6px 0 1px; letter-spacing:-.02em }
 .app .tile .spark { height:29px; min-width:0; max-width:100%; margin:0 0 0 auto; flex:1 }
 .app .tile .quoteMeta { margin:8px 0 -8px; width:100%; border-top:1px solid var(--line) }
-.app .tile .quoteMeta summary { min-height:44px; display:flex; align-items:center; color:var(--accent); gap:5px;
-  padding:6px 0; font-size:13px; cursor:pointer; line-height:1.45; list-style:none }
+.app .tile .quoteMeta summary { min-height:var(--ui-tap); display:flex; align-items:center; color:var(--accent); gap:5px;
+  padding:6px 0; font-size:var(--ui-body); cursor:pointer; line-height:1.45; list-style:none }
 .app .tile .quoteMeta summary::-webkit-details-marker { display:none }
-.app .tile .quoteMeta summary::before { content:'▸'; font-size:15px }
+.app .tile .quoteMeta summary::before { content:'▸'; font-size:var(--ui-body) }
 .app .tile .quoteMeta[open] summary::before { content:'▾' }
 .app .tile .quoteMeta small { display:block; line-height:1.6; word-break:normal }
 .app .tile .quoteMeta small:last-child { padding-bottom:8px }
-.app .tile .delayed { color:var(--attention) }
-.app .tile :is(.num,.movePlaceholder) { font-family:var(--number-font); font-size:14px }
+.app .tile .delayed { color:var(--ui-warning) }
+.app .tile :is(.num,.movePlaceholder) { font-family:var(--number-font); font-size:var(--ui-body) }
 .app .tile .movePlaceholder { font-weight:560 }
 .app .boardEditor,.app .conditionGrid .condition { border-color:var(--line); background:var(--panel) }
 .app .conditionGrid { gap:0; border-block:1px solid var(--line) }
@@ -269,23 +269,23 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 /* The same subdued dividers, action states and table rhythm across routes. */
 .app :is(.newsline,.agenda article,.sourceTiles>*,.matchRow,.rp-entry,.conditionBody,.factor) { border-color:var(--line) }
 .app .newsline { padding:13px 0 }
-.app .newsline time { align-self:start; font-family:var(--number-font); font-size:14px; line-height:1.5; font-weight:600 }
+.app .newsline time { align-self:start; font-family:var(--number-font); font-size:var(--ui-body); line-height:1.5; font-weight:600 }
 .app .newsline time small { font-weight:400; white-space:normal }
 .app .newsline time small span { display:block; color:inherit }
-.app .contextReturn { min-height:44px; margin-bottom:6px; justify-self:start }
-.app .panel .returnStatus { padding:10px 12px; background:var(--surface); border-left:3px solid var(--attention); margin:8px 0 12px }
-.app .newsline b { line-height:1.6; font-size:15px; font-weight:500 }
+.app .contextReturn { min-height:var(--ui-tap); margin-bottom:6px; justify-self:start }
+.app .panel .returnStatus { padding:10px 12px; background:var(--surface); border-left:3px solid var(--ui-warning); margin:8px 0 12px }
+.app .newsline b { line-height:1.6; font-size:var(--ui-body); font-weight:500 }
 .app .newsline:hover b { color:var(--accent) }
-.app .newsline :is(small,small span) { color:#a9bad0 }
-.app .newsline .stars { font-size:12px; white-space:nowrap }
-.app .agenda article :is(.num,.wide) { min-height:44px }
-.app .agenda article .num { font-size:13px; text-align:right }
-.app .agenda .agendaDate { font-family:var(--number-font); font-size:14px }
-.app :is(.agenda,.feed) select { font-size:14px; min-height:44px }
+.app .newsline :is(small,small span) { color:var(--ui-muted) }
+.app .newsline .stars { font-size:var(--ui-caption); white-space:nowrap }
+.app .agenda article :is(.num,.wide) { min-height:var(--ui-tap) }
+.app .agenda article .num { font-size:var(--ui-caption); text-align:right }
+.app .agenda .agendaDate { font-family:var(--number-font); font-size:var(--ui-body) }
+.app :is(.agenda,.feed) select { font-size:var(--ui-body); min-height:var(--ui-tap) }
 .app .panel :is(.callout,.note,.prior,.sectorNote,.sectorCursor,.matchAnchor,.matchDetail,.divergence,.rollNotice) {
   background:var(--surface); border-color:var(--line)
 }
-.app .panel :is(.sectorNote,.divergence) { border-left-color:var(--attention) }
+.app .panel :is(.sectorNote,.divergence) { border-left-color:var(--ui-warning) }
 .app .panel :is(.sectorGroups button,.matchFacts>div,.hypPath li,.audit dl,.statGrid button) {
   background:var(--surface); border-color:var(--line)
 }
@@ -340,21 +340,20 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 @media(max-width:780px) {
   .app .viewport { padding:12px }
   .app .compare .legend { gap:2px 15px }
-  .app .boardHeading h2>span { font-size:13px }
-  .app :is(.panel,.filters,.daily-report) :is(select,input:not([type=checkbox],[type=range]),textarea) { font-size:16px }
-  .app .top .status { font-size:12px }
+  .app .boardHeading h2>span { font-size:var(--ui-body) }
+  .app :is(.panel,.filters,.daily-report) :is(select,input:not([type=checkbox],[type=range]),textarea) { font-size:var(--ui-section) }
 }
 @media(max-width:670px) {
   .app .top { height:56px; padding-inline:6px }
   .app .viewport { padding:8px 12px 12px }
-  .app .panel h2 { font-size:15px }
+  .app .top h1 { font-size:var(--ui-section); line-height:1.25 }
   .app .top .searchBtn { background:transparent }
   .deskStampRow { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:0 0 4px }
-  .deskStamp { min-width:0; margin:0 2px; color:var(--mt); font-size:12px }
+  .deskStamp { min-width:0; margin:0 2px; color:var(--mt); font-size:var(--ui-caption) }
   .app .homeChartJump {
     display:inline-flex; align-items:center; justify-content:center; flex:none; gap:4px;
     min-width:44px; min-height:44px; max-width:60%; padding:5px 8px; border:1px solid var(--line);
-    border-radius:7px; background:transparent; color:var(--accent); font-size:13px;
+    border-radius:var(--ui-radius); background:transparent; color:var(--accent); font-size:var(--ui-body);
   }
   .app .homeChartJump:hover:not(:disabled) { background:var(--surface); color:var(--text) }
   .marketStrip { overflow-wrap:anywhere }
@@ -362,17 +361,17 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   .spotGroup .liveSpot:not(.localQuote) { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto auto }
   .spotGroup .liveSpotLabel { grid-column:1/-1; grid-row:2; flex-direction:row; justify-content:flex-start; padding:0 12px 9px; gap:0 8px }
   .spotGroup .liveSpot .spotButton { display:flex; align-items:flex-start; padding:10px 12px 4px; gap:1px }
-  .spotGroup .liveSpot .spotButton small { font-size:12px }
+  .spotGroup .liveSpot .spotButton small { font-size:var(--ui-caption) }
   .facts { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .facts .observation { padding:8px 12px; gap:1px }
-  .facts .observation .readout { flex-direction:row; align-items:baseline; gap:0 6px; flex-wrap:wrap; font-size:13px }
+  .facts .observation .readout { flex-direction:row; align-items:baseline; gap:0 6px; flex-wrap:wrap; font-size:var(--ui-body) }
   .facts .factDate { flex-direction:row; flex-wrap:wrap; gap:0 7px }
   .facts .observation .flowUnit { display:none }
   .facts .observation:nth-child(odd) { border-left:0 }
   .facts .observation:nth-child(n+3) { border-top:1px solid var(--line) }
-  .facts .observation small { font-size:12px }
-  .facts .observation strong,.spotGroup .liveSpot strong { font-size:20px; margin-block:1px }
-  .facts .readingName,.spotGroup .liveSpot .spotButton>span { font-size:13px }
+  .facts .observation small { font-size:var(--ui-caption) }
+  .facts .observation strong,.spotGroup .liveSpot strong { font-size:var(--ui-title); margin-block:1px }
+  .facts .readingName,.spotGroup .liveSpot .spotButton>span { font-size:var(--ui-caption) }
   .deskAside { grid-template-columns:1fr; gap:0; border:1px solid var(--line); border-radius:var(--corner); background:var(--panel) }
   .app .deskAside .panel { padding:10px 12px; border:0; background:none }
   .app .deskAside .nextEvent { order:-1; border-bottom:1px solid var(--line); border-radius:0 }
@@ -383,41 +382,36 @@ body :is(button,input,select,textarea):disabled { cursor:default }
   .deskAside .assessment .head small { grid-column:1/-1; grid-row:3 }
   .deskAside .assessment p { grid-column:1/-1; grid-row:2; margin:0 }
   .deskAside .assessment h3 { grid-column:2; grid-row:1; text-align:right }
-  .deskAside .assessment h3 { font-size:17px }
-  .deskAside .assessment .head small { flex-basis:auto; font-size:12px }
+  .deskAside .assessment h3 { font-size:var(--ui-section) }
+  .deskAside .assessment .head small { flex-basis:auto; font-size:var(--ui-caption) }
   .deskAside .head { margin-bottom:5px }
   .deskAside .eventLink { gap:2px 10px; padding:2px 0 }
-  .deskAside .eventLink time { font-size:21px }
-  .deskAside .eventLink b { font-size:15px }
+  .deskAside .eventLink time { font-size:var(--ui-title) }
+  .deskAside .eventLink b { font-size:var(--ui-body) }
   .app .compare .head { gap:4px 8px; margin-bottom:8px }
   .app .compare .head .seg { flex-basis:100% }
   .app .compare .head .seg button { flex:1; padding-inline:6px }
   .app .compare .legend { gap:0 12px }
-  .app .compare .legend button { font-size:13px }
-  .app .compare .legend em { font-size:13px }
   .app .compare .foot { gap:0 8px }
-  .app .compare .foot button { font-size:13px }
+  .app .compare .foot button { font-size:var(--ui-body) }
   .app .marketCards { gap:8px }
   .app .marketCards .tile { padding:12px }
-  .app .tile .tileName { font-size:13px }
-  .app .tile .quoteMeta :is(summary,small) { font-size:12px }
+  .app .tile .tileName { font-size:var(--ui-body) }
+  .app .tile .quoteMeta :is(summary,small) { font-size:var(--ui-caption) }
   .app .marketCards .tile .move { gap:7px }
   .tileOpen small,.quoteMeta summary span { text-wrap:balance }
   .quoteMeta summary span { word-break:keep-all }
   .app .boardHint { gap:2px 10px }
   .brief .briefSources>small { order:3 }
-  .app .newsline b { font-size:14px }
-  .app .newsline .stars { font-size:11px }
+  .app .newsline b { font-size:var(--ui-body) }
+  .app .newsline .stars { font-size:var(--ui-caption) }
 }
 @media(max-width:400px) {
   .app .viewport { padding-inline:9px }
   .app .top { padding-inline:5px }
-  .app .top .status { font-size:11px }
-  .app .top h1 { font-size:16px }
   .app .panel.compare { padding:12px }
   .app .marketCards .tile,.facts .observation,.spotGroup .liveSpot .spotButton { padding-inline:10px }
-  .facts .observation strong,.spotGroup .liveSpot strong { font-size:19px }
-  .app .tile strong { font-size:17px }
+  .app .tile strong { font-size:var(--ui-section) }
 }
 
 @media(max-width:342px) {
@@ -428,12 +422,12 @@ body :is(button,input,select,textarea):disabled { cursor:default }
 /* Indicator controls scroll locally instead of pulling the detail out of view. */
 .app .atlasDetail>*+* { margin-top:var(--sp) }
 .app .atlas .ilist { overscroll-behavior:contain; box-sizing:border-box; min-height:0; max-height:var(--atlas-list-limit,none) }
-.app .atlas .ilist button { min-height:44px }
+.app .atlas .ilist button { min-height:var(--ui-tap); padding:var(--ui-space-2); font-size:var(--ui-body); border-radius:var(--ui-radius) }
 .app .atlas .ilist .searchIdentity { display:block }
 .app .metricFilterStatus,.app .sourceFilters { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px }
-.app .metricFilterStatus p,.app .sourceFilters p { color:#a9bad0; font-size:13px; margin:0 }
+.app .metricFilterStatus p,.app .sourceFilters p { color:var(--ui-muted); font-size:var(--ui-caption); margin:0 }
 .app .atlas .filterContext,.app .atlas p.empty { margin:0; text-align:left }
-.app .sourceFilters input { flex:1 1 170px; min-width:0; font-size:16px; min-height:44px }
+.app .sourceFilters input { flex:1 1 170px; min-width:0; font-size:var(--ui-section); min-height:var(--ui-tap) }
 .app .srcRow .searchIdentity { white-space:normal }
 @media (max-width:1130px) {
   .app .atlas :is(.metricFilterStatus,p.empty,.filterContext) { grid-column:1/-1 }

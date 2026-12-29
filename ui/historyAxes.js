@@ -51,9 +51,12 @@ export function historyAxes(xAxis,yAxis) {
   const format=marks.length>3 ? date=>date.slice(0,4)+'\n'+date.slice(5,7) : historyDateLabel(xAxis.data)
   return {
     grid:{top:16,right:20,bottom:10,left:8,containLabel:true},
-    xAxis:{...xAxis,axisLabel:{...xAxis.axisLabel,hideOverlap:true,
+    xAxis:{...xAxis,axisLabel:{...xAxis.axisLabel,fontSize:12,margin:14,hideOverlap:true,
+      // Keep all three ISO dates on one line. At 320px the system UI face
+      // can need 72px per label where the centres are only 70px apart.
+      ...(marks.length===3 ? {fontFamily:'Arial, sans-serif'} : {}),
       ...(marks.length ? {interval:index=>major.has(index)} : {}), formatter:format}},
-    yAxis:{...yAxis,axisLabel:{...yAxis.axisLabel,hideOverlap:true,formatter:numericTick}},
+    yAxis:{...yAxis,axisLabel:{...yAxis.axisLabel,fontSize:12,hideOverlap:true,formatter:numericTick}},
   }
 }
 

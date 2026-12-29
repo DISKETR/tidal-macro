@@ -47,18 +47,18 @@
 .app .daily-report :is(.rp-layout nav,.rp-content section) {
   background:var(--panel); border-color:var(--line);
 }
-.app .daily-report .rp-layout nav button { color:var(--mt) }
+.app .daily-report .rp-layout nav button { color:var(--ui-muted) }
 .app .daily-report .rp-layout nav button:hover {
   color:var(--text); background:var(--surface);
 }
 .app .daily-report .rp-layout nav button[aria-current] {
-  color:var(--text); background:var(--selected); font-weight:600;
+  color:var(--ui-active); background:var(--selected); font-weight:600;
 }
 .app .daily-report .rp-tools :is(label,button,select),
 .app .daily-report .rp-quotes a { color:var(--accent); background:var(--input) }
 .app .daily-report .rp-quotes a:hover { background:var(--surface) }
 .app .daily-report .rp-entry h4 span[data-kind] { background:var(--surface); color:var(--accent) }
-.app .daily-report .rp-entry h4 span:is([data-kind="假设"],[data-kind="推断"]) { color:var(--attention) }
+.app .daily-report .rp-entry h4 span:is([data-kind="假设"],[data-kind="推断"]) { color:var(--ui-warning) }
 .app .daily-report .rp-links a { color:var(--accent) }
 .app .daily-report .rp-hero .rp-chart>div>span { color:var(--mt) }
 .app .daily-report .rp-hero[data-btc-move=up] .rp-chart>div>span,
@@ -73,20 +73,31 @@
 /* The learning shell uses --lg for secondary actions as well as its old
    ring. Override just the focus ink, not the accent or the ring geometry. */
 .app .learning :is(button,a,textarea,input,select):focus-visible { outline-color:var(--focus) }
+/* Typography for the study content embedded in the page shell. */
+.learning h2 { font-size:var(--ui-title); line-height:var(--ui-line-title) }
+.learning h3,.learning .lr-result b { font-size:var(--ui-section); line-height:var(--ui-line-section) }
+.learning :is(.lr-times b,.lr-quiz>div,.lr-block b,.lr-step p) { font-size:var(--ui-body) }
+.learning :is(em,small,.lr-meta,.lr-pagination) { font-size:var(--ui-caption) }
+.learning :is(.lr-tabs button,.lr-lesson,.lr-quiz button,.lr-row button,.lr-actions button) {
+  font-size:var(--ui-body); border-radius:var(--ui-radius); min-height:var(--ui-tap)
+}
 .learning :is(.lr-tabs small,.lr-progress,.lr-result) { background:var(--surface) }
 .learning :is(.lr-quiz,.lr-faq>div.lr-detail) { background:var(--input) }
 .learning .lr-quiz button { background:var(--surface); border-color:var(--line) }
 .learning :is(.lr-tabs button,.lr-lesson)[aria-pressed=true] {
-  color:var(--text); background:var(--selected);
+  color:var(--ui-active); background:var(--selected);
 }
 .learning :is(.lr-ok,.lr-green) { color:var(--teal) }
 .learning :is(.lr-no,.lr-red) { color:var(--red) }
 .learning .lr-quiz button.lr-ok { background:#18312b; border-color:#528674 }
 .learning .lr-quiz button.lr-no { background:#34272c; border-color:#aa6f7c }
+/* Keep explicit minimums for this native button, including without a theme.
+   learningTargetSize checks this contract in the source and the built page. */
 .learning button.lr-next { min-width:44px; min-height:44px }
 .app button.primary,.app button.primary:hover:not(:disabled),
 .learning button.lr-next,.learning button.lr-next:hover:not(:disabled) {
-  background:var(--action); color:var(--action-ink); filter:none
+  background:var(--ui-primary); color:var(--ui-on-primary); filter:none;
+  border-radius:var(--ui-radius); font-size:var(--ui-body); min-height:var(--ui-tap)
 }
 @media (hover:hover) {
   .app button.primary:hover:not(:disabled),

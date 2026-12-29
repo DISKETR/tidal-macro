@@ -52,7 +52,7 @@ function calendarStatus({calendarData,calendar,events,now,batchState,loading}) {
   }
   const otherManual=[...manual].filter(name=>name!=='BLS' || upcoming.has('BLS'))
   if (otherManual.length) parts.push('另有手工收录的未来事件（'+otherManual.join('、')+'）')
-  return {summary:alerts.length?alerts.join(' · '):'排期空档仍可能有公告',
+  return {warning:alerts.length>0,summary:alerts.length?alerts.join(' · '):'排期空档仍可能有公告',
     detail:parts.join('。')+'。排期空档仅表示未收录，仍可能有公告。'}
 }
 
@@ -161,7 +161,7 @@ export function createCalendar(api) {
           </details>
         </div>}
         {coverage && <details className="calendarScope">
-          <summary><span role="status">{coverage.summary}</span> <b>排期与口径</b></summary>
+          <summary><span role="status" data-warning={coverage.warning}>{coverage.summary}</span> <b>排期与口径</b></summary>
           <div className="coverage-note" data-calendar-coverage="" role="status">
             {coverage.detail}
             <a className="textlink" href="https://www.bls.gov/schedule/" target="_blank" rel="noreferrer">核对 BLS 官方日程 ↗</a>

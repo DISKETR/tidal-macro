@@ -125,7 +125,7 @@ export function createNvdaResearch(React) {
       <span>按美东前收后至当收（含）归档。消息和量价独立研判，不能证明因果或预测次日涨跌。</span>
     </div>
     const compactStatus=page===4 && !historical && !data.pending && !data.issue && !data.stale && rows.length>0
-    const status=<div className="nrStatus" role="status">
+    const status=<div className="nrStatus" role="status" data-warning={!data.pending && (data.issue || data.stale || !rows.length) ? '' : undefined}>
       {compactStatus?<span>美东收盘<br/>{date}</span>:
         <span>{historical?'历史回看':'美东收盘'} · {data.pending?'日线加载中…':rows.length?'独立站截至 '+rows.at(-1).date:'日线暂缺'}
           {data.issue && ' · '+data.issue}</span>}

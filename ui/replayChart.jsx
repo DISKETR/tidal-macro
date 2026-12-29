@@ -67,7 +67,7 @@ export function createReplayChart({React,events,Kline,xAxis,yAxis,Modal}) {
         label={revealed?'事件锚点前后 BTC 分钟聚合 K 线':'仅事件前 BTC 分钟聚合 K 线'}
         option={{
           grid:{top:34,right:16,bottom:10,left:6,containLabel:true},
-          xAxis:{...axis,boundaryGap:true,axisLabel:{...axis.axisLabel,color:'#adbed1',fontSize:11,
+          xAxis:{...axis,boundaryGap:true,axisLabel:{...axis.axisLabel,color:'#adbed1',fontSize:12,margin:14,hideOverlap:true,
             formatter:sameDay ? value=>value.slice(6) : value=>value.replace(' ','\n')}},
           yAxis:replayAxis(yAxis(),rows),
           series:[{type:'candlestick',name:'BTC',data:rows.map(row=>row.slice(1)),

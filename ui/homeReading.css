@@ -4,17 +4,17 @@
   grid-template-columns:minmax(0,2fr) minmax(0,1fr)
 }
 .brief .coreFacts { grid-column:1/-1; grid-template-columns:repeat(6,minmax(0,1fr)) }
-.brief .facts .observation { gap:3px; padding:11px clamp(10px,1vw,18px) }
+.brief .facts .observation { gap:3px; padding:12px 16px }
 .brief .facts .observation:first-child { border-left:0 }
 .brief .facts :is(.readingName,.readout,.factDate) {
   display:flex; width:100%; flex-flow:row wrap; justify-content:space-between;
   align-items:baseline; gap:1px 6px
 }
-.brief .readingName>span { padding:0; color:var(--accent); font-size:14px }
-.brief .readingName>span>span { font-size:12px; color:var(--mt) }
+.brief .readingName>span { padding:0; color:var(--accent); font-size:var(--ui-body) }
+.brief .readingName>span>span { font-size:var(--ui-caption); color:var(--ui-muted) }
 .brief .facts .readingName small { font-weight:400 }
-.brief .facts .readout { font:600 13px/1.35 var(--number-font) }
-.brief .facts .readout strong { font-size:clamp(20px,1.55vw,25px); margin:0 }
+.brief .facts .readout { font:600 var(--ui-body)/var(--ui-line-body) var(--number-font) }
+.brief .facts .readout strong { font-size:var(--ui-title); margin:0 }
 .brief .facts .factDate { font-family:var(--number-font) }
 .brief .facts .factDate span,.brief .facts .readout>span { white-space:nowrap }
 .brief .facts .factDate .attention { white-space:normal }
@@ -33,27 +33,27 @@
 .brief .spotGroup .liveSpotLabel b { color:var(--accent) }
 .brief .spotGroup .liveSpot .spotButton {
   display:flex; flex-direction:row; align-content:center; align-items:baseline;
-  justify-content:space-between; flex-wrap:wrap; padding:10px clamp(10px,1vw,18px); gap:2px 6px
+  justify-content:space-between; flex-wrap:wrap; padding:12px 16px; gap:2px 6px
 }
-.brief .spotGroup .liveSpot .spotButton strong { font-size:20px; margin:0 }
-.brief .spotGroup .liveSpot .spotButton small { flex-basis:100%; font-size:12px }
+.brief .spotGroup .liveSpot .spotButton strong { font-size:var(--ui-title); margin:0 }
+.brief .spotGroup .liveSpot .spotButton small { flex-basis:100%; font-size:var(--ui-caption) }
 .brief .flowFact {
   grid-template-columns:1fr; border-left:1px solid var(--line); background:var(--input);
   border-end-end-radius:inherit
 }
 .brief .flowFact .observation {
   display:grid; grid-template-columns:auto auto; justify-content:space-between; align-content:center;
-  align-items:baseline; padding-block:8px; gap:3px 8px
+  align-items:baseline; padding-block:var(--ui-space-2); gap:3px 8px
 }
 .brief .flowFact .readout { width:auto; justify-content:flex-end }
-.brief .flowFact .readout strong { font-size:20px }
-.brief .flowFact .readout .flowUnit { display:inline; font:400 12px/1.5 var(--ui-font) }
+.brief .flowFact .readout strong { font-size:var(--ui-title) }
+.brief .flowFact .readout .flowUnit { display:inline; font:400 var(--ui-caption)/var(--ui-line-caption) var(--ui-font) }
 .brief .flowFact .factDate { grid-column:1/-1 }
 .brief .commodityFacts {
   grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1fr);
   background:var(--panel); border:1px solid var(--line); border-radius:var(--corner); margin-top:var(--sp)
 }
-.brief .commodityFacts .textlink { padding:10px; border-left:1px solid var(--line); min-height:44px }
+.brief .commodityFacts .textlink { padding:10px; border-left:1px solid var(--line); min-height:var(--ui-tap) }
 .brief .commodityFacts .textlink:hover:not(:disabled) { background:var(--surface) }
 
 @media (max-width:1260px) {
@@ -76,63 +76,60 @@
   .brief .overviewAux { grid-template-columns:minmax(0,1fr) }
   .brief .facts { border-top:0 }
   .brief .coreFacts,.brief .commodityFacts { grid-template-columns:repeat(2,minmax(0,1fr)) }
-  .brief .facts .observation { padding:7px 10px; gap:1px }
+  .brief .facts .observation { padding:6px 8px; gap:1px }
   .brief .coreFacts .observation:nth-child(4) { border-left:1px solid var(--line) }
-  .brief .readingName>span { font-size:13px }
-  .brief .facts .readout strong { font-size:20px }
+  .brief .readingName>span { font-size:var(--ui-caption) }
+  .brief .facts .readout strong { font-size:var(--ui-title) }
   .brief .spotGroup .liveSpot .spotButton { align-items:flex-start; gap:0 }
   .brief .flowFact { border-left:0; border-top:1px solid var(--line); border-end-start-radius:inherit }
   .brief .flowFact .observation { gap:2px 6px }
-  .brief .commodityFacts { margin-top:12px; border-top:1px solid var(--line) }
+  .brief .commodityFacts { margin-top:var(--ui-space-3); border-top:1px solid var(--line) }
   .brief .commodityFacts .textlink { grid-column:1/-1; border-left:none; border-top:1px solid var(--line) }
-}
-@media (max-width:400px) {
-  .brief .facts .readout strong,.brief .spotGroup .liveSpot .spotButton strong { font-size:19px }
 }
 @media (max-width:360px) {
   .brief .facts .observation { padding-inline:7px }
   .brief .facts :is(.readingName,.readout,.factDate) { column-gap:3px }
-  .brief .facts .readout { font-size:12px }
+  .brief .facts .readout { font-size:var(--ui-caption) }
 }
 
 /* Keep the local directory in the market row, clear of the first event. */
 .homeSectionJump { display:none }
 @media(max-width:670px) {
-  .app .brief .globalHome { grid-template-columns:minmax(0,1fr) auto 58px; column-gap:4px }
+  .app .brief .globalHome { grid-template-columns:minmax(0,1fr) auto 58px; column-gap:var(--ui-space-1) }
   .globalHome .homeSectionJump { display:block; grid-area:2/3; position:relative; color:var(--accent) }
   .app .homeSectionJump select {
-    appearance:none; width:100%; min-width:0; height:44px; padding:0 15px 0 6px;
-    border-radius:7px; border:1px solid var(--line); background:var(--panel); color:inherit;
-    font-size:16px; cursor:pointer
+    appearance:none; width:100%; min-width:0; height:var(--ui-tap); padding:0 15px 0 6px;
+    border-radius:var(--ui-radius); border:1px solid var(--line); background:var(--panel); color:inherit;
+    font-size:var(--ui-section); cursor:pointer
   }
   .homeSectionJump span { position:absolute; inset:0 5px 0 auto; display:grid; align-items:center; pointer-events:none }
-  .homeSectionJump select:focus-visible { outline:2px solid var(--focus); outline-offset:2px }
+  .homeSectionJump select:focus-visible { outline:2px solid var(--ui-focus); outline-offset:2px }
 }
 @media(max-width:365px) {
   .globalHome .homeChartJump :is(.homeJumpPrefix,[aria-hidden]) { display:none }
 }
 
 /* The overview reads as a brief. The asset desks remain direct shortcuts. */
-.overviewHeading { display:flex; align-items:center; justify-content:space-between; gap:8px }
-.overviewHeading h2 { margin:0; font-size:17px }
-.brief .boardMarkets { min-height:44px; color:var(--accent); font-size:14px }
+.overviewHeading { display:flex; align-items:center; justify-content:space-between; gap:var(--ui-space-2) }
+.overviewHeading h2 { margin:0; font-size:var(--ui-section) }
+.brief .boardMarkets { min-height:var(--ui-tap); color:var(--accent); font-size:var(--ui-body) }
 .overviewShortcuts { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:0 12px }
-.overviewShortcuts small { color:var(--mt) }
+.overviewShortcuts small { color:var(--ui-muted) }
 .overviewShortcuts .globalGroups {
   display:flex; flex-wrap:wrap; justify-content:flex-end; gap:0 16px;
   margin:0; border:0; background:none
 }
-.overviewShortcuts .globalGroups a { min-height:44px; padding:0 4px; gap:6px; border:0 }
+.overviewShortcuts .globalGroups a { min-height:var(--ui-tap); padding:0 4px; gap:6px; border:0 }
 .overviewShortcuts .globalGroups a small { display:none }
 .overviewShortcuts .globalGroups a b { color:var(--accent); font-weight:500 }
-.brief .factHistory { flex:1; min-width:30px; max-width:58px; height:21px; color:var(--mt); align-self:center }
+.brief .factHistory { flex:1; min-width:30px; max-width:58px; height:21px; color:var(--ui-muted); align-self:center }
 .historyFact { position:relative; display:grid; min-width:0; border-left:1px solid var(--line) }
 .historyFact .factLink {
-  position:absolute; top:0; right:0; display:flex; align-items:center; min-height:44px;
-  padding-inline:9px; font-size:13px; color:var(--accent)
+  position:absolute; top:0; right:0; display:flex; align-items:center; min-height:var(--ui-tap);
+  padding-inline:9px; font-size:var(--ui-caption); color:var(--accent)
 }
 .historyFact:has(.factLink) .readingName { padding-right:78px }
-.historyFact .factLink:focus-visible { outline:2px solid var(--focus); outline-offset:-2px }
+.historyFact .factLink:focus-visible { outline:2px solid var(--ui-focus); outline-offset:-2px }
 .brief .historyFact .readout small { font-weight:400; text-wrap:balance }
 .brief .historyFact .readout { align-items:center }
 .brief .historyFact .readout strong { flex:none }
@@ -141,16 +138,16 @@
 /* Keep every saved tile and its return target, without a second oversized quote wall. */
 .dashboard .marketCards { gap:0; background:var(--panel); border:1px solid var(--line); border-radius:var(--corner) }
 .app .dashboard .tile {
-  border:0; border-radius:0; background:none; padding:10px 14px 0;
+  border:0; border-radius:0; background:none; padding:12px 16px 0;
   box-shadow:inset -1px -1px var(--line); overflow:visible
 }
 .dashboard .tileOpen { gap:2px }
-.app .dashboard .tile strong { font-size:18px; margin:2px 0 }
+.app .dashboard .tile strong { font-size:var(--ui-title); margin:2px 0 }
 .dashboard .tile .move { margin:0; min-height:24px }
 .dashboard .tile .spark { height:23px }
 .app .dashboard .tile .quoteMeta { margin:3px 0 0; border-top:0 }
-.app .dashboard .tile .quoteMeta summary { font-size:13px; white-space:normal }
-.dashboard .boardEditor select { height:44px }
+.app .dashboard .tile .quoteMeta summary { font-size:var(--ui-caption); white-space:normal }
+.dashboard .boardEditor select { height:var(--ui-tap) }
 @media(min-width:1101px) {
   .dashboard .tileOpen { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center }
   .dashboard .tileOpen strong { justify-self:end; text-align:right }
@@ -164,23 +161,23 @@
 .homePair .etfPanel { display:flex; flex-direction:column; justify-content:space-between; gap:6px }
 .homePair .etfPanel .head { margin:0 }
 .homePair .homeDerivatives .desc { margin-bottom:0 }
-.homeOverview .factorRows { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px }
+.homeOverview .factorRows { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--ui-space-3) }
 .homeOverview .factor {
   grid-template-columns:1fr auto; gap:4px 8px; min-width:0;
-  padding:10px 12px; background:var(--surface); border:1px solid var(--line); border-radius:8px
+  padding:var(--ui-space-3); background:var(--surface); border:1px solid var(--line); border-radius:var(--ui-radius)
 }
 .homeOverview .factor:hover { border-color:var(--control-edge) }
 .homeOverview .factor span,.homeOverview .factor small:last-child { grid-column:1/-1 }
-.homeOverview .factor small { font-size:14px }
-.homeOverview .factor b { font-size:15px; font-variant-numeric:tabular-nums }
-.homeOverview .signals { display:grid; grid-template-columns:minmax(0,1fr); gap:12px }
+.homeOverview .factor small { font-size:var(--ui-body) }
+.homeOverview .factor b { font-size:var(--ui-section); font-variant-numeric:tabular-nums }
+.homeOverview .signals { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--ui-space-3) }
 .homeOverview .signals>h3,.homeOverview .signals .divergence { margin:0 }
-.signalAlerts { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)) }
+.signalAlerts { display:grid; gap:var(--ui-space-3); grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)) }
 .homeOverview .signals .goldPair { margin-top:0 }
-.homeOverview .logic>.textlink { align-self:flex-start; min-height:44px; padding:8px 0 0 }
+.homeOverview .logic>.textlink { align-self:flex-start; min-height:var(--ui-tap); padding:8px 0 0 }
 @media(min-width:1001px) {
   .homePair { grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) }
-  .homeOverview .signals { grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); column-gap:22px }
+  .homeOverview .signals { grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); column-gap:var(--ui-space-6) }
   .homeOverview .signals>h3 { grid-column:1/-1 }
   .homeOverview .signals .goldPair { grid-column:2; grid-row:2; border-top:0; padding:0 }
   .homeOverview .signals:has(.signalAlerts)>details { grid-column:1/-1 }
@@ -195,14 +192,14 @@
 @media(max-width:670px) {
   .overviewHeading { grid-row:2; grid-column:1; min-width:0 }
   .overviewHeading h2 { display:none }
-  .brief .boardMarkets { font-size:13px; text-align:left }
+  .brief .boardMarkets { font-size:var(--ui-caption); text-align:left }
   .overviewShortcuts { justify-content:space-between; gap:0 4px }
   .overviewShortcuts .globalGroups { justify-content:space-between; flex:1; gap:0 }
   .historyFact { border-left:1px solid var(--line) }
-  .historyFact .factLink { font-size:12px; padding-inline:7px; align-items:flex-start; padding-top:6px }
+  .historyFact .factLink { font-size:var(--ui-caption); padding-inline:7px; align-items:flex-start; padding-top:6px }
   .historyFact:has(.factLink) .readingName { padding-right:66px }
   .app .dashboard .tile { padding:8px 10px 0 }
-  .app .dashboard .tile .quoteMeta summary { font-size:12px }
+  .app .dashboard .tile .quoteMeta summary { font-size:var(--ui-caption) }
   .dashboard .boardHeading h2 span { flex-basis:auto }
   .homeOverview .factorRows { grid-template-columns:1fr; gap:0 }
   .homeOverview .factor { grid-template-columns:1fr 1.25fr auto; border:0; border-bottom:1px solid var(--line);

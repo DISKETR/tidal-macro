@@ -127,18 +127,30 @@ function insideLabels(ticks,size,padded,read) {
  * uses the painted chart font except axisBox=true: the old containLabel
  * bounding-box pass uses the axis style's own font (default sans-serif).
  */
-export function homeChartGeometry({width,height,dates,values,kind,measure}) {
+export function homeChartGeometry({width,height,dates,values,kind,measure,fontSize=kind==='flow'?10:11}) {
   if (dates.length<2 || !Number.isFinite(width) || !Number.isFinite(height) || !(width>0 && height>0) || !['percent','sigma','flow'].includes(kind)) return null
-  const flow=kind==='flow', fontSize=flow ? 10 : 11
+  const flow=kind==='flow'
   const scale=valueScale(values,flow ? 0 : kind==='sigma' ? .001 : .0001,flow)
   if(!scale)return null
   const {domain,ticks,normalized}=scale
   const yLabels=normalized ? tinyFlowTicks(ticks) : tickLabels(ticks,kind)
   const textHeight=measure('国',fontSize)
   const labelsWidth=()=>8+Math.max(...yLabels.map(label=>measure(label,fontSize,!flow)))+margin
-  const left=flow ? (normalized ? Math.max(55,labelsWidth()) : 55) : labelsWidth()
-  const bottom=flow ? 24 : 8+measure('国',fontSize,true)+margin
-  const right=flow ? 20 : 32
+  // Measure the endpoint dates before laying out the categories. Reserve their
+  // outside halves so the first and last digits survive larger UI type.
+  const across=!flow && dates[0].slice(0,4)!==dates.at(-1).slice(0,4)
+  const xLabels=dates.map(date=>!across && /^\d{4}-\d\d-\d\d$/.test(date) ? date.slice(5).replace('-','/') : date)
+  // Canvas may measure proportional digits even when the SVG inherits
+  // tabular-nums. Reserve a full digit cell for dates containing narrow 1s.
+  const dateWidth=label=>Math.max(measure(label,fontSize),fontSize>=12 ? label.length*fontSize*.6 : 0)
+  const gutter=label=>fontSize>=12 ? Math.ceil(dateWidth(label)/2)+2 : 0
+  const yWidth=flow ? (normalized || fontSize>=12 ? Math.max(55,labelsWidth()) : 55) : labelsWidth()
+  const left=Math.max(yWidth,gutter(xLabels[0]))
+  // A 12px SVG label can have a 17px bounding box with the embedded face.
+  // Separate the bottom y tick from the first date even at that line height.
+  const dateMargin=fontSize>=12 ? 14 : margin
+  const bottom=flow ? Math.max(24,dateMargin+textHeight+4) : 8+measure('国',fontSize,true)+dateMargin
+  const right=Math.max(flow ? 20 : 32,gutter(xLabels.at(-1)))
   const plot={x:left,y:16,width:width-left-right,height:height-16-bottom}
   if (!(plot.width>0 && plot.height>0)) return null
   const [min,max]=domain
@@ -153,11 +165,9 @@ export function homeChartGeometry({width,height,dates,values,kind,measure}) {
   const ys=values.map(row=>dates.map((_,i)=>Number.isFinite(row[i])?toY(row[i]):null))
   const baseY=toY(flow ? 0 : Math.min(max,Math.max(min,0)))
   const axisLineY=min<=0&&max>=0 ? toY(0) : edge
-  const across=!flow && dates[0].slice(0,4)!==dates.at(-1).slice(0,4)
-  const xLabels=dates.map(date=>!across && /^\d{4}-\d\d-\d\d$/.test(date) ? date.slice(5).replace('-','/') : date)
   const sample=Math.max(1,Math.floor(dates.length/40))
   let greatest=7
-  for(let i=0;i<dates.length;i+=sample) greatest=Math.max(greatest,measure(xLabels[i],fontSize)*1.3)
+  for(let i=0;i<dates.length;i+=sample) greatest=Math.max(greatest,dateWidth(xLabels[i])*1.3)
   const stride=Math.floor(greatest/band)+1
   const x=[]
   for(let i=0;i<dates.length;i+=stride)x.push({index:i,label:xLabels[i],x:xs[i],visible:true})
@@ -166,8 +176,8 @@ export function homeChartGeometry({width,height,dates,values,kind,measure}) {
   const last=dates.length-1
   if(x.at(-1).index!==last){
     const tail={index:last,label:xLabels[last],x:xs[last],visible:true}
-    const half=measure(tail.label,fontSize)/2
-    const clear=t=>tail.x-t.x>=half+measure(t.label,fontSize)/2+3
+    const half=dateWidth(tail.label)/2
+    const clear=t=>tail.x-t.x>=half+dateWidth(t.label)/2+3
     if(clear(x[0])) {
       for(const t of x) if(!clear(t)) t.visible=false
       x.push(tail)
@@ -183,5 +193,5 @@ export function homeChartGeometry({width,height,dates,values,kind,measure}) {
     index,x:xs[index]-barWidth/2,y:Math.min(clipY(baseY),clipY(y)),width:barWidth,
     height:Math.abs(clipY(y)-clipY(baseY)),value:values[0][index],
   })) : undefined
-  return {plot,domain,xs,ys,axis:{x,y,labelY:edge+margin+textHeight/2},bars,baseY,axisLineY}
+  return {plot,domain,xs,ys,axis:{x,y,fontSize,labelY:edge+dateMargin+textHeight/2},bars,baseY,axisLineY}
 }

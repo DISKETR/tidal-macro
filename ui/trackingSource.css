@@ -1,7 +1,7 @@
-.app [data-tracking-source] {min-height:44px;font-size:14px;font-weight:600;white-space:nowrap}
+.app [data-tracking-source] {min-height:var(--ui-tap);font-size:var(--ui-body);font-weight:600;white-space:nowrap}
 .app [data-tracking-source]:hover {text-decoration:underline;text-underline-offset:4px}
 .app .globalQuote [data-tracking-source] {float:right;margin-left:6px}
-.app .releaseStudy[data-release-mode="graph"] .releaseTop {column-gap:12px}
+.app .releaseStudy[data-release-mode="graph"] .releaseTop {column-gap:var(--ui-space-3)}
 .app .releaseStudy[data-release-mode="graph"] .releaseTop strong {margin-right:auto}
 .app .stock-workbench .stock-sector-nav [data-tracking-source] {
   color:var(--wb-accent);background:transparent;border:0;padding-inline:8px 16px;flex:none

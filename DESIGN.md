@@ -77,8 +77,10 @@
 
 - 大屏页头跟随工作区的 1760 px 外层宽度。页内筛选与表格对齐。研报正文可用更窄的内层容器，避免一行文字横跨整台显示器。
 - 总览强调一条主结论。宽屏主结论用 24 px，横排报价用 20 px。把周期、锁定窗口等工具按用途排布。日程完整保留日期、时区和来源，优先让标题与末尾的链接标记在一起。
-- 在总览向下滚动时，桌面单行图例在曲线范围内跟随，左侧给纵轴刻度留位。检查鼠标悬浮读数和键盘焦点，图例随曲线离开，不能遮住图下操作。窄屏或长图例按原顺序换行，图表仍使用整行宽度。
+- 总览的图例占一行或多行，在绘图区上方随正文自然滚动。任何落点都应能读到页头下方的曲线和刻度。用连续滚轮验证曲线实际命中，特别检查图表只剩下半段时的情况。滚动后清除旧悬浮读数，指针移回图表时从页头下方开始显示。
 - 图下的三个分析入口与两个展开项分组。空间充足时并排，展开的逐日读数和来源占整行。下方现货报价和 ETF 净额按主图与日程的列线对齐，保留各自的时刻、单位和时效说明。
+- 现货与期货的两列分别对齐。现货报价来源和更新周期单列为组说明，联动分析和品种对照入口放在一起。个人看板与这些报价各自保留价格口径。
+- 利差条件不足时，在日程附近交代快照批次、指标观测日期与现货的独立时钟。核对定时快照与内嵌旧快照两种显示。六项核心指标均有历史记录且只含相同过期提示时，合并提示并关联到各项。缺测、时效不同或有其他警告时保留逐项说明。
 - 多条日程只有在机构、来源名称和排期链接都相同且每个时段只有一件事时，才共用含数量的来源链接。将每个相关事件与这个链接关联。混合来源、不同网址和同时发布的事件仍按原分组显示出处。
 - 在相同内容下连续增高窗口，已能看到的读数、横轴和操作应继续可见。对照 799–801 px 的本机提醒和 899–901 px 的个股报价。宽度跨过 1130 / 1131 px 时，若原导航持有焦点，将其交给新布局中的对应入口。正文的输入和阅读焦点保持不变。
 - 股市列表在表头标明走势图的时段和比较方式。逐行区分当前报价与上个常规时段的走势。切换明暗偏好后进入个股并返回，保留列表的选择。
@@ -108,6 +110,8 @@ npm run test:browser
 node --experimental-strip-types tests/navigationDesktop.browser.mjs
 node --experimental-strip-types tests/homeScroll.browser.mjs
 node --experimental-strip-types tests/overviewRail.browser.mjs
+node --experimental-strip-types tests/quoteLayout.browser.mjs
+QA_FALLBACK=1 node --experimental-strip-types tests/homeScroll.browser.mjs
 node --experimental-strip-types tests/readingDesktop.browser.mjs
 node --experimental-strip-types tests/stockDesktop.browser.mjs
 node --experimental-strip-types tests/historyDesk.browser.mjs

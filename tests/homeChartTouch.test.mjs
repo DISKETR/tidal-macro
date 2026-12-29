@@ -18,7 +18,9 @@ const {createHomeChart}=runInNewContext(text+'\nChartSource',{
 function fixture({visual=true}={}){
   const listeners=new Map()
   const visualViewport=visual?{offsetLeft:0,offsetTop:0,pageLeft:0,pageTop:760,scale:1}:undefined
-  const view={scrollX:0,scrollY:760,visualViewport,getComputedStyle:()=>({fontFamily:'sans-serif'})}
+  const view=Object.assign(new EventTarget(),{
+    scrollX:0,scrollY:760,visualViewport,getComputedStyle:()=>({fontFamily:'sans-serif'})
+  })
   const document={
     defaultView:view,
     addEventListener(name,fn){listeners.set(name,fn)},
@@ -29,7 +31,10 @@ function fixture({visual=true}={}){
     },
   }
   const box={left:22,top:317.5,width:346,height:208}
-  const surface={ownerDocument:document,isConnected:true,getBoundingClientRect:()=>({...box})}
+  const header={bottom:60,getBoundingClientRect(){return {bottom:this.bottom}}}
+  const main={querySelector:selector=>selector==='header.top'?header:null}
+  const surface={ownerDocument:document,isConnected:true,getBoundingClientRect:()=>({...box}),
+    closest:selector=>selector==='main'?main:null}
   const host={ownerDocument:document,clientWidth:346,clientHeight:208,contains:node=>node===surface}
   const connectedTip={style:{},getBoundingClientRect:()=>({width:145,height:100})}
   const slots=[]
@@ -99,7 +104,8 @@ function fixture({visual=true}={}){
   function touch(){gesture('onPointerDown');gesture('onPointerUp');assert.equal(date(),'2026-12-04')}
   function date(){return chart.children[1]?.children?.[0]?.children?.[0]||null}
   render()
-  return {box,view,visualViewport,surface,touch,emit,gesture,date,listeners}
+  function scrollWindow(){view.dispatchEvent(new Event('scroll'));render()}
+  return {box,view,visualViewport,surface,touch,emit,gesture,date,listeners,header,connectedTip,scrollWindow}
 }
 
 test('X07 touch: a late scroll notification with the tap position unchanged preserves the actual date',()=>{
@@ -178,4 +184,17 @@ test('X07 touch: outside pointer, Escape, drag and cancel still dismiss, and mou
   assert.equal(app.date(),'2026-12-04')
   app.gesture('onPointerLeave',{pointerType:'mouse'})
   assert.equal(app.date(),null)
+})
+
+test('X07 hover: respect the measured header, retire stale readouts on scroll and re-arm',()=>{
+  const app=fixture()
+  app.box.top=-20
+  for (const bottom of [60,56]) {
+    app.header.bottom=bottom
+    app.gesture('onPointerMove',{pointerType:'mouse',dy:60})
+    assert.equal(app.date(),'2026-12-04')
+    assert.equal(app.box.top+parseFloat(app.connectedTip.style.top),bottom+4)
+    app.scrollWindow()
+    assert.equal(app.date(),null)
+  }
 })

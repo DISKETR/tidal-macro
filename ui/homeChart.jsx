@@ -134,7 +134,7 @@ export function createHomeChart({React,events=emptyEvents}) {
     </>
   }
 
-  function Plot({dates,values,labels,seriesColors,seriesKeys,kind,unit,height,withMarks,formatValue,legendRef}) {
+  function Plot({dates,values,labels,seriesColors,seriesKeys,kind,unit,height,withMarks,formatValue}) {
     const host=useRef(null), pointer=useRef(null), pressed=useRef(null)
     const tip=useRef(null), tipBox=useRef(null), active=useRef(-1), touchAnchor=useRef(null)
     const [cursor,setCursor]=useState(null)
@@ -158,14 +158,6 @@ export function createHomeChart({React,events=emptyEvents}) {
       seriesColors={seriesColors} seriesKeys={seriesKeys} marks={marks} id={svgId}/>,[coords,kind,seriesColors,seriesKeys,marks,svgId])
     const selectedIndex=coords&&cursor ? dates.indexOf(cursor.date) : -1
     const plot=coords?.plot
-    // Keep the same gutter as the measured SVG even for long axis values.
-    // A pinned legend must let the vertical labels pass beside it.
-    useLayoutEffect(()=>{
-      const node=legendRef?.current
-      if (!node || !plot) return
-      node.style.setProperty('--plot-gutter',plot.x+'px')
-      return ()=>node.style.removeProperty('--plot-gutter')
-    },[legendRef,plot?.x])
     const valueText=formatValue||(val=>sampleLabel(val,unit,kind))
     function placeTip(){
       if(!pointer.current||!tip.current||!tipBox.current||!view)return
@@ -187,7 +179,7 @@ export function createHomeChart({React,events=emptyEvents}) {
     useEffect(()=>{
       // A wheel gesture can move the graph under a stationary pointer
       // without emitting another pointermove. Retire that stale readout.
-      if (cursor?.touch===false && legendRef) {
+      if (cursor?.touch===false && kind!=='flow') {
         const win=host.current?.ownerDocument.defaultView
         win?.addEventListener('scroll',clearCursor,{once:true,passive:true})
         return ()=>win?.removeEventListener('scroll',clearCursor)
@@ -214,7 +206,7 @@ export function createHomeChart({React,events=emptyEvents}) {
         doc?.removeEventListener('keydown',dismiss)
         doc?.removeEventListener('scroll',dismiss,true)
       }
-    },[cursor?.touch,legendRef])
+    },[cursor?.touch,kind])
     function aim(e,touch){
       if(!coords)return
       const surface=e.currentTarget, rect=surface.getBoundingClientRect()
@@ -223,10 +215,10 @@ export function createHomeChart({React,events=emptyEvents}) {
       const index=hitSample(x,y,plot,coords.xs,coords.bars,view.width/rect.width/2,view.height/rect.height/2)
       if(index<0){clearCursor();return}
       touchAnchor.current=touch?{surface,origin:scrollOrigin(surface,rect)}:null
-      // A deeply scrolled comparison can put the normal upward-flipped
-      // readout behind the pinned legend. Only sample geometry while aiming.
-      const legend=legendRef?.current
-      const covered=legend?.hasAttribute('data-single-row') ? legend.getBoundingClientRect().bottom-rect.top : 0
+      // The legend scrolls with the plot. Only the actual page header
+      // limits the space available for an upward-opening readout.
+      const header=kind!=='flow' && surface.closest('main')?.querySelector('header.top')
+      const covered=header ? header.getBoundingClientRect().bottom-rect.top : 0
       const inset=covered>0 ? covered+4 : 0
       pointer.current={x,y,inset}
       if(active.current===index)placeTip()
@@ -278,9 +270,9 @@ export function createHomeChart({React,events=emptyEvents}) {
     </div>
   }
 
-  return function HomeChart({dates,values,labels,colors:seriesColors=palette,seriesKeys,kind,unit='',h,marks=false,formatValue,legendRef}) {
+  return function HomeChart({dates,values,labels,colors:seriesColors=palette,seriesKeys,kind,unit='',h,marks=false,formatValue}) {
     if (dates.length<2) return <div className="empty">{empty}</div>
     return <Plot dates={dates} values={values} labels={labels} seriesColors={seriesColors} seriesKeys={seriesKeys} kind={kind} unit={unit} height={h}
-      withMarks={marks} formatValue={formatValue} legendRef={legendRef}/>
+      withMarks={marks} formatValue={formatValue}/>
   }
 }

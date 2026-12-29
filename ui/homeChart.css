@@ -59,7 +59,7 @@
 }
 /* When a group uses display:contents its children are the grid items. */
 .brief .deskLead .compare > *,
-.brief .deskLead .compare > :is(.compareFrame,.compareTools) > * {
+.brief .deskLead .compare > .compareTools > * {
   grid-column:1/-1; min-width:0
 }
 .brief .deskLead .compare > .head { margin-bottom:4px }
@@ -74,25 +74,8 @@
   grid-column:2;
   justify-self:end;
 }
-.compareFrame,.compareTools { display:contents }
+.compareTools { display:contents }
 .brief .deskLead .compare .legend { margin:0 }
-
-/* Bound the sticky legend to its own plot. The six pixels below the
-   header keep keyboard focus outlines clear of the top bar. */
-@media screen and (min-width:1131px) and (min-height:480px) and (forced-colors:none) {
-  .brief .compareFrame { display:block }
-  .brief .deskLead .compare .compareFrame .legend { margin-inline-start:var(--plot-gutter,0px) }
-  .brief .compareFrame .legend[data-single-row] {
-    position:sticky;
-    top:66px;
-    z-index:3;
-    background:var(--panel);
-    box-shadow:0 -6px var(--panel);
-  }
-  /* Normal comparison controls reserve space for the header on Tab.
-     The pinned row has already done so and needs no second reveal. */
-  .brief .compareFrame .legend[data-single-row] button { scroll-margin-top:0 }
-}
 
 /* On desktop the lock action can share the chart's controls.
    A warning, changed window or return link keeps its normal dedicated row. */

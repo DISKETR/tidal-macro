@@ -11,6 +11,7 @@
 }
 .brief .assessment .head { grid-column:1/-1; margin:0; justify-content:flex-start; gap:0 12px }
 .brief .assessment .head h2 { color:var(--ui-muted) }
+.brief .assessment .head #headline-expiry { display:block; color:var(--ui-warning) }
 .brief .assessment .homeTracking { margin-left:auto }
 .brief .assessment h3 { display:block; grid-column:1; margin:0; font-size:var(--ui-value); line-height:var(--ui-line-title); text-wrap:balance }
 .brief .assessment .curveValues { display:inline-flex; flex-wrap:wrap; gap:2px 12px; margin-left:12px; color:var(--ui-muted); font:var(--ui-body)/var(--ui-line-body) var(--number-font) }
@@ -29,7 +30,7 @@
   .brief .assessment h3 { font-size:var(--ui-title) }
 }
 @media(max-width:960px) {
-  .brief .overviewCheck { display:none }
+  .brief .overviewCheck,.brief .overviewTiming { display:none }
 }
 @media(min-width:671px) and (max-width:1000px) {
   .brief .overviewNav { gap:var(--ui-space-2); flex-wrap:wrap }
@@ -177,6 +178,19 @@
     font-size:var(--ui-caption); line-height:var(--ui-line-body); text-wrap:balance
   }
   .brief .overviewCheck small span { display:block; color:var(--text); font-size:var(--ui-body) }
+  .app .brief .deskAside .overviewTiming {
+    display:grid; grid-template-columns:1fr auto; align-items:center; gap:var(--ui-space-2);
+    padding-block:var(--ui-space-4)
+  }
+  .brief .overviewTiming :is(dl,p) { grid-column:1/-1; margin:0 }
+  .brief .overviewTiming .attention { color:var(--ui-warning) }
+  .brief .overviewTiming dl div { display:flex; flex-wrap:wrap; justify-content:space-between; line-height:var(--ui-line-section) }
+  .brief .overviewTiming dt { color:var(--ui-muted) }
+  .brief .overviewTiming dd { margin:0; font-family:var(--number-font) }
+  .brief .overviewTiming p {
+    border-top:1px solid var(--line); padding-top:var(--ui-space-2); color:var(--ui-muted);
+    font-size:var(--ui-caption); line-height:var(--ui-line-caption)
+  }
 }
 @media(min-width:961px) and (max-width:1340px) {
   .app .brief .deskAside .panel { padding-inline:var(--ui-space-3) }

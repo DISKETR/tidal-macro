@@ -1,6 +1,6 @@
 import {overviewLead} from './overviewLead.js'
 import {evidenceHref,headlineKeys,homeKeys,matchesInstrument,sourceUrl} from './evidence.js'
-import {homeReading} from './homeReading.js'
+import {expiredCollection,homeReading} from './homeReading.js'
 import {snapshotHistory} from './snapshotHistory.js'
 import {observation} from './observation.js'
 import {marketSource} from '../lib/sourceRecords.js'
@@ -170,7 +170,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     </svg>
   }
 
-  function Fact({id,m,now,reading,selection}) {
+  function Fact({id,m,now,reading,selection,sharedExpiry}) {
     const {record,status,kind,missing,label,from,delta}=reading
     const s=m[id]
     const history=React.useMemo(()=>headlineKeys.includes(id) && (record || id==='vix')
@@ -200,7 +200,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
         {!missing && validDay(status.date) && <span>{flow && (record ? '已披露交易日 ' : '待核实日期 ')}
           <time dateTime={status.date}>{status.date}</time></span>}
         {basis && <span>较 <time dateTime={from}>{basis}</time></span>}
-        {label && !past && <span className={label==='日终披露'?'':'attention'}>{label}</span>}
+        {label && !past && !sharedExpiry && <span className={label==='日终披露'?'':'attention'}>{label}</span>}
       </small>
     </>
     // Keeping the same node also keeps focus when a refresh withdraws the
@@ -208,6 +208,7 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     const evidenceId='brief-'+id
     const card=<a className="observation" data-series={id} id={record ? evidenceId : 'unavailable-'+evidenceId}
       tabIndex={record ? 0 : -1} role={record ? undefined : 'group'}
+      aria-describedby={sharedExpiry?'headline-expiry':undefined}
       aria-label={record ? undefined : keyName(id)+' · '+label}
       data-evidence={record ? '' : undefined} data-evidence-fallback={record ? undefined : evidenceId}
       href={record ? evidenceHref('asset',id,selection,record) : undefined}
@@ -360,8 +361,8 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
     }
     // Use the same verified snapshot for the headline, link and assessment.
     const readings=Object.fromEntries(loading ? [] : homeKeys.map(key=>[key,homeReading(key,m[key],now)]))
-    const fact=id=><Fact key={id} id={id} m={m} now={now} reading={readings[id]} selection={selection}/>
-    const asOf=bjTime(Object.values(m).find(s=>s?.snapshotAt)?.snapshotAt)
+    const batch=Object.values(m).find(s=>s?.snapshotAt)?.snapshotAt
+    const asOf=bjTime(batch)
     const verified=['nasdaq','vix','real'].filter(key=>readings[key]?.usable)
     const {summary,check}=riskContext(Object.fromEntries(verified.map(key=>[key,m[key]])),now)
     const dates=new Set(homeKeys.flatMap(key=>readings[key]?.record ? [readings[key].record.observed] : []))
@@ -371,6 +372,11 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       : stockCheck.some(r=>!r.usable) ? '纳指或 VIX 未更新，暂不合并解读。' : check
     const agenda=!loading && schedule(now,calendar)
     const lead=!loading && overviewLead(m,now)
+    const historical=!loading && !lead && headlineKeys.every(key=>expiredCollection(m[key],now))
+    // A cached, missing or otherwise qualified reading keeps its own warning.
+    const sharedExpiry=historical && headlineKeys.every(key=>readings[key].record && readings[key].label==='采集已过期')
+    const fact=id=><Fact key={id} id={id} m={m} now={now} reading={readings[id]} selection={selection}
+      sharedExpiry={sharedExpiry && headlineKeys.includes(id)}/>
     const rateChange=readings.real?.delta
     return <div className={loading?'deskPending':'brief'} onFocus={e=>revealFocus(e.target)}
       ref={root} tabIndex={-1} role="region" aria-label="行情与今日研判">
@@ -401,8 +407,11 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       </div>
       {!loading && <section className="panel assessment" data-curve={lead ? "true" : undefined}>
         <div className="head row">
-          <h2><LogicIcon/>今日市场研判</h2>
-          <small>{bj(now).slice(0,10)} 北京时间{dates.size>1 && ' · 跨日参考'}</small>
+          <h2><LogicIcon/>{historical?'市场研判':'今日市场研判'}</h2>
+          <small id={sharedExpiry?'headline-expiry':undefined}>
+            {sharedExpiry?headlineKeys.length+' 项指标采集已过期':historical?'历史数据仅供回看':bj(now).slice(0,10)+' 北京时间'}
+            {dates.size>1 && ' · 跨日参考'}
+          </small>
           <button type="button" className="textlink homeTracking" data-return="home:tracking"
             onClick={()=>go('asset','tracking',undefined,'home:tracking')}>研究跟踪 <span aria-hidden="true">↗</span></button>
         </div>
@@ -433,11 +442,21 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       {!loading && <div className="deskLead">
         <div className="deskAside">
           <Event {...agenda} go={go} calendarData={props.calendarData} batchState={props.batchState}/>
-          {lead && <section className="panel overviewCheck">
+          {lead ? <section className="panel overviewCheck">
             <h2>交叉核对</h2>
             <h3>{summary}</h3>
             <p>{reason}</p>
             <small><span>小图展示历史观测。</span>采集时间不同于观测日期，待核实或较早的读数不参与当期研判。</small>
+          </section> : <section className="panel overviewTiming">
+            <h2>行情快照</h2>
+            <small className={historical?'attention':undefined}>
+              {props.batchState==='pending'?'正在核对':historical?'仅供回看':props.batchState==='local'?'本地保留':'定时采集'}
+            </small>
+            <dl>
+              <div><dt>批次 · 北京时间</dt><dd>{asOf}</dd></div>
+              <div><dt>指标观测日</dt><dd>{dates.size===1?[...dates][0]:dates.size?'各指标日期不同':'暂无有效观测'}</dd></div>
+            </dl>
+            <p>现货独立更新，以报价时间为准。</p>
           </section>}
         </div>
         <Comparison {...props} homeDrilldowns backToBrief={backToBrief} briefReturnLabel={manualChart?'返回顶部 ↑':undefined}/>
@@ -451,10 +470,13 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
       {!loading && <>
         <div className="facts commodityFacts" role="group" aria-label="黄金和原油期货">
           {fact('gold')}{fact('oil')}
-          <button type="button" className="textlink" data-return="home:commodities"
-            disabled={!['usd','gold','oil'].every(key=>readings[key].record)}
-            onClick={()=>go('cross','',{assets:['usd','gold','oil'],days:30,hidden:[],through:null,lag:0},'home:commodities')}>
-            黄金、原油与美元联动 ↗</button>
+          <div className="commodityLinks">
+            <button type="button" className="textlink" data-return="home:commodities"
+              disabled={!['usd','gold','oil'].every(key=>readings[key].record)}
+              onClick={()=>go('cross','',{assets:['usd','gold','oil'],days:30,hidden:[],through:null,lag:0},'home:commodities')}>
+              黄金、原油与美元联动 ↗</button>
+            <div className="overviewShortcuts"><small>按品种对照</small><GlobalGroups go={go} selection={selection}/></div>
+          </div>
         </div>
         <div className="briefSources">
           <Provenance m={m} now={now}/>
@@ -462,7 +484,6 @@ export function createHome({React, events, Sparkline, BitcoinIcon, LogicIcon, Ca
           <a className="textlink" id="brief-archive" data-evidence="" onClick={e=>rememberLink(e)}
             href={evidenceHref('report','',selection)}>另查日报存档 ↗</a>
         </div>
-        <div className="overviewShortcuts"><small>按品种对照</small><GlobalGroups go={go} selection={selection}/></div>
       </>}
     </div>
   }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {chromium} from 'playwright'
 import {publicationAt,storeFixture} from './storeFixture.mjs'
+import {expandFrozenMarket} from '../ui/frozenMarket.js'
 
 const site='https://overview.test/tidal-macro/'
 const html=readFileSync(process.env.INDEX_HTML || 'public/index.html')
@@ -46,6 +47,62 @@ async function check(width,height) {
     }
   }
 }
+async function checkFallback() {
+  // Reproduce a failed first publication read, with two live spot quotes on a
+  // separate clock. The retained macro readings must never inherit that clock.
+  const at=Date.parse('2026-12-29T13:14:51Z')
+  await p.goto('about:blank')
+  await p.clock.setFixedTime(new Date(at))
+  const offline=r=>r.abort()
+  await p.route('**/store/**',offline)
+  await p.route('https://www.okx.com/**',r=>{
+    const instId=new URL(r.request().url()).searchParams.get('instId')
+    return r.fulfill({json:{code:'0',data:[{instId,instType:'SPOT',ts:at-2000,last:'12345.67'}]}})
+  })
+  await p.goto(site+'#home')
+  const timing=loc('.overviewTiming')
+  await timing.waitFor()
+  await loc('.spotButton time').first().waitFor()
+  await p.evaluate(()=>document.fonts.ready)
+  assert.match(await loc('.status').first().innerText(),/本地快照/)
+  assert.match(await loc('.store-notice').innerText(),/2026-12-13 01:32:20/)
+  assert.match(await loc('.spotGroup').innerText(),/2026-12-29 21:14:49/)
+  assert.deepEqual(await timing.locator('dd').allInnerTexts(),['2026-12-13 01:32:20','2026-12-11'])
+  assert.match(await timing.innerText(),/仅供回看[\s\S]*现货独立更新/)
+  assert.equal(await loc('.assessment[data-curve],.overviewCheck').count(),0)
+  assert.doesNotMatch(await loc('.assessment').innerText(),/今日市场研判/)
+  assert.match(await panel.innerText(),/排期待确认[\s\S]*同时公布 2 项/)
+  const expiry=loc('#headline-expiry')
+  assert.match(await expiry.innerText(),/6 项指标采集已过期/)
+  assert.equal(await loc('.coreFacts [aria-describedby=headline-expiry] time').count(),6)
+  assert.doesNotMatch(await loc('.coreFacts').innerText(),/采集已过期/)
+  assert.equal(await loc('.commodityLinks button[data-return="home:commodities"]').count(),1)
+  assert.equal(await loc('.commodityLinks .overviewShortcuts a').count(),4)
+  for(const [width,height] of [[1440,720],[1381,720],[1366,768],[1280,720],[1920,1080],[390,844],[320,640]]) {
+    await p.setViewportSize({width,height})
+    assert(await expiry.isVisible())
+    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0)
+    if(width<=960) continue
+    const a=await loc('.deskLead .compare').boundingBox(),b=await timing.boundingBox()
+    assert(a.y+a.height-b.y-b.height<40,width+'px stale snapshot rail should end near chart')
+    assert(await timing.evaluate(e=>e.scrollWidth<=e.clientWidth+1))
+  }
+  // Withdraw one of the six readings. A group warning cannot explain a
+  // missing observation or a separate cache issue.
+  const embedded=expandFrozenMarket(JSON.parse(await loc('#tidal-market').textContent()))
+  delete embedded.series.real
+  embedded.series.nasdaq.cached=true
+  fixture.set('market',embedded)
+  await p.unroute('**/store/**',offline)
+  await p.goto('about:blank')
+  await p.goto(site+'#home')
+  await loc('#unavailable-brief-real').waitFor()
+  assert.equal(await expiry.count(),0)
+  assert.equal(await loc('.coreFacts [aria-describedby=headline-expiry]').count(),0)
+  assert.match(await loc('#unavailable-brief-real').innerText(),/缺测/)
+  assert.match(await loc('#brief-nasdaq').innerText(),/缓存/)
+  assert.match(await loc('#brief-spx').innerText(),/采集已过期/)
+}
 try {
   await p.clock.setFixedTime(new Date('2031-01-01T08:00Z'))
   await p.routeWebSocket('**/*',s=>s.close())
@@ -82,6 +139,7 @@ try {
   assert.equal(await panel.locator('.scheduleRow').filter({hasText:long}).locator('a').getAttribute('href'),fed)
   assert.equal(await panel.locator('a[href="'+url+'"]').count(),2)
   for(const [w,h] of [[320,640],[390,844],[961,720],[1440,720]])await check(w,h)
+  await checkFallback()
   assert.deepEqual(errors,[])
   console.log('Overview schedule, shared and distinct sources, long simultaneous events, return focus and quote columns OK')
 } finally {await browser.close()}
